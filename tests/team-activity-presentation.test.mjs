@@ -117,3 +117,43 @@ test('different roles remain distinct assignments under one bot, without inventi
   assert.deepEqual(result.nodes[1].assignments.map(item => item.role), ['Consultation', 'Implementation']);
   assert.equal(result.nodes[1].previousAttempts, undefined);
 });
+
+// The card of each bot lists the delegated runs it received, and the card of a bot whose runs started others counts
+// them: whether an agent has subagents, how many, and what they are doing.
+test('a card lists the delegated runs of its bot, the ones that need the user or are working first', () => {
+  const done = { ...worker('done', 'elon', 1, 'Run completed', 2), state: 'completed', work: 'read' };
+  const working = { ...worker('tests', 'elon', 3, 'Running a command'), work: 'commands' };
+  const approval = { ...worker('build', 'elon', 2, 'Waiting for your approval'), state: 'attention', work: 'commands' };
+  const single = { ...worker('notes', 'mia', 4, 'Waiting for its turn'), work: 'files' };
+  const result = teamActivityPresentation(graph([done, working, approval, single]));
+  const [root, elon, mia] = result.nodes;
+  assert.deepEqual(elon.tasks.map(task => [task.id, task.work, task.status]),
+    [['build', 'commands', 'Waiting for your approval'], ['tests', 'commands', 'Running a command'], ['done', 'read', 'Run completed']]);
+  assert.deepEqual(mia.tasks.map(task => [task.id, task.work]), [['notes', 'files']], 'a bot with one delegated run lists it too');
+  assert.equal(root.tasks, undefined, "the task's own run is not a row of its card");
+  assert.equal(root.subagents, '4 subagents · 2 working · 1 waiting for approval · 1 done');
+  assert.equal(elon.subagents, undefined, 'a bot whose runs started nothing has no count');
+  assert.equal(elon.assignmentSummary, '2 active · 1 completed', 'the counts of its own assignments are as before');
+});
+
+test('the count covers a copy of the owner and every way a run can have ended, and a source card has neither', () => {
+  const copy = worker('copy', 'spark', 2);
+  const failed = worker('failed', 'elon', 1, 'Run failed', 2), stopped = { ...worker('stopped', 'elon', 3, 'Stopped', 4), state: 'stopped' };
+  const source = { ...worker('history', 'elon', 0), state: 'source', role: 'From another chat', started: null, ended: null };
+  const result = teamActivityPresentation(graph([copy, failed, stopped, source]));
+  const root = result.nodes[0];
+  assert.equal(root.subagents, '3 subagents · 1 working · 1 needs attention · 1 stopped');
+  assert.deepEqual(root.tasks.map(task => task.id), ['copy'], 'a copy of the owner is a row of the owner\'s card, the root run is not');
+  const card = result.nodes.find(node => node.state === 'source');
+  assert.deepEqual([card.tasks, card.subagents], [undefined, undefined]);
+  assert.equal(teamActivityPresentation(graph([])).nodes[0].subagents, undefined, 'an agent working alone has no subagents');
+  assert.equal(teamActivityPresentation(graph([worker('one', 'elon', 1)])).nodes[0].subagents, '1 subagent · 1 working');
+});
+
+test('a worker that delegates is counted on its own card, not on the owner\'s', () => {
+  const snapshot = graph([worker('lead', 'elon', 1), worker('helper', 'mia', 2)]);
+  snapshot.edges[1].from = 'lead';
+  const [root, lead] = teamActivityPresentation(snapshot).nodes;
+  assert.equal(root.subagents, '1 subagent · 1 working');
+  assert.equal(lead.subagents, '1 subagent · 1 working');
+});

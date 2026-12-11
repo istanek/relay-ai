@@ -1,8 +1,40 @@
-import type { TeamActivityAssignment, TeamActivityNode, TeamActivitySnapshot } from "../team/teamActivityTypes";
+import type { TeamActivityAssignment, TeamActivityNode, TeamActivityRunNode, TeamActivitySnapshot, TeamActivityWork } from "../team/teamActivityTypes";
 
 const latest = (nodes: TeamActivityNode[]) => nodes.reduce((chosen, node) => (node.started ?? -1) >= (chosen.started ?? -1) ? node : chosen);
 const maximum = (values: (number | null)[]) => values.some(value => value !== null) ? Math.max(...values.filter((value): value is number => value !== null)) : null;
 const countLabel = (count: number, text: string) => count ? `${count} ${text}` : "";
+
+/** What a delegated run may do in the workspace, as the Team view names it. */
+export const teamWorkLabel: Record<TeamActivityWork, string> = {
+  read: "Read-only", commands: "Runs commands", files: "Writes files", code: "Writes code",
+};
+
+/** A run that waits for the user's approval is still open: its state is attention and it has not ended. */
+const needsUser = (run: TeamActivityRunNode) => run.state === "attention" && run.ended === null;
+const taskRank = (run: TeamActivityRunNode) => needsUser(run) ? 0 : run.state === "working" ? 1 : run.ended === null ? 2 : 3;
+
+/** How many runs an agent started and how they stand; the parts that are zero are left out. */
+function subagentSummary(runs: TeamActivityRunNode[]): string {
+  const count = (test: (run: TeamActivityRunNode) => boolean) => runs.filter(test).length;
+  const attention = count(run => run.state === "attention" && run.ended !== null);
+  return [`${runs.length} subagent${runs.length === 1 ? "" : "s"}`, countLabel(count(run => run.state === "working"), "working"),
+    countLabel(count(needsUser), "waiting for approval"), countLabel(count(run => run.state === "completed"), "done"),
+    countLabel(attention, attention === 1 ? "needs attention" : "need attention"), countLabel(count(run => run.state === "stopped"), "stopped"),
+  ].filter(Boolean).join(" · ");
+}
+
+/**
+ * What a bot's card says about delegated work, beside its own status: the delegated runs it received (`tasks`, the
+ * ones that need the user or are working first) and a count of the runs its own runs started (`subagents`).
+ */
+function delegatedWork(group: TeamActivityNode[], snapshot: TeamActivitySnapshot): Pick<TeamActivityNode, "tasks" | "subagents"> {
+  if (group[0].state === "source") return {};
+  const ids = new Set(group.map(node => node.id));
+  const started = snapshot.nodes.filter(node => snapshot.edges.some(edge => edge.kind === "assignment" && edge.to === node.id && ids.has(edge.from)));
+  const tasks = group.filter(node => node.id !== snapshot.runId)
+    .sort((a, b) => taskRank(a) - taskRank(b) || (b.started ?? 0) - (a.started ?? 0));
+  return { ...(tasks.length ? { tasks } : {}), ...(started.length ? { subagents: subagentSummary(started) } : {}) };
+}
 
 /** One current-task card per bot; every actual assignment remains inspectable. Never rewrite the saved run graph. */
 export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamActivitySnapshot {
@@ -18,7 +50,8 @@ export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamAc
     group.forEach(node => aliases.set(node.id, id));
   }
   const nodes = [...groups.values()].map(group => {
-    if (group.length === 1) return { ...group[0], id: aliases.get(group[0].id)! };
+    const delegated = delegatedWork(group, snapshot);
+    if (group.length === 1) return { ...group[0], id: aliases.get(group[0].id)!, ...delegated };
     const active = group.filter(node => node.state === "working" || node.state === "attention" && node.ended === null);
     const attention = group.filter(node => node.state === "attention"), completed = group.filter(node => node.state === "completed"), stopped = group.filter(node => node.state === "stopped");
     const stopping = stopped.filter(node => node.ended === null);
@@ -45,7 +78,7 @@ export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamAc
       detail: `${group.length} assignments in this task. Each assignment keeps its own result and evidence.`, assignmentSummary: counts,
       started: starts.length ? Math.min(...starts) : null,
       ended: active.length || stopping.length ? null : maximum(group.map(node => node.ended)),
-      lastSignal: maximum(group.map(node => node.lastSignal)), lastEvidence: maximum(group.map(node => node.lastEvidence)), assignments,
+      lastSignal: maximum(group.map(node => node.lastSignal)), lastEvidence: maximum(group.map(node => node.lastEvidence)), assignments, ...delegated,
     } satisfies TeamActivityNode;
   });
   const edges = snapshot.edges.map(edge => ({ ...edge, from: aliases.get(edge.from) ?? edge.from, to: aliases.get(edge.to) ?? edge.to }))
