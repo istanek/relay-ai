@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { asCodingWorker, asCommandWorker, asSpecialist, asWorker, COMMAND_WORKER_NOTE, executionPolicy, executionRole, isCodingWorker, isWorker,
   runsCommands, WORKER_INSTRUCTION, workerInstruction, workerToolAllowed, workerToolRefusal } from "../lib/team/workerPolicy.ts";
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveVerification } from "../lib/storage/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, saveVerification } from "../lib/storage/db.ts";
+import { teamActivitySnapshot } from "../lib/team/teamActivitySnapshot.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { delegatedRuns } from "../lib/team/delegation.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
@@ -152,4 +153,14 @@ test("in Ask mode the teammate's command waits for the user's card in its own ch
   const [worker] = (await work).result.workers;
   assert.equal(worker.status, "completed", worker.error);
   assert.equal(ran(chat)[0].exitCode, 0);
+});
+
+test("what each teammate may do is recorded with its run and shown by the Team view", async () => {
+  const s = await setup(checker());
+  await executeTool("delegate_tasks", { tasks: [check("coder", "Run the check", "Task one: run the check."),
+    { bot_id: "reviewer", title: "Read it", prompt: "Task two: say what you can do." }] }, s.context);
+  const recorded = db().prepare("SELECT d.title, w.work FROM delegated_runs d JOIN delegated_work w ON w.run_id=d.run_id ORDER BY d.rowid").all();
+  assert.deepEqual(recorded.map(row => [row.title, row.work]), [["Run the check", "commands"], ["Read it", "read"]]);
+  const nodes = teamActivitySnapshot(s.entry.run.id).nodes;
+  assert.deepEqual(nodes.filter(node => node.work).map(node => [node.task, node.work]).sort(), [["Read it", "read"], ["Run the check", "commands"]]);
 });

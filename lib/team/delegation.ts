@@ -163,6 +163,16 @@ async function freeWorkspace(parentId: string, tasks: DelegatedTask[], outputsBy
   return commandsByTask;
 }
 
+/**
+ * What a delegated teammate may do in the workspace, as its task was given: only read, also run commands, or write
+ * the files assigned to it. Recorded for the Team view (teamActivitySnapshot.ts); the rules themselves are in
+ * workerPolicy.ts and read nothing from here.
+ */
+export type DelegatedWork = "read" | "commands" | "files";
+function recordDelegatedWork(runId: string, work: DelegatedWork) {
+  db().prepare("INSERT INTO delegated_work VALUES (?, ?)").run(runId, work);
+}
+
 export function delegatedRuns(parentRunId: string): (AgentRun & { title: string })[] {
   return db().prepare(`SELECT r.*, d.title FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? ORDER BY r.started, r.id`).all(parentRunId) as (AgentRun & { title: string })[];
 }
@@ -212,6 +222,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, undefined, { parentRunId: parent.id });
       entries.push({ entry, task, outputs: outputsByTask[index], commands: commandsByTask[index] });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
+      recordDelegatedWork(entry.run.id, outputsByTask[index].length ? "files" : commandsByTask[index] ? "commands" : "read");
       const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
       for (const image of images) addAttachment(message.id, image);
     }

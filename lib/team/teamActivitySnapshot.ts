@@ -1,7 +1,7 @@
 import { db } from "../storage/db";
 import { getBot } from "./bots";
 import { botIdentity, type BotIdentity } from "./botTypes";
-import type { TeamActivityNode, TeamActivityEdge, TeamActivitySnapshot } from "./teamActivityTypes";
+import type { TeamActivityNode, TeamActivityEdge, TeamActivitySnapshot, TeamActivityWork } from "./teamActivityTypes";
 import type { RunStatus } from "../types";
 import { attemptActivities, recordedTaskPhase, terminalRunLabel } from "../agent/attemptActivity";
 
@@ -9,11 +9,21 @@ type Row = { id: string; conversation_id: string; bot_snapshot: string; actor: s
   title: string; task: string | null; parent_id: string | null; coding: number; status: RunStatus; error: string;
   started: number; ended: number | null; cancel_requested: number | null; approval: number;
   phase: string | null; task_phase: string | null; step_label: string | null; last_signal: number | null; last_evidence: number | null;
-  child_count: number; working_children: number };
+  child_count: number; working_children: number; work: string | null; waiting_turn: number | null };
+const WORK: readonly string[] = ["read", "commands", "files"] satisfies TeamActivityWork[];
+/**
+ * A teammate that writes files or runs commands uses the working folder alone (delegation.ts), so the later ones of a
+ * batch wait for the earlier: such a run has started nothing yet while an earlier one of its parent is still running.
+ */
+const WAITING_TURN = `(w.work IN ('commands','files') AND r.status='running' AND a.phase IS NULL AND EXISTS(
+  SELECT 1 FROM delegated_runs d2 JOIN delegated_work w2 ON w2.run_id=d2.run_id JOIN runs r2 ON r2.id=d2.run_id
+  WHERE d2.parent_run_id=d.parent_run_id AND d2.rowid<d.rowid AND w2.work IN ('commands','files') AND r2.status='running'))`;
 function identity(snapshot: string | null, fallback: string): BotIdentity {
   try { const bot = JSON.parse(snapshot || ""); if (bot && typeof bot.id === "string" && typeof bot.name === "string" && typeof bot.avatar === "string" && typeof bot.color === "string") return botIdentity(bot); } catch { /* Old runs can lack a snapshot. */ }
   try { return botIdentity(getBot(fallback)); } catch { return { id: fallback, name: "Former agent", avatar: "?", color: "#9999a5" }; }
 }
+const WAITING_DETAIL = "Teammates that write files or run commands use the working folder one at a time. "
+  + "This one starts when the one before it has finished.";
 /** Read the current attempt and its actual descendants. No fabricated planned workers or inferred context edges. */
 export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActivitySnapshot | null {
   const store = db();
@@ -31,18 +41,19 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
     ${hasCoding ? "EXISTS(SELECT 1 FROM coding_workers w WHERE w.run_id=r.id)" : "0"} AS coding,
     (SELECT m.bot_snapshot FROM messages m WHERE m.run_id=r.id AND m.bot_snapshot<>'' ORDER BY m.created DESC,m.rowid DESC LIMIT 1) AS actor,
     EXISTS(SELECT 1 FROM task_approvals p WHERE p.run_id=r.id AND p.state='pending' AND p.expires>?) AS approval,
-    a.phase,a.task_phase,a.step_label,a.last_signal,a.last_evidence,
+    a.phase,a.task_phase,a.step_label,a.last_signal,a.last_evidence,w.work,${WAITING_TURN} AS waiting_turn,
     (SELECT count(*) FROM children child WHERE child.parent=r.id) child_count,
     (SELECT count(*) FROM children child JOIN runs cr ON cr.id=child.child WHERE child.parent=r.id AND cr.status='running') working_children
     FROM runs r JOIN family f ON f.id=r.id JOIN conversations c ON c.id=r.conversation_id
     LEFT JOIN task_attempts t ON t.run_id=r.id LEFT JOIN delegated_runs d ON d.run_id=r.id LEFT JOIN run_activity a ON a.run_id=r.id
+    LEFT JOIN delegated_work w ON w.run_id=r.id
     ORDER BY (r.id=?) DESC,(r.status='running') DESC,approval DESC,r.started DESC,r.id DESC LIMIT 65`).all(runId, now, runId) as Row[];
   const family = rows.slice(0, 64), root = family[0], edges: TeamActivityEdge[] = [];
   const nodes: TeamActivityNode[] = family.map(row => {
-    const working = row.working_children > 0;
+    const working = row.working_children > 0, waiting = Boolean(row.waiting_turn);
     const reviewing = recordedTaskPhase(row) === "review";
     const status = row.status !== "running" ? terminalRunLabel[row.status] : row.cancel_requested ? "Stop accepted · finishing cleanup" : row.approval ? "Waiting for your approval"
-      : working ? "Coordinating" : reviewing ? "Reviewing results" : row.phase === "model_wait" ? "Waiting for model"
+      : waiting ? "Waiting for its turn" : working ? "Coordinating" : reviewing ? "Reviewing results" : row.phase === "model_wait" ? "Waiting for model"
       : row.phase === "model_output" ? "Responding" : row.phase === "step" ? row.step_label || "Working" : row.phase === "finishing" ? "Finishing" : "Preparing";
     const original = identity(row.bot_snapshot, row.bot_id), bot = identity(row.actor || row.bot_snapshot, row.bot_id);
     return { id: row.id, runId: row.id, conversationId: row.conversation_id, bot,
@@ -51,10 +62,11 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
       state: row.status === "running" ? row.cancel_requested ? "stopped" : row.approval ? "attention" : "working" : row.status === "completed" ? "completed" : row.status === "stopped" ? "stopped" : "attention",
       detail: row.status === "needs_review" ? "This run ended with unresolved checks or findings. Open Run details in the chat to see what needs attention."
         : row.status !== "running" ? "See the chat for the recorded result and verification." : row.cancel_requested ? "Stop was accepted. No further agent work will start; local resources are being released." : row.approval ? "Review the pending action in the chat."
-        : working ? "Coordinating the assigned work and collecting results." : reviewing ? row.step_label || "Reviewing the returned results and task checks."
+        : waiting ? WAITING_DETAIL : working ? "Coordinating the assigned work and collecting results." : reviewing ? row.step_label || "Reviewing the returned results and task checks."
         : row.step_label || (row.phase === "model_wait" ? "The model is processing the request." : "Working on this task."),
       ...(original.id !== bot.id ? { detail: `Task transferred from ${original.name}. ${status}.` } : {}),
-      started: row.started, ended: row.ended, lastSignal: row.last_signal, lastEvidence: row.last_evidence };
+      started: row.started, ended: row.ended, lastSignal: row.last_signal, lastEvidence: row.last_evidence,
+      ...(row.id === runId ? {} : row.coding ? { work: "code" as const } : WORK.includes(row.work ?? "") ? { work: row.work as TeamActivityWork } : {}) };
   });
   for (const row of family) if (row.parent_id && nodes.some(node => node.id === row.parent_id)) edges.push({ id: `assigned:${row.id}`, from: row.parent_id, to: row.id, kind: "assignment", label: "Assigned task" });
   const ids = family.map(row => row.id);
