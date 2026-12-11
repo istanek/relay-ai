@@ -48,7 +48,8 @@
 .sp-rail-bottom .sp-agent-settings-button { border-top: 0; padding: 10px; border-radius: 8px; }
 .sp-page-title { min-width: 0; text-align: center; font-size: 12px; font-weight: 400; color: var(--sp-muted); }
 .sp-header-context { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
-.sp-header-context > .sp-page-title { flex: 0 1 auto; max-width: 24ch; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title has the header's middle third to itself since the activity overview went; it is cut only where that is too narrow. */
+.sp-header-context > .sp-page-title { flex: 0 1 auto; max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .sp-header-actions > .sp-model-control { min-width: 0; max-width: 100%; flex-shrink: 1; }
 .sp-model-trigger { min-width: 0; border-color: transparent; background: transparent; box-shadow: none; padding: 7px 9px; }
