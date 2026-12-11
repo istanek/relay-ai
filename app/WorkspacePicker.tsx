@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ICONS } from "@/lib/client/icons";
 import type { WorkingFolder } from "./WorkingFolder";
+import "./sessionPanel.css";
 
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
@@ -37,7 +38,7 @@ export default function WorkspacePicker({ folder, path, pinned, onBrowseFiles }:
       <strong>{path ? nameOf(path) : "Workspace"}</strong><span className="sp-visually-hidden">{path}</span>
     </button>
     <button ref={trigger} type="button" className="sp-folder-choose" aria-label="Choose working folder" aria-haspopup="menu" aria-expanded={open}
-      aria-controls={id} onClick={() => setOpen(value => !value)}><span aria-hidden="true">⌄</span></button>
+      aria-controls={id} onClick={() => setOpen(value => !value)}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg></button>
     {open && <div id={id} className="sp-folder-menu" role="menu" aria-label="Working folder">
       <p className="sp-folder-current"><small>{pinned ? "This chat works in" : "Working folder"}</small>{path || "Not chosen"}</p>
       {pinned && <p className="sp-folder-note">It stays where it started. New chats use <strong>{nameOf(pinned)}</strong>.</p>}
