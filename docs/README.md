@@ -52,7 +52,7 @@ The current release is **2.9.0**: [release notes](releases/RELEASE-2.9.0.md) and
 | [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark: task, reliability (`npm run test:harness`) and team suites. |
 
 [images/](images/) holds the pictures the documents use: the component diagram shown in the root README, a
-development snapshot of 5 November 2026 with [notes on reading it](images/relay-ai-architecture-spectre-en.md), and
+development snapshot of 11 December 2026 with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
 the [architecture overview of 1.0.6](images/architecture-overview-1.0.6.svg), kept as history.
 
 ## Dated documents

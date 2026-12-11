@@ -91,12 +91,11 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 
 ## How it works
 
-![Relay AI components: the desktop app with its harness, local inference queue, tools and persisted state, beside the model layer, the reviewer Jev and the separate Spectre observer process](docs/images/relay-ai-architecture-spectre-en.png)
+![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation with the team board, the coding loop, scheduled tasks and reasoning control), tools and persisted state, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2026-12.svg)
 
-*Component overview, a development snapshot of 5 November 2026
-([notes](docs/images/relay-ai-architecture-spectre-en.md)). The processes and components are current. In the
-harness, "Fixed acceptance checks" stands for the contract: its requirements are fixed and its checks can be revised
-with a stated reason. A delegated specialist also writes its assigned files.*
+*Component overview, a development snapshot of 11 December 2026
+([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark what was added since the snapshot of
+5 November 2026.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on
   127.0.0.1 and opens the window on that address.
