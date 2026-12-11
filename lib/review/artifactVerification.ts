@@ -61,18 +61,12 @@ export function projectCoverageResults(results: readonly CheckResult[], plan: Pr
   });
 }
 
-/**
- * The task's deliverables, the one list both verification and the coding review read: files the owner, its coding
- * workers and specialists produced, and the files active checks name. Not deliverables: temporary helpers, browser
- * captures (evidence of what a page showed, unless a check names one) and targets of replaced checks.
- * It does not assert that arbitrary commands cannot affect other OS files.
- */
-export function artifactPaths(conversationId: string, runId?: string, includeCheckOnly = true): string[] {
-  const activeRun = runId ?? listRuns(conversationId).at(-1)?.id;
-  const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(activeRun));
+/** What the task's own work produced: its coding workers' files, what its tools registered and what its file writers returned. */
+function producedPaths(conversationId: string, activeRun: string | undefined): Set<string> {
+  const paths = new Set<string>(codingArtifactPaths(activeRun));
   if (activeRun) for (const artifact of registeredArtifacts(activeRun, true)) if (artifact.producer !== "browser") paths.add(artifact.path);
   const messages = listMessages(conversationId);
-  const contractRun = state.contract?.runId;
+  const contractRun = getAgentState(conversationId).contract?.runId;
   const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
   const attempts = new Set<string>();
   if (!contractRun && activeRun) {
@@ -86,6 +80,18 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
     if (!contractRun && activeRun && !attempts.has(row.run_id ?? "")) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Archived/missing evidence is not invented. */ }
   }
+  return paths;
+}
+
+/**
+ * The task's deliverables, the one list both verification and the coding review read: files the owner, its coding
+ * workers and specialists produced, and the files active checks name. Not deliverables: temporary helpers, browser
+ * captures (evidence of what a page showed, unless a check names one) and targets of replaced checks.
+ * It does not assert that arbitrary commands cannot affect other OS files.
+ */
+export function artifactPaths(conversationId: string, runId?: string, includeCheckOnly = true): string[] {
+  const activeRun = runId ?? listRuns(conversationId).at(-1)?.id;
+  const state = getAgentState(conversationId), paths = producedPaths(conversationId, activeRun);
   const deliverables = new Set(deliverableArtifactPaths(activeRun, [...paths]));
   // Contract/review targets are always required, even if wrongly labelled temporary.
   // Review paths are not added: a reviewer reads existing files, and a missing one is reported by the review itself.
