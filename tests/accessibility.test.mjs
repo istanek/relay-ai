@@ -25,12 +25,13 @@ test("the page's own dialogs take focus, keep it, close on Escape and give it ba
   // started dictation behind it. app/useDialogFocus.ts does the four things; every page dialog has to use it.
   const hook = read("useDialogFocus.ts");
   for (const part of [/\[data-autofocus\]/, /event\.key === "Escape"/, /event\.key !== "Tab"/, /previous\.focus\(\)/]) assert.match(hook, part);
-  for (const file of ["page.tsx", "DeleteConversationRecovery.tsx"]) {
+  for (const file of ["page.tsx", "WorkingFolder.tsx", "DeleteConversationRecovery.tsx"]) {
     const dialogs = [...read(file).matchAll(/<div [^>]*className="sp-modal" role="dialog"[^>]*>/g)].map(match => match[0]);
     assert.ok(dialogs.length > 0, file);
     for (const dialog of dialogs) assert.match(dialog, /ref=\{\w+\} tabIndex=\{-1\}/, `${file}: ${dialog}`);
   }
-  assert.equal([...read("page.tsx").matchAll(/useDialogFocus\(/g)].length, 3, "Delete model, Delete chat, Working folder");
+  assert.equal([...read("page.tsx").matchAll(/useDialogFocus\(/g)].length, 2, "Delete model, Delete chat");
+  assert.equal([...read("WorkingFolder.tsx").matchAll(/useDialogFocus\(/g)].length, 1, "Working folder, which has its own module");
 });
 
 test("an approval card announces itself, and replies carry their own language", () => {

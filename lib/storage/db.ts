@@ -965,6 +965,12 @@ export function getRun(id: string): AgentRun | null {
   return withoutBlock(db().prepare("SELECT * FROM runs WHERE id = ?").get(id) as AgentRun | undefined) ?? null;
 }
 
+/** The working folders of the latest runs, the most recent first, as the runs recorded them. */
+export function recentRunWorkspaces(limit: number): string[] {
+  return (db().prepare("SELECT workspace, max(started) AS latest FROM runs GROUP BY workspace ORDER BY latest DESC LIMIT ?")
+    .all(limit) as { workspace: string }[]).map(row => row.workspace);
+}
+
 /** Whether any run is working right now, for an action that must not replace the file one is writing into. */
 export function hasRunningRun(): boolean {
   return Boolean(db().prepare("SELECT 1 FROM runs WHERE status = 'running' LIMIT 1").get());

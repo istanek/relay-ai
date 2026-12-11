@@ -117,7 +117,8 @@ try {
   await page.reload(); await selectBot(page, bot.name);
   await page.locator(`[data-conversation-id="${conversation.id}"] .sp-rail-item`).click();
   proof.checks.downloadAfterReload = await download(page.getByRole('link', { name: 'Stáhnout PDF pro tisk', exact: true }), 'after-reload.pdf');
-  await page.getByRole('button', { name: 'Browse workspace', exact: true }).click();
+  await page.getByRole('button', { name: /^Working folder: / }).click();
+  await page.getByRole('menuitem', { name: 'Show files', exact: true }).click();
   const browser = page.getByRole('dialog', { name: 'Workspace', exact: true });
   for (const folder of path.split('/').slice(0, -1)) await browser.getByRole('button', { name: new RegExp(folder) }).click();
   await browser.getByRole('button', { name: new RegExp(basename(sourcePdf).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).click();

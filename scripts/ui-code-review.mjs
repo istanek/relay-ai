@@ -154,7 +154,8 @@ try {
   assert.equal(await input.inputValue(), "Keep this unsent draft while I review.");
   await shot("code-review-dark.png");
   await close.click();
-  await page.getByRole("button", { name: "Browse workspace" }).click();
+  await page.getByRole("button", { name: /^Working folder: / }).click();
+  await page.getByRole("menuitem", { name: "Show files", exact: true }).click();
   const workspace = page.getByRole("dialog", { name: "Workspace", exact: true });
   // The row carries the size beside the name now ("long.ts 30 kB"), so an exact name no longer matches it.
   await workspace.getByRole("button", { name: "long.ts" }).click();

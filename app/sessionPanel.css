@@ -1,0 +1,63 @@
+/* The session panel beside the chat (app/SessionPanel.tsx) and the working folder under the message box (app/WorkspacePicker.tsx). */
+.sp-session-pane { display: flex; flex: 0 0 auto; min-width: 0; min-height: 0; border-left: 1px solid var(--sp-line); background: var(--sp-surface); }
+.sp-session { display: flex; flex-direction: column; gap: 4px; width: 288px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px 18px; color: var(--sp-ink); font-size: 13px; }
+.sp-session > header { display: flex; align-items: center; justify-content: space-between; }
+.sp-session h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.sp-session > header button { border: 0; border-radius: 8px; background: transparent; color: var(--sp-muted); font-size: 20px; line-height: 1; padding: 4px 8px; cursor: pointer; }
+.sp-session > header button:hover { background: var(--sp-inset); color: var(--sp-ink); }
+.sp-session section { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--sp-line); }
+.sp-session h3 { margin: 0 0 2px; font-size: 11px; font-weight: 500; color: var(--sp-faint); }
+.sp-session p { margin: 0; }
+.sp-session-line { display: flex; align-items: center; gap: 9px; min-width: 0; line-height: 1.4; }
+.sp-session-line > span { display: grid; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.sp-session-line small { font-size: 11px; color: var(--sp-faint); overflow-wrap: anywhere; }
+.sp-session-line > b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--sp-muted); }
+.sp-session-line > i { width: 22px; text-align: center; font-style: normal; color: var(--sp-muted); }
+.sp-session-line > svg { flex: none; width: 16px; height: 16px; margin: 0 3px; fill: var(--sp-muted); }
+.sp-session .sp-bot-avatar { flex: none; width: 22px; height: 22px; min-width: 22px; border: 0 !important; border-radius: 7px; font-size: 13px; display: grid; place-items: center; }
+.sp-session .sp-bot-avatar img { width: 22px; height: 22px; object-fit: cover; border-radius: 7px; }
+.sp-session-link { border: 0; border-radius: 8px; margin: 0 -6px; padding: 4px 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sp-session-link:hover { background: var(--sp-inset); }
+.sp-session button:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-session-muted, .sp-session-note { font-size: 12px; line-height: 1.5; color: var(--sp-faint); }
+.sp-session-meter { height: 4px; border-radius: 3px; background: var(--sp-line); overflow: hidden; }
+.sp-session-meter i { display: block; height: 100%; border-radius: 3px; background: var(--sp-accent); }
+.sp-session-mate.working small { color: var(--sp-accent); }
+.sp-session-mate.completed small { color: var(--sp-success); }
+.sp-session-mate.attention small { color: var(--sp-warning); }
+.sp-session-open { display: flex; align-items: center; gap: 8px; justify-self: start; border: 0; background: none; color: var(--sp-accent); padding: 4px 0 0; font: inherit; font-size: 12px; cursor: pointer; }
+.sp-session-plan { list-style: none; display: grid; gap: 5px; margin: 0; padding: 0; font-size: 12px; line-height: 1.45; color: var(--sp-muted); }
+.sp-session-plan li { display: flex; gap: 8px; overflow-wrap: anywhere; }
+.sp-session-plan i { flex: none; width: 14px; font-style: normal; text-align: center; color: var(--sp-faint); }
+.sp-session-plan [data-status="completed"] i { color: var(--sp-success); }
+.sp-session-plan [data-status="in_progress"] { color: var(--sp-ink); }
+.sp-session-plan [data-status="in_progress"] i { color: var(--sp-accent); }
+.sp-session-file > span { font-size: 12px; }
+
+/* Hidden: a strip with the button that brings the panel back. */
+.sp-session-rail { display: flex; align-items: flex-start; justify-content: center; width: 34px; padding-top: 12px; }
+.sp-session-rail button { border: 0; border-radius: 8px; background: transparent; color: var(--sp-muted); font-size: 18px; line-height: 1; padding: 4px 8px; cursor: pointer; }
+.sp-session-rail button:hover { background: var(--sp-inset); color: var(--sp-ink); }
+.sp-session-rail button:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+
+.sp-folder { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; }
+.sp-folder button { border: 0; background: none; color: var(--sp-muted); font: inherit; font-size: 11px; cursor: pointer; }
+.sp-folder button:hover { color: var(--sp-ink); }
+.sp-folder button:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-folder .sp-folder-button { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 240px; padding: 1px 9px; border: 1px solid var(--sp-line); border-radius: 20px; }
+.sp-folder-button[aria-expanded="true"] { border-color: var(--sp-accent); color: var(--sp-accent); }
+.sp-folder-icon { flex: none; width: 13px; height: 13px; fill: currentColor; }
+.sp-folder-arrow { flex: none; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.sp-folder-button strong { font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The note that the chat's folder and the chosen one differ has the row under the message box to itself. */
+.sp-composer-meta > .sp-workspace-pinned { flex: 0 0 100%; margin: 0; }
+.sp-folder-menu { position: absolute; z-index: 45; left: 0; bottom: calc(100% + 8px); display: grid; gap: 2px; width: min(340px, calc(100vw - 48px)); max-height: min(420px, calc(100dvh - 160px)); overflow-y: auto; border: 1px solid var(--sp-line-strong); border-radius: 12px; padding: 8px; background: var(--sp-surface); box-shadow: var(--sp-lift); color: var(--sp-ink); }
+.sp-folder-menu p { margin: 0; padding: 4px 8px; font-size: 11px; line-height: 1.5; color: var(--sp-muted); overflow-wrap: anywhere; }
+.sp-folder-menu .sp-folder-current { color: var(--sp-ink); font-size: 12px; }
+.sp-folder-menu .sp-folder-current small, .sp-folder-menu .sp-folder-heading { display: block; font-size: 10px; color: var(--sp-faint); }
+.sp-folder-menu .sp-folder-heading { padding-top: 8px; }
+.sp-folder-menu .sp-folder-note strong { font-weight: 500; color: var(--sp-ink); }
+.sp-folder-menu [role="menuitem"] { display: grid; gap: 2px; width: 100%; padding: 7px 8px; border-radius: 8px; text-align: left; font-size: 12px; color: var(--sp-ink); }
+.sp-folder-menu [role="menuitem"]:hover { background: var(--sp-inset); }
+.sp-folder-menu [role="menuitem"] strong { font-weight: 500; }
+.sp-folder-menu [role="menuitem"] small { font-size: 10px; line-height: 1.4; color: var(--sp-faint); overflow-wrap: anywhere; }

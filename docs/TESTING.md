@@ -26,7 +26,7 @@ On first launch:
 
 1. Open **Settings → Connections** and add your model service and your own key.
 2. Use **Test connection** and choose a model that supports tool use.
-3. Select a dedicated test workspace with the **Working folder** control at the bottom of the sidebar.
+3. Select a dedicated test workspace with the folder control under the message box (its menu chooses a folder).
 4. Set **Approvals** to **Ask** and try a short chat.
 
 The installer does not contain shared API access, developer chats, saved passwords,

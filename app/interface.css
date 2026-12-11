@@ -91,12 +91,6 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-rail-item:hover:not(:disabled) { background: var(--sp-said); }
 .sp-rail-tools button { color: var(--sp-muted); }
 .sp-rail-bottom { gap: 8px; padding-top: 14px; }
-.sp-sidebar-workspace { display: flex; gap: 9px; align-items: center; width: 100%; min-width: 0; border: 0; border-radius: 8px; padding: 12px 9px; background: none; cursor: pointer; text-align: left; }
-.sp-sidebar-workspace:hover { background: var(--sp-said); }
-.sp-sidebar-workspace svg { flex-shrink: 0; width: 17px; height: 17px; fill: var(--sp-muted); }
-.sp-sidebar-workspace > span { display: grid; gap: 4px; min-width: 0; }
-.sp-sidebar-workspace strong { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-sidebar-workspace small { font-size: 10px; color: var(--sp-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-rail-bottom .sp-agent-settings-button { display: flex; gap: 10px; align-items: center; border: 0; border-top: 1px solid var(--sp-line); border-radius: 0; background: none; color: var(--sp-ink); padding: 14px 10px 10px; }
 .sp-agent-settings-button svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.4; }
 .sp-agent-settings-button[aria-current] { color: var(--sp-accent); background: var(--sp-selected) !important; border-radius: 8px; }
@@ -112,7 +106,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-review-resizing .sp-review-pane { pointer-events: none; }
 .sp-chat-reviewing .sp-stream { padding-inline: 24px; }
 .sp-chat-reviewing .sp-composer-wrap, .sp-chat-reviewing .sp-agent-plan, .sp-chat-reviewing .sp-context-note { width: calc(100% - 48px); }
-.sp-chat-reviewing .sp-composer-meta > span:first-child { display: none; }
+.sp-chat-reviewing .sp-composer-meta > .sp-composer-hint { display: none; }
 .sp-code-review { display: flex; flex-direction: column; width: 100%; min-width: 0; flex: 1; min-height: 0; background: var(--sp-surface); overflow: hidden; }
 .sp-review-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 20px; border-bottom: 1px solid var(--sp-line); }
 .sp-review-header > div { min-width: 0; }
@@ -488,7 +482,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
   .sp-composer-wrap, .sp-agent-plan, .sp-context-note { width: calc(100% - 48px); }
   .sp-theme-options { gap: 8px; }
   .sp-theme-options > button { padding: 8px; }
-  .sp-composer-meta > span:first-child { display: none; }
+  .sp-composer-meta > .sp-composer-hint { display: none; }
 }
 @media (max-width: 580px) {
   .sp-shell { grid-template-columns: 132px minmax(0, 1fr); grid-template-rows: 70px minmax(0, 1fr); }
@@ -738,7 +732,7 @@ dl.sp-window-limits { display: grid; grid-template-columns: minmax(0, 1fr); gap:
 .sp-queued-now { border: 1px solid var(--sp-accent); border-radius: 7px; padding: 3px 10px; background: var(--sp-surface); color: var(--sp-accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .sp-queued-now:hover { background: var(--sp-selected); }
 /* Shown only when the open chat's folder and the chosen one have parted company. */
-.sp-workspace-pinned { margin: -4px 9px 6px; font-size: 10px; line-height: 1.45; color: var(--sp-muted); }
+.sp-workspace-pinned { margin: 6px 3px 0; font-size: 10px; line-height: 1.45; color: var(--sp-muted); }
 .sp-workspace-pinned strong { font-weight: 500; color: var(--sp-ink); }
 
 /* The live step list sits in the transcript rather than in the receipt, so it is quieter than the receipt's copy:

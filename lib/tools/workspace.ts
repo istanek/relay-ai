@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { getSetting, setSetting } from "../storage/db";
+import { getSetting, recentRunWorkspaces, setSetting } from "../storage/db";
 import { notStarted } from "./failures";
 import { boundedNumber } from "../platform/limits";
 import { developmentEnvironment } from "./runtimePaths";
@@ -34,6 +34,20 @@ export function setWorkspaceRoot(candidate: string): string {
   const root = ensureWorkspace(resolve(raw));
   setSetting(WORKSPACE_SETTING, root);
   return root;
+}
+
+/**
+ * Folders to offer beside the current one when the user chooses where to work: those of the latest runs that are
+ * still folders on this computer, the most recent first. Nothing is stored for this; a folder no run used is not in it.
+ */
+export function recentWorkspaceRoots(limit = 5): string[] {
+  const key = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  const current = key(workspaceRoot()), seen = new Set([current]);
+  return recentRunWorkspaces(limit * 4).filter(path => {
+    if (!path || seen.has(key(path))) return false;
+    seen.add(key(path));
+    try { return statSync(path).isDirectory(); } catch { return false; }
+  }).slice(0, limit);
 }
 
 export const commandTimeoutMs = () => boundedNumber(process.env.AGENT_COMMAND_TIMEOUT_MS, 120000, 100, 600000);

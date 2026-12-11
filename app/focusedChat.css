@@ -45,7 +45,6 @@
 .sp-search-chats:hover, .sp-rail > .sp-rail-item:hover { background: var(--sp-surface); color: var(--sp-ink); }
 .sp-rail-label { padding-top: 23px; }
 .sp-rail-row .sp-rail-item { min-height: 38px; }
-.sp-sidebar-workspace { border-bottom: 1px solid var(--sp-line); border-radius: 0; }
 .sp-rail-bottom .sp-agent-settings-button { border-top: 0; padding: 10px; border-radius: 8px; }
 .sp-page-title { min-width: 0; text-align: center; font-size: 12px; font-weight: 400; color: var(--sp-muted); }
 .sp-header-context { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
@@ -87,7 +86,7 @@
 .sp-composer-actions { padding: 8px 12px 10px; }
 .sp-send { width: 34px; height: 34px; border-radius: 10px; color: var(--sp-on-accent); box-shadow: none; }
 .sp-composer-meta { gap: 10px; line-height: 1.5; font-size: 10px; flex-wrap: wrap; padding-top: 12px; }
-.sp-composer-meta > span:first-child { max-width: 52%; }
+.sp-composer-meta > .sp-composer-hint { flex: 1 1 0; min-width: 0; }
 .sp-panel.sp-chat-empty { overflow-y: auto; }
 .sp-chat-empty > .sp-stream { display: none; flex: 0; }
 .sp-chat-empty > .sp-composer-wrap { margin-block: auto; padding-block: 48px; width: min(calc(100% - 64px), 640px); }
@@ -173,7 +172,7 @@
   .sp-team-popover { position: fixed; left: 12px; right: 12px; top: 65px; width: auto; }
   .sp-chat-empty > .sp-composer-wrap { width: calc(100% - 36px); padding-block: 28px; }
   .sp-intro h1 { font-size: 27px; }
-  .sp-composer-meta > span:first-child { display: none; }
+  .sp-composer-meta > .sp-composer-hint { display: none; }
   .sp-settings-card { padding: 18px 14px; }
   .sp-connections-list .sp-connection-heading { padding: 13px 10px; gap: 8px; }
   .sp-connection-health { font-size: 10px; }

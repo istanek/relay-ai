@@ -10,6 +10,7 @@
 .sp-task-panel-content{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
 .sp-task-panel-empty{margin:auto;padding:32px;text-align:center;max-width:360px;color:var(--sp-muted);font-size:14px;line-height:1.6}
 .sp-task-panel-empty>span{font-size:30px;color:var(--sp-accent)}.sp-task-panel-empty h2{font-size:18px;color:var(--sp-ink)}
+.sp-task-panel-browse{margin-top:6px;border:1px solid var(--sp-line);border-radius:9px;background:transparent;color:var(--sp-accent);padding:7px 12px;font:inherit;font-size:12px;cursor:pointer}
 .sp-team-view{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;container-type:inline-size;font-size:14px}
 .sp-team-overview{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:26px 26px 0}
 .sp-team-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}

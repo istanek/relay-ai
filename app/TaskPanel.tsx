@@ -9,10 +9,10 @@ import "./teamPanel.css";
 const tabs: { id: TaskPanelTab; name: string; icon: string }[] = [
   { id: "team", name: "Team", icon: "◇" }, { id: "browser", name: "Browser", icon: "◎" }, { id: "code", name: "Code & files", icon: "⌘" },
 ];
-export default function TaskPanel({ panel, runId, running, bot, notice, active, onTab, onClose, onEditLockChange, onOpenConversation }: {
+export default function TaskPanel({ panel, runId, running, bot, notice, active, onTab, onClose, onEditLockChange, onOpenConversation, onBrowseWorkspace }: {
   panel: TaskPanelState; runId: string | null; running: boolean; bot: BotIdentity; notice: string; active: boolean;
   onTab: (tab: TaskPanelTab) => boolean; onClose: () => void; onEditLockChange: (locked: boolean) => void;
-  onOpenConversation: (id: string) => void;
+  onOpenConversation: (id: string) => void; onBrowseWorkspace: () => void;
 }) {
   const id = useId(), buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const target = panel.tab === "browser" ? panel.browser : panel.tab === "code" ? panel.code : null;
@@ -29,7 +29,9 @@ export default function TaskPanel({ panel, runId, running, bot, notice, active, 
     <div id={`${id}-content`} role="tabpanel" aria-labelledby={`${id}-${panel.tab}`} className="sp-task-panel-content">
       {panel.tab === "team" ? <TeamActivityView key={runId || "pending"} runId={runId} running={running} bot={bot} active={active} onOpenConversation={onOpenConversation} />
         : target ? <CodeReview target={target} embedded onClose={onClose} onEditLockChange={onEditLockChange} notice={notice} />
-        : <div className="sp-task-panel-empty"><span aria-hidden="true">{panel.tab === "browser" ? "◎" : "⌘"}</span><h2>{panel.tab === "browser" ? "Agent browser" : "Code & files"}</h2><p>{panel.tab === "browser" ? "When the agent opens a browser, its live view will appear here." : "Open a file or code block from the chat. Files the agent works on will also appear here."}</p></div>}
+        : <div className="sp-task-panel-empty"><span aria-hidden="true">{panel.tab === "browser" ? "◎" : "⌘"}</span><h2>{panel.tab === "browser" ? "Agent browser" : "Code & files"}</h2><p>{panel.tab === "browser" ? "When the agent opens a browser, its live view will appear here." : "Open a file or code block from the chat. Files the agent works on will also appear here."}</p>
+          {panel.tab === "code" && <button type="button" className="sp-task-panel-browse" onClick={onBrowseWorkspace}>
+            Show the files of the working folder</button>}</div>}
     </div>
   </section>;
 }

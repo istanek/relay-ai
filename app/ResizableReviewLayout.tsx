@@ -4,9 +4,19 @@ import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, ty
 
 const WIDTH_KEY = "spark-chat.review-width";
 const MIN_PANEL = 320, MIN_CHAT = 360, HANDLE = 8;
+/** The narrow panel shown while the task panel is closed (app/SessionPanel.tsx) and the chat width it must leave. */
+const ASIDE = 288, CHAT_BESIDE_ASIDE = 520;
 
-export default function ResizableReviewLayout({ children, panel, hidden }: {
-  children: ReactNode; panel: ReactNode; hidden?: boolean;
+/** The side panel's width as the user left it, kept on this computer; null forgets it. */
+function storeWidth(value: number | null) {
+  try {
+    if (value === null) localStorage.removeItem(WIDTH_KEY);
+    else localStorage.setItem(WIDTH_KEY, String(value));
+  } catch { /* A blocked store must not prevent resizing this window. */ }
+}
+
+export default function ResizableReviewLayout({ children, panel, aside, hidden }: {
+  children: ReactNode; panel: ReactNode; aside?: ReactNode; hidden?: boolean;
 }) {
   const layout = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLDivElement>(null);
@@ -30,10 +40,7 @@ export default function ResizableReviewLayout({ children, panel, hidden }: {
 
   function remember(value: number | null) {
     setPreferred(value);
-    try {
-      if (value === null) localStorage.removeItem(WIDTH_KEY);
-      else localStorage.setItem(WIDTH_KEY, String(value));
-    } catch { /* A blocked store must not prevent resizing this window. */ }
+    storeWidth(value);
   }
 
   function finish() {
@@ -69,12 +76,15 @@ export default function ResizableReviewLayout({ children, panel, hidden }: {
   }, [cancelDrag]);
 
   const open = Boolean(panel);
+  // Beside the chat only: a window too narrow for both keeps the chat.
+  const besideChat = !open && Boolean(aside) && !narrow && available >= ASIDE + CHAT_BESIDE_ASIDE;
   useEffect(() => { if (!open || hidden || stacked) cancelDrag(); }, [open, hidden, stacked, cancelDrag]);
 
   return <div ref={layout} hidden={hidden}
     className={`sp-chat-layout${open ? " sp-chat-reviewing" : ""}${stacked ? " sp-review-stacked" : ""}${preview === null ? "" : " sp-review-resizing"}`}
     style={{ "--sp-review-width": `${width}px` } as CSSProperties}>
     {children}
+    {besideChat && <div className="sp-session-pane">{aside}</div>}
     {open && <>
       <div ref={handle} className="sp-review-resizer" role="separator" aria-label="Side panel width"
         aria-orientation="vertical" aria-controls={panelId} aria-valuemin={MIN_PANEL} aria-valuemax={maximum}
