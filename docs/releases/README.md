@@ -9,7 +9,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 2.9.0. A change made after a release is listed here until the next one.
+Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
 
 ## Published releases
 
@@ -18,6 +18,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 3.0.0 | 2026-12-11 | A team that works together where you can see it: teammates with files of their own work at the same time, a teammate can run commands for one task, and the team view and a Session panel show who does what on which model. A run is told its model, window and time, the bot that delegates is told its teammates' models and how their tasks ended, and teammates read each other's notes on the team board. Work without you has a pause, Stop everything and an hourly limit, and every change of a bot is kept and can be taken back. Low and Medium bound thinking on a server that cannot, and a project's scripts run only where a task changed files. | [notes](RELEASE-3.0.0.md), [tester guide](TESTING-3.0.0.md) |
 | 2.9.0 | 2026-12-02 | Scheduled tasks that run without you: calls to an MCP server and, by the user's switch on the task, commands no longer wait for an answer, and a task has one entry in the chat list. Model connections that say what they offer: a model its connection does not serve is refused before anything is sent, Continue offers one that is served, a router with several ports is one connection, the models of a llama.cpp router answer at the same time, and a model that is waking up is waited for. A coding request asks who leads it in the coder's own chat too. | [notes](RELEASE-2.9.0.md), [tester guide](TESTING-2.9.0.md) |
 | 2.8.0 | 2026-11-25 | Coding tasks: a coding worker repairs what its own verification finds, a task that keeps failing the same checks stops, a wrong check is corrected before code changes, and the checks of a new page are written once the page exists. Checks: `fill` sets a slider, a date and a colour, a round trip counts as proof, and a requirement's kind can be corrected. | [notes](RELEASE-2.8.0.md), [tester guide](TESTING-2.8.0.md) |
 | 2.7.0 | 2026-11-19 | After the live test of 2.6.0: browser checks press the navigation keys, one list for correcting checks, a notice for a request a broken connection cut off, and Linux vLLM context presets. Underneath, one registry of tool permissions, one place for how a run ends, and contract limits defined once. | [notes](RELEASE-2.7.0.md), [tester guide](TESTING-2.7.0.md) |

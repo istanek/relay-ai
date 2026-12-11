@@ -10,20 +10,20 @@ pass on the current files.
 
 ## Status and platforms
 
-The current version is **2.9.0**: see the [release notes](docs/releases/RELEASE-2.9.0.md) and the
-[tester guide](docs/releases/TESTING-2.9.0.md). The [release index](docs/releases/README.md) lists every earlier
+The current version is **3.0.0**: see the [release notes](docs/releases/RELEASE-3.0.0.md) and the
+[tester guide](docs/releases/TESTING-3.0.0.md). The [release index](docs/releases/README.md) lists every earlier
 release.
 
-| Platform | 2.9.0 package | Notes |
+| Platform | 3.0.0 package | Notes |
 | --- | --- | --- |
 | Windows ARM64 | Installer | Unsigned. Built on Windows ARM64; desktop checks ran on this platform. |
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Cross-built on Windows ARM64 and checked for its target architecture; native validation of this package is outstanding. |
 | macOS (Apple Silicon, Intel) | Built separately | Packages are built on macOS and added to the release once checked there; until then the latest are 2.7.0 for Apple Silicon and 2.4.0 for Intel. Ad-hoc signed, not notarized by Apple: [macOS guide](docs/MACOS-PREVIEW.md). |
-| Linux ARM64 | AppImage, tar.gz | Built from the `v2.9.0` tag and checked on Linux ARM64 (Hyprland, Wayland). Unsigned. vLLM, Python, CUDA and model weights are set up separately: [Linux guide](docs/LINUX-PREVIEW.md). |
+| Linux ARM64 | Built separately | Packages are built on Linux ARM64 and added to the release once checked there; until then the latest is 2.9.0 (AppImage, tar.gz). Unsigned. vLLM, Python, CUDA and model weights are set up separately: [Linux guide](docs/LINUX-PREVIEW.md). |
 | Linux x64 | None | Not built or tested. |
 
-Packages, checksums and package manifests are published on the project's GitLab releases and on the
-[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.9.0) of tag `v2.9.0`.
+Packages, checksums and package manifests are published on the project's GitLab releases; the latest
+[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.9.0) is that of tag `v2.9.0`.
 
 ## Install and first start
 
