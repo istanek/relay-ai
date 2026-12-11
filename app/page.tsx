@@ -45,6 +45,7 @@ import ResizableReviewLayout from "./ResizableReviewLayout";
 import TaskPanel from "./TaskPanel";
 import type { TaskPanelTab } from "@/lib/client/taskPanelState";
 import WorkspaceBrowser from "./WorkspaceBrowser";
+import { useWorkingFolder, WorkingFolderDialog } from "./WorkingFolder";
 import RunReceiptView from "./RunReceiptView";
 import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
 import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
@@ -128,9 +129,6 @@ type ModelCatalog = { endpoints: EndpointModels[]; savedChoice?: Choice | null }
 type LocalSnapshot = { models?: LocalModel[]; server: LocalServer; connection?: ConnectionSettings["endpoints"][number] };
 
 const gb = (bytes: number) => `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GiB`;
-
-/** Where the agent writes and runs things. */
-type Workspace = { root: string; files: number; canBrowse: boolean };
 
 /** Just the last part of a path, for a button that has no room for the rest. */
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -344,8 +342,7 @@ export default function Home() {
   const [settingsSection, setSettingsSection] = useState<{ id: string } | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<LocalModel | null>(null);
   const [deleteError, setDeleteError] = useState("");
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const folder = useWorkingFolder(), workspace = folder.workspace;
   const [workspaceBrowserOpen, setWorkspaceBrowserOpen] = useState(false);
   // The run whose browser opened a page (its stream's browser_view, or found while observing it): the top bar's
   // "Agent browser" brings its live view back. The observer shows a run's view once per opening of the chat.
@@ -392,8 +389,6 @@ export default function Home() {
     requestAnimationFrame(() => inputRef.current?.focus());
   }, []);
   const navigationRef = useRef(0);
-  const [workspaceDraft, setWorkspaceDraft] = useState("");
-  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const commandInbox = useMemo(() => createPendingChatCommands(), []);
@@ -673,47 +668,6 @@ export default function Home() {
   useEffect(() => { if (!agentSettingsOpen) { setLocalView(null); setSettingsSection(null); } }, [agentSettingsOpen]);
   // The model menu's way to Local models: opens Settings there, or switches Settings already open.
   const openLocalModels = () => { if (!canLeaveEditor()) return; setTasksOpen(false); setSettingsSection({ id: "local" }); setAgentSettingsOpen(true); void refreshLocal(); };
-
-  const refreshWorkspace = useCallback(
-    () =>
-      fetch("/api/workspace")
-        .then((response) => response.json())
-        .then((data: Workspace) => {
-          setWorkspace(data);
-          setWorkspaceDraft(data.root);
-          return data;
-        })
-        .catch(() => null),
-    [],
-  );
-
-  useEffect(() => {
-    void refreshWorkspace();
-  }, [refreshWorkspace]);
-
-  const saveWorkspace = useCallback(
-    async (options: { browse?: boolean; folder?: string }) => {
-      setWorkspaceError(null);
-      try {
-        const response = await fetch("/api/workspace", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(options),
-        });
-        const data = await response.json();
-        if (!response.ok) {
-          setWorkspaceError(data.error ?? `Failed with status ${response.status}.`);
-          return;
-        }
-        setWorkspace(data);
-        setWorkspaceDraft(data.root);
-        if (!data.cancelled) setWorkspaceOpen(false);
-      } catch (caught) {
-        setWorkspaceError((caught as Error).message);
-      }
-    },
-    [],
-  );
 
   const chooseModel = useCallback((raw: string) => {
     const picked = decodeChoice(raw);
@@ -1546,12 +1500,17 @@ export default function Home() {
   // Focus into the page's own dialogs, kept there, Escape to close and back where it was (app/useDialogFocus.ts).
   const deleteModelDialog = useDialogFocus(Boolean(deleteCandidate), localBusy === "delete" ? undefined : () => setDeleteCandidate(null));
   const deleteChatDialog = useDialogFocus(Boolean(chatToDelete), () => setChatToDelete(null));
-  const workspaceDialog = useDialogFocus(workspaceOpen, () => setWorkspaceOpen(false));
   const localModelsPanel = <LocalModelsPage view={localView} onView={setLocalView} models={localModels} scanned={localScanned} server={localServer}
     busy={localBusy} failure={localServer?.error || localError} scanError={localScanError} refreshing={localRefreshing}
     running={running || conversations.some(chat => chat.running)} botName={activeBot.name} selected={localSelected}
     onLoad={model => void loadLocal(model)} onStop={() => void stopLocal()} onRefresh={() => void refreshLocal()}
     onDelete={model => { setDeleteError(""); setDeleteCandidate(model); }} onWindowSaved={saved => setLocalConnection(saved.connection)} />;
+  const openTeam = () => {
+    if (!canLeaveEditor()) return;
+    reviewOpener.current = document.activeElement as HTMLElement | null;
+    dispatch({ type: "panelTab", tab: "team", runId: runId || shownRun?.id });
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
+  };
 
   return (
     <CodeReviewContext.Provider value={openReview}>
@@ -1563,12 +1522,8 @@ export default function Home() {
         <TeamActivity conversations={conversations} bots={bots} currentConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && openedConversation?.id === activeId ? activeId : null} visibleConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && !running && openedConversation?.id === activeId ? activeId : null} disabled={botSaving || routingBusy || (running && !runId)} onOpen={async id => { const opened = await openConversation(id); if (opened) setTasksOpen(false); return opened; }} />
         </div>
         <div className="sp-header-actions">
-        {!agentSettingsOpen && !tasksOpen && (running || shownRun) && <button className="sp-team-open" type="button" aria-pressed={panel.open && panel.tab === "team"} onClick={() => {
-          if (!canLeaveEditor()) return;
-          reviewOpener.current = document.activeElement as HTMLElement | null;
-          dispatch({ type: "panelTab", tab: "team", runId: runId || shownRun?.id });
-          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
-        }}><span aria-hidden="true">◇</span>Team{running && <i aria-hidden="true" />}</button>}
+        {!agentSettingsOpen && !tasksOpen && (running || shownRun) && <button className="sp-team-open" type="button"
+          aria-pressed={panel.open && panel.tab === "team"} onClick={openTeam}><span aria-hidden="true">◇</span>Team{running && <i aria-hidden="true" />}</button>}
         {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panel.open && panel.tab === "browser")
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} compact />}
@@ -1766,7 +1721,7 @@ export default function Home() {
       </div>
 
       {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
-      {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); setWorkspaceOpen(true); }} />}
+      {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); folder.setOpen(true); }} />}
       {routingProposal && <RoutingConfirmation proposal={routingProposal} onDecide={decideRouting} />}
       {deleteCandidate && <div ref={deleteModelDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>
         <div className="sp-modal-card">
@@ -1815,63 +1770,7 @@ export default function Home() {
           </footer>
         </div>
       </div>}
-      {workspaceOpen && (
-        <div ref={workspaceDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label="Working folder">
-          <div className="sp-modal-card">
-            <header>
-              <h2>Working folder</h2>
-              <button type="button" onClick={() => setWorkspaceOpen(false)} aria-label="Close">
-                &times;
-              </button>
-            </header>
-
-            <p className="sp-modal-note">
-              File tools use this folder. Commands start here with your account permissions.
-              Existing runs keep their original folder.
-            </p>
-
-            {/* Worth saying plainly: picking a real project here means the
-                agent can overwrite it. */}
-            <p className="sp-modal-warn">
-              Whatever you choose becomes writable. A command it runs starts here but is not
-              otherwise fenced in, so point it at a folder you would not mind it changing.
-            </p>
-
-            {workspaceError && <p className="sp-modal-warn">{workspaceError}</p>}
-
-            <label className="sp-folder-field">
-              <span>Folder</span>
-              <input
-                data-autofocus
-                value={workspaceDraft}
-                spellCheck={false}
-                onChange={(event) => setWorkspaceDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void saveWorkspace({ folder: workspaceDraft });
-                }}
-              />
-            </label>
-
-            <footer>
-              <span>
-                {workspace
-                  ? `${workspace.files} file${workspace.files === 1 ? "" : "s"} in there now`
-                  : ""}
-              </span>
-              <span className="sp-folder-actions">
-                {workspace?.canBrowse && (
-                  <button type="button" onClick={() => void saveWorkspace({ browse: true })}>
-                    Browse…
-                  </button>
-                )}
-                <button type="button" onClick={() => void saveWorkspace({ folder: workspaceDraft })}>
-                  Use this folder
-                </button>
-              </span>
-            </footer>
-          </div>
-        </div>
-      )}
+      <WorkingFolderDialog folder={folder} />
 
       {pendingDelete && <div className="sp-undo-toast" role="status" onPointerEnter={() => holdToast("pointer", true)} onPointerLeave={() => holdToast("pointer", false)}
         onFocus={() => holdToast("focus", true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) holdToast("focus", false); }}><span>Deleted “{pendingDelete.title}”{pendingDelete.forget ? " and what it taught" : ""}.</span><label className="sp-undo-backups"><input type="checkbox" checked={pendingDelete.backups} onChange={event => chooseBackups(event.target.checked)} />Also remove it from backups</label><button type="button" onClick={undoRemove}>Undo</button><button type="button" className="sp-undo-now" onClick={deletes.flush}>Delete now</button></div>}
