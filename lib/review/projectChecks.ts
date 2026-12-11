@@ -164,8 +164,20 @@ export async function runProjectChecks(plan: ProjectCheckPlan, root: string, sig
     let result: CheckResult;
     try {
       assertProjectCheckInputs(plan, root);
-      const outcome = await startWorkspaceCommand(item.check.target, Math.min(item.timeoutMs, deadline - Date.now()), resolveInside(item.cwd, root), signal,
+      const limit = Math.min(item.timeoutMs, deadline - Date.now());
+      const outcome = await startWorkspaceCommand(item.check.target, limit, resolveInside(item.cwd, root), signal,
         { env: { CI: "true", npm_config_offline: "true", npm_config_ignore_scripts: "true", npm_config_update_notifier: "false" } });
+      // The limit is the automatic check's, not the project's: a suite that takes longer has not failed, and nothing the
+      // task does makes it faster. It is reported as not finished and proves nothing, so a requirement that names it
+      // stays unproven. A syntax check that hangs and a command whose termination is unconfirmed remain failures.
+      if (item.kind === "project" && outcome.timedOut && !outcome.cancelled && !outcome.terminationError) {
+        const seconds = Math.round(limit / 1000);
+        // First among the notes: a model reads only the start of a long list.
+        notes.unshift(`${item.check.description}: not finished — stopped at the automatic limit of ${seconds} s, which says nothing about the script's result. `
+          + "Where the task depends on that result, run the script with run_command and a timeout_seconds that fits it.");
+        emit?.({ type: "stage", id, label: item.check.description, detail: `Not finished within the automatic limit of ${seconds} s; nothing is proven about it`, icon: "chart", state: "warning" });
+        continue;
+      }
       const passed = outcome.exitCode === 0 && !outcome.timedOut && !outcome.cancelled && !outcome.terminationError;
       const detail = outcome.terminationError || `Exit ${outcome.exitCode}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}${item.kind === "syntax" ? "; syntax only, code was not executed" : "; existing project script (pre/post hooks disabled)"}`;
       result = { check: item.check, passed, detail, evidence: { ...outcome, stdout: excerpt(outcome.stdout, 6000), stderr: excerpt(outcome.stderr, 6000), cwd: item.cwd, kind: item.kind, ...(item.script ? { script: item.script } : {}) } };

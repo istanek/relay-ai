@@ -384,7 +384,9 @@ JavaScript/Python syntax checks. Once a task has written files of its own, a pro
 run only where it changed a file: a repository it only reads, such as one it reviews, is not
 tested. These
 checks install nothing, obey approvals, and show skipped
-checks in **Run details > Verification limits**. Passing checks supports the result; it does not
+checks in **Run details > Verification limits**. A project script that does not finish within
+its automatic time limit is listed there as not finished; it is not a failed check and proves
+nothing. Passing checks supports the result; it does not
 guarantee all requested behavior. A behavior, such as "clicking Add puts the item in the cart", is
 proven only by a check that uses the page, a command or a project test, and a browser check that was
 already true before every one of its clicks and typing does not count. One that changes something and
