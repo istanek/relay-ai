@@ -39,6 +39,20 @@ scripts named `typecheck`, `test` and `build`. A script is left out, with a note
 - a command check in the contract already runs the same script;
 - Node.js with npm is not available, or the project declares dependencies and has no `node_modules`.
 
+**Which projects.** A project's scripts are run for what the task changed (`projectCheckScope` in
+`lib/review/artifactVerification.ts`). A file counts as changed when one of the task's tools recorded writing it (a
+file writer, a command or connector with declared outputs, a specialist, a coding worker), or when it was modified
+after the task began, which covers what a command wrote without declaring it. A file that a check or `verify_task`'s
+`outputs` merely names, and that is older than the task, is an input: the `package.json` of a repository under
+review does not make that repository's tests part of the verification. Such a project takes none of the three
+places and gets the note `<folder>: existing project scripts not run — this task changed no file of the project`.
+A task that changed none of the files its verification names ("check the existing report") is a verification of
+what exists: every named file counts and the scripts run as they did.
+Two more things stay as they were. Every code file the verification names still gets its syntax check. And a script
+that a requirement links by name (`projectChecks`, below) runs whether or not the task changed the project, and
+then only the linked scripts run there. The names a contract may link, and the plan pinned at a coding worker's
+handback, are discovered without this rule.
+
 A selected script runs as `npm --prefix <project> --ignore-scripts --offline run <name>` with `CI=true`: the script
 itself runs, npm's pre and post hooks do not, and npm does not go online. Vitest gets `--run`; Jest and
 `react-scripts test` get `--watchAll=false --runInBand`, so a test runner does not stay in watch mode.
@@ -58,6 +72,13 @@ proves no requirement.
 `test` 45 seconds, `build` 60 seconds, and all of them together `MAX_TOTAL_MS` (two minutes); Stop cancels them.
 When a command's process cannot be confirmed to have ended, no further check starts.
 
+A project script that reaches its limit is not a failed check. The limit belongs to the automatic check, not to the
+project: a suite that needs six minutes has not failed after 45 seconds, and nothing the task does makes it faster.
+The script is listed first among the notes as `<name>: not finished — stopped at the automatic limit of N s`, its
+stage shows a warning, and it proves nothing, so a requirement that links it stays unproven. A model that needs the
+result runs the script itself (`run_command` with a `timeout_seconds` that fits, up to ten minutes). Still failures:
+a script that ends with an error, a syntax check that reaches its limit and a command whose end cannot be confirmed.
+
 **Pinned inputs.** The plan records the SHA-256 and size of everything it looked at: the code files, every
 `package.json` location on the way up (including the ones that do not exist), lock files, `tsconfig.json`, `.npmrc`
 and a script file that a selected script names directly. `assertProjectCheckInputs` compares them before
@@ -71,7 +92,8 @@ destructive-command rules are applied to the command and to the script body (`ac
 `lib/tools/toolApprovals.ts`).
 
 **Results.** Each result keeps the exit code, an excerpt of stdout and stderr, the working folder and the script.
-`Verification.projectChecks.notes` lists what was not run and why (a missing tool, a skipped script, a limit). A
+`Verification.projectChecks.notes` lists what was not run or not finished and why (a missing tool, a skipped
+script, a project the task did not change, a limit). A
 passing syntax check, build or test proves what it exercised and nothing else. Project scripts run with the user's
 rights; none of this is a sandbox.
 

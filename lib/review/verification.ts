@@ -6,7 +6,7 @@ import { splitHandle } from "../prompt/observations";
 import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "../tools/workspace";
 import { excerpt } from "../platform/limits";
 import type { CheckResult, Emit, Verification } from "../types";
-import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts, taskAcceptanceCoverage, projectCoverageResults } from "./artifactVerification";
+import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts, taskAcceptanceCoverage, projectCoverageResults, projectCheckScope } from "./artifactVerification";
 import { assertProjectCheckInputs, planProjectChecks, runProjectChecks } from "./projectChecks";
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { sourcePageIssue } from "./sourcePageQuality";
@@ -42,7 +42,7 @@ export function prepareVerificationPlan(conversationId: string, root: string, ru
   const outputs = artifactPaths(conversationId, runId, false);
   const independentPaths = outputs.length ? uniqueArtifactPaths(outputs.map(path => htmlVerificationTarget(path, root, versions)), root) : paths;
   return { contract, paths, independentPaths, versions, contractHash: contractDigest(conversationId), projectChecks: coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
-    (contract ? activeChecks(contract) : []).filter(check => check.kind === "command").map(check => check.target)) };
+    (contract ? activeChecks(contract) : []).filter(check => check.kind === "command").map(check => check.target), projectCheckScope(conversationId, root, runId)) };
 }
 export type VerificationPlan = ReturnType<typeof prepareVerificationPlan>;
 

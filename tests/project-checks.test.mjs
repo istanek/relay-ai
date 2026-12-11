@@ -190,3 +190,35 @@ test("a stopped automatic project plan starts no command", async () => {
   await assert.rejects(runProjectChecks(plan, root, stopped.signal), /Stopped fixture/);
   assert.equal(readFileSync(join(root, "main.js"), "utf8"), "module.exports = 42;");
 });
+
+// Owner decision of 2026-12-11. The limit belongs to the automatic check, not to the project: a suite that needs six
+// minutes cannot finish in 45 seconds, and nothing the task does changes that. Reported as failed, it blocked a task
+// that could neither pass it nor remove it.
+test("a project script that reaches the automatic limit is reported as not finished, not as failed", async t => {
+  if (!findNpmCli(nodeRuntime)) return t.skip("Local test Node has no npm distribution");
+  const { root } = setup();
+  writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { typecheck: "node ok.cjs", test: "node slow.cjs" } }));
+  writeFileSync(join(root, "ok.cjs"), 'console.log("checked")');
+  writeFileSync(join(root, "slow.cjs"), "setTimeout(() => {}, 60000)");
+  writeFileSync(join(root, "main.js"), "module.exports = 42;");
+  const plan = planProjectChecks(["main.js"], root);
+  plan.checks.find(item => item.script === "node slow.cjs").timeoutMs = 1500;
+  const stages = [], run = await runProjectChecks(plan, root, undefined, event => stages.push(event));
+  assert.deepEqual(run.results.map(result => [result.check.description, result.passed]), [["Existing project typecheck: .", true], ["Syntax only: main.js", true]]);
+  assert.match(run.notes[0], /^Existing project test: \.: not finished — stopped at the automatic limit of [12] s, which says nothing about the script's result\. /);
+  assert.match(run.notes[0], /run the script with run_command and a timeout_seconds that fits it\.$/);
+  const stage = stages.findLast(event => event.label === "Existing project test: .");
+  assert.equal(stage.state, "warning"); assert.match(stage.detail, /^Not finished within the automatic limit/);
+});
+
+test("a project script that fails within the limit is still a failed check", async t => {
+  if (!findNpmCli(nodeRuntime)) return t.skip("Local test Node has no npm distribution");
+  const { root } = setup();
+  writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "node failing.cjs" } }));
+  writeFileSync(join(root, "failing.cjs"), "process.exit(2)");
+  writeFileSync(join(root, "main.js"), "module.exports = 42;");
+  const run = await runProjectChecks(planProjectChecks(["main.js"], root), root);
+  const result = run.results.find(item => item.check.description === "Existing project test: .");
+  assert.equal(result.passed, false); assert.match(result.detail, /^Exit [1-9]/);
+  assert.ok(!run.notes.some(note => /not finished/.test(note)));
+});
