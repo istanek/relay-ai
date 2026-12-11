@@ -32,7 +32,7 @@ export default function WorkspacePicker({ folder, path, pinned, onBrowseFiles }:
   return <div ref={root} className="sp-folder" onKeyDown={event => {
     if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
-    <button type="button" className="sp-folder-name" aria-label="Browse workspace" title={path || "Choose a working folder"} onClick={onBrowseFiles}>
+    <button type="button" className="sp-folder-name" aria-label="Browse workspace" onClick={onBrowseFiles}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.folder} /></svg>
       <strong>{path ? nameOf(path) : "Workspace"}</strong><span className="sp-visually-hidden">{path}</span>
     </button>
@@ -43,7 +43,7 @@ export default function WorkspacePicker({ folder, path, pinned, onBrowseFiles }:
       {pinned && <p className="sp-folder-note">It stays where it started. New chats use <strong>{nameOf(pinned)}</strong>.</p>}
       {recent && recent.length > 0 && <>
         <p className="sp-folder-heading">Recent</p>
-        {recent.map(item => <button key={item} type="button" role="menuitem" title={item} onClick={act(() => void folder.save({ folder: item }))}>
+        {recent.map(item => <button key={item} type="button" role="menuitem" onClick={act(() => void folder.save({ folder: item }))}>
           <strong>{nameOf(item)}</strong><small>{item}</small></button>)}
       </>}
       <p className="sp-folder-heading">Another folder</p>

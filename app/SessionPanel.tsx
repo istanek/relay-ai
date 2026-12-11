@@ -12,6 +12,8 @@ import "./sessionPanel.css";
 const READ_EVERY = 2500, PLAN_STEPS = 8, HIDDEN_KEY = "spark-chat.session-panel";
 const mark = { completed: "✓", in_progress: "→", pending: "○" } as const;
 type RunChanges = { runId: string; author?: string; changes: SessionChange[] };
+/** The choice as last read or made in this window: the panel is mounted anew for each run and must not flash open. */
+let rememberedHidden = false;
 
 /**
  * The activity of a task and the files its runs changed, read while `enabled`: what the Team view and the file review
@@ -73,7 +75,7 @@ function SessionFiles({ runId, changes, onReviewFile }: { runId: string | null; 
   const none = runId ? "No file written or edited in this task." : "Files a task writes or edits are listed here.";
   if (!files.length) return <p className="sp-session-muted">{none}</p>;
   return <>
-    {files.map(file => <button key={`${file.root}\n${file.path}`} type="button" title={file.path} className="sp-session-line sp-session-link sp-session-file"
+    {files.map(file => <button key={`${file.root}\n${file.path}`} type="button" className="sp-session-line sp-session-link sp-session-file"
       onClick={() => onReviewFile({ kind: "file", path: file.path, root: file.root, runId: file.runId, changeId: file.changeId, view: "changes" })}>
       <span>{file.path}<small>{file.label}{file.author ? ` · ${file.author}` : ""}</small></span>
     </button>)}
@@ -93,32 +95,36 @@ export default function SessionPanel({ bot, model, connection, folder, pinned, c
   context: { estimatedTokens: number; limit: number } | null; plan: PlanStep[]; runId: string | null; running: boolean; active: boolean;
   onBrowse: () => void; onOpenTeam: () => void; onReviewFile: (target: ReviewTarget) => void;
 }) {
-  const [hidden, setHidden] = useState(false);
-  useEffect(() => { try { if (localStorage.getItem(HIDDEN_KEY) === "hidden") setHidden(true); } catch { /* Optional UI preference. */ } }, []);
+  const [hidden, setHidden] = useState(rememberedHidden);
+  useEffect(() => {
+    try { rememberedHidden = localStorage.getItem(HIDDEN_KEY) === "hidden"; } catch { /* Optional UI preference. */ }
+    setHidden(rememberedHidden);
+  }, []);
   // Hiding and showing replace the button that was pressed; focus goes to the one that takes its place.
   const toggle = useRef<HTMLButtonElement>(null);
   const hide = (value: boolean) => {
-    setHidden(value); requestAnimationFrame(() => toggle.current?.focus());
+    rememberedHidden = value; setHidden(value); requestAnimationFrame(() => toggle.current?.focus());
     try { localStorage.setItem(HIDDEN_KEY, value ? "hidden" : "shown"); } catch { /* Optional UI preference. */ }
   };
   const { activity, stale, changes } = useSessionReadings(runId, running, active && !hidden);
   const usage = contextUsage(context), progress = planProgress(plan);
   const folderName = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
   if (hidden) return <aside className="sp-session-rail" aria-label="Session">
-    <button ref={toggle} type="button" aria-label="Show session panel" title="Show session panel" onClick={() => hide(false)}>
+    <button ref={toggle} type="button" aria-label="Show session panel" onClick={() => hide(false)}>
       <span aria-hidden="true">‹</span></button>
   </aside>;
   return <aside className="sp-session" aria-label="Session">
     <header><h2>Session</h2>
-      <button ref={toggle} type="button" aria-label="Hide session panel" title="Hide session panel" onClick={() => hide(true)}>
+      <button ref={toggle} type="button" aria-label="Hide session panel" onClick={() => hide(true)}>
         <span aria-hidden="true">›</span></button></header>
     <section aria-label="Environment">
       <h3>Environment</h3>
       <p className="sp-session-line"><BotAvatar bot={bot} /><span>{bot.name}</span></p>
       <p className="sp-session-line"><i aria-hidden="true">◈</i>
         <span>{model || "No model chosen"}{model && connection && <small>{connection}</small>}</span></p>
-      <button type="button" className="sp-session-line sp-session-link" aria-label="Show the files of the working folder" title={folder} onClick={onBrowse}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.folder} /></svg><span>{folderName || "No working folder"}</span>
+      <button type="button" className="sp-session-line sp-session-link" aria-label="Show the files of the working folder" onClick={onBrowse}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.folder} /></svg>
+        <span>{folderName || "No working folder"}{folder && <small>{folder}</small>}</span>
       </button>
       {pinned && <p className="sp-session-note">This chat stays in the folder it started in. New chats use {pinned}.</p>}
     </section>
