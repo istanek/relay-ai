@@ -157,3 +157,17 @@ test('a worker that delegates is counted on its own card, not on the owner\'s', 
   assert.equal(root.subagents, '1 subagent · 1 working');
   assert.equal(lead.subagents, '1 subagent · 1 working');
 });
+
+test('a card names the model of the run it shows, and the label has only what is known', async () => {
+  const { teamModelLabel } = await import('../lib/client/teamActivityPresentation.ts');
+  assert.equal(teamModelLabel({ model: 'glm-5.3-flash', connection: 'GB300' }), 'glm-5.3-flash · GB300');
+  assert.equal(teamModelLabel({ model: 'glm-5.3-flash' }), 'glm-5.3-flash');
+  assert.equal(teamModelLabel({}), '', 'a retrieved source has no run and no model');
+  const earlier = { ...worker('old', 'elon', 1, 'Run completed', 2), state: 'completed', model: 'small-model', connection: 'Local' };
+  const current = { ...worker('new', 'elon', 3), model: 'glm-5.3-flash', connection: 'GB300' };
+  const result = teamActivityPresentation(graph([earlier, current]));
+  const card = result.nodes[1];
+  assert.equal(teamModelLabel(card), 'glm-5.3-flash · GB300', 'the card shows the model of the run that is working');
+  assert.deepEqual(card.assignments.map(teamModelLabel), ['small-model · Local', 'glm-5.3-flash · GB300'], 'each assignment keeps its own');
+  assert.equal(teamModelLabel(result.nodes[0]), '', 'a run recorded without a model shows none');
+});

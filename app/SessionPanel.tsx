@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
 import type { PlanStep, ReviewTarget } from "@/lib/types";
 import type { TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
-import { teamActivityPresentation } from "@/lib/client/teamActivityPresentation";
+import { teamActivityPresentation, teamModelLabel } from "@/lib/client/teamActivityPresentation";
 import { contextUsage, planProgress, sessionFiles, sessionTeam, writingRuns, type SessionChange } from "@/lib/client/sessionPanel";
 import { ICONS } from "@/lib/client/icons";
 import BotAvatar from "./BotAvatar";
@@ -62,7 +62,7 @@ function SessionTeam({ runId, activity, stale, onOpenTeam }: {
   return <>
     <p className="sp-session-line" data-session-team><span>{team.summary ?? "No subagents in this task"}</span></p>
     {team.mates.map(mate => <p key={mate.id} className={`sp-session-line sp-session-mate ${mate.state}`} data-bot-id={mate.bot.id}>
-      <BotAvatar bot={mate.bot} /><span>{mate.bot.name}<small>{mate.status}</small></span>
+      <BotAvatar bot={mate.bot} /><span>{mate.bot.name}{teamModelLabel(mate) && <em>{teamModelLabel(mate)}</em>}<small>{mate.status}</small></span>
     </p>)}
     {team.more > 0 && <p className="sp-session-muted">+{team.more} more in the team view</p>}
     {stale && <p className="sp-session-muted">Updates unavailable; this is the last reading.</p>}

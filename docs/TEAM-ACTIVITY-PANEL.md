@@ -72,6 +72,12 @@ details list every assignment with its task, status, role, who assigned it, its 
 Cards of retrieved sources are never merged into a bot's card. The grouping is display only: the endpoint and the
 recorded runs are unchanged, and it does not claim that a later run resumed an earlier one.
 
+**The model on the cards.** Under its role a card names the model its run was started with and that model's
+connection, for example `glm-5.3-flash · GB300`, so a card that waits for a model says which one. The name of the
+connection is the one in Settings; the connection's ID stands in once it is no longer configured. A bot with several
+runs shows the model of the run its card shows, and an assignment whose model differs says so in the details. The
+session panel's team lines carry the same line.
+
 **Subagents on the cards.** A card answers three questions without being selected: whether its agent has started
 others, how many, and what they are doing.
 
@@ -113,7 +119,7 @@ Under the map, a footer shows the stage of the whole task: Intake, Assign, Work,
 ## Tests
 
 - `tests/team-collaboration.test.mjs`: the snapshot, its edges, stages, approval and Stop, context records, what a
-  delegated run may do and its wait for the working folder.
+  delegated run may do, its wait for the working folder, and each run's model and connection.
 - `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot, the rows of delegated runs and the
   count of subagents.
 - `tests/delegation-commands.test.mjs`: a real delegation records what each teammate may do.

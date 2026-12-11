@@ -185,3 +185,13 @@ test('a delegated run says what it may do, and one waiting for the working folde
   for (const entry of [build, files, reader, earlier]) finishRun(entry.run.id, 'completed');
   assert.ok(Object.values(read()).every(node => node.status !== 'Waiting for its turn'));
 });
+
+// Each run of a task says which model it works on, so the Team view can name it beside the bot.
+test('every run names its model and its connection, and a connection that is gone keeps its ID', () => {
+  const root = setup(), parent = begin(root);
+  const child = begin(root, { parentRunId: parent.run.id });
+  db().prepare('UPDATE runs SET model=?,endpoint=? WHERE id=?').run('other-model', 'removed-connection', child.run.id);
+  const nodes = teamActivitySnapshot(parent.run.id).nodes;
+  assert.deepEqual(nodes.map(node => [node.id === parent.run.id, node.model, node.connection]),
+    [[true, 'fixture', 'Test'], [false, 'other-model', 'removed-connection']]);
+});
