@@ -350,6 +350,11 @@ differ.
 
 - Edits are exact-match replacements, not rewrites, so a long file is not re-emitted to change
   one line. Windows line endings are handled: a file with CRLF stays CRLF.
+- An agent that writes one file whole for the third time in a task is told so in the result of
+  that write, and at every whole write of it after: how many times it has written the file, that
+  an exact edit changes part of it without sending the rest again, and that a file which already
+  meets the task is left as it is. The write itself always goes through. **Run details** shows
+  it on the step: "whole write 3 of this file in this run".
 - Every write goes to a temporary file first and is renamed into place, so an interrupted write
   never leaves half a file.
 - File tools confine paths to the working folder, including through symlinks. Shell commands

@@ -124,6 +124,17 @@ export function listFileChanges(runId: string, path?: string, limit = 100): { ch
   return { changes: rows.slice(0, count).map(summary), limited: rows.length > count };
 }
 
+/**
+ * How many completed write_file calls of this change's run wrote this change's file, the change itself included.
+ * Edits, failed writes and other runs do not count; a change outside a run counts 0, since there is no run to count in.
+ */
+export function wholeFileWrites(changeId: string): number {
+  const rows = store().prepare(`SELECT metadata FROM file_changes WHERE state='completed'
+    AND run_id=(SELECT run_id FROM file_changes WHERE id=?) AND path=(SELECT path FROM file_changes WHERE id=?)`)
+    .all(changeId, changeId) as { metadata: string }[];
+  return rows.filter(row => (JSON.parse(row.metadata) as Stored).operation === "write_file").length;
+}
+
 function writerReason(root: string): string | null {
   const handle = store(), scope = canonical(root);
   const roots = handle.prepare("SELECT workspace FROM runs WHERE status='running'").all() as { workspace: string }[];

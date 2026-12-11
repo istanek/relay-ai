@@ -9,7 +9,16 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.0.0 by the change below. A change made after a release is listed here until the next one.
+
+- **An agent that keeps writing one file whole is told so.** In a task of 11 December 2026 a brief asked for a
+  length of "~3-5 kB", and two teammates brought their file down to it by writing all of it again, 32 and 24 times,
+  which took 21 of the task's 24 minutes; every write succeeded, and its result named the bytes they steered by. From
+  the third whole write of one file in one run, the result of that write now says how many times the run has written
+  the file, that every such write sends the complete file again, that `edit_file` changes part of it (said only when
+  the run is offered it), and that a file which already meets the task is left as it is. The write is never refused
+  or changed. Run details shows it on the step ("whole write 3 of this file in this run"). Whether models follow
+  the hint is not measured yet.
 
 ## Published releases
 
