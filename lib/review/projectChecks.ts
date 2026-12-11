@@ -9,6 +9,17 @@ import type { AcceptanceCheck, CheckResult, Emit } from "../types";
 export type ProjectCheckInput = { path: string; sha256: string; bytes: number; missing?: true };
 export type ProjectCheck = { check: AcceptanceCheck; cwd: string; timeoutMs: number; script?: string; kind: "syntax" | "project" };
 export type ProjectCheckPlan = { checks: ProjectCheck[]; notes: string[]; inputs: ProjectCheckInput[] };
+/**
+ * What a task has to do with the files its verification names. `changed` says whether the task changed a file;
+ * `requested` are the project checks its contract names as the evidence of a requirement. A project's own scripts run
+ * for a project the task changed, and otherwise only the ones a requirement asks for: a file that a check or an output
+ * list merely names (the package.json of a repository under review) is no reason to run that repository's tests.
+ * A task that changed none of the files it names is a verification of what exists, and every named file counts.
+ */
+export type ProjectCheckScope = { changed: (path: string) => boolean; requested: readonly string[] };
+const PROJECT_SCRIPTS = ["typecheck", "test", "build"] as const;
+/** The name a project check goes by, in results and in a requirement's projectChecks. */
+const projectCheckName = (script: string, cwd: string) => `Existing project ${script}: ${cwd}`;
 const MAX_CHECKS = 8, MAX_PROJECTS = 3, MAX_TOTAL_MS = 120_000, MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const codeExtensions = new Set([".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".py", ".pyw", ".html", ".htm", ".css", ".vue", ".svelte", ".go", ".rs", ".java", ".cs", ".c", ".cpp", ".h"]);
 export const isCodeArtifact = (path: string) => codeExtensions.has(extname(path).toLowerCase()) || /(?:^|[/\\])package\.json$/i.test(path);
@@ -48,12 +59,14 @@ export function assertProjectCheckInputs(plan: ProjectCheckPlan, root: string): 
   if (!projectCheckInputsCurrent(plan.inputs, root)) throw new Error("Code or project-check configuration changed after the check plan was prepared. Verify the current version again; no further checks were started.");
 }
 
-/** Read-only discovery. No scripts are run, no runtime or dependency is installed. */
-export function planProjectChecks(paths: string[], root: string, contractCommands: string[] = []): ProjectCheckPlan {
+/** Read-only discovery. No scripts are run, no runtime or dependency is installed. Without a scope every named file counts as changed. */
+export function planProjectChecks(paths: string[], root: string, contractCommands: string[] = [], taskScope?: ProjectCheckScope): ProjectCheckPlan {
+  const scope = taskScope && paths.some(taskScope.changed) ? taskScope : undefined;
   const plan: ProjectCheckPlan = { checks: [], notes: [], inputs: [] };
   const code = [...new Set(paths.filter(isCodeArtifact))].sort();
   if (!code.length) return plan;
-  const pinned = new Set<string>(), inspectable = new Set<string>(), projects = new Map<string, { scripts: Record<string, unknown>; hasDependencies: boolean }>();
+  const pinned = new Set<string>(), inspectable = new Set<string>(), untouched = new Set<string>();
+  const projects = new Map<string, { scripts: Record<string, unknown>; hasDependencies: boolean; changed: boolean }>();
   const pin = (path: string) => {
     if (pinned.has(path)) return;
     plan.inputs.push(inputAt(path, root)); pinned.add(path);
@@ -70,9 +83,12 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
         pin(manifest);
         if (existsSync(resolveInside(manifest, root))) {
           const pkg = JSON.parse(readFileSync(resolveInside(manifest, root), "utf8"));
-          const cwd = relative(root, directory) || ".";
-          if (!projects.has(cwd) && projects.size < MAX_PROJECTS) projects.set(cwd, { scripts: pkg.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {}, hasDependencies: Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0 });
-          else if (!projects.has(cwd)) plan.notes.push(`${cwd}: extra project checks omitted (at most ${MAX_PROJECTS} projects per verification).`);
+          const cwd = relative(root, directory) || ".", known = projects.get(cwd), changed = !scope || scope.changed(path);
+          if (known) known.changed ||= changed;
+          else if (!changed && !PROJECT_SCRIPTS.some(name => scope!.requested.includes(projectCheckName(name, cwd)))) untouched.add(cwd);
+          else if (projects.size < MAX_PROJECTS) projects.set(cwd, { scripts: pkg.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {},
+            hasDependencies: Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0, changed });
+          else plan.notes.push(`${cwd}: extra project checks omitted (at most ${MAX_PROJECTS} projects per verification).`);
           break;
         }
         if (resolve(directory) === resolve(root)) break;
@@ -81,6 +97,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
     } catch (error) { plan.notes.push(`${path}: project discovery unavailable — ${error instanceof Error ? error.message : String(error)}`); }
   }
   if (code.length > 32) plan.notes.push(`${code.length - 32} additional code files were not inspected for automatic project checks.`);
+  for (const cwd of untouched) if (!projects.has(cwd)) plan.notes.push(`${cwd}: existing project scripts not run — this task changed no file of the project.`);
   for (const [cwd, project] of projects) {
     const directory = resolveInside(cwd, root);
     for (const name of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "tsconfig.json", ".npmrc"]) {
@@ -88,9 +105,11 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       try { pin(relative(root, join(directory, name))); } catch (error) { plan.notes.push(String(error)); }
     }
     let selected = 0;
-    for (const name of ["typecheck", "test", "build"]) {
+    if (!project.changed) plan.notes.push(`${cwd}: this task changed no file of the project; only the project checks a requirement names were selected.`);
+    for (const name of PROJECT_SCRIPTS) {
       const script = project.scripts[name];
       if (typeof script !== "string" || !script.trim()) continue;
+      if (!project.changed && !scope!.requested.includes(projectCheckName(name, cwd))) continue;
       const reason = skipScript(script);
       if (reason) { plan.notes.push(`${cwd} / ${name}: not run — ${reason}.`); continue; }
       if (contractCommands.some(command => command.trim() === script.trim() || new RegExp(`\\b(?:npm(?:\\.cmd)?|pnpm|yarn|bun)\\s+(?:run\\s+)?${name}\\b`).test(command) && (cwd === "." || command.includes(cwd)))) {
@@ -109,9 +128,9 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       const extra = /^\s*vitest(?:\s|$)/.test(script) && !/\brun\b/.test(script) ? ["--run"]
         : /^\s*(?:jest|react-scripts\s+test)(?:\s|$)/.test(script) ? ["--watchAll=false", "--runInBand"] : [];
       const command = invoke(node, [npm, "--prefix", directory, "--ignore-scripts", "--offline", "run", name, ...(extra.length ? ["--", ...extra] : [])]);
-      plan.checks.push({ check: { kind: "command", target: command, description: `Existing project ${name}: ${cwd}` }, cwd, timeoutMs: name === "build" ? 60_000 : 45_000, kind: "project", script }); selected++;
+      plan.checks.push({ check: { kind: "command", target: command, description: projectCheckName(name, cwd) }, cwd, timeoutMs: name === "build" ? 60_000 : 45_000, kind: "project", script }); selected++;
     }
-    if (!selected && !["typecheck", "test", "build"].some(name => typeof project.scripts[name] === "string")) plan.notes.push(`${cwd}: no existing test, typecheck or build script was found; no tests were invented.`);
+    if (!selected && !PROJECT_SCRIPTS.some(name => typeof project.scripts[name] === "string")) plan.notes.push(`${cwd}: no existing test, typecheck or build script was found; no tests were invented.`);
   }
   for (const path of code) {
     const ext = extname(path).toLowerCase();

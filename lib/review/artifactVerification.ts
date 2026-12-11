@@ -6,7 +6,7 @@ import { db, getAgentState, listMessages, listRuns } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { resolveInside } from "../tools/workspace";
 import type { CheckResult, Verification } from "../types";
-import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan } from "./projectChecks";
+import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan, type ProjectCheckScope } from "./projectChecks";
 import { codingArtifactPaths, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { activeChecks, contractDigest as digestContract, contractStatus, type Outcomes } from "../harness/contract";
 import { coordinatorProjectChecks } from "./codingVerification";
@@ -61,10 +61,15 @@ export function projectCoverageResults(results: readonly CheckResult[], plan: Pr
   });
 }
 
-/** What the task's own work produced: its coding workers' files, what its tools registered and what its file writers returned. */
-function producedPaths(conversationId: string, activeRun: string | undefined): Set<string> {
+/**
+ * What the task's own work produced: its coding workers' files, what its tools registered and what its file writers
+ * returned. Without `declared`, a file the registry knows only from an output list (verify_task's outputs) is left out:
+ * no tool of the task recorded writing it.
+ */
+function producedPaths(conversationId: string, activeRun: string | undefined, declared = true): Set<string> {
   const paths = new Set<string>(codingArtifactPaths(activeRun));
-  if (activeRun) for (const artifact of registeredArtifacts(activeRun, true)) if (artifact.producer !== "browser") paths.add(artifact.path);
+  if (activeRun) for (const artifact of registeredArtifacts(activeRun, true))
+    if (artifact.producer !== "browser" && (declared || artifact.producer !== "declared_output")) paths.add(artifact.path);
   const messages = listMessages(conversationId);
   const contractRun = getAgentState(conversationId).contract?.runId;
   const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
@@ -81,6 +86,28 @@ function producedPaths(conversationId: string, activeRun: string | undefined): S
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Archived/missing evidence is not invented. */ }
   }
   return paths;
+}
+
+/**
+ * What the task has to do with the files its verification names (see ProjectCheckScope). A file counts as changed when
+ * one of the task's tools recorded writing it, or when it was modified after the task began, which covers what a
+ * command wrote without declaring it. A file that a check or an output list names and that is older than the task is
+ * an input. When no run is known, every file counts as changed; and a task that changed none of the files it names
+ * ("check the existing report") verifies what exists, which planProjectChecks treats the same way.
+ */
+export function projectCheckScope(conversationId: string, root: string, runId?: string): ProjectCheckScope {
+  const activeRun = runId ?? listRuns(conversationId).at(-1)?.id, contract = getAgentState(conversationId).contract;
+  const key = (path: string) => artifactPathKey(posix.normalize(path.replaceAll("\\", "/")));
+  const written = new Set([...producedPaths(conversationId, activeRun, false)].map(key));
+  // The task began with the earliest of its attempts, or with the run that set the contract it still works under.
+  const began = activeRun ? (db().prepare(`SELECT min(started) AS began FROM runs WHERE id IN (?,?)
+    OR id IN (SELECT run_id FROM task_attempts WHERE task_id=(SELECT task_id FROM task_attempts WHERE run_id=?))`)
+    .get(activeRun, contract?.runId ?? activeRun, activeRun) as { began: number | null }).began : null;
+  const changed = (path: string) => {
+    if (began === null || written.has(key(path))) return true;
+    try { return statSync(resolveInside(path, root)).mtimeMs >= began; } catch { return false; }
+  };
+  return { changed, requested: contract?.requirements.flatMap(item => item.projectChecks ?? []) ?? [] };
 }
 
 /**
@@ -131,7 +158,7 @@ function verificationSnapshotIsCurrent(conversationId: string, root: string): bo
     let projectResults: CheckResult[] = [];
     if (state.contract?.requirements.some(item => item.projectChecks?.length)) {
       const plan = codingTask(runId) ? coordinatorProjectChecks(runId!) : planProjectChecks(verification.artifacts.map(file => file.path), root,
-        activeChecks(state.contract).filter(check => check.kind === "command").map(check => check.target));
+        activeChecks(state.contract).filter(check => check.kind === "command").map(check => check.target), projectCheckScope(conversationId, root, runId));
       if (!projectCheckInputsCurrent(plan.inputs, root)) return false;
       projectResults = projectCoverageResults(verification.results, plan);
     }
