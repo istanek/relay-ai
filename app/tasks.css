@@ -6,7 +6,9 @@
 /* The row of buttons has margins of its own on a task card; inside the bar they made it three times as tall. */
 .sp-autonomy .sp-task-actions { margin:0; align-items:center; }
 /* New task stood against the first card with nothing between them. */
-.sp-task-new { display:block; margin:0 0 16px; }
+.sp-task-new { display:block; margin:0 0 12px; }
+/* The choice between the selected bot's tasks and everyone's, above the list. */
+.sp-tasks .sp-task-scope { margin:0 0 16px; font-size:13px; }
 .sp-tasks button, .sp-tasks input, .sp-tasks select, .sp-tasks textarea { font:inherit; color:inherit; background:var(--sp-surface, transparent); border:1px solid var(--sp-line); border-radius:8px; padding:9px 12px; }
 .sp-tasks button { cursor:pointer; }.sp-tasks button:disabled { opacity:.5; cursor:default; }
 .sp-tasks button:hover:not(:disabled) { background:#9875e71a; }.sp-tasks input:focus-visible, .sp-tasks textarea:focus-visible, .sp-tasks button:focus-visible, .sp-tasks select:focus-visible { outline:2px solid #ad8fe8; outline-offset:2px; }

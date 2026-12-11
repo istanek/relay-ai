@@ -661,6 +661,12 @@ a repeating interval, or on a cron schedule with a timezone. A task's workspace 
 you create it, so later settings changes do not redirect it. Three failures in a row pause a task
 until you resume it. History for each task shows its last 20 runs.
 
+A task belongs to one bot, and any bot can have tasks. The Tasks panel lists the tasks of the bot
+you have selected; **Show the tasks of all bots** lists everyone's, each with its bot's name, and
+says how many more there are while it is off. A new task belongs to the bot chosen in the **Bot**
+field of its editor: the selected bot unless you pick another, which also brings that bot's own
+connection and model. Editing a task can move it to another bot.
+
 **Work without you has one switch.** The top of the Tasks panel says whether scheduled work is on and
 how many model requests it has made in the last hour. **Pause** holds everything that would start
 by itself until you choose **Resume**; a run that is already going finishes. **Stop everything**

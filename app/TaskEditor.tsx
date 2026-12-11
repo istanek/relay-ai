@@ -9,11 +9,18 @@ const localDate = (time = Date.now() + 10 * 60000) => {
   const date = new Date(time);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
-export default function TaskEditor({ task, bot, endpoints, choice, workspace, onSave, onCancel }: {
-  task?: ScheduledTask; bot: BotProfile; endpoints: EndpointModels[]; choice: { endpoint: string; model: string } | null; workspace?: string;
+/**
+ * bot: the bot selected in the app, which a new task belongs to unless another is chosen here. bots: the roster the
+ * Bot field offers. Until 2026-12-10 a task could only be made for the selected bot, and the panel did not say so: it
+ * read as if only one bot could have tasks.
+ */
+export default function TaskEditor({ task, bot, bots, endpoints, choice, workspace, onSave, onCancel }: {
+  task?: ScheduledTask; bot: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[]; choice: { endpoint: string; model: string } | null;
+  workspace?: string;
   onSave: (body: Record<string, unknown>) => Promise<boolean>; onCancel: () => void;
 }) {
   const [name, setName] = useState(task?.name ?? ""), [prompt, setPrompt] = useState(task?.prompt ?? "");
+  const [botId, setBotId] = useState(task?.bot_id ?? bot.id), owner = bots.find(item => item.id === botId) ?? bot;
   const [date, setDate] = useState(() => localDate(task?.next_run));
   const [kind, setKind] = useState(task?.cron ? "cron" : task?.interval_minutes ? "interval" : "once");
   const [interval, setIntervalMinutes] = useState(task?.interval_minutes || 60);
@@ -22,12 +29,21 @@ export default function TaskEditor({ task, bot, endpoints, choice, workspace, on
   const [model, setModel] = useState(task?.model || bot.model || choice?.model || ""), [endpoint, setEndpoint] = useState(task?.endpoint || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
   const [busy, setBusy] = useState(false), [preview, setPreview] = useState<number[]>([]), [previewError, setPreviewError] = useState("");
   const [unattended, setUnattended] = useState(Boolean(task?.unattended_commands));
-  const reviewDraft: TaskReviewDraft = { bot_id: bot.id, name, prompt, endpoint, model, workspace: task?.workspace || workspace || "",
+  const reviewDraft: TaskReviewDraft = { bot_id: owner.id, name, prompt, endpoint, model, workspace: task?.workspace || workspace || "",
     schedule: { kind: kind as TaskReviewDraft["schedule"]["kind"], start: date, interval, cron, timezone } };
   useEffect(() => {
-    setEndpoint(current => current || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
-    setModel(current => current || bot.model || (choice?.endpoint === endpoint ? choice.model : endpoints.find(item => item.id === endpoint)?.models[0]) || "");
-  }, [bot.endpoint, bot.model, choice, endpoints, endpoint]);
+    setEndpoint(current => current || owner.endpoint || choice?.endpoint || endpoints[0]?.id || "");
+    setModel(current => current || owner.model
+      || (choice?.endpoint === endpoint ? choice.model : endpoints.find(item => item.id === endpoint)?.models[0]) || "");
+  }, [owner.endpoint, owner.model, choice, endpoints, endpoint]);
+  // Another bot brings its own connection and model, as a task made with that bot selected would have them.
+  const chooseBot = (id: string) => {
+    const next = bots.find(item => item.id === id);
+    if (!next) return;
+    const connection = next.endpoint || choice?.endpoint || endpoints[0]?.id || "";
+    setBotId(next.id); setEndpoint(connection);
+    setModel(next.model || (choice?.endpoint === connection ? choice.model : endpoints.find(item => item.id === connection)?.models[0]) || "");
+  };
   useEffect(() => {
     setPreview([]); setPreviewError("");
     if (kind !== "cron") return;
@@ -43,14 +59,16 @@ export default function TaskEditor({ task, bot, endpoints, choice, workspace, on
   }, [cron, timezone, kind]);
   return <form className="sp-task-editor" onSubmit={async event => {
     event.preventDefault(); setBusy(true);
-    try { await onSave({ action: task ? "update" : "create", id: task?.id, bot_id: bot.id, name, prompt, model, endpoint,
+    try { await onSave({ action: task ? "update" : "create", id: task?.id, bot_id: owner.id, name, prompt, model, endpoint,
       next_run: task && date === localDate(task.next_run) ? task.next_run : new Date(date).getTime(), interval_minutes: kind === "interval" ? interval : 0,
       cron: kind === "cron" ? cron : "", timezone, unattended_commands: unattended }); } finally { setBusy(false); }
   }}>
-    <h2>{task ? `Edit ${task.name}` : `New task for ${bot.name}`}</h2>
+    <h2>{task ? `Edit ${task.name}` : "New task"}</h2>
+    {bots.length > 1 && <label>Bot<select aria-label="Bot" value={owner.id} onChange={event => chooseBot(event.target.value)}>
+      {bots.map(item => <option key={item.id} value={item.id}>{item.name} · {item.description}</option>)}</select></label>}
     <label>Task name<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="Morning research brief" /></label>
     <label>Instructions<textarea aria-label="Instructions" required maxLength={20000} rows={4} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="What should the bot do? Include the result you want and any constraints." /></label>
-    <TaskPromptReview key={JSON.stringify(reviewDraft)} draft={reviewDraft} botName={bot.name} disabled={busy} onAccept={setPrompt} />
+    <TaskPromptReview key={JSON.stringify(reviewDraft)} draft={reviewDraft} botName={owner.name} disabled={busy} onAccept={setPrompt} />
     <div className="sp-task-fields"><label>Schedule<select aria-label="Schedule" value={kind} onChange={event => setKind(event.target.value)}><option value="once">Once</option><option value="interval">Repeat at an interval</option><option value="cron">Cron (calendar schedule)</option></select></label>
       {kind !== "cron" && <label>Start time (local)<input type="datetime-local" required value={date} onChange={event => setDate(event.target.value)} /></label>}
       {kind === "interval" && <label>Repeat every (minutes)<input type="number" min={5} max={525600} required value={interval} onChange={event => setIntervalMinutes(Number(event.target.value))} /></label>}
