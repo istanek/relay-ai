@@ -339,8 +339,9 @@ keeps all recorded usage and does not start or resume work automatically.
 
 A working folder you choose under the message box (a new install uses `Spark Workspace`
 in your home directory). Inside it the agents can list, read, search, write and edit files, and
-run commands. The folder's name there opens its files; the arrow beside it chooses another
-folder, from the ones recent tasks worked in or anywhere on the computer. A chat keeps the
+run commands. The folder's name there is a button: its menu shows the whole path, opens the
+folder's files (**Show files**) and chooses another folder, from the ones recent tasks worked
+in or anywhere on the computer. A chat keeps the
 folder it started in, so a new choice applies to new chats, and the chat says so while the two
 differ.
 
@@ -353,7 +354,7 @@ differ.
 - Commands run under a Windows Job Object, so stopping a run stops its whole process tree.
   Destructive commands pause for approval even in Auto mode.
 
-**Workspace browser**, opened by the folder's name under the message box, shows what is there. Clicking a code file the agent changed
+**Workspace browser**, opened with **Show files** in the folder's menu under the message box, shows what is there. Clicking a code file the agent changed
 opens **Changes** beside the chat, showing recorded before/after text and individual edits.
 **Current file** retains syntax highlighting, editing and copy. Markdown and images open in preview.
 File links in answers also open this side panel. While the side panel is closed, a narrow

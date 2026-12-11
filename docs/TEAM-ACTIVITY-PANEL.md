@@ -44,10 +44,11 @@ at the edge; that choice is kept on this computer. Hidden, it reads nothing.
 
 What it shows is computed in `lib/client/sessionPanel.ts`. It starts nothing and decides nothing.
 
-The working folder is chosen under the message box (`app/WorkspacePicker.tsx`): the folder's name opens the workspace
-browser, the arrow beside it opens a menu with the folders recent runs worked in (`GET /api/workspace?recent=1`, read
-from the runs; nothing is stored for it) and the way to any other folder. A choice that fails opens the Working folder
-dialog, which says why. A chat without a message box, such as a worker's, reaches the workspace browser from the session
+The working folder is chosen under the message box (`app/WorkspacePicker.tsx`): one button with the folder's name,
+whose menu shows the whole path, opens the workspace browser (**Show files**), lists the folders recent runs worked in
+(`GET /api/workspace?recent=1`, read from the runs; nothing is stored for it) and leads to any other folder. The arrow
+keys, Home and End move among its items and Escape closes it. A choice that fails opens the Working folder dialog,
+which says why. A chat without a message box, such as a worker's, reaches the workspace browser from the session
 panel or from the empty **Code & files** tab.
 
 ## Recorded relationships

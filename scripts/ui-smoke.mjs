@@ -73,10 +73,12 @@ smoke: try {
     assert.equal(await control.isVisible(), true, "the primary bot, configuration, model and new-chat controls stay visible");
   }
   assert.equal(await page.locator(".sp-workspace-location").count(), 0);
-  const chip = page.getByRole("button", { name: "Browse workspace", exact: true });
-  await chip.waitFor();
-  await page.waitForFunction(path => document.querySelector('[aria-label="Browse workspace"]')?.textContent?.includes(path), temp.path);
-  assert.ok((await chip.innerText()).includes(temp.path));
+  // The working folder is one button under the message box; its menu says the whole path (app/WorkspacePicker.tsx).
+  const chip = page.getByRole("button", { name: /^Working folder: / });
+  await chip.waitFor(); await chip.click();
+  const folderMenu = page.getByRole("menu", { name: "Working folder", exact: true });
+  await folderMenu.filter({ hasText: temp.path }).waitFor();
+  await page.keyboard.press("Escape"); await folderMenu.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Model", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Choose model", exact: true });
   await picker.getByLabel("Search models").fill("test-model");
@@ -312,7 +314,8 @@ smoke: try {
   fixture = "stored"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
   assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 1, 0], "stored needs_review before step R: the same badge, no banner, Continue kept");
   await page.unroute(`**/api/conversations/${firstId}`); await firstRow.locator(".sp-rail-item").click();
-  await page.getByRole("button", { name: "Browse workspace", exact: true }).click();
+  await page.getByRole("button", { name: /^Working folder: / }).click();
+  await page.getByRole("menuitem", { name: "Show files", exact: true }).click();
   const workspaceDialog = page.getByRole("dialog", { name: "Workspace", exact: true });
   // Each row carries its size now, so its text is the file name and its size, and an exact name
   // matches nothing. Filtering on the name keeps it off another file without pinning a size that changes.
