@@ -1,4 +1,5 @@
-import { listWorkspace, readWorkspaceFile, setWorkspaceRoot, workspaceRoot, workspaceWeight, writeWorkspaceFile, resolveInside } from "@/lib/tools/workspace";
+import { listWorkspace, readWorkspaceFile, recentWorkspaceRoots, setWorkspaceRoot, workspaceRoot, workspaceWeight, writeWorkspaceFile,
+  resolveInside } from "@/lib/tools/workspace";
 import { getRun, listMessages, saveVerification } from "@/lib/storage/db";
 import { FileChangeConflict, withIdleWorkspace } from "@/lib/tools/fileChanges";
 import { sameOriginJson } from "@/lib/security/http";
@@ -50,6 +51,8 @@ export async function GET(request?: Request) {
       try { weight = workspaceWeight(query.get("path") || ".", root); } catch { /* An unreadable folder still lists. */ }
       return Response.json({ root, entries, weight, commands, limited: entries.length >= 500, running: run?.status === "running" }, { headers: { "cache-control": "no-store" } });
     }
+    // The folder menu under the message box: the current folder and the ones recent runs worked in.
+    if (query.has("recent")) return Response.json({ ...summary(), recent: recentWorkspaceRoots() }, { headers: { "cache-control": "no-store" } });
     return Response.json(summary());
   } catch (error) {
     // A recorded change may outlive its file (for example, a cleaned-up helper).

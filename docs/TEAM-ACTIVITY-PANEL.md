@@ -24,6 +24,31 @@ chat's own Stop and approval controls are separate from this panel.
 - In a narrow window the chat and the panel are stacked instead of side by side. The collaboration map becomes one
   column when the panel is narrow, and reduced-motion preferences are respected.
 
+## Session panel
+
+While the side panel is closed, a narrow panel beside the chat (`app/SessionPanel.tsx`) says what the chat is working
+with. It is shown only where the window leaves the chat at least 520 pixels beside it, and its arrow hides it to a strip
+at the edge; that choice is kept on this computer. Hidden, it reads nothing.
+
+- **Environment**: the bot, the model and its connection for the next message, and the chat's working folder, which
+  opens the workspace browser.
+- **Context**: how full the model's window was at the last request of this chat, once one has measured it.
+- **Team**: the count on the owner's card, one line per teammate with its status, the ones that wait for the user
+  first, and **Open the team view**. It reads the same endpoint as the Team tab, every 2.5 seconds while the task
+  works and the window is visible, and never at the same time as the Team tab.
+- **Plan**: the steps of the task's plan, as under the chat.
+- **Files**: the files the task wrote or edited, the latest recorded change of each, newest first; a click opens its
+  changes in **Code & files**. The list comes from the recorded `write_file` and `edit_file` actions
+  (`GET /api/file-changes`) of the task's own run and of the delegated runs that may write (a coding worker, a
+  teammate with assigned files), six runs at most. What a command changed is not in it.
+
+What it shows is computed in `lib/client/sessionPanel.ts`. It starts nothing and decides nothing.
+
+The working folder is chosen under the message box (`app/WorkspacePicker.tsx`): the folder's name opens the workspace
+browser, the arrow beside it opens a menu with the folders recent runs worked in (`GET /api/workspace?recent=1`, read
+from the runs; nothing is stored for it) and the way to any other folder. A choice that fails opens the Working folder
+dialog, which says why.
+
 ## Recorded relationships
 
 `GET /api/runs/:id/activity` (`teamActivitySnapshot`, `lib/team/teamActivitySnapshot.ts`) is a read-only endpoint
@@ -92,6 +117,7 @@ Under the map, a footer shows the stage of the whole task: Intake, Assign, Work,
 - `tests/delegation-commands.test.mjs`: a real delegation records what each teammate may do.
 - `tests/team-board.test.mjs`: the line for notes read from the team board.
 - `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).
+- `tests/session-panel.test.mjs`: what the session panel shows, and the recent folders of the folder menu.
 - `tests/run-loop-dispatch.test.mjs`: a real `session_search` call records only the permitted, delivered source.
 
 Run them with `npm test team-collaboration team-activity-presentation chat-view run-loop-dispatch`; add

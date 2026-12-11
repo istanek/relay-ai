@@ -45,6 +45,8 @@ import ResizableReviewLayout from "./ResizableReviewLayout";
 import TaskPanel from "./TaskPanel";
 import type { TaskPanelTab } from "@/lib/client/taskPanelState";
 import WorkspaceBrowser from "./WorkspaceBrowser";
+import WorkspacePicker from "./WorkspacePicker";
+import SessionPanel from "./SessionPanel";
 import { useWorkingFolder, WorkingFolderDialog } from "./WorkingFolder";
 import RunReceiptView from "./RunReceiptView";
 import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
@@ -1442,7 +1444,7 @@ export default function Home() {
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
   // A chat keeps the folder its first run used, so changing the working folder leaves open chats where they were.
-  // The button above already shows the right path; what it cannot show is that the two have parted company.
+  // The folder under the message box already shows the right path; what it cannot show is that the two have parted company.
   const pinnedElsewhere = shownRun?.workspace && workspace?.root && !samePath(shownRun.workspace, workspace.root) ? workspace.root : "";
   const visibleTurns = useMemo(() => botConversationTurns(turns, activeBotId, conversationOwner), [turns, activeBotId, conversationOwner]);
   const lastVisibleTurnId = visibleTurns.at(-1)?.id;
@@ -1511,6 +1513,10 @@ export default function Home() {
     dispatch({ type: "panelTab", tab: "team", runId: runId || shownRun?.id });
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
   };
+  const sessionPanel = <SessionPanel key={runId || shownRun?.id || "no-run"} bot={activeBot} model={pickedModel?.model ?? ""} context={contextInfo}
+    connection={endpoints?.find(endpoint => endpoint.id === pickedModel?.endpoint)?.label ?? ""} folder={shownRun?.workspace || workspace?.root || ""}
+    pinned={pinnedElsewhere ? folderName(pinnedElsewhere) : ""} plan={historicalBotView ? [] : plan} runId={runId || shownRun?.id || null} running={running}
+    active={!agentSettingsOpen && !tasksOpen && !panel.open} onBrowse={() => setWorkspaceBrowserOpen(true)} onOpenTeam={openTeam} onReviewFile={openReview} />;
 
   return (
     <CodeReviewContext.Provider value={openReview}>
@@ -1603,11 +1609,6 @@ export default function Home() {
             )}
           </div>
           <div className="sp-rail-bottom">
-
-            <button type="button" className="sp-sidebar-workspace" aria-label="Browse workspace" onClick={() => setWorkspaceBrowserOpen(true)}>
-              <Glyph name="folder" /><span><strong>{(shownRun?.workspace || workspace?.root || "Workspace").split(/[\\/]/).filter(Boolean).at(-1)}</strong><small>{shownRun?.workspace || workspace?.root || "Choose a working folder"}</small></span>
-            </button>
-            {pinnedElsewhere && <p className="sp-workspace-pinned">This chat stays where it started. New chats use <strong>{folderName(pinnedElsewhere)}</strong>.</p>}
             <button className="sp-agent-settings-button" aria-current={agentSettingsOpen ? "page" : undefined} type="button" onClick={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg>Settings</button>
           </div>
         </nav>
@@ -1617,7 +1618,7 @@ export default function Home() {
       {agentSettingsOpen && <AgentSettings selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { void openConversation(id); }} leaveAsked={settingsLeaveAsked} onDirtyChange={onSettingsDirty} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
             onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, { forget: deleteRecovery.forget, backups: deleteRecovery.backups })} />}
-          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={panel.open && <TaskPanel panel={panel} runId={panel.pending ? null : panel.runId || shownRun?.id || null} running={running} bot={activeBot} notice={reviewNotice} active={!agentSettingsOpen && !tasksOpen} onTab={selectPanelTab} onClose={closeReview} onEditLockChange={onEditLockChange} onOpenConversation={openConversationById} />}>
+          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} aside={sessionPanel} panel={panel.open && <TaskPanel panel={panel} runId={panel.pending ? null : panel.runId || shownRun?.id || null} running={running} bot={activeBot} notice={reviewNotice} active={!agentSettingsOpen && !tasksOpen} onTab={selectPanelTab} onClose={closeReview} onEditLockChange={onEditLockChange} onOpenConversation={openConversationById} />}>
           <div className={cx("sp-panel", visibleTurns.length === 0 && !loadingChat && !delegation && !historicalBotView && "sp-chat-empty")}>
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
@@ -1713,7 +1714,7 @@ export default function Home() {
               {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}
               {routingChecking && <RoutingProgress onCancel={cancelRouting} />}
               {codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
-              <div className="sp-composer-meta"><span>{routingChecking ? <RoutingStatus /> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              <div className="sp-composer-meta"><WorkspacePicker folder={folder} path={shownRun?.workspace || workspace?.root || ""} pinned={pinnedElsewhere} onBrowseFiles={() => setWorkspaceBrowserOpen(true)} /><span className="sp-composer-hint">{routingChecking ? <RoutingStatus /> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span>{pinnedElsewhere && <p className="sp-workspace-pinned">This chat stays where it started. New chats use <strong>{folderName(pinnedElsewhere)}</strong>.</p>}</div>
             </div>}
           </div>
           </ResizableReviewLayout>

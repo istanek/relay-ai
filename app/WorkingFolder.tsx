@@ -5,7 +5,10 @@ import { useDialogFocus } from "./useDialogFocus";
 /** Where the agent writes and runs things. */
 export type Workspace = { root: string; files: number; canBrowse: boolean };
 
-/** The folder new chats work in, as the page knows it, with the state of the dialog that changes it. */
+/**
+ * The folder new chats work in, as the page knows it, with the state of the dialog that changes it. A change that
+ * fails opens the dialog, which is where its reason is shown: the folder menu under the message box has no place for it.
+ */
 export type WorkingFolder = {
   workspace: Workspace | null; draft: string; error: string | null; open: boolean;
   setDraft: (value: string) => void; setOpen: (open: boolean) => void;
@@ -47,6 +50,7 @@ export function useWorkingFolder(): WorkingFolder {
         const data = await response.json();
         if (!response.ok) {
           setError(data.error ?? `Failed with status ${response.status}.`);
+          setOpen(true);
           return;
         }
         setWorkspace(data);
@@ -54,6 +58,7 @@ export function useWorkingFolder(): WorkingFolder {
         if (!data.cancelled) setOpen(false);
       } catch (caught) {
         setError((caught as Error).message);
+        setOpen(true);
       }
     },
     [],

@@ -4,8 +4,8 @@
     "libRootFiles": 1,
     "functionsOver100Lines": 59,
     "functionsOver200Lines": 18,
-    "longestFunctionLines": 1535,
-    "linesOver160Chars": 4061,
+    "longestFunctionLines": 1534,
+    "linesOver160Chars": 4059,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -14,11 +14,11 @@
     "brokenDocLinks": 0
   },
   "details": {
-    "sourceFiles": 534,
+    "sourceFiles": 537,
     "libFolders": {
       "lib (root)": 1,
       "lib/agent": 33,
-      "lib/client": 26,
+      "lib/client": 27,
       "lib/harness": 7,
       "lib/integrations": 39,
       "lib/memory": 8,
@@ -32,7 +32,7 @@
       "lib/tools": 37
     },
     "longestFunctions": [
-      "1535 lines  Home  app/page.tsx:247",
+      "1534 lines  Home  app/page.tsx:249",
       "735 lines  runChatWithAccounts  lib/agent/llm.ts:122",
       "636 lines  ScreenShare  app/ScreenShare.tsx:49",
       "436 lines  AgentSettings  app/AgentSettings.tsx:82",
@@ -46,7 +46,7 @@
       "274 lines  installProbe  electron/html-verifier-probe.js:9",
       "271 lines  planContextWithMemory  lib/prompt/assembly.ts:604",
       "257 lines  messageUnits  lib/prompt/assembly.ts:196",
-      "238 lines  (anonymous)  app/page.tsx:886",
+      "238 lines  (anonymous)  app/page.tsx:888",
       "230 lines  PortableConnectionExport  app/PortableConnectionExport.tsx:12",
       "223 lines  reviewAnswer  lib/review/typesafe.ts:458",
       "219 lines  PortableSettings  app/portable/PortableSettings.tsx:9",
