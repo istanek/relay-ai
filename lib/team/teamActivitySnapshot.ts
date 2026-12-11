@@ -4,12 +4,13 @@ import { botIdentity, type BotIdentity } from "./botTypes";
 import type { TeamActivityNode, TeamActivityEdge, TeamActivitySnapshot, TeamActivityWork } from "./teamActivityTypes";
 import type { RunStatus } from "../types";
 import { attemptActivities, recordedTaskPhase, terminalRunLabel } from "../agent/attemptActivity";
+import { resolveEndpoint } from "../models/provider";
 
 type Row = { id: string; conversation_id: string; bot_snapshot: string; actor: string | null; bot_id: string;
   title: string; task: string | null; parent_id: string | null; coding: number; status: RunStatus; error: string;
   started: number; ended: number | null; cancel_requested: number | null; approval: number;
   phase: string | null; task_phase: string | null; step_label: string | null; last_signal: number | null; last_evidence: number | null;
-  child_count: number; working_children: number; work: string | null; waiting_turn: number | null };
+  child_count: number; working_children: number; work: string | null; waiting_turn: number | null; model: string; endpoint: string };
 const WORK: readonly string[] = ["read", "commands", "files"] satisfies TeamActivityWork[];
 /**
  * A teammate that writes files or runs commands uses the working folder alone (delegation.ts), so the later ones of a
@@ -36,7 +37,7 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
   ), family(id) AS (
     SELECT ? UNION SELECT a.run_id FROM task_attempts a JOIN family f ON a.parent_run_id=f.id
     UNION SELECT d.run_id FROM delegated_runs d JOIN family f ON d.parent_run_id=f.id
-  ) SELECT r.id,r.conversation_id,r.bot_snapshot,r.status,r.error,r.started,r.ended,r.cancel_requested,c.title,c.bot_id,
+  ) SELECT r.id,r.conversation_id,r.bot_snapshot,r.status,r.error,r.started,r.ended,r.cancel_requested,r.model,r.endpoint,c.title,c.bot_id,
     coalesce(t.parent_run_id,d.parent_run_id) AS parent_id,d.title AS task,
     ${hasCoding ? "EXISTS(SELECT 1 FROM coding_workers w WHERE w.run_id=r.id)" : "0"} AS coding,
     (SELECT m.bot_snapshot FROM messages m WHERE m.run_id=r.id AND m.bot_snapshot<>'' ORDER BY m.created DESC,m.rowid DESC LIMIT 1) AS actor,
@@ -49,6 +50,12 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
     LEFT JOIN delegated_work w ON w.run_id=r.id
     ORDER BY (r.id=?) DESC,(r.status='running') DESC,approval DESC,r.started DESC,r.id DESC LIMIT 65`).all(runId, now, runId) as Row[];
   const family = rows.slice(0, 64), root = family[0], edges: TeamActivityEdge[] = [];
+  // A connection's name as the user gave it; its ID when it is no longer configured.
+  const labels = new Map<string, string>();
+  const connection = (id: string) => {
+    if (!labels.has(id)) { try { labels.set(id, resolveEndpoint(id).label); } catch { labels.set(id, id); } }
+    return labels.get(id)!;
+  };
   const nodes: TeamActivityNode[] = family.map(row => {
     const working = row.working_children > 0, waiting = Boolean(row.waiting_turn);
     const reviewing = recordedTaskPhase(row) === "review";
@@ -66,6 +73,7 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
         : row.step_label || (row.phase === "model_wait" ? "The model is processing the request." : "Working on this task."),
       ...(original.id !== bot.id ? { detail: `Task transferred from ${original.name}. ${status}.` } : {}),
       started: row.started, ended: row.ended, lastSignal: row.last_signal, lastEvidence: row.last_evidence,
+      ...(row.model ? { model: row.model } : {}), ...(row.endpoint ? { connection: connection(row.endpoint) } : {}),
       ...(row.id === runId ? {} : row.coding ? { work: "code" as const } : WORK.includes(row.work ?? "") ? { work: row.work as TeamActivityWork } : {}) };
   });
   for (const row of family) if (row.parent_id && nodes.some(node => node.id === row.parent_id)) edges.push({ id: `assigned:${row.id}`, from: row.parent_id, to: row.id, kind: "assignment", label: "Assigned task" });

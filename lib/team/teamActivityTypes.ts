@@ -11,6 +11,8 @@ export type TeamActivityRunNode = {
   error?: string;
   /** Absent for the task's own run and for a run delegated before this was recorded. */
   work?: TeamActivityWork;
+  /** The model the run was started with and the name of its connection (the connection's ID once it is no longer configured). */
+  model?: string; connection?: string;
 };
 export type TeamActivityAssignment = TeamActivityRunNode & {
   assignedBy: { id: string; name: string }[];

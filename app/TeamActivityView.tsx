@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
 import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
 import BotAvatar from "./BotAvatar";
-import { teamActivityPresentation, teamWorkLabel } from "@/lib/client/teamActivityPresentation";
+import { teamActivityPresentation, teamModelLabel, teamWorkLabel } from "@/lib/client/teamActivityPresentation";
 
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`; };
 /** Delegated runs listed on a bot's card; the rest are in its details. */
@@ -53,12 +53,13 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
         <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span><button type="button" className="sp-team-details-toggle" aria-expanded={detailsExpanded} aria-controls={detailBodyId} onClick={() => setDetailsExpanded(value => !value)}>{detailsExpanded ? "Hide details" : "Show details"}<span aria-hidden="true">{detailsExpanded ? "⌄" : "⌃"}</span></button></header>
         <div id={detailBodyId} hidden={!detailsExpanded}>
         <p>{node.detail}</p>
+        {teamModelLabel(node) && <p className="sp-team-assignment">Model: {teamModelLabel(node)}</p>}
         {node.assignments ? <div className="sp-team-assignments" aria-label={`Assignments for ${node.bot.name}`}>
           <h4>Assignments ({node.assignments.length})</h4>
           {node.assignments.map(assignment => <details key={assignment.id} data-assignment-run={assignment.runId ?? assignment.id}>
             <summary><span>{assignment.task}</span><span className={`sp-team-status ${assignment.state}`}>{assignment.status}</span></summary>
             <p>{assignment.detail}</p>
-            <p className="sp-team-assignment">{assignment.role}{assignment.work ? ` · ${teamWorkLabel[assignment.work]}` : ""}{assignment.assignedBy.length ? ` · Assigned by ${assignment.assignedBy.map(source => source.name).join(", ")}` : ""}</p>
+            <p className="sp-team-assignment">{assignment.role}{assignment.work ? ` · ${teamWorkLabel[assignment.work]}` : ""}{teamModelLabel(assignment) !== teamModelLabel(node) ? ` · ${teamModelLabel(assignment)}` : ""}{assignment.assignedBy.length ? ` · Assigned by ${assignment.assignedBy.map(source => source.name).join(", ")}` : ""}</p>
             {assignment.error && <p className="sp-team-assignment-error">{assignment.error}</p>}
             {!!assignment.contextSources.length && <p className="sp-team-assignment">{assignment.contextSources.map(source => `${source.name}: ${source.label}`).join(" · ")}</p>}
             {assignment.started !== null && <small>Started {new Date(assignment.started).toLocaleTimeString()} · {assignment.ended === null ? "Running" : `Ended ${new Date(assignment.ended).toLocaleTimeString()}`}</small>}
@@ -127,7 +128,7 @@ function CollaborationMap({ data, selected, detailId, onSelect }: { data: TeamAc
     return () => observer.disconnect();
   }, [data]);
   const card = (node: TeamActivityNode) => <button key={node.id} type="button" className={`sp-team-node ${node.state}${selected === node.id ? " selected" : ""}`} data-agent-id={node.id} data-bot-id={node.bot.id} aria-controls={detailId} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
-    <div><BotAvatar bot={node.bot} /><span><strong>{node.bot.name}</strong><small>{node.role}{node.assignments ? ` · ${node.assignments.length} assignments` : ""}</small></span></div>
+    <div><BotAvatar bot={node.bot} /><span><strong>{node.bot.name}</strong><small>{node.role}{node.assignments ? ` · ${node.assignments.length} assignments` : ""}</small>{teamModelLabel(node) && <small className="sp-team-model" data-team-model>{teamModelLabel(node)}</small>}</span></div>
     <span className={`sp-team-status ${node.state}`}><span className="sp-team-state-icon" aria-hidden="true">{node.state === "working" ? "ϟ" : node.state === "completed" ? "✓" : node.state === "attention" ? "!" : node.state === "source" ? "↗" : "○"}</span>{node.status}</span>
     {node.assignmentSummary && <small className="sp-team-assignment-counts">{node.assignmentSummary}</small>}
     {node.subagents && <small className="sp-subagent-summary" data-subagents>{node.subagents}</small>}

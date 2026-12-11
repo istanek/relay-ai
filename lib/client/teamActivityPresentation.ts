@@ -9,6 +9,10 @@ export const teamWorkLabel: Record<TeamActivityWork, string> = {
   read: "Read-only", commands: "Runs commands", files: "Writes files", code: "Writes code",
 };
 
+/** The model a run works on and its connection, in one line; empty for a card with no run (a retrieved source). */
+export const teamModelLabel = (run: Pick<TeamActivityRunNode, "model" | "connection">) =>
+  run.model ? run.connection ? `${run.model} · ${run.connection}` : run.model : run.connection ?? "";
+
 /** A run that waits for the user's approval is still open: its state is attention and it has not ended. */
 const needsUser = (run: TeamActivityRunNode) => run.state === "attention" && run.ended === null;
 const taskRank = (run: TeamActivityRunNode) => needsUser(run) ? 0 : run.state === "working" ? 1 : run.ended === null ? 2 : 3;

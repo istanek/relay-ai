@@ -22,6 +22,7 @@
 .sp-session-muted, .sp-session-note { font-size: 12px; line-height: 1.5; color: var(--sp-faint); }
 .sp-session-meter { height: 4px; border-radius: 3px; background: var(--sp-line); overflow: hidden; }
 .sp-session-meter i { display: block; height: 100%; border-radius: 3px; background: var(--sp-accent); }
+.sp-session-mate em { font-style: normal; font-size: 11px; color: var(--sp-muted); overflow-wrap: anywhere; }
 .sp-session-mate.working small { color: var(--sp-accent); }
 .sp-session-mate.completed small { color: var(--sp-success); }
 .sp-session-mate.attention small { color: var(--sp-warning); }
