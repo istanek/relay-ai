@@ -433,7 +433,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     return artifacts.length ? { ...outcome, result: { ...outcome.result as Record<string, unknown>, artifacts,
       ...(artifacts.some(file => !file.sha256) ? { artifactWarning: "Some declared outputs are missing or unreadable. Verification must pass before claiming delivery." } : {}) } } : outcome;
   };
-  return runToolOperation(name, args, context.runId, root, performAndRecord, { signal: context.signal, progress: context.progress, until: context.waitUntil, admit });
+  return runToolOperation(name, args, context.runId, root, performAndRecord,
+    { signal: context.signal, progress: context.progress, until: context.waitUntil, admit, file: specialistTarget(name, args, root) });
 };
 
 /** The call's arguments as its tool takes them, normalized and validated in place against its definition. */
@@ -1054,6 +1055,20 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
 }
 
 /**
+ * The assigned file a specialist's write is aimed at, resolved, or undefined: for every other role and tool, and for
+ * a path that is not one of its files. It is what that write reserves (toolOperations.ts fileScope), so teammates
+ * with their own files do not wait for one another.
+ */
+function specialistTarget(name: string, args: Record<string, unknown>, root: string): string | undefined {
+  if (executionRole() !== "specialist" || !FILE_WRITERS.includes(name) || typeof args.path !== "string" || !args.path.trim()) return undefined;
+  const key = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
+  try {
+    const target = resolveInside(args.path.trim(), root);
+    return specialistOutputs().some(output => key(resolveInside(output, root)) === key(target)) ? target : undefined;
+  } catch { return undefined; }
+}
+
+/**
  * A specialist writes only the files its coordinator assigned. generate_image needs an explicit path for the same
  * reason: an image under a generated name is not the output that was asked for.
  */
@@ -1061,11 +1076,7 @@ function assertSpecialistWrite(name: string, args: Record<string, unknown>, root
   if (executionRole() !== "specialist" || !FILE_WRITERS.includes(name)) return;
   const outputs = specialistOutputs();
   const path = typeof args.path === "string" ? args.path.trim() : "";
-  const same = (a: string, b: string) => {
-    try { const [x, y] = [resolveInside(a, root), resolveInside(b, root)]; return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y; }
-    catch { return false; }
-  };
-  if (!path || !outputs.some(output => same(output, path))) {
+  if (!specialistTarget(name, args, root)) {
     throw notStarted(new Error(`A specialist writes only its assigned files: ${outputs.join(", ")}. ${name === "generate_image" ? "Set path to one of them." : `${path || "This path"} is not one of them.`} No action was executed.`));
   }
 }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BACKGROUND_OPERATION, db, getConversation, getRun } from "../storage/db";
 import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from "./failures";
 import { toolExecutionPolicy } from "./toolRegistry";
@@ -101,12 +101,31 @@ export class WorkspaceBusyError extends Error {
   }
 }
 
-export function acquireWorkspaceWriter(runId: string, root: string) {
-  const store = schema(), scope = canonical(root);
+/**
+ * What one write of a teammate with assigned files reserves: that file, not the workspace. Such a teammate can write
+ * nothing else (assertSpecialistWrite in tools.ts) and no two teammates of a batch are assigned the same file
+ * (delegation.ts), so several of them work in one workspace at the same time. The file's scope lies under the
+ * workspace's, so a run that reserves the whole workspace and a teammate's write still exclude each other.
+ */
+function fileScope(root: string, file: string): string {
+  const inside = relative(resolve(root), resolve(root, file));
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) {
+    throw new ActionNotStarted("The file to reserve is not inside the workspace; nothing was written.");
+  }
+  const scope = join(canonical(root), inside);
+  return process.platform === "win32" ? scope.toLowerCase() : scope;
+}
+
+/**
+ * `file`: reserve that one file instead of the workspace (fileScope). The scope returned is the workspace's, which the
+ * operation is recorded under either way.
+ */
+export function acquireWorkspaceWriter(runId: string, root: string, file?: string) {
+  const store = schema(), scope = canonical(root), lease = file ? fileScope(root, file) : scope;
   store.exec("SAVEPOINT workspace_writer");
   try {
     // Acquire SQLite's write lock before inspecting owners (also across processes).
-    store.prepare("UPDATE workspace_write_owners SET acquired=acquired WHERE scope=?").run(scope);
+    store.prepare("UPDATE workspace_write_owners SET acquired=acquired WHERE scope=?").run(lease);
     recoverWorkspaceWriters();
     // A returned but unsettled effect cannot admit another writer merely
     // because it belongs to this same attempt. Managed executing background
@@ -115,10 +134,10 @@ export function acquireWorkspaceWriter(runId: string, root: string) {
     if (uncertain.some(operation => overlaps(operation.scope, scope))) throw new ActionNotStarted(
       "An earlier operation in this run has an unknown outcome and its local execution has not settled. No new workspace write was started; wait for termination proof before continuing.");
     const owners = store.prepare("SELECT scope,run_id FROM workspace_write_owners").all() as { scope: string; run_id: string }[];
-    const conflict = owners.find(owner => owner.run_id !== runId && overlaps(owner.scope, scope));
+    const conflict = owners.find(owner => owner.run_id !== runId && overlaps(owner.scope, lease));
     if (conflict) throw busy(conflict.run_id, runId);
     assertRunMayAct(store, runId);
-    store.prepare("INSERT OR IGNORE INTO workspace_write_owners VALUES (?,?,?)").run(scope, runId, Date.now());
+    store.prepare("INSERT OR IGNORE INTO workspace_write_owners VALUES (?,?,?)").run(lease, runId, Date.now());
     store.exec("RELEASE workspace_writer");
     return scope;
   } catch (error) { store.exec("ROLLBACK TO workspace_writer; RELEASE workspace_writer"); throw error; }
@@ -286,7 +305,7 @@ export function settleOperation(id: string, unknown: boolean, detail: string) {
 /** `holdOperation`: the action keeps running after this call returns (a background process). Its operation stays
  * executing, so the run keeps the writer and an identical action is not replayed, until settleOperation. */
 export async function runToolOperation<T extends { result: unknown; holdOperation?: (id: string) => void }>(name: string, args: Record<string, unknown>, runId: string | undefined, root: string, perform: () => Promise<T>,
-  wait: { signal?: AbortSignal; progress?: (detail: string) => void; until?: number; admit?: () => void } = {}): Promise<T> {
+  wait: { signal?: AbortSignal; progress?: (detail: string) => void; until?: number; admit?: () => void; file?: string } = {}): Promise<T> {
   let operationId: string | undefined;
   const execute = () => withOperationCommitScope({ runId, operationId, signal: wait.signal,
     ...(operationId ? { recordResource: (resource: OperationResource) => attachOperationResource(operationId!, resource) } : {}),
@@ -304,7 +323,7 @@ export async function runToolOperation<T extends { result: unknown; holdOperatio
   await waitForWorkspaceWriter(runId, root, wait.signal, wait.progress, wait.until, () => taskTransaction(store, () => {
     wait.signal?.throwIfAborted();
     assertRunMayAct(store, runId);
-    const scope = acquireWorkspaceWriter(runId, root);
+    const scope = acquireWorkspaceWriter(runId, root, wait.file);
     const prior = store.prepare("SELECT run_id,state,ended FROM tool_operations WHERE scope=? AND tool=? AND input_hash=? AND state IN ('executing','outcome_unknown','remote_outcome_unknown')").all(scope, name, inputHash) as { run_id: string; state: string; ended: number | null }[];
     const uncertain = prior.some(operation => operation.state !== "remote_outcome_unknown" || name !== "generate_image" || !explicitImageRetry(store, runId, operation));
     if (uncertain) throw new Error("The same operation has an unknown outcome. Inspect the original result; automatic replay is blocked.");
