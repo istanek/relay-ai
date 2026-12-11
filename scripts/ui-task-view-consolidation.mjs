@@ -80,8 +80,9 @@ try {
   });
   const team = page.getByRole('tab', { name: 'Team', exact: true }); if (!await team.isVisible()) await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.click();
   await page.locator('.sp-team-phases li[aria-current="step"]').filter({ hasText: 'Work' }).waitFor();
-  await page.locator('.sp-activity-summary').filter({ hasText: 'Work in progress' }).waitFor();
-  assert.equal(await page.locator('.sp-activity-other').count(), 0, 'Worker assignments must not appear as separate independent-task badges.');
+  // The header's activity overview, which this check also read here and after the review phase, was removed on
+  // 2026-12-11 (279b789). The Team view's own list above says the phase; nothing stands in the header for it.
+  assert.equal(await page.locator('.sp-activity-summary, .sp-activity-other').count(), 0, 'No activity overview is left in the header.');
   const snapshot = await page.evaluate(id => fetch(`/api/runs/${id}/activity`).then(response => response.json()), ids.runId);
   assert.equal(snapshot.activity.totalRuns, 72); assert.equal(snapshot.nodes.length, 64); assert.equal(snapshot.activity.activeRuns, 2);
   assert.ok(snapshot.nodes.some(node => node.id === ids.child));
@@ -91,7 +92,6 @@ try {
   await capture('whole-family-work.png');
   await app.evaluate((_electron, id) => globalThis.sparkChatDb.prepare("UPDATE run_activity SET task_phase='review' WHERE run_id=?").run(id), ids.child);
   await page.locator('.sp-team-phases li[aria-current="step"]').filter({ hasText: 'Review' }).waitFor();
-  await page.locator('.sp-activity-summary').filter({ hasText: 'Reviewing results' }).waitFor();
   assert.equal(await card.count(), 1); await capture('whole-family-review.png');
   proof.checks.fullFamilyPhaseAndOneCard = true; proof.checks.detailsCollapse = true;
   await app.evaluate((_electron, id) => { const db = globalThis.sparkChatDb; db.prepare("UPDATE runs SET status='completed',ended=? WHERE id=?").run(Date.now(), id); db.prepare("UPDATE task_attempts SET state='completed',ended=? WHERE run_id=?").run(Date.now(), id); }, ids.child);
