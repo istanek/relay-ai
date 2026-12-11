@@ -241,10 +241,6 @@ export function db(): DatabaseSync {
       title TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS delegated_parent ON delegated_runs(parent_run_id);
-    CREATE TABLE IF NOT EXISTS delegated_work (
-      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
-      work TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS team_outcome_archive (
       id INTEGER PRIMARY KEY, archived INTEGER NOT NULL, task INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT NOT NULL,
       bot_id TEXT NOT NULL, bot_name TEXT NOT NULL, endpoint TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,

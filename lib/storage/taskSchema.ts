@@ -40,6 +40,10 @@ export function migrateTaskSchema(handle: DatabaseSync) {
       phase TEXT NOT NULL, phase_since INTEGER NOT NULL, last_signal INTEGER NOT NULL,
       last_evidence INTEGER, stalled_steps INTEGER NOT NULL DEFAULT 0, step_label TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS delegated_work (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      work TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS run_context_events (
       run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
       delivery_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
