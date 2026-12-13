@@ -226,6 +226,20 @@ function localServerDown(baseUrl: string, now: number) {
     return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort();
   } catch { return false; }
 }
+/** Runs a claimed occurrence in the background, where the scheduler's own settling (settleTasks) finds it. */
+function launchRun(taskId: string, entry: ReturnType<typeof beginRun>, info: ScheduledRunInfo) {
+  const jobs = shared.sparkTaskJobs ??= new Set();
+  const work = executeRun(entry, undefined, { scheduled: info }).catch(error => {
+    const detail = String(error);
+    log("error", "task.run_failed", { taskId, runId: entry.run.id, ...describeError(error) });
+    // A service that was not there is not a reason to throw the schedule away: the task keeps its next occurrence
+    // and says what happened. Everything else still disables it, because a task that cannot work should not keep
+    // trying on its own.
+    if (classifyFailure(detail).class === "transient") db().prepare("UPDATE scheduled_tasks SET last_error=? WHERE id=?").run(detail, taskId);
+    else db().prepare("UPDATE scheduled_tasks SET enabled=0,last_error=? WHERE id=?").run(detail, taskId);
+  }).finally(() => { jobs.delete(work); reconcileTasks(); });
+  jobs.add(work);
+}
 export function tickTasks(now = Date.now()) {
   if (shared.sparkTaskStopped) return;
   // The scheduler's tick is the app's regular heartbeat, which is what a daily copy needs: it costs nothing on the
@@ -248,18 +262,7 @@ export function tickTasks(now = Date.now()) {
     if (localServerDown(resolveEndpoint(task.endpoint).baseUrl, now)) { log("info", "task.waiting_for_model", { taskId: task.id }); continue; }
     const claimed = claimTask(task.id, now);
     if (!claimed) continue;
-    const { entry, info } = claimed;
-    const jobs = shared.sparkTaskJobs ??= new Set();
-    const work = executeRun(entry, undefined, { scheduled: info }).catch(error => {
-      const detail = String(error);
-      log("error", "task.run_failed", { taskId: task.id, runId: entry.run.id, ...describeError(error) });
-      // A service that was not there is not a reason to throw the schedule away: the task keeps its next occurrence
-      // and says what happened. Everything else still disables it, because a task that cannot work should not keep
-      // trying on its own.
-      if (classifyFailure(detail).class === "transient") db().prepare("UPDATE scheduled_tasks SET last_error=? WHERE id=?").run(detail, task.id);
-      else db().prepare("UPDATE scheduled_tasks SET enabled=0,last_error=? WHERE id=?").run(detail, task.id);
-    }).finally(() => { jobs.delete(work); reconcileTasks(); });
-    jobs.add(work);
+    launchRun(task.id, claimed.entry, claimed.info);
     break;
   }
 }
