@@ -1,6 +1,13 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
-import { addMessage, createConversation, db, getRun, newId, recoverInterruptedRuns } from "../storage/db";
+import { addMessage, createConversation, db, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
+import { harnessSettings } from "../storage/harnessSettings";
+import { appendTaskEvent } from "../storage/taskSchema";
+import { operationsForRun } from "../tools/toolOperations";
+import { continuationBrief } from "../review/reviewPresentation";
+import { CONTINUE_PROMPT } from "../agent/continuePrompt";
+import { taskContext } from "./taskCoordinator";
+import type { AgentRun } from "../types";
 import { beginRun, stopRun } from "../agent/runs";
 import { executeRun } from "../agent/execution";
 import { resolveEndpoint } from "../models/provider";
@@ -92,6 +99,8 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
   try {
     const task = scheduledTasks().find(task => task.id === id);
     if (!task) throw new Error("No such task.");
+    // A task the user stops or pauses does not continue by itself afterwards (continuation).
+    if ((action === "stop" || action === "pause") && task.active_run) (shared.sparkTaskNoContinue ??= new Set()).add(task.active_run);
     if (action === "stop") {
       if (task.active_run) stopRun(task.active_run);
       db().prepare("UPDATE scheduled_tasks SET enabled=0,run_requested=0 WHERE id=?").run(id);
@@ -107,6 +116,8 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
     } else throw new Error("Unknown task action.");
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
+  // An occurrence that was waiting to continue is counted as it ended, now.
+  if (action === "stop" || action === "pause") reconcileTasks();
 }
 
 /** SQLite's write transaction makes claims atomic across server instances.
@@ -157,6 +168,9 @@ function reconcileTasks() {
     if (!task.active_run) continue;
     const run = getRun(task.active_run);
     if (run?.status === "running") continue;
+    // An occurrence that was interrupted or ended needing attention may go on once by itself (continuation).
+    const next = continuation(task, run, Date.now());
+    if (next === "wait" || (next === "start" && continueTask(task, run!))) continue;
     const delivered = run?.status === "completed" || run?.status === "needs_review";
     const recurring = Boolean(task.cron || task.interval_minutes);
     const failures = delivered ? 0 : task.consecutive_failures + 1;
@@ -176,6 +190,8 @@ function reconcileTasks() {
 }
 
 const shared = globalThis as typeof globalThis & {
+  /** Since when an ended run has been waiting for the model's server to continue; and the runs the user stopped or paused. */
+  sparkTaskContinueSeen?: Map<string, number>; sparkTaskNoContinue?: Set<string>;
   sparkTaskTimer?: ReturnType<typeof setInterval>; sparkTaskStopped?: boolean;
   sparkTaskJobs?: Set<Promise<unknown>>; __sparkStopScheduler?: () => void;
   sparkLocalProbe?: { at: number; running: boolean }; sparkLocalProbeBusy?: boolean; sparkEngineCheckBusy?: boolean;
@@ -226,10 +242,83 @@ function localServerDown(baseUrl: string, now: number) {
     return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort();
   } catch { return false; }
 }
-/** Runs a claimed occurrence in the background, where the scheduler's own settling (settleTasks) finds it. */
-function launchRun(taskId: string, entry: ReturnType<typeof beginRun>, info: ScheduledRunInfo) {
+/** How long an ended run waits for the model's server before it is counted as it ended. */
+export const CONTINUE_WAIT_MS = 10 * 60_000;
+
+/**
+ * Whether an occurrence that ended goes on by itself (owner's word of 2026-12-13; the setting continueUnattendedRuns, off
+ * unless turned on). A scheduled run that the app's end interrupted, or that ended needing attention, otherwise stays
+ * where it stopped: nobody is there to press Continue. "start": continue now. "wait": its model's server is not ready,
+ * or another scheduled run is working; look again at the next tick, for ten minutes at most. null: count the run as it ended.
+ *
+ * - Only the occurrence's first run. A continuation is never continued, so an occurrence runs twice at most.
+ * - Never a run that was stopped, failed or ran out of its budget, and never past an action whose outcome is unknown.
+ * - Not while work without the user is paused or its hour is full, not a task the user stopped or paused meanwhile, and
+ *   not when a recurring task's next occurrence is already due: that one starts in its place.
+ */
+function continuation(task: ScheduledTask, run: AgentRun | null, now: number): "start" | "wait" | null {
+  const waiting = shared.sparkTaskContinueSeen ??= new Map<string, number>();
+  const decide = (): "start" | "wait" | null => {
+    if (!run || !["interrupted", "needs_review"].includes(run.status) || !harnessSettings().continueUnattendedRuns) return null;
+    if (shared.sparkTaskNoContinue?.has(run.id)) return null;
+    const attempt = db().prepare("SELECT attempt_no,parent_run_id FROM task_attempts WHERE run_id=?").get(run.id) as
+      { attempt_no: number; parent_run_id: string | null } | undefined;
+    if (attempt?.attempt_no !== 1 || attempt.parent_run_id) return null;
+    if (operationsForRun(run.id).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state))) return null;
+    const autonomy = autonomyState(now), recurring = Boolean(task.cron || task.interval_minutes);
+    if (autonomy.paused || autonomy.limitReached || (recurring && (!task.enabled || task.next_run <= now))) return null;
+    let server: string;
+    try { server = resolveEndpoint(task.endpoint).baseUrl; } catch { return null; }
+    const since = waiting.get(run.id) ?? now;
+    waiting.set(run.id, since);
+    const busy = localModelChanging(server) || localServerDown(server, now)
+      || Boolean(db().prepare("SELECT 1 FROM scheduled_tasks t JOIN runs r ON r.id=t.active_run WHERE r.status='running'").get());
+    return !busy ? "start" : now - since < CONTINUE_WAIT_MS ? "wait" : null;
+  };
+  const next = decide();
+  if (next !== "wait" && run) { waiting.delete(run.id); shared.sparkTaskNoContinue?.delete(run.id); }
+  return next;
+}
+
+/**
+ * Starts the one continuation of an occurrence: a new run in the same chat that continues the same task, as the Continue
+ * button would, with the reviewer's points where Jev held the answer back. The task stays on it, so it is counted when
+ * it ends. False when it could not be started; the ended run is then counted as it ended.
+ */
+function continueTask(task: ScheduledTask, run: AgentRun): boolean {
+  db().exec("BEGIN IMMEDIATE");
+  let entry: ReturnType<typeof beginRun> | undefined;
+  try {
+    let brief: string | null = null;
+    try { brief = run.status === "needs_review" ? continuationBrief(JSON.parse(getJudgment(run.id)?.response ?? "null")) : null; }
+    catch { /* The plain Continue stands. */ }
+    entry = beginRun(run.conversation_id, ensureWorkspace(run.workspace), task.endpoint, task.model, undefined, { resume: true });
+    saveVerification(run.conversation_id, null);
+    addMessage(run.conversation_id, "user", brief ?? CONTINUE_PROMPT, { runId: entry.run.id });
+    db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
+    const moved = db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='' WHERE id=? AND active_run=?")
+      .run(entry.run.id, entry.run.id, task.id, run.id);
+    if (!moved.changes) throw new Error("The task is no longer on this run.");
+    const context = taskContext(entry.run.id);
+    if (context) appendTaskEvent(db(), context.taskId, entry.run.id, "continued_unattended", { after: run.id, ended: run.status });
+    db().exec("COMMIT");
+  } catch (error) {
+    db().exec("ROLLBACK"); entry?.dispose();
+    log("warn", "task.continue_failed", { taskId: task.id, runId: run.id, ...describeError(error) });
+    return false;
+  }
+  log("info", "task.continued", { taskId: task.id, runId: entry.run.id, after: run.id, ended: run.status });
+  const before = db().prepare(`SELECT r.started FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id
+    WHERE t.task_id=? AND r.started<? ORDER BY r.started DESC LIMIT 1`).get(task.id, run.started) as { started: number } | undefined;
+  launchRun(task.id, entry, { name: task.name, recurring: Boolean(task.cron || task.interval_minutes), intervalMinutes: task.interval_minutes, cron: task.cron,
+    timezone: task.timezone, startedAt: entry.run.started, previousRunAt: before?.started ?? null }, true);
+  return true;
+}
+
+/** Runs a claimed occurrence, or its continuation, in the background, where the scheduler's own settling (settleTasks) finds it. */
+function launchRun(taskId: string, entry: ReturnType<typeof beginRun>, info: ScheduledRunInfo, resume = false) {
   const jobs = shared.sparkTaskJobs ??= new Set();
-  const work = executeRun(entry, undefined, { scheduled: info }).catch(error => {
+  const work = executeRun(entry, undefined, resume ? { scheduled: info, resume: true } : { scheduled: info }).catch(error => {
     const detail = String(error);
     log("error", "task.run_failed", { taskId, runId: entry.run.id, ...describeError(error) });
     // A service that was not there is not a reason to throw the schedule away: the task keeps its next occurrence
