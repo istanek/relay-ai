@@ -220,6 +220,7 @@ profile for a key.
 | `jev-quality.mjs`, `jev-quality-core.mjs` | A quality smoke of routing, review and assistance on authored cases; `--dry` by default, `--live` opts in | `--dry`, or a Jev key |
 | `jev-judgments-report.mjs` | Counts what the reviewer decided in a chat database, optionally as CSV to label by hand; prints no message content | A database path (by default the desktop profile's), opened read-only |
 | `jev-outcomes-report.mjs` | A read-only outcome report from `--db <history.db>`, or the evaluation of a `--shadow` proposal file | An explicit input file |
+| `experience-report.mjs` | The experience book of `--db <history.db>`: how each bot did on each model and what its runs met (guards that acted, failed tool calls, tools a bot lacks); see `docs/EXPERIENCE-BOOK.md` | An explicit database, opened read-only |
 
 ## Local model and provider tools
 
