@@ -92,6 +92,7 @@ is given `--real` with an explicit endpoint. `agent-benchmark.mjs` itself is in 
 | Script | What it does | Needs |
 |---|---|---|
 | `agent-benchmark-core.mjs`, `agent-benchmark-report.mjs` | Configuration, the isolated worker environment and grading; the JUnit and Markdown reports | Imported only |
+| `recorded-case.mjs`, `recorded-case-core.mjs` | Makes a benchmark case from a run export: the request, the contract's checks and the files the run read whole, written to a folder outside the repository; `agent-benchmark.mjs --suite recorded --cases <folder>` runs such cases | A run export |
 | `agent-benchmark-compare.mjs` | Compares two reports of the benchmark over the same cases: exit 0 when the second is not worse, 1 when a case passes less often, 2 when the two cannot be compared | Two `results.json` files |
 | `agent-benchmark-worker.mjs`, `harness-regression-worker.mjs` | One case of the task suite or of the reliability suite, in a disposable process and profile | Started only by `agent-benchmark.mjs` |
 | `prefix-replay.mjs` | Drives a scripted multi-round run through the real chat route and reports, per request, how much of the prompt equals the previous request and what broke the prefix first | The loader flags |

@@ -66,7 +66,7 @@ are **not an OS sandbox**. Use an appropriate disposable machine for untrusted
 models or adversarial cases.
 
 Defaults are 90 seconds and 12 rounds per turn, one repetition. `--seconds` allows
-10–900, `--rounds` 2–24, and `--repeat` 1–5. A parent process enforces a further
+10–900, `--rounds` 2–64, and `--repeat` 1–5. A parent process enforces a further
 bounded worker deadline; on Windows it terminates that worker's process tree if
 needed. Temporary profiles are removed after each case. A locked directory is
 reported rather than silently claimed to have been removed.
@@ -124,6 +124,49 @@ in a table per turn. A report holds sizes and times, never the text of a thought
 case the fields are the owner's; a teammate's thinking is in its own run. With `--mock` the
 option sets the same things and the scripted provider thinks nothing, so the numbers are zero:
 only `--real` measures a model.
+
+## Recorded suite: cases from your own runs
+
+```powershell
+node scripts/recorded-case.mjs C:\Users\you\Desktop\run-abc123.json --out D:\relay-cases --id release-notes
+node scripts/agent-benchmark.mjs --suite recorded --cases D:\relay-cases --real --repeat 3
+```
+
+The five authored tasks are small on purpose. A fourth suite runs your own tasks: a run
+export, the download in **Run details**, already holds the request, the task contract with
+its machine-checkable checks, and every tool call and result of the run.
+`scripts/recorded-case.mjs` makes a case from one:
+
+| Part of the case | Where it comes from |
+| --- | --- |
+| The request | The receipt's request, or the first message of the run |
+| The checks a later run is judged by | The active checks of the run's contract of the kinds `file_exists`, `file_absent`, `file_contains`, `file_not_contains`, `command`, and `file_unchanged` where the file is among the starting files |
+| `initial/`, the files the workspace starts with | Every file the run read whole, from its first line, before it wrote it, and whose text hashes to the hash that read reported |
+| `notGraded` | Checks the benchmark cannot judge: `browser` (needs the app's page verifier), `source_url` and `source_read` (about the run's own record), and a `file_unchanged` whose earlier content is unknown |
+| `gaps` | In words, what the export does not hold: a file the run changed whose earlier content it never read, a file read in part, tools the benchmark's one bot lacks (`delegate_tasks`, the browser, web search), coding workers, an export that was shortened |
+
+A case is `<folder>/<id>/case.json` and `<folder>/<id>/initial/`. Read it before you rely on
+it and fill in what the gaps name. A case holds your request and your files' text, so the
+command refuses a folder inside the repository, and it never overwrites a case.
+
+`--suite recorded --cases <folder>` runs every case of the folder the way the task suite
+runs its own: the same bot with file, command, contract, plan and verification tools, one
+process and disposable profile per case, the files of `initial/` copied into the workspace.
+After the run each check is judged again from the workspace; a command check is run by the
+app's own command host, so it means what it meant in the recorded run. Defaults: 300 seconds
+and 32 rounds per turn. With `--mock` a case runs only if its turn has a `mock` plan of tool
+calls, which a case made from an export does not: that mode exists for the tests.
+
+A report names each case and its checks (a file check by its path, a command check by its
+number) and never holds a request, a file's text or a command. Its fingerprint covers every
+`case.json` and every file under `initial/`, so `agent-benchmark-compare.mjs` refuses to
+compare reports over cases that changed.
+
+What a recorded case is not: an independent oracle. Its checks are the ones a model wrote
+for the recorded run, so a pass means "done as that run defined done". A check that was too
+weak there is too weak here, and a task that needed teammates or the web is run by one bot
+without them. The cases say whether a change breaks your own tasks; they do not say how good
+a model is.
 
 ## Compare two reports
 

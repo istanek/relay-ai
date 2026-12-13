@@ -38,6 +38,7 @@ export function benchmarkEnvironment(source, profile, config) {
     SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: "", LLAMA_MODEL_DIRS: join(profile, "no-models"), OLLAMA_LAN_DISCOVERY: "false",
     AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", IMAGE_GENERATOR_ENDPOINT: "", LLM_ENDPOINTS: "bench", LLM_BENCH_TYPE: config.type, LLM_BENCH_URL: config.url,
     LLM_BENCH_KEY: config.key || "not-needed", LLM_MODEL: config.model, LLM_ENABLE_THINKING: reasoning === "off" ? "false" : "true",
+    ...(config.cases ? { SPARK_BENCHMARK_CASES: config.cases } : {}),
     // The connection's own setting; without it a connection is on Auto.
     ...(reasoning === "off" || reasoning === "auto" ? {} : { LLM_BENCH_REASONING: reasoning }),
     LLM_TEMPERATURE: "0", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: String(maxTokens),
@@ -46,7 +47,7 @@ export function benchmarkEnvironment(source, profile, config) {
 
 export function benchmarkConfig(args, env) {
   const switches = new Set(["--mock", "--real"]);
-  const options = new Set(["--seconds", "--rounds", "--repeat", "--only", "--out", "--suite", "--reasoning", "--max-tokens"]);
+  const options = new Set(["--seconds", "--rounds", "--repeat", "--only", "--out", "--suite", "--reasoning", "--max-tokens", "--cases"]);
   for (let index = 0; index < args.length; index++) {
     if (switches.has(args[index])) continue;
     if (options.has(args[index])) { index++; continue; }
@@ -57,15 +58,20 @@ export function benchmarkConfig(args, env) {
   if (mode === "real" && args.includes("--mock")) throw new Error("Choose --mock or --real.");
   const integer = (name, fallback, min, max) => { const n = Number(value(name, fallback)); if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be ${min}..${max}.`); return n; };
   const suite = value("--suite", "tasks");
-  if (!["tasks", "reliability", "team"].includes(suite)) throw new Error("Choose --suite tasks, reliability or team.");
+  if (!["tasks", "reliability", "team", "recorded"].includes(suite)) throw new Error("Choose --suite tasks, reliability or team, or recorded with --cases <folder>.");
+  // Cases made from the owner's own runs (scripts/recorded-case.mjs) live in a folder outside the repository.
+  const cases = value("--cases", "");
+  if ((suite === "recorded") !== Boolean(cases)) throw new Error(suite === "recorded" ? "The recorded suite needs --cases <folder>." : "--cases belongs to --suite recorded.");
   if (suite === "reliability" && mode !== "mock") throw new Error("Reliability fixtures require --mock; use --suite tasks --real to measure a provider.");
   const reasoning = value("--reasoning", "off");
   if (!BENCHMARK_REASONING.includes(reasoning)) throw new Error(`--reasoning must be one of ${BENCHMARK_REASONING.join(", ")}.`);
   if (suite === "reliability" && reasoning !== "off") throw new Error("Reliability fixtures are scripted; --reasoning applies to the tasks and team suites.");
   // A team task's time covers the owner and the teammates it waits for, so its default is longer. One thinking round
   // of a remote model took 386 s (2026-12-05), so the limit reaches further than a run without thinking ever needed.
-  const config = { mode, suite, seconds: integer("--seconds", { reliability: "45", team: "180" }[suite] ?? "90", 10, 900),
-    rounds: integer("--rounds", { reliability: "24", team: "16" }[suite] ?? "12", 2, 24), repeat: integer("--repeat", "1", 1, 5),
+  // A recorded case is a task of the owner's own size, not an authored small one: it gets the time and rounds of one.
+  const config = { mode, suite, seconds: integer("--seconds", { reliability: "45", team: "180", recorded: "300" }[suite] ?? "90", 10, 900),
+    rounds: integer("--rounds", { reliability: "24", team: "16", recorded: "32" }[suite] ?? "12", 2, 64), repeat: integer("--repeat", "1", 1, 5),
+    cases: cases ? resolve(cases) : "",
     reasoning, maxTokens: integer("--max-tokens", String(BENCHMARK_MAX_TOKENS[reasoning === "off" ? "quiet" : "thinking"]), 128, 65536),
     only: value("--only", "").split(",").filter(Boolean), out: value("--out", ""), type: "openai", model: "scripted-benchmark", url: "http://127.0.0.1:9/v1", key: "" };
   if (mode === "real") {

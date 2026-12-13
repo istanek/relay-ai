@@ -9,17 +9,25 @@ import { benchmarkCases } from "../tests/fixtures/agent-benchmark.mjs";
 import { harnessCases } from "../tests/fixtures/harness-regression.mjs";
 import { teamCases } from "../tests/fixtures/team-benchmark.mjs";
 import { benchmarkConfig, benchmarkEnvironment, summarizeBenchmark } from "./agent-benchmark-core.mjs";
+import { loadRecordedCases, recordedFixtureHash } from "./recorded-case-core.mjs";
 import { benchmarkJUnit, benchmarkFailureMarkdown, thinkingLine, thinkingTable } from "./agent-benchmark-report.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), ".."), args = process.argv.slice(2);
 if (args.includes("--help")) {
-  console.log("node scripts/agent-benchmark.mjs [--suite tasks | reliability | team] [--mock | --real] [--only id,id] [--repeat 1..5] [--seconds 10..900] [--rounds 2..24] [--reasoning off|auto|low|medium|high|max] [--max-tokens 128..65536] [--out directory]\nReliability uses authored mock scenarios only. --reasoning runs the model with its thinking on (off by default) and reports what the thinking cost. --real measures task or team fixtures through an explicitly selected provider. See docs/AGENT-BENCHMARK.md.");
+  console.log("node scripts/agent-benchmark.mjs [--suite tasks | reliability | team | recorded --cases folder] [--mock | --real] [--only id,id] [--repeat 1..5] [--seconds 10..900] [--rounds 2..64] [--reasoning off|auto|low|medium|high|max] [--max-tokens 128..65536] [--out directory]\nReliability uses authored mock scenarios only. --reasoning runs the model with its thinking on (off by default) and reports what the thinking cost. --real measures task or team fixtures through an explicitly selected provider. See docs/AGENT-BENCHMARK.md.");
   process.exit(0);
 }
 let config;
 try { config = benchmarkConfig(args, process.env); } catch (error) { console.error(error.message); process.exit(2); }
 // A suite's fixtures are what its fingerprint covers: the cases, and the driver where the driver holds expectations.
+let recorded = [];
+if (config.suite === "recorded") {
+  try { recorded = loadRecordedCases(config.cases); } catch (error) { console.error(error.message); process.exit(2); }
+  if (!recorded.length) { console.error(`No recorded case in ${config.cases}. Make one with scripts/recorded-case.mjs.`); process.exit(2); }
+}
 const suite = {
+  // The owner's own runs as cases (scripts/recorded-case.mjs): the tasks worker runs them, judged by their recorded contract checks.
+  recorded: { cases: recorded, worker: "agent-benchmark-worker.mjs", folder: "recorded", fixtures: [] },
   tasks: { cases: benchmarkCases, worker: "agent-benchmark-worker.mjs", folder: "", fixtures: ["tests/fixtures/agent-benchmark.mjs"] },
   reliability: { cases: harnessCases, worker: "harness-regression-worker.mjs", folder: "reliability", fixtures: ["tests/fixtures/harness-regression.mjs", "scripts/harness-regression-worker.mjs"] },
   team: { cases: teamCases, worker: "team-benchmark-worker.mjs", folder: "team", fixtures: ["tests/fixtures/team-benchmark.mjs", "scripts/team-benchmark-worker.mjs", "scripts/team-outcomes-core.mjs"] },
@@ -67,15 +75,17 @@ for (let attempt = 1; attempt <= config.repeat; attempt++) for (const scenario o
 }
 const revision = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout?.trim() || "unknown";
 const dirty = Boolean(spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).stdout?.trim());
-const fixtureFiles = suite.fixtures;
+// A recorded case is named, never quoted: its folder is the owner's and its text stays there.
+const fixtureFiles = config.suite === "recorded" ? selected.map(item => `recorded:${item.id}`) : suite.fixtures;
 const fixtureHash = createHash("sha256");
-for (const [index, path] of fixtureFiles.entries()) {
+for (const [index, path] of suite.fixtures.entries()) {
   if (index) fixtureHash.update("\0");
   fixtureHash.update(readFileSync(join(root, path)));
 }
+const fixtureSha256 = config.suite === "recorded" ? recordedFixtureHash(selected) : fixtureHash.digest("hex");
 const report = { schema: "agent-benchmark-v1", created: new Date().toISOString(), suite: config.suite, mode: config.mode, revision, dirty,
   host: { platform: process.platform, arch: process.arch, node: process.version },
-  fixtureFiles, fixtureSha256: fixtureHash.digest("hex"),
+  fixtureFiles, fixtureSha256,
   provider: { type: config.type, model: config.model, reasoning: config.reasoning },
   limits: { secondsPerTurn: config.seconds, roundsPerTurn: config.rounds, repeats: config.repeat, maxTokens: config.maxTokens },
   interpretation: config.mode === "mock" ? "Scripted application regression checks only; model quality, provider latency and cost are not measured." : "Small authored development tasks, not held-out accuracy. Source research uses supplied local files; no live-web accuracy claim.",
@@ -85,6 +95,9 @@ if (config.suite === "reliability") {
   report.limits.sharedRequestsPerTask = 80;
   report.usage = "Reliability fixtures measure control flow and artifacts only; model quality, token cost and real provider latency are not evaluated.";
 }
+if (config.suite === "recorded") report.interpretation = config.mode === "mock"
+  ? "Recorded cases run from their own scripted plans: the cases and the harness work; no model is measured."
+  : "The owner's recorded tasks, each judged by the checks of its recorded run's own contract: whether a later run does the task as that run defined done, not an independent oracle.";
 if (config.suite === "team") {
   report.limits.sharedRequestsPerTask = 80;
   if (config.mode === "real") report.interpretation = "Small authored team tasks, not held-out accuracy: whether an owner gets bounded work done through its teammates, and at what cost in requests and time, under this harness.";
