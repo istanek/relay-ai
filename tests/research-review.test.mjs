@@ -199,10 +199,11 @@ test("a link without recorded source text is retained as missing evidence withou
     "Missing citation coverage stays explicit when the general evidence was also shortened.");
 });
 
-test("missing source coverage never hides a concern, negative lean, blocker or other undecided judgment", async () => {
+test("missing source coverage never hides a concern, a blocker or another undecided judgment, nor the lean of a review stored with one", async () => {
   for (const [values, label, tone, detail] of [
     [{ unsupported_completion: .98 }, "Jev: concern found", "warning", /completion claim without supporting evidence/],
-    [{ unsupported_completion: .74 }, "Jev: possible concern", "warning", /Leans toward a problem/],
+    // Undecided at 74 %: a lean and a possible concern until 2026-12-13, since then one more undecided judgment.
+    [{ unsupported_completion: .74 }, "Jev: source review incomplete", "unverified", /No clear judgment on: Possible unsupported completion claim/],
     [{ addresses_request: "explains_blocker" }, "Jev: blocker explained", "neutral", /explaining a blocker/],
     [{ unsupported_completion: .5 }, "Jev: source review incomplete", "unverified", /No clear judgment on: Possible unsupported completion claim/],
   ]) {
@@ -210,6 +211,11 @@ test("missing source coverage never hides a concern, negative lean, blocker or o
     const review = await reviewAnswer(conv.id, run.id, claim), summary = reviewSummary(review);
     assert.deepEqual(review.researchChecks.checks[0].sources, []);
     assert.equal(summary.label, label); assert.equal(summary.tone, tone); assert.match(summary.detail, detail);
+    if (values.unsupported_completion === .74) {
+      const earlier = reviewSummary({ ...review, thresholds: { ...review.thresholds, problemLean: .7 } });
+      assert.deepEqual([earlier.label, earlier.tone], ["Jev: possible concern", "warning"], "stored at the 70 % margin it reads as it was routed");
+      assert.match(earlier.detail, /Leans toward a problem/);
+    }
   }
 });
 

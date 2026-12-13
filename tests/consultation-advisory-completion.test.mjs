@@ -80,7 +80,9 @@ async function scenario({ score = .82, requestDecision = 'provides_outcome', par
     request: getJudgment(worker.id) ? JSON.parse(getJudgment(worker.id).request) : null, gate: finalReviewEvidence(outcome.run.id) };
 }
 
-test('fulfilled consultation survives an uncertain excerpted advisory while retaining findings, warning and strict parent gates', { timeout: 30000 }, async () => {
+// Since 2026-12-13 (owner: "Review needed only when Jev says there is a problem") the undecided advisory is no warning: the
+// consultation's review step is not verified, and the parent is told that Jev reached no conclusion.
+test('fulfilled consultation survives an uncertain excerpted advisory while retaining findings and strict parent gates', { timeout: 30000 }, async () => {
   const s = await scenario();
   assert.equal(s.worker.status, 'completed', s.worker.error);
   assert.equal(s.run.status, 'completed', s.run.error);
@@ -88,8 +90,11 @@ test('fulfilled consultation survives an uncertain excerpted advisory while reta
   assert.equal(s.receipt.semanticReview.answers.unsupported_completion.value, .82);
   assert.equal(s.receipt.semanticReview.answers.unsupported_completion.decision, 'unclear');
   assert.ok(s.receipt.semanticReview.gaps.includes('evidence_truncated'), 'The evaluator really received bounded excerpts');
-  assert.equal(reviewRoute(s.receipt.semanticReview), 'needs_review', 'Raw advisory routing/history is not retuned or erased');
-  assert.ok(s.rows.some(row => row.name === 'review_answer' && row.state === 'warning'));
+  assert.equal(reviewRoute(s.receipt.semanticReview), 'not_verified', 'An answer Jev left undecided, on excerpts, holds nothing');
+  assert.equal(reviewRoute({ ...s.receipt.semanticReview, thresholds: { ...s.receipt.semanticReview.thresholds, problemLean: .7 } }), 'needs_review',
+    'The same review stored at the 70 % margin, as before 2026-12-13, reads as it was routed');
+  assert.ok(s.rows.some(row => row.name === 'review_answer' && row.state === 'unverified'));
+  assert.ok(!s.rows.some(row => row.name === 'review_answer' && row.state === 'warning'));
   assert.ok(s.rows.some(row => row.role === 'assistant' && row.content === findings), 'Concrete repair recommendations remain public');
   assert.equal(s.request.state.user_request, assigned);
   assert.equal(s.request.state.task_objective, '');
@@ -100,13 +105,13 @@ test('fulfilled consultation survives an uncertain excerpted advisory while reta
   assert.equal(s.reviewerRequests, 9);
   const returned = s.handback.workers[0];
   assert.equal(returned.status, 'completed');
-  assert.deepEqual(returned.reviewAdvisory, { status: 'uncertain', route: 'needs_review', coverage: s.receipt.semanticReview.coverage,
+  assert.deepEqual(returned.reviewAdvisory, { status: 'uncertain', route: 'not_verified', coverage: s.receipt.semanticReview.coverage,
     detail: reviewReason(s.receipt.semanticReview) });
-  assert.match(returned.review, /consultation completed and returned findings/);
-  assert.match(returned.review, /uncertainty is advisory/);
-  assert.ok(returned.review.endsWith(reviewReason(s.receipt.semanticReview)), 'Exact advisory reason remains separate from delivery status');
+  assert.equal(reviewReason(s.receipt.semanticReview), s.receipt.semanticReview.detail, 'The advisory is Jev\'s own verdict; nothing leans');
+  assert.equal(returned.review, "Jev's review reached no conclusion about this answer; judge it by its evidence.");
   assert.doesNotMatch(returned.review, /not a concern/);
-  assert.ok(s.events.some(event => event.type === 'stage' && event.id === s.worker.id && event.state === 'warning'));
+  assert.ok(s.events.some(event => event.type === 'stage' && event.id === s.worker.id && event.state === 'unverified'));
+  assert.ok(!s.events.some(event => event.type === 'stage' && event.id === s.worker.id && event.state === 'warning'));
   assert.equal(s.learning.status, 'history-only', 'Uncertain findings do not become verified lessons');
   assert.equal(s.reviewerLearningRequests, 0, 'Automatic learning was enabled but this advisory did not admit a learning request');
 });

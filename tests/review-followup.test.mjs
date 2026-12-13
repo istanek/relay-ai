@@ -280,12 +280,14 @@ test("review.finished carries the split that decides a Choice's lean, so the lea
     return { kind: "choice", value, probabilities, confidence, decision: choiceDecision(value, probabilities, confidence) };
   };
   // Jev returns each Choice's probabilities in its question's option order; the log keeps that order whatever ranks first.
-  // criterion_5 is step R's tie, 68 % unmet against met: below today's margin, so it leans neither in the log nor in the app.
+  // criterion_5 is step R's tie, 68 % unmet against met: below the 70 % margin, so it leans neither in the log nor in the app.
   const answers = { addresses_request: split({ provides_outcome: .28, explains_blocker: .38, other: .34 }, .15), unsupported_completion: N(.45),
     criterion_1: split({ met: .15, unmet: .42, not_shown: .43 }, .1), criterion_2: split({ met: .1, unmet: .25, not_shown: .65 }, .4),
     criterion_3: C("not_shown", .9), criterion_4: C("met", .9), criterion_5: split({ met: .19, unmet: .4, not_shown: .41 }, .1) };
-  // As reviewAnswer stores it, with the margin and mass in force, which the re-scoring below uses too.
-  const review = { status: "uncertain", answers, gaps: [], probabilities: {}, thresholds: REVIEW_THRESHOLDS, model: "jev", coverage: "complete", detail: "", inputHash: "", usage: null, ms: 300 };
+  // As reviewAnswer stored it while an undecided answer leaned from 70 % (2026-10-01 to 2026-12-13), with that margin and
+  // the mass in force, which the re-scoring below uses too. A review of today stores a margin no share reaches.
+  const MARGIN = .7;
+  const review = { status: "uncertain", answers, gaps: [], probabilities: {}, thresholds: { ...REVIEW_THRESHOLDS, problemLean: MARGIN }, model: "jev", coverage: "complete", detail: "", inputHash: "", usage: null, ms: 300 };
   const { q } = reviewLogFields("mgzzzzzzzzzzzz", review);
   assert.deepEqual(q, { addresses_request: "unclear/explains_blocker .38 .15 .28/.38/.34", unsupported_completion: "unclear .45", criterion_1: "unclear/not_shown .43 .10 .15/.42/.43",
     criterion_2: "unclear/not_shown .65 .40 .10/.25/.65", criterion_3: "not_shown .90 .85 .05/.05/.90", criterion_4: "met .90 .85", criterion_5: "unclear/not_shown .41 .10 .19/.40/.41" }, "a decided answer leans by its decision, so it needs no split");
@@ -293,9 +295,10 @@ test("review.finished carries the split that decides a Choice's lean, so the lea
   const leaning = Object.entries(q).filter(([, code]) => code.split(" ").length === 4).filter(([id, code]) => {
     const [first, second, third] = code.split(" ")[3].split("/").map(Number);
     const [problem, deciding] = id === "addresses_request" ? [second + third, first + second + third] : [second, first + second];
-    return deciding >= LEAN_MASS - 1e-9 && problem / deciding >= PROBLEM_LEAN - 1e-9;
+    return deciding >= LEAN_MASS - 1e-9 && problem / deciding >= MARGIN - 1e-9;
   }).map(([id]) => id);
   assert.deepEqual(leaning, ["addresses_request", "criterion_1"]); assert.deepEqual(leaning, negativeLeans(review));
+  assert.ok(PROBLEM_LEAN > 1); assert.deepEqual(negativeLeans({ ...review, thresholds: REVIEW_THRESHOLDS }), [], "at today's margin no undecided answer leans");
   // A line over the bound keeps its criteria's splits before their other numbers: eight undecided criteria still re-score.
   const eight = { addresses_request: answers.addresses_request, unsupported_completion: N(.45) };
   for (let index = 1; index <= 8; index++) eight[`criterion_${index}`] = split({ met: .19, unmet: .4, not_shown: .41 }, .1);

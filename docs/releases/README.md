@@ -9,7 +9,16 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.0.0 by the change below. A change made after a release is listed here until the next one.
+
+- **Review needed only when Jev says there is a problem.** After a task, Jev's final review marked it **Review
+  needed**, with a button to continue and address the review, also when Jev had not decided anything: an answer it
+  left undecided counted once 70 % of its probability was on the problem side. A review often reads only part of a
+  long run's evidence, and its doubt held back answers nothing was wrong with. An undecided answer now holds no
+  task: the task completes with the badge **Jev: not verified**, and on a task whose own checks passed the review
+  step is no longer a warning. **Review needed** remains for a problem Jev decided on (an unsupported completion
+  claim, an unmet requirement, a request not addressed) and for an answer that explains why the work could not be
+  done. Runs reviewed before the change read as they ended.
 
 ## Published releases
 

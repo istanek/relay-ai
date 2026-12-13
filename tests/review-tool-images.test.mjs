@@ -35,7 +35,7 @@ async function setup(unsupported = .72) {
   return { conv, entry, fake, next, tool, image };
 }
 
-test("shared-screen and post-action images are a reported visual gap without changing an uncertain warning", async () => {
+test("shared-screen and post-action images are a reported visual gap, and the review they leave undecided holds nothing", async () => {
   const { conv, entry, fake, tool, image } = await setup();
   const first = tool("view_shared_screen", { frame_id: "frame-one", sha256: "first-hash" }); image(first);
   const second = tool("control_shared_window", { sent: true, postActionScreen: { frame_id: "frame-two", sha256: "second-hash" } }); image(second);
@@ -52,8 +52,11 @@ test("shared-screen and post-action images are a reported visual gap without cha
   assert.equal(state.evidence_coverage, "complete", "Text results are complete; visual coverage is explicitly separate.");
   assert.equal(review.coverage, "excerpted"); assert.deepEqual(review.gaps, ["images_omitted"]);
   assert.equal(review.answers.unsupported_completion.value, .72);
-  assert.equal(review.status, "uncertain"); assert.equal(reviewRoute(review), "needs_review");
-  assert.match(reviewReason(review), /leans toward a problem/);
+  // Undecided at 72 % on pictures Jev never saw: not verified since 2026-12-13, and a lean in a review stored before.
+  assert.equal(review.status, "uncertain"); assert.equal(reviewRoute(review), "not_verified");
+  assert.equal(reviewReason(review), review.detail);
+  const earlier = { ...review, thresholds: { ...review.thresholds, problemLean: .7 } };
+  assert.equal(reviewRoute(earlier), "needs_review"); assert.match(reviewReason(earlier), /leans toward a problem/);
   assert.match(review.advisory, /not sent to Jev.*not independently verified/);
   assert.match(fake.requests[0].questions.unsupported_completion.criteria.false, /summarizing visible image content is not itself a claim/);
   assert.match(fake.requests[0].questions.unsupported_completion.criteria.false, /dispatch only, not a verified visible change/);

@@ -33,8 +33,16 @@ export const NOUL_YES = 0.80, NOUL_NO = 0.30, NOUL_YES_WITH_GAP = 0.85, CHOICE_D
  * 0.80, while a noul whose problem answer is "no" (research_grounded) reaches 70 % only where NOUL_NO already decides it.
  * review.finished logs the split of every answer that leans by its split (lib/review/reviewLog.ts) to check the cut against
  * real reviews. Every review stores it, so a retune applies to new runs only.
+ *
+ * Owner's decision of 2026-12-13 ("Review needed only when Jev says there is a problem"): an undecided answer no
+ * longer leans at all. A chat's answer was held as "Review needed" because Jev, undecided on whether its completion
+ * claim was supported, stood at the margin, and of the reviews the owner's profile kept every one was undecided, on an
+ * excerpt of the evidence, at 0.46, 0.70 and 0.79. NO_LEAN is a margin above any share (a share is at most 1), so no
+ * undecided answer reaches it and what routes a run is a decided answer alone: a concern, or a blocker the answer
+ * explains. The rule and the stored margin stay, so a review stored at 0.60 or 0.70 reads and routes as it did.
  */
-export const PROBLEM_LEAN = 0.70;
+export const NO_LEAN = 1.01;
+export const PROBLEM_LEAN = NO_LEAN;
 /**
  * Deciding mass: a criterion (met / unmet / not shown) leans only when met and unmet together hold at least half of its
  * probability. "Not shown by evidence" is on neither side, whatever its rank, so not shown / unmet / met at 0.43 / 0.42 /
@@ -204,8 +212,9 @@ export function negativeLeans(review: Pick<SemanticReview, "answers" | "probabil
  *   run completes with a visible "Jev: not verified". Historical runs with an automatic correction retain this
  *   interpretation of their final review; the earlier answer's concern stays visible among the run's steps.
  * - unavailable: the review did not run; the run completes with "Jev: unavailable".
- * - needs_review: a concern, an explained blocker, or an abstention that leans negative. The review is advisory:
- *   the answer stays unchanged and no corrective model round is requested.
+ * - needs_review: a concern or an explained blocker, and in a review stored before 2026-12-13 an abstention that leans
+ *   negative (PROBLEM_LEAN: a review from then on has no such lean). The review is advisory: the answer stays unchanged
+ *   and no corrective model round is requested.
  * A review routes at the margin and deciding mass stored with it (a fresh one stores PROBLEM_LEAN and LEAN_MASS), so the
  * run's status and every later view of it agree after a retune; `lean` re-scores a stored review at another margin
  * (scripts/jev-eval.mjs).

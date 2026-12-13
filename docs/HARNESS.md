@@ -740,14 +740,15 @@ which are stored with every review.
 | Route | When | The run |
 |---|---|---|
 | `supported` | every judgment is favorable | completes |
-| `not_verified` | Jev abstained without leaning toward a problem, or judged favorably on excerpts only | completes, marked "Jev: not verified" |
+| `not_verified` | Jev left a question undecided, or judged favorably on excerpts only | completes, marked "Jev: not verified" |
 | `unavailable` | the review did not run | completes, marked "Jev: unavailable" |
-| `needs_review` | a concern, an explained blocker, or an abstention whose problem side holds at least `PROBLEM_LEAN` (0.70) of the deciding probability | ends as `needs_review` with Jev's reason, unless one of the rules below applies |
+| `needs_review` | a concern or an explained blocker: an answer Jev decided on the problem side. An answer it left undecided holds no run since 2026-12-13; in a review stored before, one whose problem side held at least the stored margin (0.70) did | ends as `needs_review` with Jev's reason, unless one of the rules below applies |
 
-- **Advisory on verified work.** When the task's verification passed and is current, an `uncertain` review is a
-  warning shown with the result and the run completes. Where the review would otherwise have held the answer back, the
-  review step's own line adds that the verified result stands. The same holds for a specialist that delivered all its
-  files and for a consultant whose answer delivers findings. A `concern` still holds the answer back.
+- **Advisory on verified work.** When the task's verification passed and is current, an `uncertain` review does not
+  hold the run: it completes, and the review step says "not verified". Where the review would otherwise have held
+  the answer back (an explained blocker), the review step's own line adds that the verified result stands. The same
+  holds for a specialist that delivered all its files and for a consultant whose answer delivers findings. A
+  `concern` still holds the answer back.
 - **One repair per specific finding.** When the review names a defect that evidence backs (a requirement decided unmet
   with high confidence, a source passage that contradicts a claim, a citation with no recorded source),
   `decideReviewRecovery` (`lib/review/reviewRecovery.ts`) asks for a complete revised answer; meanwhile only reading,
