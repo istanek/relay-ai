@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { isImageProjector, isModelWeightFile } from "../lib/models/modelFiles.ts";
-import { selectImageProjector, modelImageSupport, preparedProjector } from "../lib/models/modelVision.ts";
+import { managedModelSnapshot, selectImageProjector, modelImageSupport, preparedProjector } from "../lib/models/modelVision.ts";
 import { modelHome, startModelDownload, prepareModelImageSupport, checkModelImageSupport, checkModelDownload, listDownloads, cancelDownload, stopModelDownloads, hubManifest } from "../lib/models/modelLibrary.ts";
 import { listLocalModels, loadLocalModel, localServerState, stopLocalServer } from "../lib/models/localModels.ts";
 import { listOfflineModels } from "../lib/models/offlineModels.ts";
@@ -323,4 +323,25 @@ test("Stop aborts projector verification before any process launch or endpoint r
   mock.method(globalThis, "fetch", () => assert.fail("No endpoint request during cancelled verification"));
   const loading = loadLocalModel(s.file), rejected = assert.rejects(loading, /abort/i); await hashing; await stopLocalServer(); await rejected;
   assert.equal(globalThis.sparkChatLlama.controller, undefined);
+});
+
+// The owner's Qwen4 of 2026-12-13: a split model whose two files are in a subfolder of their repository's snapshot, so
+// its spark-model.json is one folder above the model. 2.9.0 and 3.0.0 failed on Load there with "dirname is not defined":
+// the source was right, the production build left the step to the parent folder unbound (scripts/check-built-references.mjs).
+test("a model in a subfolder of its snapshot is found from the metadata above it, up to eight folders, never the root's", () => {
+  setup();
+  const snapshot = join(modelHome(), "unsloth--Qwen4-35B-A3B-GGUF"), shard = "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
+  const deep = "a/b/c/d/e/f/g/deep.gguf", tooDeep = "a/b/c/d/e/f/g/h/too-deep.gguf";
+  for (const path of [shard, deep, tooDeep, "beside.gguf"]) { mkdirSync(dirname(join(snapshot, path)), { recursive: true }); writeFileSync(join(snapshot, path), weight); }
+  const metadata = { format: "gguf", repo: "unsloth/Qwen4-35B-A3B-GGUF", revision, files: [shard, deep, tooDeep, "beside.gguf"] };
+  writeFileSync(join(snapshot, "spark-model.json"), JSON.stringify(metadata));
+  const found = managedModelSnapshot(join(snapshot, shard), modelHome());
+  assert.equal(found.directory, snapshot); assert.equal(found.modelPath, shard); assert.equal(found.metadata.repo, "unsloth/Qwen4-35B-A3B-GGUF");
+  assert.equal(managedModelSnapshot(join(snapshot, "beside.gguf"), modelHome()).modelPath, "beside.gguf", "a model beside its metadata, as before");
+  assert.equal(managedModelSnapshot(join(snapshot, deep), modelHome()).modelPath, deep, "the eighth folder up is still read");
+  assert.equal(managedModelSnapshot(join(snapshot, tooDeep), modelHome()), undefined, "the ninth is not");
+  // Metadata in the library's root belongs to no model: the walk stops below it.
+  const loose = join(modelHome(), "loose"); mkdirSync(loose); writeFileSync(join(loose, "model.gguf"), weight);
+  writeFileSync(join(modelHome(), "spark-model.json"), JSON.stringify({ ...metadata, files: ["loose/model.gguf"] }));
+  assert.equal(managedModelSnapshot(join(loose, "model.gguf"), modelHome()), undefined);
 });

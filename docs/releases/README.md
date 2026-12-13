@@ -9,7 +9,16 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.0.0 by the change below. A change made after a release is listed here until the next one.
+
+- **A model in a subfolder of its download loads.** In 2.9.0 and 3.0.0, **Load** failed with "dirname is not
+  defined" for every model whose files are in a subfolder of the repository they were downloaded from, as the two
+  files of a split model often are (found with Qwen4-35B-A3B-UD-Q4_K_XL on 13 December 2026). A model beside its
+  download record loaded as before. The source was right: the production build had dropped the import from one call,
+  so no test of the source could see it. The code no longer has the shape the build got wrong, and every release
+  build is now read for a name that nothing binds before anything is packaged from it
+  (`scripts/check-built-references.mjs`); the builds of 2.9.0 and 3.0.0 fail that check on this one name and on
+  nothing else.
 
 ## Published releases
 
