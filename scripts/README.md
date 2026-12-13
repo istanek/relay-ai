@@ -29,6 +29,7 @@ suite or the launcher in the repository root call. Everything in the later secti
 | `ui-checks.mjs` | `npm run test:ui`; `release-macos.yml` | Runs the UI checks one after another against one build (section "UI checks") |
 | `ui-packaged.mjs` | `release-macos.yml` | Drives a packaged app on a fresh profile; takes the executable's path |
 | `release.mjs` | `npm run dist`, `dist:mac`, `dist:linux`; the packaging jobs of both pipelines | Builds, stages, audits and packages the installers per architecture; writes `manifest-<platform>-<arch>.json` and `SHA256SUMS.txt` |
+| `check-built-references.mjs` | `bundle.mjs`, at the end of every production build; by hand with `--build-dir=<folder>` | Reads a production build's server code and fails when it reads a name that nothing binds: an import the build lost, which the source and every test of the source cannot show |
 | `release-audit.mjs` | `npm run release:audit -- <staged app folder>`; imported by `release.mjs` and the staging scripts | Refuses links, private or development files, known credential values and private keys in a staged app |
 | `audit-release-architecture.mjs` | GitLab `windows-preview` | Read-only audit of the built Windows installers: executable and native-module architecture, payload manifest, locked native packages, checksums |
 | `check-ci-host.mjs` | GitLab `verify` and packaging jobs; `release-macos.yml`; `build-macos.command` | Read-only host checks (Node version, platform, architecture; with `--native-modules` the installed native modules); writes `tests/.tmp/ci-host-proof.json` |

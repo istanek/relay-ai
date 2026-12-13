@@ -32,7 +32,11 @@ commit. For a release:
    work in progress uses `--name=<stage> --allow-dirty`.
 2. In the stage, build without installers: `node scripts/release.mjs --win
    --arch=x64 --dir` writes the build `.next-release` and the unpacked program
-   `dist/win-unpacked`. On that build the whole UI suite passes
+   `dist/win-unpacked`. The build ends by reading the built server for a name
+   that nothing binds (`scripts/check-built-references.mjs`, run by `bundle.mjs`): 2.9.0 and 3.0.0
+   shipped one, a call that had lost its import in the build while the source was
+   right. A build with one gets no stamp, so nothing is packaged from it. On that
+   build the whole UI suite passes
    (`node scripts/ui-checks.mjs --build-dir=.next-release`), and so do the (s)
    checks that take a release stage ([../scripts/README.md](../scripts/README.md);
    each one's header gives its command). Then the smoke test of the unpacked
