@@ -659,7 +659,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
           closeRun(verdict, "stagnation", unusableResponseReason(error.message) + (budget.thoughtLimit ? thoughtCutReason(budget.thoughtLimit) : ""));
-          guardFired(options.runId, "unusable-response", { cause: error.causeKind, round }, "warn");
+          guardFired(options.runId, "unusable-response", { cause: error.causeKind, round }, "warn", error.causeKind);
           record({ outcome: "error", turn: error.result });
           continue;
         }

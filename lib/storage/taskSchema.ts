@@ -44,6 +44,10 @@ export function migrateTaskSchema(handle: DatabaseSync) {
       run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
       work TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS run_guards (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, guard TEXT NOT NULL, variant TEXT NOT NULL DEFAULT '',
+      hits INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id,guard,variant)
+    );
     CREATE TABLE IF NOT EXISTS run_context_events (
       run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
       delivery_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,

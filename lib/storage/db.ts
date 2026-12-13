@@ -1041,9 +1041,24 @@ export function restoreRuntimeNote(messageId: string, note: string) {
   db().prepare("UPDATE messages SET runtime_note = ? WHERE id = ?").run(note, messageId);
 }
 
-/** A guard of the run loop acted on a run: the one place that says so. `fields` are the guard's own facts, for the log. */
-export function guardFired(runId: string | undefined, guard: string, fields: Record<string, unknown> = {}, level: LogLevel = "info"): void {
+/**
+ * A guard of the run loop acted on a run: the one place that says so. The log gets the guard's own facts (`fields`), and
+ * the run keeps how often each guard acted (run_guards: names and counts, no text), which the experience book counts by
+ * bot and model (experienceRows in lib/review/jevOutcomeEvaluation.ts). variant: which case of a guard that has several,
+ * the kind of a cut-off response or the cause of a recovered or unusable one. A count that cannot be kept ends no run.
+ */
+export function guardFired(runId: string | undefined, guard: string, fields: Record<string, unknown> = {}, level: LogLevel = "info", variant = ""): void {
   log(level, "run.guard", { runId, guard, ...fields });
+  if (!runId) return;
+  try {
+    db().prepare("INSERT INTO run_guards (run_id,guard,variant,hits) VALUES (?,?,?,1) ON CONFLICT(run_id,guard,variant) DO UPDATE SET hits=hits+1")
+      .run(runId, guard, variant);
+  } catch { /* The log line above still says it. */ }
+}
+/** How often each guard acted on a run, as guardFired kept it. */
+export type RunGuardCount = { guard: string; variant: string; hits: number };
+export function runGuards(runId: string): RunGuardCount[] {
+  return db().prepare("SELECT guard,variant,hits FROM run_guards WHERE run_id=? ORDER BY guard,variant").all(runId) as RunGuardCount[];
 }
 
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {

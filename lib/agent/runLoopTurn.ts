@@ -124,7 +124,7 @@ type RejectedRound = { storedId: string; content: string; reasoning: string; ear
 export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: RunContext, round: RejectedRound,
   speaker: Speaker, ledger: RunLedger, counters: RecoveryCounters, reasoningChange = "", offered: readonly string[] = []): void {
   counters.streamRecoveries++;
-  guardFired(ctx.runId, "stream-recovery", { endpoint: speaker.endpoint.id, model: speaker.model });
+  guardFired(ctx.runId, "stream-recovery", { endpoint: speaker.endpoint.id, model: speaker.model, cause: error.causeKind }, "info", error.causeKind);
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
@@ -171,7 +171,7 @@ export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId:
   if (cutoff.thinkingLimit) budget.thoughtLimit = cutoff.thinkingLimit;
   if (round !== undefined) counters.lastOutputRecoveryRound = round;
   guardFired(ctx.runId, "output-recovery", { kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
-    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) });
+    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) }, "info", cutoff.thinkingLimit ? "thinking-limit" : cutoff.kind);
   const reasoningChange = reduceOutputReasoning(cfg);
   const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
   const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);
