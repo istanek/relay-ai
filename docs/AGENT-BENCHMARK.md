@@ -125,6 +125,36 @@ case the fields are the owner's; a teammate's thinking is in its own run. With `
 option sets the same things and the scripted provider thinks nothing, so the numbers are zero:
 only `--real` measures a model.
 
+## Compare two reports
+
+```powershell
+node scripts/agent-benchmark.mjs --real --repeat 3 --out tests/.tmp/bench/before
+# change one thing: the model, its reasoning, a persona
+node scripts/agent-benchmark.mjs --real --repeat 3 --out tests/.tmp/bench/after
+node scripts/agent-benchmark-compare.mjs tests/.tmp/bench/before/results.json tests/.tmp/bench/after/results.json
+```
+
+`scripts/agent-benchmark-compare.mjs` reads two reports of the same suite and says whether the
+second is worse than the first. It is the rule a change can be kept or taken back by without
+anyone reading the reports:
+
+| Exit code | Verdict | When |
+| --- | --- | --- |
+| 0 | `same` or `better` | No case passes less often than in the baseline, and every case of the baseline was run |
+| 1 | `worse` | A case passes less often, or a case of the baseline is missing from the candidate |
+| 2 | not comparable | Another suite, mock against real, cases or a grader that changed (`fixtureSha256`), or a file that is not a report |
+
+A case is compared by how many of its attempts passed, so a candidate that fixes two cases and
+breaks one is worse. Time, reported tokens and recorded thought are shown as totals over the
+shared cases with their ratios and never decide the verdict; a candidate that takes more than
+`--slower` times the baseline's time (1.25 by default) is marked slower. `--json` prints the
+result for another program, `--out` also writes the Markdown to a file, and
+`--allow-fixture-change` matches cases by id across reports whose fixtures differ.
+
+With one attempt per case a difference of one case can be chance, and the comparison says so
+when either side has fewer than three. It compares outcomes; it does not test whether a
+difference is significant.
+
 ## Harness reliability regressions
 
 ```powershell
