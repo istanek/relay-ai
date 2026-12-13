@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "../types";
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
-import { log } from "../platform/log";
+import { log, type LogLevel } from "../platform/log";
 import { currentProcessOwner, runOwnerAlive } from "../platform/processOwner";
 import { finalRunOutcome } from "../agent/runLifecycle";
 import { deletionJournals, enqueueDeletionProjection, migrateDeletionOutbox } from "./deletionOutboxSchema";
@@ -1039,6 +1039,11 @@ export function appendRuntimeNote(messageId: string, note: string) {
  * row's note before that request. */
 export function restoreRuntimeNote(messageId: string, note: string) {
   db().prepare("UPDATE messages SET runtime_note = ? WHERE id = ?").run(note, messageId);
+}
+
+/** A guard of the run loop acted on a run: the one place that says so. `fields` are the guard's own facts, for the log. */
+export function guardFired(runId: string | undefined, guard: string, fields: Record<string, unknown> = {}, level: LogLevel = "info"): void {
+  log(level, "run.guard", { runId, guard, ...fields });
 }
 
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {

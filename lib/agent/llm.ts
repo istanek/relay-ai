@@ -1,5 +1,5 @@
 import { appendRuntimeNote, delegatedRunEndings, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks,
-  saveRunContextBlock, taskWorkerRuns, updateMessage } from "../storage/db";
+  guardFired, saveRunContextBlock, taskWorkerRuns, updateMessage } from "../storage/db";
 import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
@@ -375,7 +375,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const omitted = lastOmitted = new Set(prepared.omittedIds);
       if (first || pass === 3 || sameTold(visibleTold(statements, assumed), visibleTold(statements, omitted))) {
         const stated = visibleTold(statements, omitted).limit ?? budget.outputCeiling;
-        if (stated > cfg.maxTokens) log("warn", "run.guard", { runId: options.runId, guard: "stated-limit", stated, maxTokens: cfg.maxTokens });
+        if (stated > cfg.maxTokens) guardFired(options.runId, "stated-limit", { stated, maxTokens: cfg.maxTokens }, "warn");
         sourceBytes = sourceReadBudget(conversationId, budgetedConfig(), root, pressure, speaker.bot);
         return prepared;
       }
@@ -599,7 +599,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           if (content || reasoning || options.signal?.aborted || !isContextRejection(error)) throw error;
           const reported = reportedContextLimit(error);
           const smallerCapacity = reported !== undefined && reported < cfg.contextTokens!;
-          log("info", "run.guard", { runId: options.runId, guard: "context-retry", reported: reported ?? null, limit: cfg.contextTokens });
+          guardFired(options.runId, "context-retry", { reported: reported ?? null, limit: cfg.contextTokens });
           record({ outcome: "context-retry" });
           if (smallerCapacity) shrinkToReportedContext(cfg, budget, reported);
           if (smallerCapacity) logCapacity(ledger.speed, options.runId, cfg, { outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot, conversationId), reported: true });
@@ -659,7 +659,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
           closeRun(verdict, "stagnation", unusableResponseReason(error.message) + (budget.thoughtLimit ? thoughtCutReason(budget.thoughtLimit) : ""));
-          log("warn", "run.guard", { runId: options.runId, guard: "unusable-response", cause: error.causeKind, round });
+          guardFired(options.runId, "unusable-response", { cause: error.causeKind, round }, "warn");
           record({ outcome: "error", turn: error.result });
           continue;
         }
@@ -842,7 +842,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // recorded evidence, so finished, verified work completes; anything else ends as needs_review.
       if (!verdict.finalReason && progress.shouldStop()) {
         closeRun(verdict, "stagnation", progress.reason());
-        log("warn", "run.guard", { runId: options.runId, guard: "stagnation", rounds: ledger.rounds, toolCalls: ledger.toolCount });
+        guardFired(options.runId, "stagnation", { rounds: ledger.rounds, toolCalls: ledger.toolCount }, "warn");
       }
     }
     return { status: verdict.status, reason: verdict.finalReason, stats: stats() };
