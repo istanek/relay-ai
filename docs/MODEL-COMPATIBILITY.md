@@ -26,11 +26,18 @@ The hardware overview shows RAM, available RAM, GPU identity/VRAM where measured
 disk space and unified memory. NVIDIA's N1X is recognized by its full device name
 (`nvidiaUnified` in `lib/models/modelHardware.ts`) in both the NVIDIA and the Windows
 fallback probe; its RAM and GPU memory are counted once, as for GB10. On Windows, N1X
-reports only the GPU's dedicated carve-out (16,320 MiB on the 64 GiB machine), memory
-the operating system does not count as RAM; a unified GPU total below half of RAM is
-taken as such a carve-out and added to RAM before the 70% allowance (46.2 + 15.9 GiB
-gives a 43.5 GiB budget). A unified GPU that reports about the whole pool is not added
-again. This does not measure the CUDA allocation limit.
+reports only the memory set aside for the GPU, which the operating system does not
+count as RAM: 16,320 MiB of a 64 GiB computer, 72 GiB of a 128 GiB one. That memory is
+added to RAM before the 70% allowance (46.2 + 15.9 GiB gives a 43.5 GiB budget, 54.4 +
+72 GiB an 88.5 GiB one). How much of a unified GPU's reported memory lies beside RAM is
+what is installed and not counted as RAM, as far as the GPU reports it
+(`memoryBesideRam` in `lib/models/modelFit.ts`); the installed memory is read once per
+start from the computer's memory modules (`Win32_PhysicalMemory`, Windows only). Where
+it could not be read, the size decides as it did before: a total below half of RAM is
+such a part, and any other total is taken for the whole pool and is not added again
+(GB10), since a guess that is too high would recommend a model that does not fit. Until
+2026-12-13 the size alone decided, so the 128 GiB computer planned with 38 GiB. This
+does not measure the CUDA allocation limit.
 
 The two models use hybrid architectures: only every fourth layer keeps a
 key/value cache. When the GGUF header names `full_attention_interval`, the cache

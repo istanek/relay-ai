@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { inspectHardware, parseNvidiaMemory, availableDisk } from "../lib/models/modelHardware.ts";
-import { assessModelFit, checkpointBytes, contextMemory, CTX_CHECKPOINTS, estimateKv, memoryPlan, RECURRENT_STATE_BYTES, recurrentStateBytes, SERVER_SLOTS } from "../lib/models/modelFit.ts";
+import { assessModelFit, checkpointBytes, contextMemory, CTX_CHECKPOINTS, estimateKv, memoryBesideRam, memoryPlan, RECURRENT_STATE_BYTES, recurrentStateBytes, SERVER_SLOTS } from "../lib/models/modelFit.ts";
 import { ggufHeader, laguna, llama, qwen35, qwen3next } from "./ggufFixture.mjs";
 import { ggufMemoryMetadata } from "../lib/models/modelMemoryMetadata.ts";
 import { checkModelDownload, listDownloads, stopModelDownloads } from "../lib/models/modelLibrary.ts";
@@ -158,4 +158,60 @@ test("RTX Spark N1X plans with RAM plus the GPU's dedicated memory, so Qwen3-Cod
   assert.equal(full.status, "not-recommended"); assert.ok(full.reasons.some(reason => /context memory need 47\.\d GiB/.test(reason)));
   assert.ok(full.suggestions.some(suggestion => suggestion.includes("Server context window")));
   assert.equal(memoryPlan(n1x({ ramTotal: 48 * GiB, gpus: [{ name: "NVIDIA GB10", total: 46 * GiB, free: 40 * GiB, unified: true }] })).capacity, 48 * GiB * .7, "a unified GPU reporting about the whole pool is not counted twice");
+});
+
+// The owner's 128 GiB RTX Spark N1X (report of 2026-12-13): Windows counts 54.4 GiB as RAM and the GPU reports the 72 GiB set
+// aside for it. A total of half of RAM or more was read as the whole pool, so the budget was 70% of 54.4 GiB and
+// Qwen4-35B-A3B-UD-Q4_K_XL (33.8 GiB in two files), which loads and leaves RAM free, was "Not recommended for this computer".
+const N1X_128 = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)";
+const n1x128 = (extra = {}) => hardware({ arch: "arm64", ramTotal: Math.round(54.4 * GiB), ramAvailable: Math.round(33.3 * GiB), installedMemory: 128 * GiB,
+  gpus: [{ name: N1X_128, total: 73728 * 1024 ** 2, free: 69532 * 1024 ** 2, unified: true }], ...extra });
+const qwen4 = h => assessModelFit({ hardware: h, weightBytes: 24719106144 + 11520258240, downloadBytes: 0, metadata: { architecture: "qwen4exp" }, contextTokens: 262144 });
+const gib = bytes => Number((bytes / GiB).toFixed(1));
+
+test("a unified GPU's memory beside RAM is counted whatever its size, by what is installed and the system does not count", () => {
+  const plan = memoryPlan(n1x128());
+  assert.deepEqual([gib(plan.carveOut), gib(plan.capacity), gib(plan.available)], [72, 88.5, 88.5], "54.4 GiB of RAM and the GPU's 72 GiB, less the 30% reserve");
+  assert.equal(gib(memoryPlan(n1x128({ ramAvailable: 9 * GiB, gpus: [{ name: N1X_128, total: 72 * GiB, free: 20 * GiB, unified: true }] })).available), 28,
+    "free now: RAM less 1 GiB, and what the GPU says is free of its own");
+  const fit = qwen4(n1x128());
+  assert.equal(fit.status, "caution"); assert.equal(fit.title, "May fit, with limitations");
+  assert.ok(fit.reasons.some(reason => reason.includes("dedicated 72.0 GiB")), fit.reasons.join("\n"));
+  assert.ok(fit.reasons.some(reason => reason.includes("Context-cache memory could not be estimated")), "an architecture the estimate does not know is never a plain fit");
+  // The 64 GiB computer is as it was, with the installed memory known or not.
+  for (const installedMemory of [undefined, null, 64 * GiB]) assert.equal(memoryPlan(n1x({ installedMemory })).carveOut, 16320 * 1024 ** 2);
+  // A GPU that reports the pool the system counts adds nothing: all that is installed is RAM.
+  assert.equal(memoryPlan(n1x128({ ramTotal: 128 * GiB, gpus: [{ name: "NVIDIA GB10", total: 120 * GiB, free: 100 * GiB, unified: true }] })).carveOut, 0);
+  assert.equal(memoryBesideRam(n1x128(), null), 0, "a GPU that reports no memory adds none");
+});
+
+test("without the installed memory the size decides as before: a unified GPU's total of half of RAM or more adds nothing", () => {
+  for (const installedMemory of [undefined, null]) {
+    const unread = n1x128({ installedMemory }), plan = memoryPlan(unread);
+    assert.deepEqual([gib(plan.carveOut), gib(plan.capacity)], [0, 38.1], "never a guess that could recommend a model that does not fit");
+    assert.equal(qwen4(unread).status, "not-recommended");
+  }
+});
+
+test("the installed memory is read once on Windows for a unified GPU that reports its memory, and never guessed", async () => {
+  const asked = [];
+  const probe = answer => async (exe, args) => {
+    asked.push(exe.includes("powershell") ? "powershell" : exe);
+    if (exe === "nvidia-smi") return `${N1X_128}, 73728, 69532\n`;
+    assert.match(args.at(-1), /Win32_PhysicalMemory/);
+    return answer;
+  };
+  const input = { platform: "win32", arch: "arm64", cpu: "Fixture CPU", ramTotal: Math.round(54.4 * GiB), ramAvailable: 30 * GiB, diskFree: null };
+  const read = await inspectHardware(input, probe("137438953472\r\n"));
+  assert.equal(read.installedMemory, 128 * GiB); assert.equal(read.gpus[0].unified, true); assert.equal(gib(memoryPlan(read).capacity), 88.5);
+  assert.equal((await inspectHardware(input, probe("Access denied"))).installedMemory, null, "an answer that is not a number of bytes is no answer");
+  assert.equal((await inspectHardware(input, async exe => { if (exe === "nvidia-smi") return `${N1X_128}, 73728, 69532\n`; throw new Error("no shell"); })).installedMemory, null);
+  asked.length = 0;
+  assert.equal((await inspectHardware({ ...input, installedMemory: 128 * GiB }, probe("1"))).installedMemory, 128 * GiB);
+  assert.deepEqual(asked, ["nvidia-smi"], "a value read earlier in the process is not read again");
+  asked.length = 0;
+  const discrete = await inspectHardware(input, async exe => { asked.push(exe); return "Fixture GPU, 16384, 8192\n"; });
+  assert.equal(discrete.installedMemory, undefined); assert.deepEqual(asked, ["nvidia-smi"], "a GPU with memory of its own needs no such reading");
+  const linux = await inspectHardware({ ...input, platform: "linux" }, async exe => { asked.push(exe); return "NVIDIA GB10, 122000, 100000\n"; });
+  assert.equal(linux.installedMemory, undefined);
 });

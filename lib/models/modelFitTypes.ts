@@ -1,6 +1,9 @@
 export type HardwareSnapshot = {
   checkedAt: number; platform: string; arch: string; cpu: string;
   ramTotal: number; ramAvailable: number; diskFree: number | null;
+  /** The memory installed in the computer, where the system says (Windows: its memory modules together). It is more than
+   * ramTotal where part of it is set aside for a unified GPU; absent or null when it was not read. */
+  installedMemory?: number | null;
   gpus: { name: string; total: number | null; free: number | null; unified: boolean }[];
   notes: string[];
 };

@@ -9,7 +9,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.0.0 by the change below. A change made after a release is listed here until the next one.
+
+- **The memory fit counts GPU memory set aside beside RAM, whatever its size.** On an RTX Spark N1X under Windows
+  the GPU reports the memory set aside for it, which Windows does not count as RAM. The fit check added it to RAM
+  only while it was under half of RAM, as on the 64 GiB computer (16 GiB set aside). A 128 GiB computer with 72 GiB
+  set aside and 54.4 GiB of RAM was therefore planned with 70% of 54.4 GiB, and a 34 GiB model that loads with room
+  to spare was "Not recommended for this computer". The app now reads how much memory is installed and counts what
+  is installed beside RAM: that computer plans with 88.5 GiB.
 
 ## Published releases
 
