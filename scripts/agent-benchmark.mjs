@@ -9,11 +9,11 @@ import { benchmarkCases } from "../tests/fixtures/agent-benchmark.mjs";
 import { harnessCases } from "../tests/fixtures/harness-regression.mjs";
 import { teamCases } from "../tests/fixtures/team-benchmark.mjs";
 import { benchmarkConfig, benchmarkEnvironment, summarizeBenchmark } from "./agent-benchmark-core.mjs";
-import { benchmarkJUnit, benchmarkFailureMarkdown } from "./agent-benchmark-report.mjs";
+import { benchmarkJUnit, benchmarkFailureMarkdown, thinkingLine, thinkingTable } from "./agent-benchmark-report.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), ".."), args = process.argv.slice(2);
 if (args.includes("--help")) {
-  console.log("node scripts/agent-benchmark.mjs [--suite tasks | reliability | team] [--mock | --real] [--only id,id] [--repeat 1..5] [--seconds 10..300] [--rounds 2..24] [--out directory]\nReliability uses authored mock scenarios only. --real measures task or team fixtures through an explicitly selected provider. See docs/AGENT-BENCHMARK.md.");
+  console.log("node scripts/agent-benchmark.mjs [--suite tasks | reliability | team] [--mock | --real] [--only id,id] [--repeat 1..5] [--seconds 10..900] [--rounds 2..24] [--reasoning off|auto|low|medium|high|max] [--max-tokens 128..65536] [--out directory]\nReliability uses authored mock scenarios only. --reasoning runs the model with its thinking on (off by default) and reports what the thinking cost. --real measures task or team fixtures through an explicitly selected provider. See docs/AGENT-BENCHMARK.md.");
   process.exit(0);
 }
 let config;
@@ -29,7 +29,7 @@ const selected = cases.filter(item => !config.only.length || config.only.include
 if (!selected.length || config.only.some(id => !selected.some(item => item.id === id))) { console.error("Unknown benchmark case. Available: " + cases.map(item => item.id).join(", ")); process.exit(2); }
 const out = resolve(config.out || join(root, "tests/.tmp/agent-benchmark", suite.folder));
 mkdirSync(out, { recursive: true });
-console.log(`${config.suite} ${config.mode} benchmark: ${selected.length} cases × ${config.repeat}; ${config.mode === "mock" ? "scripted harness checks, not model-quality or real-latency evidence" : "real provider calls explicitly enabled; generated commands run with this user's OS permissions"}.`);
+console.log(`${config.suite} ${config.mode} benchmark: ${selected.length} cases × ${config.repeat}; ${config.mode === "mock" ? "scripted harness checks, not model-quality or real-latency evidence" : "real provider calls explicitly enabled; generated commands run with this user's OS permissions"}.${config.reasoning === "off" ? "" : ` Reasoning ${config.reasoning}, response limit ${config.maxTokens} tokens.`}`);
 const results = [];
 for (let attempt = 1; attempt <= config.repeat; attempt++) for (const scenario of selected) {
   const profile = mkdtempSync(join(tmpdir(), "spark-agent-benchmark-")), resultPath = join(profile, "result.json");
@@ -76,7 +76,8 @@ for (const [index, path] of fixtureFiles.entries()) {
 const report = { schema: "agent-benchmark-v1", created: new Date().toISOString(), suite: config.suite, mode: config.mode, revision, dirty,
   host: { platform: process.platform, arch: process.arch, node: process.version },
   fixtureFiles, fixtureSha256: fixtureHash.digest("hex"),
-  provider: { type: config.type, model: config.model }, limits: { secondsPerTurn: config.seconds, roundsPerTurn: config.rounds, repeats: config.repeat },
+  provider: { type: config.type, model: config.model, reasoning: config.reasoning },
+  limits: { secondsPerTurn: config.seconds, roundsPerTurn: config.rounds, repeats: config.repeat, maxTokens: config.maxTokens },
   interpretation: config.mode === "mock" ? "Scripted application regression checks only; model quality, provider latency and cost are not measured." : "Small authored development tasks, not held-out accuracy. Source research uses supplied local files; no live-web accuracy claim.",
   jev: "disabled for this task benchmark; evaluate front judgments separately", usage: "Application task-ledger tokens; missing usage is unknown, not zero. Mock token usage is synthetic. Monetary cost is not estimated.",
   summary: summarizeBenchmark(results), results };
@@ -92,9 +93,10 @@ writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2) + "\n")
 const lines = ["# Agent benchmark", "", `Suite: ${report.suite}. Mode: ${report.mode}. Revision: ${revision}${dirty ? " (working tree modified)" : ""}.`,
   `Host: ${report.host.platform}/${report.host.arch}, Node ${report.host.node}.`, report.interpretation, "",
   `Independent outcomes passed: ${report.summary.passed}/${report.summary.cases}. All turns reported completed: ${report.summary.runCompleted}/${report.summary.cases}.`,
-  `Wall time: ${report.summary.wallMs} ms. Reported ledger tokens: ${report.summary.reportedPromptTokens} input / ${report.summary.reportedCompletionTokens} output. Unknown-usage requests: ${report.summary.requestsWithUnknownUsage}; cases with no usage record: ${report.summary.casesWithoutUsage}.`, report.usage, "",
+  `Wall time: ${report.summary.wallMs} ms. Reported ledger tokens: ${report.summary.reportedPromptTokens} input / ${report.summary.reportedCompletionTokens} output. Unknown-usage requests: ${report.summary.requestsWithUnknownUsage}; cases with no usage record: ${report.summary.casesWithoutUsage}.`, report.usage, thinkingLine(report), "",
   "| case | attempt | outcome | run statuses | ms | app verification |", "| --- | --- | --- | --- | --- | --- |",
   ...results.map(row => `| ${row.id} | ${row.attempt} | ${row.passed ? "pass" : "fail"} | ${row.turns.map(turn => turn.status).join(", ") || row.failure} | ${row.wallMs} | ${row.turns.map(turn => turn.verification === null ? "not run" : turn.verification.passed ? "passed" : "failed").join(", ")} |`)];
+if (config.reasoning !== "off") lines.push(...thinkingTable(results));
 // Who did what in each team case: one line per recorded run, the owner's first.
 if (config.suite === "team") lines.push("", "## Runs of each case", "", "| case | attempt | bot | role | ended as | requests | ms |", "| --- | --- | --- | --- | --- | --- | --- |",
   ...results.flatMap(row => (row.team ?? []).map(run => `| ${row.id} | ${row.attempt} | ${run.bot} | ${run.role} | ${run.status} | ${run.requests} | ${run.elapsedMs ?? "unknown"} |`)));

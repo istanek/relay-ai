@@ -3,8 +3,30 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+/**
+ * --reasoning: the benchmark connection's Reasoning setting, as a user sets it on a connection. "off" is what every
+ * report before 2026-12-13 ran with. Thinking is the largest and least predictable part of a real run's time (the
+ * owner's first round on a remote model: 255 to 16,384 tokens of thought for tasks of one size, measured 2026-12-06),
+ * so a benchmark that switches it off hides the cost it most needs to show. "auto" leaves the choice to the model.
+ */
+export const BENCHMARK_REASONING = ["off", "auto", "low", "medium", "high", "max"];
+/** The response limit of a run without thinking, and the app's own default (RECOMMENDED_OUTPUT_TOKENS), which a
+ * thinking run gets unless --max-tokens says otherwise: a thought is spent from the same limit as the answer. */
+export const BENCHMARK_MAX_TOKENS = { quiet: 2048, thinking: 16384 };
+
+/** What a run spent on thinking, from its recorded speed and its stored rounds. tokens is null where the provider
+ * does not report them (llama.cpp); thoughtBytes is the recorded thought text and is always known. */
+export function turnThinking(stats, rows) {
+  const speed = stats?.speed ?? {}, value = name => typeof speed[name] === "number" ? speed[name] : null;
+  return { level: typeof speed.reasoningLevel === "string" ? speed.reasoningLevel : null, tokens: value("reasoningTokens"),
+    perRequest: value("reasoningPerRequest"), largest: value("reasoningMax"),
+    thoughtBytes: rows.reduce((sum, row) => sum + (row.role === "assistant" ? Buffer.byteLength(row.reasoning ?? "") : 0), 0),
+    firstContentMs: value("firstContentMs"), modelMs: value("modelMs"), cutoffs: value("cutoffs") };
+}
+
 /** Copy only OS plumbing. Neither the installed profile nor unrelated service credentials enter a worker. */
 export function benchmarkEnvironment(source, profile, config) {
+  const reasoning = config.reasoning ?? "off", maxTokens = config.maxTokens ?? BENCHMARK_MAX_TOKENS.quiet;
   const env = {};
   for (const [key, value] of Object.entries(source)) if (/^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|SYSTEMDRIVE|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|LANG|LC_ALL)$/i.test(key)) env[key] = value;
   // A disposable Windows profile must not discover every machine-installed PowerShell module.
@@ -15,12 +37,16 @@ export function benchmarkEnvironment(source, profile, config) {
     SPARK_CHAT_PROFILE: profile, SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_CHAT_DB: ":memory:", SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: join(profile, "workspace"),
     SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: "", LLAMA_MODEL_DIRS: join(profile, "no-models"), OLLAMA_LAN_DISCOVERY: "false",
     AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", IMAGE_GENERATOR_ENDPOINT: "", LLM_ENDPOINTS: "bench", LLM_BENCH_TYPE: config.type, LLM_BENCH_URL: config.url,
-    LLM_BENCH_KEY: config.key || "not-needed", LLM_MODEL: config.model, LLM_ENABLE_THINKING: "false", LLM_TEMPERATURE: "0", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "2048",
+    LLM_BENCH_KEY: config.key || "not-needed", LLM_MODEL: config.model, LLM_ENABLE_THINKING: reasoning === "off" ? "false" : "true",
+    // The connection's own setting; without it a connection is on Auto.
+    ...(reasoning === "off" || reasoning === "auto" ? {} : { LLM_BENCH_REASONING: reasoning }),
+    LLM_TEMPERATURE: "0", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: String(maxTokens),
     LLM_MAX_ROUNDS: String(config.rounds), SPARK_TASK_MAX_ROUNDS: String(config.rounds + 2), AGENT_MAX_RUN_SECONDS: String(config.seconds), SPARK_BENCHMARK_MODE: config.mode };
 }
 
 export function benchmarkConfig(args, env) {
-  const switches = new Set(["--mock", "--real"]), options = new Set(["--seconds", "--rounds", "--repeat", "--only", "--out", "--suite"]);
+  const switches = new Set(["--mock", "--real"]);
+  const options = new Set(["--seconds", "--rounds", "--repeat", "--only", "--out", "--suite", "--reasoning", "--max-tokens"]);
   for (let index = 0; index < args.length; index++) {
     if (switches.has(args[index])) continue;
     if (options.has(args[index])) { index++; continue; }
@@ -33,9 +59,14 @@ export function benchmarkConfig(args, env) {
   const suite = value("--suite", "tasks");
   if (!["tasks", "reliability", "team"].includes(suite)) throw new Error("Choose --suite tasks, reliability or team.");
   if (suite === "reliability" && mode !== "mock") throw new Error("Reliability fixtures require --mock; use --suite tasks --real to measure a provider.");
-  // A team task's time covers the owner and the teammates it waits for, so its default is longer.
-  const config = { mode, suite, seconds: integer("--seconds", { reliability: "45", team: "180" }[suite] ?? "90", 10, 300),
+  const reasoning = value("--reasoning", "off");
+  if (!BENCHMARK_REASONING.includes(reasoning)) throw new Error(`--reasoning must be one of ${BENCHMARK_REASONING.join(", ")}.`);
+  if (suite === "reliability" && reasoning !== "off") throw new Error("Reliability fixtures are scripted; --reasoning applies to the tasks and team suites.");
+  // A team task's time covers the owner and the teammates it waits for, so its default is longer. One thinking round
+  // of a remote model took 386 s (2026-12-05), so the limit reaches further than a run without thinking ever needed.
+  const config = { mode, suite, seconds: integer("--seconds", { reliability: "45", team: "180" }[suite] ?? "90", 10, 900),
     rounds: integer("--rounds", { reliability: "24", team: "16" }[suite] ?? "12", 2, 24), repeat: integer("--repeat", "1", 1, 5),
+    reasoning, maxTokens: integer("--max-tokens", String(BENCHMARK_MAX_TOKENS[reasoning === "off" ? "quiet" : "thinking"]), 128, 65536),
     only: value("--only", "").split(",").filter(Boolean), out: value("--out", ""), type: "openai", model: "scripted-benchmark", url: "http://127.0.0.1:9/v1", key: "" };
   if (mode === "real") {
     if (!env.SPARK_BENCHMARK_URL || !env.SPARK_BENCHMARK_MODEL) throw new Error("--real requires SPARK_BENCHMARK_URL and SPARK_BENCHMARK_MODEL; installed settings are never read.");
@@ -107,5 +138,14 @@ export function summarizeBenchmark(results) {
     reportedPromptTokens: results.reduce((sum, row) => sum + (row.usage?.reportedPromptTokens ?? 0), 0),
     reportedCompletionTokens: results.reduce((sum, row) => sum + (row.usage?.reportedCompletionTokens ?? 0), 0),
     requestsWithUnknownUsage: results.reduce((sum, row) => sum + (row.usage?.unknownRequests ?? 0), 0),
-    casesWithoutUsage: results.filter(row => !row.usage).length };
+    casesWithoutUsage: results.filter(row => !row.usage).length, ...summarizeThinking(results) };
+}
+
+/** Thinking over every turn of every case. Tokens count only the turns whose provider reported them. */
+function summarizeThinking(results) {
+  const turns = results.flatMap(row => row.turns ?? []).map(turn => turn.thinking).filter(Boolean);
+  const known = turns.filter(thinking => thinking.tokens !== null);
+  return { reasoningTokens: known.length ? known.reduce((sum, thinking) => sum + thinking.tokens, 0) : null,
+    turnsWithReasoningTokens: known.length, thoughtBytes: turns.reduce((sum, thinking) => sum + thinking.thoughtBytes, 0),
+    outputCutoffs: turns.reduce((sum, thinking) => sum + (thinking.cutoffs ?? 0), 0) };
 }

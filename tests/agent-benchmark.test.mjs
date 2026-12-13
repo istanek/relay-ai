@@ -110,3 +110,62 @@ test("explicit real mode uses only its selected connection and key, exercised ag
     assert.ok(!raw.includes("selected-benchmark-key") && !raw.includes("unrelated-secret"));
   } finally { await provider.close(); temp.cleanup(); }
 });
+
+test("--reasoning sets the connection's thinking and its response limit, and off stays what every earlier report ran with", () => {
+  const env = args => benchmarkEnvironment({ PATH: "safe-path" }, "C:/isolated", benchmarkConfig(args, {}));
+  const quiet = env([]);
+  assert.equal(quiet.LLM_ENABLE_THINKING, "false"); assert.equal(quiet.LLM_MAX_TOKENS, "2048"); assert.equal("LLM_BENCH_REASONING" in quiet, false);
+  // A caller that builds its own configuration, as before the option existed, gets the same environment.
+  const { reasoning: _reasoning, maxTokens: _maxTokens, ...earlier } = benchmarkConfig([], {});
+  assert.deepEqual(benchmarkEnvironment({ PATH: "safe-path" }, "C:/isolated", earlier), quiet);
+  const high = env(["--reasoning", "high"]);
+  assert.equal(high.LLM_ENABLE_THINKING, "true"); assert.equal(high.LLM_BENCH_REASONING, "high");
+  assert.equal(high.LLM_MAX_TOKENS, "16384", "a thought is spent from the response limit, so a thinking run gets the app's own default");
+  const auto = env(["--reasoning", "auto"]);
+  assert.equal(auto.LLM_ENABLE_THINKING, "true"); assert.equal("LLM_BENCH_REASONING" in auto, false, "Auto is a connection with no setting of its own");
+  assert.equal(env(["--reasoning", "low", "--max-tokens", "4096"]).LLM_MAX_TOKENS, "4096");
+  assert.equal(env(["--max-tokens", "1024"]).LLM_MAX_TOKENS, "1024");
+  assert.throws(() => benchmarkConfig(["--reasoning", "deep"], {}), /--reasoning must be one of off, auto, low, medium, high, max/);
+  assert.throws(() => benchmarkConfig(["--suite", "reliability", "--reasoning", "high"], {}), /scripted/);
+  assert.throws(() => benchmarkConfig(["--max-tokens", "64"], {}), /--max-tokens/);
+  assert.equal(benchmarkConfig(["--seconds", "900"], {}).seconds, 900);
+  assert.throws(() => benchmarkConfig(["--seconds", "901"], {}), /--seconds/);
+});
+
+test("a run with thinking on asks the model to think and reports what the thinking cost, without its text", async () => {
+  const temp = tempWorkspace(), root = fileURLToPath(new URL("..", import.meta.url)), bodies = [];
+  const THOUGHT = "PRIVATE-THOUGHT the file may be missing, so read it before anything else.";
+  const provider = await fakeProvider((body, response) => {
+    if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Benchmark" } }] }));
+    bodies.push(body);
+    reply(response, bodies.length === 1 ? { thinking: THOUGHT, calls: [{ name: "read_file", args: { path: "missing-input.csv" } }] }
+      : { content: "Please provide missing-input.csv; it is missing and no output file was created." });
+  });
+  const run = (out, extra) => new Promise((accept, reject) => {
+    const child = spawn(process.execPath, ["scripts/agent-benchmark.mjs", "--real", "--only", "en-missing-input", "--out", out, ...extra], {
+      cwd: root, windowsHide: true, stdio: "ignore", env: { ...process.env, SPARK_BENCHMARK_URL: provider.url, SPARK_BENCHMARK_MODEL: "thinking-model" } });
+    child.on("error", reject); child.on("close", accept);
+  });
+  try {
+    assert.equal(await run(join(temp.path, "high"), ["--reasoning", "high"]), 0);
+    const asked = bodies.splice(0);
+    assert.ok(asked.length >= 2);
+    assert.ok(asked.every(body => body.chat_template_kwargs?.enable_thinking === true), "every request of the run asks for thinking");
+    assert.ok(asked.every(body => body.max_tokens <= 16384 && body.max_tokens > 2048), "and has the app's own response limit to spend");
+    const raw = readFileSync(join(temp.path, "high", "results.json"), "utf8"), report = JSON.parse(raw);
+    assert.equal(report.summary.passed, 1);
+    assert.equal(report.provider.reasoning, "high"); assert.equal(report.limits.maxTokens, 16384);
+    const thinking = report.results[0].turns[0].thinking;
+    assert.equal(thinking.level, "high"); assert.equal(thinking.thoughtBytes, Buffer.byteLength(THOUGHT));
+    assert.equal(report.summary.thoughtBytes, Buffer.byteLength(THOUGHT));
+    const markdown = readFileSync(join(temp.path, "high", "report.md"), "utf8");
+    assert.match(markdown, /Reasoning: high\. Response limit: 16384 tokens\./); assert.match(markdown, /## Thinking per turn/);
+    assert.ok(!raw.includes("PRIVATE-THOUGHT") && !markdown.includes("PRIVATE-THOUGHT"), "a report holds the size of a thought, never its text");
+
+    assert.equal(await run(join(temp.path, "off"), []), 0);
+    assert.ok(bodies.length >= 2 && bodies.every(body => body.chat_template_kwargs?.enable_thinking === false), "without the option nothing asks for thinking");
+    const quiet = JSON.parse(readFileSync(join(temp.path, "off", "results.json"), "utf8"));
+    assert.equal(quiet.provider.reasoning, "off"); assert.equal(quiet.limits.maxTokens, 2048);
+    assert.doesNotMatch(readFileSync(join(temp.path, "off", "report.md"), "utf8"), /## Thinking per turn/);
+  } finally { await provider.close(); temp.cleanup(); }
+});

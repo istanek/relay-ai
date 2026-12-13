@@ -66,7 +66,7 @@ are **not an OS sandbox**. Use an appropriate disposable machine for untrusted
 models or adversarial cases.
 
 Defaults are 90 seconds and 12 rounds per turn, one repetition. `--seconds` allows
-10–300, `--rounds` 2–24, and `--repeat` 1–5. A parent process enforces a further
+10–900, `--rounds` 2–24, and `--repeat` 1–5. A parent process enforces a further
 bounded worker deadline; on Windows it terminates that worker's process tree if
 needed. Temporary profiles are removed after each case. A locked directory is
 reported rather than silently claimed to have been removed.
@@ -85,6 +85,45 @@ credentials or generated source. The cases and oracles are public and small: the
 are useful for regression comparisons, not evidence of broad task competence or
 resistance to an adversary gaming the grader. Do not tune on this set and then
 describe the same set as independent accuracy evidence.
+
+## Run with the model's thinking on
+
+```powershell
+node scripts/agent-benchmark.mjs --real --reasoning high --only en-code-repair --seconds 600
+node scripts/agent-benchmark.mjs --suite team --real --reasoning auto --only team-consultations --seconds 600
+```
+
+Without `--reasoning` the benchmark connection runs with thinking off, as every report before
+13 December 2026 did. That hides what a real run spends most of its time on: in four of the
+owner's delegating runs on a remote model, thinking took 5 to 381 of the 23 to 407 seconds of
+model time, and one first round thought 16,384 tokens where another thought 255 for a task of a
+similar size (measured 6 December 2026). `--reasoning` takes the values of a connection's **Reasoning**
+setting, `off`, `auto`, `low`, `medium`, `high` or `max`, and sets it on the benchmark
+connection; what goes on the wire for a level depends on the provider and model, as in the app
+(`lib/models/reasoning.ts`). It applies to the tasks and team suites; the reliability suite is
+scripted and refuses it.
+
+A thought is spent from the same response limit as the answer. A run without thinking keeps
+2,048 tokens; with `--reasoning` the limit is the app's own default, 16,384, and
+`--max-tokens` (128–65536) sets another. A thinking round can take minutes, so `--seconds`
+reaches 900.
+
+Every turn of a report has `thinking`:
+
+| Field | What it is |
+| --- | --- |
+| `level` | The level the run resolved to |
+| `tokens`, `perRequest`, `largest` | Reasoning tokens of the run, the median per request and the largest request; `null` where the provider does not report them, as llama.cpp does not |
+| `thoughtBytes` | The bytes of thought the run recorded. Always known, so it is what two runs on one provider are compared by |
+| `firstContentMs` | The median time from sending a request to the first text of its answer: the thinking and the wait before it |
+| `modelMs` | All the time spent waiting for and reading the model |
+| `cutoffs` | Responses that ended at the response limit |
+
+The summary adds them up, `report.md` says them in one line and, for a run with thinking on,
+in a table per turn. A report holds sizes and times, never the text of a thought. In a team
+case the fields are the owner's; a teammate's thinking is in its own run. With `--mock` the
+option sets the same things and the scripted provider thinks nothing, so the numbers are zero:
+only `--real` measures a model.
 
 ## Harness reliability regressions
 

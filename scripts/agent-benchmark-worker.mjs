@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { benchmarkCases } from "../tests/fixtures/agent-benchmark.mjs";
-import { gradeBenchmarkTurn } from "./agent-benchmark-core.mjs";
+import { gradeBenchmarkTurn, turnThinking } from "./agent-benchmark-core.mjs";
 
 const scenario = benchmarkCases.find(item => item.id === process.argv[2]);
 const profile = process.env.SPARK_CHAT_PROFILE, workspace = process.env.AGENT_WORKSPACE;
@@ -48,6 +48,7 @@ try {
     turns.push({ turn: index + 1, status: outcome.run.status, wallMs: Math.round(performance.now() - before), ...grade,
       rounds: stats.rounds ?? null, toolCalls: stats.toolCalls ?? null, promptTokens: stats.promptTokens ?? null, completionTokens: stats.completionTokens ?? null, usageEstimated: stats.estimated ?? null,
       verification: verification ? { passed: verification.passed, checks: verification.results.length } : null,
+      thinking: turnThinking(stats, rows),
       toolErrors: rows.filter(row => row.role === "tool" && row.state === "error").length,
       answerBytes: Buffer.byteLength(outcome.answer), answerSha256: createHash("sha256").update(outcome.answer).digest("hex") });
     phase = "execute";
