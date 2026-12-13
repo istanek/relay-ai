@@ -9,7 +9,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
+The source is at 3.0.0. A change made after a release is listed here until the next one.
+
+- **Image support for a repository with DFlash drafters.** A repository that ships DFlash drafters beside a model's
+  weights (`unsloth/Qwen4-35B-A3B-GGUF` has them in its `MTP` folder) counted them as the weights of a second model,
+  so **Prepare image support** refused to pair the repository's image component: "different model families". The
+  drafters are now known as companion files, like MTP and DSpark ones, and are not offered as models to download.
 
 ## Published releases
 

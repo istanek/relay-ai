@@ -103,7 +103,7 @@ negative result before creating a job or preparing a runtime.
 ## Images with a local GGUF model
 
 The GGUF selector lists model weights, excluding image components, importance
-matrices, MTP and DSpark drafters and correction components. For a matching image
+matrices, MTP, DSpark and DFlash drafters and correction components. For a matching image
 component, **Image component included** shows its filename, size and the total
 download including the weights. An ambiguous pairing leaves the image component
 out rather than choosing an arbitrary file: the model downloads for text, **No
