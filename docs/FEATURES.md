@@ -727,6 +727,17 @@ verified, how many it held back, and the reason behind the held-back ones most o
 held nothing back does not show whether its judgments were right; routing and source-check
 accuracy need separate, labelled evaluations.
 
+**Settings → Diagnostics → Experience** counts the last 30 days of task runs for each bot on each
+model: how its own tasks and the tasks it did as a teammate ended, how many took more than one
+attempt, and what the runs met on the way. That is the guards that acted (a response recovered after
+it spent its limit on thinking or came back empty, a run closed for going on without new evidence),
+the tool calls that failed and were not made good by a later call, and calls to a tool the bot is
+not given. Counts that reach five runs and three in ten of them are said as sentences at the top.
+They are counts of what was recorded, not causes: a bot that gets the hard tasks looks worse, and a
+guard that acted is the app correcting course, not proof that the model was at fault. What a run
+met is counted from the first start of this version on; earlier runs, and the runs kept of deleted
+chats, show their outcome only. Nothing in the app decides by these counts yet.
+
 **Run details > Jev usage** shows actual Jev requests across the task, including its workers and
 Continue attempts, grouped by purpose. It includes startup routing, retries, provider-reported
 input/output tokens and measured request time. Startup decisions are visible here without newly

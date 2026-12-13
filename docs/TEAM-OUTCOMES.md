@@ -3,7 +3,8 @@
 `scripts/team-outcomes-report.mjs` reads a profile database you name and reports how each bot and model did, by
 the role it worked in and the kind of task. It is a measuring stick for changes to how a team is staffed: nothing in
 the app reads it, and it recommends nothing. The decisions about routing that Jev makes have their own report
-([JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md)); this one starts from the runs.
+([JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md)); this one starts from the runs. The experience book
+([EXPERIENCE-BOOK.md](EXPERIENCE-BOOK.md)) reads the same rows and adds what each run met on the way.
 
 ## Run it
 
