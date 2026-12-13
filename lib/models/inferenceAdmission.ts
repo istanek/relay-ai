@@ -3,7 +3,8 @@ import type { TurnTelemetry } from "./turnTelemetry";
 import { isModelRouter, loopbackName, serverId } from "./serverRole";
 
 type Observer = { onQueueWait?: (waiting: boolean) => void; telemetry?: TurnTelemetry };
-type Ticket = { limit: number; start: () => void };
+/** background: a request of work that runs without the user, which lets a request someone is waiting for go first. */
+type Ticket = { limit: number; start: () => void; background: boolean };
 type Lane = { active: Set<Ticket>; waiting: Ticket[] };
 type Runtime = { lanes: Map<string, Lane>; observer: AsyncLocalStorage<Observer> };
 // Shared across Next server chunks. A permit covers one HTTP response, never a
@@ -80,7 +81,10 @@ function pump(key: string, lane: Lane) {
     // Different connection aliases cannot enlarge an already reserved budget.
     const limit = Math.min(...[...lane.active, ...lane.waiting].map(ticket => ticket.limit));
     if (lane.active.size >= limit) break;
-    const ticket = lane.waiting.shift()!;
+    // A free place goes to the oldest request someone is waiting for, and to work without the user only when there is
+    // none: a scheduled task on the one local model no longer holds up the chat the user is in. A request that is
+    // being answered is never interrupted, and each kind keeps its order of arrival.
+    const [ticket] = lane.waiting.splice(Math.max(0, lane.waiting.findIndex(waiting => !waiting.background)), 1);
     lane.active.add(ticket);
     ticket.start();
   }
@@ -92,8 +96,12 @@ export function inferenceAdmissionSnapshot() {
     limit: Math.min(...[...lane.active, ...lane.waiting].map(ticket => ticket.limit)) }));
 }
 
-/** `model`: the model the request is for, which names its lane at a router (inferencePolicy). */
-export async function acquireInference(input: string | URL, endpoint: string, signal?: AbortSignal | null, model?: string): Promise<(() => void) | null> {
+/**
+ * `model`: the model the request is for, which names its lane at a router (inferencePolicy). `background`: the request
+ * belongs to work that runs without the user (runsUnattended in lib/team/taskCoordinator.ts) and waits behind the others.
+ */
+export async function acquireInference(input: string | URL, endpoint: string, signal?: AbortSignal | null, model?: string,
+  background = false): Promise<(() => void) | null> {
   signal?.throwIfAborted();
   const policy = inferencePolicy(input, endpoint, model);
   if (!policy) return null;
@@ -109,7 +117,7 @@ export async function acquireInference(input: string | URL, endpoint: string, si
     observer.telemetry.queueRequests = (observer.telemetry.queueRequests ?? 0) + Number(waiting);
   };
   return new Promise((resolve, reject) => {
-    const ticket: Ticket = { limit, start: () => {
+    const ticket: Ticket = { limit, background, start: () => {
       signal?.removeEventListener('abort', cancel);
       if (waiting) notify(false);
       recordWait();

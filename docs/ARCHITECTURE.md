@@ -276,7 +276,8 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   image generation and the local-server checks use the Base URL alone.
 - **Inference admission** (`lib/models/inferenceAdmission.ts`). A loopback model server answers one request at a time:
   every model request to it waits for a slot (`acquireInference`, called by `taskModelFetch`) and holds it until its
-  response has been read to the end or cancelled. A llama.cpp router is the exception: its `/props` says
+  response has been read to the end or cancelled. A free slot goes to a waiting request of a chat a person started
+  before one of work that runs without the user ([AUTONOMY.md](AUTONOMY.md), section 7). A llama.cpp router is the exception: its `/props` says
   `"role":"router"` (llama-server with several models, the llama.cpp port of NVIDIA PAIR), each of its models runs in a
   server of its own behind the one port, and each model has its own lane, so one model still answers one request at a
   time and bots on different models do not wait for each other. `lib/models/serverRole.ts` keeps what a server said it

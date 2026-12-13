@@ -674,7 +674,9 @@ stops every running task and chat and pauses, after asking once more. Scheduled 
 teammates they call share an hourly limit of model requests (300 unless you change it in
 **Settings → Agent → Advanced settings**; 0 removes it). When they reach it, the run that asks for
 one more stops and says why, you are notified, and scheduled tasks wait until the hour has room.
-Chats you start are never counted or held.
+Chats you start are never counted or held. Where a model answers one request at a time, as a local
+model does, a request of a chat you are in goes before a waiting request of a scheduled task: the
+task finishes the answer it is on and then lets your chat through.
 
 Every run opens a chat of its own, and the chat list shows one of them for a task: the chat of its
 last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search

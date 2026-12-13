@@ -180,6 +180,10 @@ export type TaskUsage = { purpose: string; endpoint: string; model: string; prom
 const HOUR_MS = 3_600_000;
 /** A run the scheduler started, or a worker directly below one: the same runs untrustedContent.ts calls unattended. */
 const UNATTENDED = "(a.run_id IN (SELECT run_id FROM scheduled_task_runs) OR a.parent_run_id IN (SELECT run_id FROM scheduled_task_runs))";
+/** Whether a run works without the user, by the same rule. */
+export function runsUnattended(runId: string): boolean {
+  return Boolean(db().prepare(`SELECT 1 FROM task_attempts a WHERE a.run_id = ? AND ${UNATTENDED}`).get(runId));
+}
 /** Model requests made since `since` by work that runs without the user. */
 export function unattendedRequestsSince(since: number): number {
   return (db().prepare(`SELECT count(*) AS n FROM task_usage u JOIN task_attempts a ON a.run_id = u.run_id WHERE u.created >= ? AND ${UNATTENDED}`)
@@ -197,7 +201,7 @@ const capNotice = globalThis as typeof globalThis & { sparkUnattendedCapNoticeAt
 /** Refuses a request of unattended work once the hour's limit is used, and says so once an hour (lib/platform/attention.ts). */
 function assertUnattendedAllowance(context: TaskContext, runId: string) {
   const cap = harnessSettings().unattendedRequestsPerHour;
-  if (!cap || !db().prepare(`SELECT 1 FROM task_attempts a WHERE a.run_id = ? AND ${UNATTENDED}`).get(runId)) return;
+  if (!cap || !runsUnattended(runId)) return;
   const now = Date.now();
   if (unattendedRequestsSince(now - HOUR_MS) < cap) return;
   taskTransaction(db(), () => appendTaskEvent(db(), context.taskId, runId, "unattended_cap_reached", { cap }));

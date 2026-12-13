@@ -9,7 +9,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.0.0 by the change below. A change made after a release is listed here until the next one.
+
+- **Your chat goes before a scheduled task in the model's queue.** Where requests to a model wait for a place, as on
+  a local server that answers one at a time, a free place now goes to a waiting request of a chat you started, or
+  of a teammate below it, before a waiting request of a scheduled task or its teammates. In 3.0.0 the queue was
+  first come, first served, so a scheduled task on the one local model held up the chat you were in. A request that
+  is being answered is never interrupted.
 
 ## Published releases
 
