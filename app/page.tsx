@@ -52,6 +52,7 @@ import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConvers
 import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/models/offlineModels";
+import { sameGgufModel } from "@/lib/models/modelFiles";
 import TurnResponses, { replyLanguage, StepRows } from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/team/botConversationView";
 import { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
@@ -1497,7 +1498,7 @@ export default function Home() {
   const [teamOpen, setTeamOpen] = useState(false);
   const pickedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
   const serverUrl = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
-  const localSelected = Boolean(localServer?.model && pickedModel?.model === localServer.model && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverUrl(endpoint.baseUrl) === serverUrl(localServer.baseUrl)));
+  const localSelected = Boolean(localServer?.model && pickedModel && sameGgufModel(pickedModel.model, localServer.model) && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverUrl(endpoint.baseUrl) === serverUrl(localServer.baseUrl)));
   // Focus into the page's own dialogs, kept there, Escape to close and back where it was (app/useDialogFocus.ts).
   const deleteModelDialog = useDialogFocus(Boolean(deleteCandidate), localBusy === "delete" ? undefined : () => setDeleteCandidate(null));
   const deleteChatDialog = useDialogFocus(Boolean(chatToDelete), () => setChatToDelete(null));

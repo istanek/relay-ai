@@ -6,6 +6,7 @@ import { closeDb } from "../lib/storage/db.ts";
 import { listLocalModels, loadLocalModel } from "../lib/models/localModels.ts";
 import { listOfflineModels } from "../lib/models/offlineModels.ts";
 import { modelHome } from "../lib/models/modelLibrary.ts";
+import { ggufModelName, sameGgufModel } from "../lib/models/modelFiles.ts";
 import { ggufHeader, ggufModel, llama } from "./ggufFixture.mjs";
 import { tempWorkspace } from "./helpers.mjs";
 
@@ -82,4 +83,23 @@ test("discovery still excludes support files and shard tails and does not let in
   write(join(dirname(copy), "spark-model.json"), JSON.stringify({ importedFrom: [original] }));
   assert.deepEqual(new Set(listLocalModels().map(model => model.file)), new Set([first, original]));
   assert.deepEqual(readFileSync(original), bytes);
+});
+
+// Owner's report of 2026-12-13: a split model was listed, served and selected as "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002",
+// with the size of its first part only.
+test("a split model goes by its name without the part number and by the size of all its parts", () => {
+  const external = setup(), first = ggufModel(), second = Buffer.concat([ggufModel(), Buffer.alloc(4096)]);
+  const file = write(join(external, "UD-Q4_K_XL", "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"), first);
+  write(join(external, "UD-Q4_K_XL", "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"), second);
+  write(join(external, "Whole-Q4_K_M.gguf"), first);
+  const models = listLocalModels();
+  assert.deepEqual(models.map(model => [model.name, model.bytes]), [["Qwen4-35B-A3B-UD-Q4_K_XL", first.length + second.length], ["Whole-Q4_K_M", first.length]]);
+  assert.equal(models[0].file, file, "the first part is still the file the server is given");
+  assert.equal(ggufModelName("C:\\models\\Model-Q8_0-00003-of-00012.gguf"), "Model-Q8_0");
+  assert.equal(ggufModelName("folder/model.GGUF"), "model");
+  assert.equal(ggufModelName("Model-1-of-a-kind.gguf"), "Model-1-of-a-kind", "only a part number is taken off");
+  // A name saved before the change, with the part number, still means the same model.
+  assert.equal(sameGgufModel("Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002", "Qwen4-35B-A3B-UD-Q4_K_XL"), true);
+  assert.equal(sameGgufModel("Qwen4-35B-A3B-UD-Q4_K_XL", "Qwen4-35B-A3B-UD-Q4_K_M"), false);
+  assert.equal(sameGgufModel("", ""), false); assert.equal(sameGgufModel(null, "model"), false);
 });

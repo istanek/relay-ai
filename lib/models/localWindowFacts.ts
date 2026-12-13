@@ -1,22 +1,13 @@
-import { readdirSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { statSync } from "node:fs";
 import { getSetting } from "../storage/db";
-import { layoutKind, localLaunch, modelLayout } from "./localModels";
+import { layoutKind, localLaunch, modelLayout, weightBytes } from "./localModels";
+import { ggufModelName } from "./modelFiles";
 import { localWindowSetting } from "./localModelConnection";
 import { checkpointBytes, contextMemory, CTX_CHECKPOINTS, memoryPlan, runtimeOverhead } from "./modelFit";
 import { modelHardware } from "./modelHardware";
 import { modelHome } from "./modelLibrary";
 import type { ModelMemoryMetadata } from "./modelFitTypes";
 import type { LocalWindowFacts } from "./localWindow";
-
-const SHARD = /^(.*)-(\d+)-of-(\d+)\.gguf$/i;
-/** Every shard of a split model, which llama-server loads together. */
-function weightBytes(file: string): number {
-  const shard = basename(file).match(SHARD);
-  if (!shard) return statSync(file).size;
-  return readdirSync(dirname(file)).filter(name => { const match = name.match(SHARD); return match && match[1] === shard[1] && match[3] === shard[3]; })
-    .reduce((sum, name) => sum + statSync(join(dirname(file), name)).size, 0);
-}
 
 const layouts = new Map<string, { stamp: string; layout: ModelMemoryMetadata; bytes: number }>();
 function modelFacts(file: string) {
@@ -51,6 +42,6 @@ export async function localWindowFacts(): Promise<LocalWindowFacts> {
     const plan = memoryPlan(await modelHardware(modelHome()), process.env.LLAMA_NGL === "0");
     if (plan.capacity) facts.memory = { baseBytes: model.bytes + runtimeOverhead(model.bytes) + layout.fixed, perToken: layout.perToken, budget: plan.capacity };
   }
-  return { ...facts, model: basename(file, ".gguf"), trained: model.layout.context ?? null, kind, ctxCheckpoints: checkpoints,
+  return { ...facts, model: ggufModelName(file), trained: model.layout.context ?? null, kind, ctxCheckpoints: checkpoints,
     checkpointBytes: kind ? checkpointBytes(model.layout) : null };
 }

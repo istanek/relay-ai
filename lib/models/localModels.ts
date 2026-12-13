@@ -10,7 +10,7 @@ import { requestedWindow, type LocalWindowFacts, type WindowLimit } from "./loca
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
 import { CTX_CHECKPOINTS } from "./modelFit";
 import type { ModelMemoryMetadata } from "./modelFitTypes";
-import { isModelWeightFile } from "./modelFiles";
+import { ggufModelName, isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
 import { forgetBuild, rememberBuild } from "./reasoning";
@@ -139,6 +139,14 @@ function modelDirs(): { dir: string; server: string }[] {
  * which finds the rest. Same test the user's own PowerShell helper uses.
  */
 const isShardTail = (name: string) => Number(name.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) > 1;
+const SHARD = /^(.*)-(\d+)-of-(\d+)\.gguf$/i;
+/** The size of a model's weights: every part of a split model, which llama-server loads together. */
+export function weightBytes(file: string): number {
+  const shard = basename(file).match(SHARD);
+  if (!shard) return statSync(file).size;
+  return readdirSync(dirname(file)).filter(name => { const match = name.match(SHARD); return match && match[1] === shard[1] && match[3] === shard[3]; })
+    .reduce((sum, name) => sum + statSync(join(dirname(file), name)).size, 0);
+}
 
 const NEWLINE_RE = /\r?\n/;
 /** Lines from llama-server worth keeping while it decides whether to start. */
@@ -220,10 +228,13 @@ export function listLocalModels({ includeHiddenExternal = false } = {}): LocalMo
           if (typeof metadata.server === "string") executable = metadata.server;
         } catch { /* Downloaded models use the configured default runtime. */ }
       }
+      // A split model is shown and served under one name and with the size of all its parts.
+      let total = bytes;
+      try { total = weightBytes(file); } catch { /* The first part's size stands. */ }
       found.push({
         file,
-        name: basename(entry, ".gguf"),
-        bytes,
+        name: ggufModelName(entry),
+        bytes: total,
         architecture: header.architecture,
         trainedContext: header.trainedContext,
         loaded: state().file === file && !state().loading && !state().error && isAlive(state().pid),

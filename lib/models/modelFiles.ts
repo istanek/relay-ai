@@ -9,6 +9,19 @@ export function isImageProjector(path: string): boolean {
  * of a second model (lib/models/modelVision.ts). A kind missing here does not stop a download: its repository then
  * downloads without an image component (lib/models/modelLibrary.ts downloadProjector).
  */
+/**
+ * The name a GGUF model goes by: its file's name without the extension and, for a model split into several files,
+ * without the part number ("-00001-of-00002"), which says how it was cut up and nothing about the model. It is the name
+ * the local server is started with, so it is what a bot and a connection are set to. Until 2026-12-13 a split model
+ * went by its first file's whole name; a name saved then still means the same model (sameGgufModel).
+ */
+export function ggufModelName(file: string): string {
+  return (file.split(/[\\/]/).at(-1) || "").replace(/\.gguf$/i, "").replace(/-\d+-of-\d+$/i, "");
+}
+/** Whether two names are the same GGUF model, with or without a split model's part number. */
+export const sameGgufModel = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  Boolean(a && b) && (a === b || ggufModelName(a!) === ggufModelName(b!));
+
 const COMPANION_FILE = /^(?:imatrix|mtp|dspark|lilicorr)(?:[-_.]|$)/i;
 export function isModelWeightFile(path: string): boolean {
   const name = path.split(/[\\/]/).at(-1) || "";
