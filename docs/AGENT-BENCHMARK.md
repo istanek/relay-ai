@@ -198,6 +198,60 @@ With one attempt per case a difference of one case can be chance, and the compar
 when either side has fewer than three. It compares outcomes; it does not test whether a
 difference is significant.
 
+## Record one request and replay it with one change
+
+```powershell
+node scripts/request-recorder.mjs --to http://192.168.1.20:8080 --out D:\relay-requests
+# in Relay AI: give the connection the address http://127.0.0.1:3990/v1, run the task, stop the recorder, put the address back
+node scripts/request-replay.mjs D:\relay-requests\request-0001.json --to http://192.168.1.20:8080/v1 --repeat 8 --variants variants.json --extract tasks.*.bot_id
+```
+
+A whole run answers "did the task get done". Whether one change of wording, of a request field
+or of a thinking level makes a model decide differently is a smaller question, and one run
+cannot answer it: the same request gives different answers. The method that works is to send
+the exact request again several times as it was and several times with the one change, and
+count what came back. It was done by hand on 6 and 7 December 2026: which fields make a
+thinking model answer after a cut thought, and whether a line about a teammate's record moves
+the owner's choice of teammate, eight replays each way.
+
+`scripts/request-recorder.mjs` is a proxy on this computer between the app and a model
+server. Every request passes through unchanged, and each chat request is saved as one file:
+its path, its body as it went on the wire, and the response's status, size and times. A body
+holds the whole conversation, the persona and the tool list, so the folder must be outside
+the repository. No header is ever written, so no key, and no text of an answer.
+
+`scripts/request-replay.mjs` sends one recording again. `--variants` names a JSON file of
+named lists of transforms; without it the recording is sent as it was.
+
+```json
+{ "recorded": [],
+  "no thinking": [{ "set": { "chat_template_kwargs.enable_thinking": false } }],
+  "with the record": [{ "appendSystem": "\nForge: 1 of 6 tasks failed." }] }
+```
+
+| Transform | What it changes in a copy of the recorded body |
+| --- | --- |
+| `{ "set": { "a.b": value } }` | Fields by dotted path: `model`, `max_tokens`, `reasoning_effort`, `chat_template_kwargs.enable_thinking` |
+| `{ "unset": ["a.b"] }` | Removes fields |
+| `{ "appendSystem": "text" }` | Adds text to the first system message, or a system message when there is none |
+| `{ "replaceText": { "from": "…", "to": "…" } }` | In every message's text; a `from` that occurs nowhere is an error |
+| `{ "dropTool": "name" }` | Removes a tool the request offers; one it does not offer is an error |
+
+Every variant is built before anything is sent, so a mistake in one costs no request. Each
+answer is reduced to what it decided: `answer`, `empty`, `cut` (ended at the response
+limit with nothing usable), `error 502`, or `calls delegate_tasks`. `--extract` adds a
+path read from the first call's arguments (`--extract-from` names another call), so that
+"which teammate got the task" is counted and not only "it delegated":
+`calls delegate_tasks [reviewer]`. The report gives, per variant, how often each kind of
+answer came and the medians of total time, time to the first output, thought and answer
+size. It holds no text of a request or of an answer.
+
+This sends real requests: each costs what a request costs on that server, and the first one
+loads a local model. A key comes from `SPARK_REPLAY_KEY` in the environment, never from an
+argument. Only OpenAI-compatible chat completions are recorded for replay and replayed. A
+difference between variants over a handful of requests can be chance; the tool counts and
+does not test significance.
+
 ## Harness reliability regressions
 
 ```powershell
