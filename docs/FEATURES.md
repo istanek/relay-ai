@@ -653,7 +653,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
 
 - **About you** — a profile the agents read. You write it; they can propose additions.
 - **Per-bot notes** — what a bot learned from its own runs, kept with that bot, visible and
-  editable in its profile.
+  editable in its profile. A bot that gave a task's parts to two or more teammates also reads, in
+  the same lesson check, how each of them ended (who, on which part, how it ended, after how
+  long), and may keep one note about who suited which kind of part. It makes no extra model
+  request, and the note is a single task's observation, to be rechecked like any other.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it
