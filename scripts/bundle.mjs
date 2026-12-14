@@ -5,6 +5,7 @@
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { reportBuild } from "./check-built-references.mjs";
 import { cleanStandalone } from "./standalone-cleanup.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,3 +30,8 @@ if (existsSync(join(root, "public"))) {
   cpSync(join(root, "public"), join(standalone, "public"), { recursive: true });
   console.log("copied public");
 }
+
+// Last, the finished build is read for a name that nothing binds: an import the build lost while the source was right,
+// which 2.9.0 and 3.0.0 shipped (scripts/check-built-references.mjs). A build that has one fails here, so a release
+// gets no stamp from it and a preview is not handed over with it.
+if (reportBuild(join(root, buildDir)) !== 0) process.exit(1);

@@ -31,8 +31,18 @@ export function managedModelSnapshot(file: string, root: string): ModelSnapshot 
   if (rel.split(sep).some(part => part.startsWith("."))) throw new Error("Unpublished model staging files cannot be prepared.");
   const info = lstatSync(target);
   if (!info.isFile()) throw new Error("The model must be a regular file.");
-  let folder = dirname(target);
-  for (let depth = 0; depth < 8 && folder !== resolve(root); depth++, folder = dirname(folder)) {
+  // The model's own folder and up to seven above it, below the root. They are listed before the loop on purpose: with
+  // the step to the parent in the loop's header (`depth++, folder = dirname(folder)`) the production build left that one
+  // call unbound, so 2.9.0 and 3.0.0 failed with "dirname is not defined" on Load for every model whose
+  // spark-model.json is in a folder above its own, as a split model's in a subfolder is (owner's report, 2026-12-13).
+  // The source was right and every test ran the source; scripts/check-built-references.mjs reads the build.
+  const folders: string[] = [];
+  let above = dirname(target);
+  while (folders.length < 8 && above !== resolve(root)) {
+    folders.push(above);
+    above = dirname(above);
+  }
+  for (const folder of folders) {
     const metadataPath = modelPathInside(root, join(folder, "spark-model.json"));
     let metaInfo;
     try { metaInfo = lstatSync(metadataPath); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
