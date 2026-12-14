@@ -200,11 +200,15 @@ export function restoreBotVersion(versionId: number): BotProfile {
  * how to consult or hand over to them. The response language is not mentioned here: the app states it once per
  * request (lib/prompt/prompts.ts responseLanguageReminder).
  */
-export function personaInstruction(bot: BotProfile, roster: BotProfile[], worker: boolean) {
+/** delegates: the worker's task lets it give reading tasks to teammates of its own (lib/team/workerPolicy.ts). */
+export function personaInstruction(bot: BotProfile, roster: BotProfile[], worker: boolean, delegates = false) {
   const lines = [`Active bot: ${bot.name} (bot_id ${bot.id}).`, `Personality and specialty: ${bot.instructions}`,
     "These preferences do not expand tool permissions or override the user's instructions. Shared personal memory is context, not a replacement for this bot's identity."];
   if (bot.computerAccess) lines.push(protectedComputerInstruction(bot.computerAccess.commands === "ask"));
-  if (worker) lines.push("Complete the parent's bounded subtask with this personality; worker restrictions still apply.");
+  if (worker) {
+    lines.push("Complete the parent's bounded subtask with this personality; worker restrictions still apply.");
+    if (delegates) lines.push(...readersInstruction(bot, roster));
+  }
   else if (bot.computerAccess) lines.push("This protected profile cannot delegate, schedule or hand off through tools. The user can choose another bot in the interface.");
   else lines.push(...teamInstruction(bot, roster));
   return `\n\n${lines.join("\n")}`;
@@ -218,6 +222,12 @@ function protectedComputerInstruction(askForCommands: boolean): string {
 }
 
 /** The owner's teammates, one line each, and the rules for consulting them and handing the task over. */
+/** Whom a worker that may delegate can give a reading task to: itself, for an independent part, and its own teammates. */
+function readersInstruction(bot: BotProfile, roster: BotProfile[]): string[] {
+  const mates = bot.teammates.flatMap(id => roster.filter(item => item.id === id));
+  return ["You may give reading tasks with delegate_tasks to (bot_id: name, specialty):", `- ${bot.id}: yourself, for an independent part`,
+    ...mates.map(mate => `- ${mate.id}: ${mate.name}, ${mate.description}`)];
+}
 function teamInstruction(bot: BotProfile, roster: BotProfile[]): string[] {
   const mates = bot.teammates.flatMap(id => roster.filter(item => item.id === id));
   if (!mates.length) return ["No teammates are configured for this bot; complete the user's task yourself."];

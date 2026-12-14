@@ -26,7 +26,7 @@ import { workspaceRoot } from "../tools/workspace";
 import type { Emit, RunStats, RunStatus } from "../types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
-import { isCodingWorker, isWorker } from "../team/workerPolicy";
+import { delegatesFurther, isCodingWorker, isWorker } from "../team/workerPolicy";
 import { TEAM_RECORD_DAYS, teamCard } from "../team/teamCard";
 import { BOARD_TOOL, boardMate, teamRoster } from "../team/teamBoard";
 import type { ScheduledRunInfo } from "../team/taskTypes";
@@ -181,7 +181,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const identity = () => {
     let head = heads.get(speaker.bot.id);
     if (!head) heads.set(speaker.bot.id, head = conversationHead(conversationId, root, speaker.bot.id, speaker.bot.id === startBot ? MAX_MEMORY_CHANGE_CHARS : 0, options.runId));
-    cfg.agentIdentity = head.identity + personaInstruction(speaker.bot, roster, isWorker()) + googleAccountInstructions() + codingInstruction(options.runId)
+    cfg.agentIdentity = head.identity + personaInstruction(speaker.bot, roster, isWorker(), delegatesFurther()) + googleAccountInstructions()
+      + codingInstruction(options.runId)
       + (guard.approved ? approvedHandoffInstruction(guard.approved, guard.repair) : ""); cfg.agentMemory = head.memory;
   };
   identity();
