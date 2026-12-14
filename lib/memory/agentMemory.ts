@@ -126,7 +126,10 @@ export function conversationMemories(conversationIds: readonly string[]): { id: 
     WHERE source_conversation_id IN (${marks}) OR source_note_id IN
       (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks})) ORDER BY updated DESC`)
     .all(...conversationIds, ...conversationIds) as { id: string; bot_id: string; key: string }[];
-  return [...notes, ...procedures, ...shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
+  // Notes the upkeep set aside are still what the chat taught: they are counted, and forgotten with the rest.
+  const aside = db().prepare(`SELECT id, bot_id, key FROM agent_memory_archive WHERE source_conversation_id IN (${marks}) ORDER BY archived DESC`)
+    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
+  return [...notes, ...aside, ...procedures, ...shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
 }
 
 /** Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one. */
@@ -137,16 +140,100 @@ export function forgetConversationMemories(conversationIds: readonly string[]): 
   const shared = db().prepare(`DELETE FROM project_knowledge WHERE source_conversation_id IN (${marks}) OR source_note_id IN
     (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks}))`).run(...conversationIds, ...conversationIds);
   const removed = db().prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
+  const aside = db().prepare(`DELETE FROM agent_memory_archive WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
   const procedures = db().prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
     JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks}))`).run(...conversationIds);
   for (const botId of new Set(found.map(row => row.botId))) exportAgentMemories(botId);
-  return Number(removed.changes) + Number(procedures.changes) + Number(shared.changes);
+  return Number(removed.changes) + Number(aside.changes) + Number(procedures.changes) + Number(shared.changes);
 }
 
 export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {
   const result = db().prepare("DELETE FROM agent_memories WHERE id = ? AND updated = ? AND bot_id = ? AND (scope = 'global' OR scope = ?)").run(id, expectedUpdated, memoryBotId(botId), scopeFor(workspace));
   if (!result.changes) throw new Error("Memory was not found or changed. Refresh before deleting it.");
   exportAgentMemories(botId); return { forgotten: id };
+}
+/**
+ * A note the app's upkeep set aside (lib/memory/memoryUpkeep.ts): the note as it was, when, why, and for a duplicate the
+ * note that was kept. Until 2026-12-14 the only way a note left memory was forgetAgentMemory, which deletes it, so no
+ * change of memory the app made by itself could have been taken back.
+ */
+export type ArchivedMemory = AgentMemoryEntry & { archived: number; reason: "duplicate" | "unused"; kept_id: string };
+/** What the upkeep reads: every note, whether it has a copy in project knowledge, and when it was last supplied to a
+ * run (null: never, as far as the kept runs say; the runs of a deleted chat are gone with their record). */
+export function memoryUpkeepNotes(): (AgentMemoryEntry & { shared: boolean; supplied: number | null })[] {
+  const supplied = new Map((db().prepare(`SELECT j.value AS id, max(json_extract(a.recall,'$.at')) AS at FROM agent_memory_activity a,
+    json_each(a.recall,'$.ids') j WHERE json_valid(a.recall) GROUP BY j.value`).all() as { id: string; at: number | null }[]).map(row => [row.id, row.at]));
+  const copies = db().prepare("SELECT source_note_id AS id FROM project_knowledge WHERE source_note_id IS NOT NULL").all() as { id: string }[];
+  const shared = new Set(copies.map(row => row.id));
+  return (db().prepare("SELECT * FROM agent_memories ORDER BY bot_id, scope, updated DESC, id").all() as unknown as AgentMemoryEntry[])
+    .map(note => ({ ...note, shared: shared.has(note.id), supplied: supplied.get(note.id) ?? null }));
+}
+/** Whether any run is working, in this process or another: the upkeep waits for a quiet moment. */
+export const anyRunWorking = (): boolean => Boolean(db().prepare("SELECT 1 FROM runs WHERE status='running' LIMIT 1").get());
+/** When the upkeep last went through memory, kept across restarts so that it goes once a day. */
+export const lastMemoryUpkeep = (): number => Number(getSetting("memory.upkeep.last")) || 0;
+export const markMemoryUpkeep = (now: number) => setSetting("memory.upkeep.last", String(now));
+
+/**
+ * Sets a note aside instead of deleting it. Only a note the agent wrote that has no copy in project knowledge: a
+ * user's note and a shared one are never the upkeep's to move. False when the note is not such a note any more.
+ */
+export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"], keptId = "", now = Date.now()): boolean {
+  const handle = db();
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    const note = handle.prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
+      AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
+    if (!note) { handle.exec("COMMIT"); return false; }
+    handle.prepare(`INSERT OR REPLACE INTO agent_memory_archive
+      (id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated,archived,reason,kept_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, note.source_conversation_id, note.source_message_id, note.created, note.updated,
+        now, reason, keptId);
+    handle.prepare("DELETE FROM agent_memories WHERE id=?").run(id);
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+  return true;
+}
+/** The notes set aside for a bot in this workspace and for all chats, newest first. */
+export function listArchivedMemories(workspace: string, botId = "spark"): ArchivedMemory[] {
+  return db().prepare("SELECT * FROM agent_memory_archive WHERE bot_id=? AND (scope='global' OR scope=?) ORDER BY archived DESC, id LIMIT 200")
+    .all(memoryBotId(botId), scopeFor(workspace)) as unknown as ArchivedMemory[];
+}
+/**
+ * Puts a note back as it was. Refused, with the reason, when a note with its key exists now or its scope is full: the
+ * note stays set aside, and nothing is overwritten.
+ */
+export function restoreAgentMemory(id: string, workspace: string, botId = "spark"): AgentMemoryEntry {
+  const handle = db(), bot = memoryBotId(botId);
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    const note = handle.prepare("SELECT * FROM agent_memory_archive WHERE id=? AND bot_id=? AND (scope='global' OR scope=?)")
+      .get(id, bot, scopeFor(workspace)) as ArchivedMemory | undefined;
+    if (!note) throw new Error("This note is no longer set aside. Refresh the list.");
+    if (handle.prepare("SELECT 1 FROM agent_memories WHERE bot_id=? AND scope=? AND key=?").get(bot, note.scope, note.key)) {
+      throw new Error(`A note named "${note.key}" exists now. Rename or forget it first, then restore this one.`);
+    }
+    if ((handle.prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id=? AND scope=?").get(bot, note.scope) as { n: number }).n >= 100) {
+      throw new Error("This bot's memory scope is full (100 notes). Forget a note first, then restore this one.");
+    }
+    // A source that is gone since is no source: the columns reference rows that must exist.
+    const there = (table: "conversations" | "messages", row: string | null) => row && handle.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(row) ? row : null;
+    const chat = there("conversations", note.source_conversation_id), message = chat ? there("messages", note.source_message_id) : null;
+    handle.prepare(`INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`)
+      .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, chat, message, note.created, note.updated);
+    handle.prepare("DELETE FROM agent_memory_archive WHERE id=?").run(id);
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+  exportAgentMemories(bot);
+  return db().prepare("SELECT * FROM agent_memories WHERE id=?").get(id) as unknown as AgentMemoryEntry;
+}
+/** Deletes a note that was set aside, for good. */
+export function discardArchivedMemory(id: string, workspace: string, botId = "spark") {
+  const result = db().prepare("DELETE FROM agent_memory_archive WHERE id=? AND bot_id=? AND (scope='global' OR scope=?)")
+    .run(id, memoryBotId(botId), scopeFor(workspace));
+  if (!result.changes) throw new Error("This note is no longer set aside. Refresh the list.");
+  return { discarded: id };
 }
 export function exportAgentMemories(updatedBot = "spark") {
   const home = agentHome(); if (!home) return;

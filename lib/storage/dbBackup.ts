@@ -314,6 +314,9 @@ function removalPlan(file: string, requests: readonly RemovalRequest[]) {
     if (forgotten.length && hasTable(handle, "agent_memories")) {
       statements.push({ sql: `DELETE FROM agent_memories WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
     }
+    if (forgotten.length && hasTable(handle, "agent_memory_archive")) {
+      statements.push({ sql: `DELETE FROM agent_memory_archive WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
+    }
     if (forgotten.length && hasTable(handle, "agent_procedures")) {
       statements.push({ sql: `DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
         JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks(forgotten)}))`, params: forgotten });

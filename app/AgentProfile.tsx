@@ -3,9 +3,12 @@ import { useEffect, useState } from "react";
 import type { AgentMemoryEntry } from "@/lib/types";
 import type { LearnedProcedure } from "@/lib/memory/learnedProcedures";
 import ProjectKnowledge, { ShareProjectNoteButton } from "./ProjectKnowledge";
+import MemoryArchive from "./MemoryArchive";
+import type { ArchivedMemory } from "@/lib/memory/agentMemory";
 type Doc = { name: string; content: string; sha256: string; path: string | null };
 type Journal = { run_id: string; content: string; created: number; conversation_id: string; status: string; workspace: string };
-type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[]; journal: Journal[]; automaticLearning: boolean; semanticRecall: boolean; procedures: LearnedProcedure[] };
+type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[]; journal: Journal[]; automaticLearning: boolean; semanticRecall: boolean; procedures: LearnedProcedure[];
+  archived?: ArchivedMemory[] };
 type Hit = { id: string; conversation_id: string; title: string; role: string; content: string; state: string; created: number };
 type BotOption = { id: string; name: string; avatar: string };
 export default function AgentProfile({ workspace, botId, onOpenConversation }: { workspace?: string; botId?: string; onOpenConversation: (id: string) => void }) {
@@ -106,6 +109,7 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
         <div className="sp-memory-list">{data.memories.map(item => <article key={item.id}><header><strong>{item.key}</strong><small>{item.scope === "global" ? "All chats" : "This workspace"} · {item.author === "agent" ? "Agent note" : "Your note"}</small></header><p>{item.value}</p>
           <footer><span className="sp-memory-source"><time dateTime={new Date(item.updated).toISOString()}>{new Date(item.updated).toLocaleDateString()}</time>{item.source_conversation_id && <button type="button" onClick={() => onOpenConversation(item.source_conversation_id!)}>Source chat</button>}</span><span className="sp-memory-actions">{item.scope !== "global" && <ShareProjectNoteButton note={item} botId={activeBot} workspace={workspace} disabled={busy} onShared={() => { setNotice("Shared with every bot working in this project. The original bot note is kept."); setSection("project"); setProjectOpened(true); }} />}<button type="button" disabled={busy || inProfile(item)} onClick={() => copyToProfile(item)}>{inProfile(item) ? "Copied to About you" : "Copy to About you"}</button><button type="button" disabled={busy} onClick={() => setNote({ key: item.key, value: item.value, scope: item.scope === "global" ? "global" : "workspace", expectedUpdated: item.updated })}>Edit</button><button type="button" disabled={busy} onClick={() => void mutate({ action: "forget", id: item.id, expectedUpdated: item.updated })}>Forget</button></span></footer>
         </article>)}{!data.memories.length && <p className="sp-modal-note">No saved notes yet. Tell the agent what to remember, or add a note above.</p>}</div>
+        <MemoryArchive items={data.archived} busy={busy} onAct={body => void mutate(body)} />
       </>}
       {section === "procedures" && <>
         {botPicker}

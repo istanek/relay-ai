@@ -1,4 +1,5 @@
 import { agentDocument, agentHome, exportAgentMemories, forgetAgentMemory, listAgentJournal, listAgentMemories, memoryBotId, putAgentMemory, saveAgentDocument, searchSessions, type AgentDocument } from "@/lib/memory/agentMemory";
+import { discardArchivedMemory, listArchivedMemories, restoreAgentMemory } from "@/lib/memory/agentMemory";
 import { learningEnabled, setLearningEnabled } from "@/lib/memory/learning";
 import { sameOriginJson } from "@/lib/security/http";
 import { workspaceRoot } from "@/lib/tools/workspace";
@@ -23,6 +24,7 @@ export async function GET(request: Request) {
     exportAgentMemories(botId);
     const journal = listAgentJournal(botId);
     return Response.json({ home: agentHome(), botId, workspace: root, documents, memories: listAgentMemories(root, "", botId), journal,
+      archived: listArchivedMemories(root, botId),
       automaticLearning: learningEnabled(botId), semanticRecall: semanticRecallEnabled(botId), procedures: listLearnedProcedures(root, botId) }, { headers });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400, headers }); }
 }
@@ -45,6 +47,9 @@ export async function POST(request: Request) {
       return Response.json({ note: putAgentMemory(body, root, undefined, botId) }, { headers });
     }
     if (body.action === "forget") return Response.json(forgetAgentMemory(String(body.id || ""), root, Number(body.expectedUpdated), botId), { headers });
+    // A note the app's upkeep set aside (lib/memory/memoryUpkeep.ts): put it back as it was, or delete it for good.
+    if (body.action === "restore-note") return Response.json({ note: restoreAgentMemory(String(body.id || ""), root, botId) }, { headers });
+    if (body.action === "discard-note") return Response.json(discardArchivedMemory(String(body.id || ""), root, botId), { headers });
     throw new Error("Unknown memory action.");
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400, headers }); }
 }

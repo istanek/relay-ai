@@ -390,6 +390,13 @@ export function db(): DatabaseSync {
       bot_id TEXT NOT NULL, recall TEXT NOT NULL DEFAULT '', learning TEXT NOT NULL DEFAULT '',
       PRIMARY KEY(run_id, bot_id)
     );
+    -- Notes the app's own upkeep set aside (lib/memory/memoryUpkeep.ts): each as it was, with when and why, so that it
+    -- can be put back. No foreign keys: a note outlives the chat it came from here as it does in agent_memories.
+    CREATE TABLE IF NOT EXISTS agent_memory_archive (
+      id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, author TEXT NOT NULL,
+      source_conversation_id TEXT, source_message_id TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      archived INTEGER NOT NULL, reason TEXT NOT NULL, kept_id TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS project_knowledge (
       id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, title_key TEXT NOT NULL,
       content TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0),
@@ -745,6 +752,8 @@ function deleteConversationRows(handle: DatabaseSync, family: readonly string[],
     forgotten += Number((handle.prepare(`SELECT count(*) AS n FROM project_knowledge WHERE source_note_id IN
       (SELECT id FROM agent_memories WHERE source_conversation_id=?)`).get(member) as { n: number }).n);
     forgotten += Number(handle.prepare("DELETE FROM agent_memories WHERE source_conversation_id=?").run(member).changes);
+    // A note the upkeep set aside is forgotten with the chat it came from, like one that is still in use.
+    forgotten += Number(handle.prepare("DELETE FROM agent_memory_archive WHERE source_conversation_id=?").run(member).changes);
     forgotten += Number(handle.prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
       JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id=?)`).run(member).changes);
   }

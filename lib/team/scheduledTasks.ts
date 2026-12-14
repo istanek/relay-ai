@@ -22,6 +22,7 @@ import { describeError, log } from "../platform/log";
 import { needsAttention } from "../platform/attention";
 import { autonomyState } from "./autonomy";
 import { reviewSelfAdjustmentsIfDue } from "../review/selfAdjust";
+import { memoryUpkeepIfDue } from "../memory/memoryUpkeep";
 import { expirePendingApprovals } from "../tools/toolApprovals";
 
 export function scheduledTasks(): ScheduledTask[] {
@@ -347,6 +348,8 @@ export function tickTasks(now = Date.now()) {
   // What the app changes by itself from the experience book, and takes back (lib/review/selfAdjust.ts). Paused
   // autonomy changes nothing new; a change that made runs worse still goes back.
   reviewSelfAdjustmentsIfDue(db(), now, { paused: autonomy.paused });
+  // The daily upkeep of the bots' memory, in a quiet moment (lib/memory/memoryUpkeep.ts).
+  memoryUpkeepIfDue(now, { paused: autonomy.paused });
   if (autonomy.paused || autonomy.limitReached) return;
   const due = (task: ScheduledTask) => Math.min(task.run_requested || Infinity, task.enabled ? task.next_run : Infinity);
   for (const task of scheduledTasks().sort((a, b) => due(a) - due(b) || a.created - b.created)) {

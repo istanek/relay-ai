@@ -11,6 +11,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **Relay looks after the bots' notes.** Once a day, when nothing is running, notes the agent wrote that repeat
+  another note are set aside, and, once a memory holds 70 of its 100 notes, notes no run was given for 60 days. A
+  note you wrote and a note shared with the project are never moved, at most five notes a day are, and nothing is
+  deleted: **Settings → Identity & memory → Memory** lists what was set aside, each with **Restore** and **Delete**.
+  Until now a note could only leave memory by being deleted, so a full memory refused new lessons until you made
+  room by hand. No model request is made. [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md) has the rules.
 - **Relay adjusts a model's thinking from experience.** The first change the app makes by itself from the
   experience book. When a response spent its whole limit on thinking in at least three of a model's ten newest
   runs, new runs of that model think one step lower: Medium where your choice thinks without a cap, then Low, never
