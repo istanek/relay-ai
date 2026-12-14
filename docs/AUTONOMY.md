@@ -374,6 +374,7 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
 | Time per attempt | `maxRunSeconds` | 900 | Working time of one run in seconds. 0 removes the timer. |
 | Model requests per hour without you | `unattendedRequestsPerHour` | 300 | All work that runs without the user, together, in any hour. 0 removes the limit. |
 | Let a scheduled run continue once by itself | `continueUnattendedRuns` | off | A scheduled run that was interrupted or ended needing attention goes on once, as described below. |
+| Let Relay adjust itself from experience | `adjustFromExperience` | on | A model that keeps spending whole responses on thinking thinks one step lower in new runs; the change can be undone and is taken back when runs end worse. [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md) has the rule. |
 
 - Every model request is reserved against the task before it is sent (`reserveTaskRound`,
   `lib/team/taskCoordinator.ts`), so parallel workers cannot spend the same request. Continue does not reset the
@@ -493,6 +494,7 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Untrusted content | `lib/tools/untrustedContent.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
 | Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts` |
 | Budgets, Stop, writer lease | `lib/team/taskCoordinator.ts`, `lib/agent/runBudget.ts`, `lib/agent/runs.ts`, `lib/agent/runLifecycle.ts`, `lib/tools/toolOperations.ts` |
+| Changes the app makes by itself | `lib/review/selfAdjust.ts`, `lib/storage/selfAdjustments.ts` ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 
 `tests/autonomy.test.mjs` covers schedules and delegation, `tests/specialist-delegation.test.mjs` the specialist role,
 `tests/task-routing.test.mjs` routing, and `tests/approvals.test.mjs`, `tests/approvals-auto-mode.test.mjs` and

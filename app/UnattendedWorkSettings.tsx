@@ -4,7 +4,9 @@ import type { HarnessSettings } from "@/lib/types";
 /**
  * What Settings > Agent > Advanced settings says and asks about work that runs without the user, under the field of its
  * hourly limit: what the limit is for, and whether a scheduled run that stopped may go on once by itself
- * (continueUnattendedRuns; lib/team/scheduledTasks.ts continuation). Off unless the user turns it on.
+ * (continueUnattendedRuns; lib/team/scheduledTasks.ts continuation), off unless the user turns it on, and whether the
+ * app may change a setting by itself from the experience book (adjustFromExperience; lib/review/selfAdjust.ts), on
+ * unless the user turns it off.
  */
 export default function UnattendedWorkSettings({ settings, onChange }: { settings: HarnessSettings; onChange: (settings: HarnessSettings) => void }) {
   return <>
@@ -18,6 +20,14 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
         attention, goes on in the same chat as if you had pressed Continue, once for each occurrence. Never after an action whose outcome is
         unknown, never a run that was stopped, failed or ran out of its limits, and not while work without you is paused or its hour is
         full. The continuation uses the same request allowance as the run it continues. Off unless you turn it on.</small></span>
+    </label>
+    <label className="sp-check-field">
+      <input type="checkbox" checked={settings.adjustFromExperience !== false}
+        onChange={event => onChange({ ...settings, adjustFromExperience: event.target.checked })} />
+      <span>Let Relay adjust itself from experience<small>When a model keeps spending whole responses on thinking, new runs of it think one
+        step lower: Medium, then Low, never Off. You are told each time, your own setting is not rewritten, and Relay takes the change back
+        when the runs after it end worse. The changes, with Undo, are in Settings &gt; Diagnostics. Nothing new is changed while work
+        without you is paused. On unless you turn it off; off, no such change applies.</small></span>
     </label>
   </>;
 }

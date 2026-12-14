@@ -41,6 +41,7 @@ The current release is **3.0.0**: [release notes](releases/RELEASE-3.0.0.md) and
 | [JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md) | The layer that records Jev's decisions and their outcomes. |
 | [TEAM-OUTCOMES.md](TEAM-OUTCOMES.md) | The read-only report of how each bot and model did, by role and kind of task. |
 | [EXPERIENCE-BOOK.md](EXPERIENCE-BOOK.md) | What the recorded runs came to for each bot on each model and what they met on the way: guards, failed calls, tools a bot lacks. |
+| [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md) | What Relay changes by itself from the experience book, how you are told, and how a change goes back: Undo, your own choice, or Relay itself when runs end worse. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
 | [THINKING-BUDGET.md](THINKING-BUDGET.md) | Reasoning levels as per-request thinking budgets on local llama.cpp. |
 | [SHARED-PROJECT-KNOWLEDGE.md](SHARED-PROJECT-KNOWLEDGE.md) | User-managed knowledge shared by all bots. |

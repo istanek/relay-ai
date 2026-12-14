@@ -11,6 +11,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **Relay adjusts a model's thinking from experience.** The first change the app makes by itself from the
+  experience book. When a response spent its whole limit on thinking in at least three of a model's ten newest
+  runs, new runs of that model think one step lower: Medium where your choice thinks without a cap, then Low, never
+  Off. You get a notification, your own setting is not rewritten, and **Settings → Diagnostics → Changes Relay made
+  by itself** lists each change with **Undo**. Relay takes a change back by itself when the runs after it end worse
+  or when it did not help. **Let Relay adjust itself from experience** in Settings → Agent → Advanced settings is on
+  unless you turn it off. A run that uses such a level logs its Reasoning source as `experience`.
+  [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md) has the rule and its numbers.
 - **A model in a subfolder of its download loads.** In 2.9.0 and 3.0.0, **Load** failed with "dirname is not
   defined" for every model whose files are in a subfolder of the repository they were downloaded from, as the two
   files of a split model often are (found with Qwen4-35B-A3B-UD-Q4_K_XL on 13 December 2026). A model beside its

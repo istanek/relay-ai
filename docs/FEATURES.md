@@ -764,7 +764,20 @@ not given. Counts that reach five runs and three in ten of them are said as sent
 They are counts of what was recorded, not causes: a bot that gets the hard tasks looks worse, and a
 guard that acted is the app correcting course, not proof that the model was at fault. What a run
 met is counted from the first start of this version on; earlier runs, and the runs kept of deleted
-chats, show their outcome only. Nothing in the app decides by these counts yet.
+chats, show their outcome only.
+
+**Relay adjusts itself from experience.** One thing in the app decides by these counts. When a
+response spent its whole limit on thinking in at least three of a model's ten newest runs, new runs
+of that model think one step lower: Medium where your choice thinks without a cap (Auto, On, High,
+Max), then Low, never Off. You get a notification each time. Your own setting is not rewritten: the
+model menu keeps showing what you chose, and **Settings → Diagnostics → Changes Relay made by
+itself** lists each change with **Undo**. Choosing a level yourself also ends it. Relay takes a
+change back by itself, and tells you, when the runs after it end worse than the runs before it
+(failed, out of budget, needing attention, a concern from Jev, or checks that failed), or when the
+change did not help at Low. After Undo, or after Relay took a change back, it does not make that
+change again until you press **Forget** on its line. The switch is **Settings → Agent → Advanced
+settings → Let Relay adjust itself from experience**, on unless you turn it off; off, no such change
+applies. Nothing new is changed while work without you is paused.
 
 **Run details > Jev usage** shows actual Jev requests across the task, including its workers and
 Continue attempts, grouped by purpose. It includes startup routing, retries, provider-reported
