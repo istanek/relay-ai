@@ -85,6 +85,10 @@ makes no model request.
 - **Five notes a pass at most**, repeats first, so one pass cannot empty a memory.
 - **You are told** by a notification that says how many notes and why, and no word of any note.
 - Forgetting what a chat taught, when you delete the chat, also forgets the notes of it that were set aside.
+- The lesson check after a run could already retire a note of the agent's that the run's own evidence
+  contradicted, and deleted it. It now sets the note aside the same way, with the reason "what a later run found
+  contradicted it", so that this change of memory can be taken back too. That check has its own switch (automatic
+  learning, for each bot) and is not part of the daily pass.
 
 What it cannot do yet: merge notes that say nearly the same in different words, or retire a note a newer one
 contradicts. Both need a model's reading. "Supplied to a run" is read from the runs that are still kept: a note
