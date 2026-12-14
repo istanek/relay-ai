@@ -21,7 +21,7 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   room by hand. No model request is made. [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md) has the rules.
 - **Relay adjusts a model's thinking from experience.** The first change the app makes by itself from the
   experience book. When a response spent its whole limit on thinking in at least three of a model's ten newest
-  runs, new runs of that model think one step lower: Medium where your choice thinks without a cap, then Low, never
+  runs, counted apart for its own tasks and for its work as a teammate, new runs of that kind think one step lower: Medium where your choice thinks without a cap, then Low, never
   Off. You get a notification, your own setting is not rewritten, and **Settings → Diagnostics → Changes Relay made
   by itself** lists each change with **Undo**. Relay takes a change back by itself when the runs after it end worse
   or when it did not help. **Let Relay adjust itself from experience** in Settings → Agent → Advanced settings is on
