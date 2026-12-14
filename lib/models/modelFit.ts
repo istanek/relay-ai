@@ -81,18 +81,34 @@ export function estimateKv(metadata: ModelMemoryMetadata, context: number): numb
 export const runtimeOverhead = (weights: number) => Math.max(GiB, weights * .2);
 
 /**
+ * What of a unified GPU's reported memory lies beside the RAM the operating system counts. Windows on RTX Spark N1X
+ * reports the memory set aside for the GPU, which is not RAM: 16 GiB of a 64 GiB computer, 72 GiB of a 128 GiB one
+ * (owner's report of 2026-12-13: 54.4 GiB of RAM beside them, and a 34 GiB model was "not recommended"). GB10 and
+ * Apple report about the whole pool, which is RAM.
+ *
+ * Where the installed memory is known, it is what is installed and not counted as RAM, as far as the GPU reports it.
+ * Where it is not, the size decides as it did before: a total below half of RAM is such a part, and any other total
+ * is taken for the pool and adds nothing, because a guess that is too high recommends a model that does not fit.
+ */
+export function memoryBesideRam(h: HardwareSnapshot, total: number | null): number {
+  if (total === null) return 0;
+  if (h.installedMemory) return Math.max(0, Math.min(total, h.installedMemory - h.ramTotal));
+  return total < h.ramTotal / 2 ? total : 0;
+}
+
+/**
  * The memory a model may plan with, and what of it is free now. On unified memory it is 70% of
- * RAM, plus a GPU carve-out the operating system does not count as RAM: Windows on RTX Spark N1X
- * reports the GPU's dedicated ~16 GiB that way. A unified GPU that reports about the whole pool
- * (GB10, Apple) is not added again.
+ * RAM plus the GPU memory the operating system does not count as RAM (memoryBesideRam). A unified
+ * GPU that reports about the whole pool (GB10, Apple) is not added again.
  */
 export function memoryPlan(h: HardwareSnapshot, cpuOnly = false): { capacity: number | null; available: number | null; label: string; carveOut: number; ramBudget: number; gpu: HardwareSnapshot["gpus"][number] | undefined } {
   const unified = h.gpus.find(g => g.unified), discrete = h.gpus.filter(g => g.total !== null && !g.unified).sort((a, b) => b.total! - a.total!);
   const gpu = discrete[0], ramBudget = Math.max(0, h.ramTotal - Math.max(4 * GiB, h.ramTotal * .2));
-  const carveOut = unified && unified.total !== null && unified.total < h.ramTotal / 2 ? unified.total : 0;
+  const carveOut = unified ? memoryBesideRam(h, unified.total) : 0;
   if (unified && !cpuOnly) {
-    const capacity = (h.ramTotal + carveOut) * .7;
-    return { capacity, available: Math.min(capacity, Math.max(0, h.ramAvailable - GiB) + (carveOut ? unified.free ?? 0 : 0)), label: "Shared memory planning budget", carveOut, ramBudget, gpu };
+    const capacity = (h.ramTotal + carveOut) * .7, besideFree = Math.min(carveOut, unified.free ?? 0);
+    const available = Math.min(capacity, Math.max(0, h.ramAvailable - GiB) + besideFree);
+    return { capacity, available, label: "Shared memory planning budget", carveOut, ramBudget, gpu };
   }
   if (gpu && !cpuOnly) {
     const reserve = Math.max(512 * 1024 ** 2, gpu.total! * .1);

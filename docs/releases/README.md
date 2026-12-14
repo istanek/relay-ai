@@ -23,6 +23,12 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   weights (`unsloth/Qwen4-35B-A3B-GGUF` has them in its `MTP` folder) counted them as the weights of a second model,
   so **Prepare image support** refused to pair the repository's image component: "different model families". The
   drafters are now known as companion files, like MTP and DSpark ones, and are not offered as models to download.
+- **The memory fit counts GPU memory set aside beside RAM, whatever its size.** On an RTX Spark N1X under Windows
+  the GPU reports the memory set aside for it, which Windows does not count as RAM. The fit check added it to RAM
+  only while it was under half of RAM, as on the 64 GiB computer (16 GiB set aside). A 128 GiB computer with 72 GiB
+  set aside and 54.4 GiB of RAM was therefore planned with 70% of 54.4 GiB, and a 34 GiB model that loads with room
+  to spare was "Not recommended for this computer". The app now reads how much memory is installed and counts what
+  is installed beside RAM: that computer plans with 88.5 GiB.
 
 ## Published releases
 

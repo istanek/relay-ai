@@ -15,7 +15,9 @@ export function parseNvidiaMemory(text: string): HardwareSnapshot["gpus"] {
     return [{ name: parts[0].slice(0, 160), total, free: total !== null && free !== null ? Math.min(total, free) : null, unified: nvidiaUnified(parts[0]) }];
   }).slice(0, 16);
 }
-export async function inspectHardware(input: { platform: string; arch: string; cpu: string; ramTotal: number; ramAvailable: number; diskFree: number | null }, probe: Probe): Promise<HardwareSnapshot> {
+type HardwareInput = Pick<HardwareSnapshot, "platform" | "arch" | "cpu" | "ramTotal" | "ramAvailable" | "diskFree" | "installedMemory">;
+/** installedMemory: a value read earlier in this process; what is installed does not change while it runs. */
+export async function inspectHardware(input: HardwareInput, probe: Probe): Promise<HardwareSnapshot> {
   const snapshot: HardwareSnapshot = { ...input, checkedAt: Date.now(), gpus: [], notes: [] };
   try { snapshot.gpus = parseNvidiaMemory(await probe("nvidia-smi", ["--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"])); } catch { /* Unsupported or absent driver; never guess VRAM. */ }
   if (input.platform === "darwin") {
@@ -30,6 +32,16 @@ export async function inspectHardware(input: { platform: string; arch: string; c
       snapshot.gpus = names.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 16).map(name => ({ name: name.slice(0, 160), total: null, free: null, unified: nvidiaUnified(name) }));
     } catch { /* The UI reports unknown rather than declaring no GPU. */ }
   }
+  // How much of a unified GPU's memory lies beside RAM cannot be told from its size (lib/models/modelFit.ts memoryPlan):
+  // what is installed, less what the operating system counts, can.
+  if (input.platform === "win32" && !input.installedMemory && snapshot.gpus.some(g => g.unified && g.total !== null)) {
+    try {
+      const shell = join(process.env.SystemRoot || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+      const sum = (await probe(shell, ["-NoProfile", "-NonInteractive", "-Command",
+        "(Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum"])).trim();
+      snapshot.installedMemory = /^\d{9,15}$/.test(sum) ? Number(sum) : null;
+    } catch { snapshot.installedMemory = null; }
+  }
   if (!snapshot.gpus.some(g => g.unified || g.total !== null)) snapshot.notes.push("GPU memory could not be measured. This does not mean no GPU is installed. Check the driver or use your server's own hardware information.");
   if (snapshot.gpus.some(g => g.unified)) snapshot.notes.push("CPU and GPU share system memory. RAM and GPU memory are counted once; the GPU allocation limit is not measured.");
   if (snapshot.gpus.length > 1) snapshot.notes.push("Each GPU is assessed separately. Memory is not added across cards; multi-GPU splitting needs a compatible server configuration.");
@@ -42,13 +54,15 @@ export function availableDisk(directory: string): number | null {
     const info = statfsSync(parent); return info.bavail * info.bsize;
   } catch { return null; }
 }
-const shared = globalThis as typeof globalThis & { sparkHardwareProbe?: { at: number; value: Promise<HardwareSnapshot> } };
+const shared = globalThis as typeof globalThis & { sparkHardwareProbe?: { at: number; value: Promise<HardwareSnapshot> }; sparkInstalledMemory?: number };
 export async function modelHardware(directory: string, refresh = false): Promise<HardwareSnapshot> {
   if (!shared.sparkHardwareProbe || (refresh || Date.now() - shared.sparkHardwareProbe.at > 15000)) {
     const probe: Probe = (executable, args) => new Promise((resolve, reject) => execFile(executable, args, { windowsHide: true, timeout: 4000, maxBuffer: 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
-    const value = inspectHardware({ platform: process.platform, arch: process.arch, cpu: cpus()[0]?.model || "Unknown CPU", ramTotal: totalmem(), ramAvailable: freemem(), diskFree: null }, probe);
+    const value = inspectHardware({ platform: process.platform, arch: process.arch, cpu: cpus()[0]?.model || "Unknown CPU", ramTotal: totalmem(),
+      ramAvailable: freemem(), diskFree: null, installedMemory: shared.sparkInstalledMemory }, probe);
     shared.sparkHardwareProbe = { at: Date.now(), value };
   }
   const result = await shared.sparkHardwareProbe.value;
+  if (result.installedMemory) shared.sparkInstalledMemory = result.installedMemory;
   return { ...result, ramAvailable: freemem(), diskFree: availableDisk(directory) };
 }
