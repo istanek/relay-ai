@@ -11,6 +11,11 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A teammate can split its task among teammates of its own.** The bot that delegates can mark a task so that
+  its teammate may give parts of it to up to three teammates, who only read and advise; nobody below them
+  delegates. The teammate reports what they found as its own result, every run counts against the task's one
+  request allowance, Stop reaches all of them and the team panel shows the whole tree. Until now a delegated run
+  could never delegate.
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
 - **Relay looks after the bots' notes.** Once a day, when nothing is running, notes the agent wrote that repeat
