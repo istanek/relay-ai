@@ -154,6 +154,30 @@ test("a DSpark drafter beside the weights is no second model: the Inkling reposi
   assert.ok(fit.alternatives.every(item => !item.file.includes("dspark")), "a drafter is not offered as a smaller variant");
 });
 
+// File layout read from unsloth/Qwen4-35B-A3B-GGUF at 3260a77d6f04ad2a5b227b1915b6a1d148140fad (owner's report of
+// 2026-12-13: Prepare image support on the installed model said "different model families"). Bytes here are mock payloads.
+test("a DFlash drafter in the MTP folder is no second model: the Qwen4 repository pairs its projector with a split quant", async () => {
+  setup(); const h = await hub();
+  const family = "Qwen4-35B-A3B", selected = `UD-Q4_K_XL/${family}-UD-Q4_K_XL-00001-of-00002.gguf`, drafter = Buffer.from("drafter");
+  const drafters = [`MTP/dflash-${family}-Q4_K_M.gguf`, `MTP/dflash-${family}-Q8_0.gguf`, `MTP/mtp-${family}-BF16.gguf`, `MTP/mtp-${family}-Q4_K.gguf`];
+  const split = (quant, parts = 2) => Array.from({ length: parts }, (_, index) => `${quant}/${family}-${quant}-0000${index + 1}-of-0000${parts}.gguf`);
+  h.state.files = new Map([
+    ...[...split("BF16", 3), ...split("Q8_0"), ...split("UD-IQ1_M"), ...split("UD-IQ4_NL"), ...split("UD-Q4_K_M"), ...split("UD-Q4_K_XL"), ...split("UD-Q8_K_XL")]
+      .map(path => [path, weight]),
+    ...drafters.map(path => [path, drafter]), [`engram/${family}-engram-Q8_0.gguf_file`, weight], ["imatrix_unsloth.gguf_file", Buffer.from("imatrix")],
+    ["mmproj-BF16.gguf", Buffer.from("GGUF alternative projector")], ["mmproj-F16.gguf", pixels], ["mmproj-F32.gguf", Buffer.from("GGUF larger projector")],
+  ]);
+  for (const path of drafters) assert.equal(isModelWeightFile(path), false, path);
+  const files = [...h.state.files.keys()].map(path => descriptor(path, h.state.files.get(path)));
+  assert.equal(selectImageProjector(files, selected).path, "mmproj-F16.gguf");
+  const fit = await checkModelDownload("owner/model", revision, "gguf", selected);
+  assert.deepEqual(fit.imageComponent, { file: "mmproj-F16.gguf", bytes: pixels.length });
+  assert.equal(fit.imageWithheld, undefined); assert.equal(fit.downloadBytes, 2 * weight.length + pixels.length);
+  assert.ok(fit.alternatives.every(item => !/dflash|mtp-/.test(item.file)), "a drafter is not offered as a smaller variant");
+  // A companion of a kind not listed is still a second family: the pairing stays refused, as before.
+  assert.throws(() => selectImageProjector([...files, descriptor(`MTP/helper-${family}-Q8_0.gguf`)], selected), /different model families/);
+});
+
 test("a projector that cannot be paired does not stop the download: the weights come without it and the review says why", async () => {
   setup(); const h = await hub(), selected = "Model-Q4_K_M.gguf";
   h.state.files = new Map([[selected, weight], ["helper-Model-Q8_0.gguf", Buffer.from("a companion of a kind not known here")], ["mmproj-F16.gguf", pixels]]);

@@ -9,7 +9,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-The source is ahead of 3.0.0 by the change below. A change made after a release is listed here until the next one.
+The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
 - **A model in a subfolder of its download loads.** In 2.9.0 and 3.0.0, **Load** failed with "dirname is not
   defined" for every model whose files are in a subfolder of the repository they were downloaded from, as the two
@@ -19,6 +19,10 @@ The source is ahead of 3.0.0 by the change below. A change made after a release 
   build is now read for a name that nothing binds before anything is packaged from it
   (`scripts/check-built-references.mjs`); the builds of 2.9.0 and 3.0.0 fail that check on this one name and on
   nothing else.
+- **Image support for a repository with DFlash drafters.** A repository that ships DFlash drafters beside a model's
+  weights (`unsloth/Qwen4-35B-A3B-GGUF` has them in its `MTP` folder) counted them as the weights of a second model,
+  so **Prepare image support** refused to pair the repository's image component: "different model families". The
+  drafters are now known as companion files, like MTP and DSpark ones, and are not offered as models to download.
 
 ## Published releases
 
