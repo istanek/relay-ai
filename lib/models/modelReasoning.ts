@@ -1,7 +1,7 @@
 import { uiPreferences } from "../storage/uiPreferences";
 import { modelReasoningFor, type ModelReasoning } from "../storage/uiPreferenceTypes";
 import { harnessSettings, selfAdjustments } from "../storage/harnessSettings";
-import { adjustmentFor, appliesNow, type SelfAdjustment } from "../storage/selfAdjustments";
+import { adjustmentFor, appliesNow, type AdjustmentRole, type SelfAdjustment } from "../storage/selfAdjustments";
 import type { Endpoint } from "./provider";
 import type { ModelReasoningChoice, ReasoningSource } from "./reasoning";
 
@@ -12,7 +12,8 @@ import type { ModelReasoningChoice, ReasoningSource } from "./reasoning";
  * LLM_ENABLE_THINKING rule and the floors of output recovery and closing answers, unchanged.
  *
  * Over the user's choice lies a change the app made by itself from the experience book, where there is one
- * (lib/review/selfAdjust.ts): the run then uses that level, and its source is "experience".
+ * (lib/review/selfAdjust.ts): the run then uses that level, and its source is "experience". Such a change is about a
+ * model's own tasks or about its work as a teammate, so the caller says which the run is.
  */
 export type RunReasoning = { reasoningChoice: ModelReasoningChoice | undefined; reasoningSource: ReasoningSource };
 
@@ -31,9 +32,9 @@ export const choiceName = (own: RunReasoning): string => own.reasoningChoice ?? 
 export const laidOver = (item: SelfAdjustment, own: RunReasoning): boolean =>
   appliesNow(item) && item.from === choiceName(own) && item.source === own.reasoningSource;
 
-export function runReasoning(endpoint: Endpoint, model: string, choices: readonly ModelReasoning[]): RunReasoning {
+export function runReasoning(endpoint: Endpoint, model: string, choices: readonly ModelReasoning[], role: AdjustmentRole = "own"): RunReasoning {
   const own = ownReasoning(endpoint, model, choices);
   if (!harnessSettings().adjustFromExperience) return own;
-  const adjusted = adjustmentFor(selfAdjustments(), "reasoning", endpoint.id, model);
+  const adjusted = adjustmentFor(selfAdjustments(), "reasoning", endpoint.id, model, role);
   return adjusted && laidOver(adjusted, own) ? { reasoningChoice: adjusted.to as ModelReasoningChoice, reasoningSource: "experience" } : own;
 }
