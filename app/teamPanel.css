@@ -40,6 +40,9 @@
 .sp-subagent-doing time{font-variant-numeric:tabular-nums}
 .sp-team-sources{display:flex;flex-wrap:wrap;gap:8px}.sp-team-sources button{display:flex;align-items:center;gap:8px;background:var(--sp-inset);border:1px solid var(--sp-line);border-radius:7px;padding:6px 9px;color:var(--sp-ink);font:inherit;font-size:12px;cursor:pointer}.sp-team-sources span{color:var(--sp-faint);font-size:11px}
 .sp-team-open-chat{border:0;background:none;color:var(--sp-accent);padding:12px 0 2px;font:inherit;font-size:12px;cursor:pointer;display:flex;gap:10px;align-items:center}
+/* Stops one working teammate (app/StopTeammate.tsx): quieter than the chat's own Stop, which ends everyone. */
+.sp-team-stop{margin-top:10px;border:1px solid var(--sp-line-strong);background:none;color:inherit;padding:4px 10px;border-radius:6px;font:inherit;font-size:12px;cursor:pointer}
+.sp-team-stop:disabled{opacity:.6;cursor:default}
 .sp-team-phase-heading{display:flex;justify-content:space-between;gap:12px;align-items:baseline;font-size:11px;color:var(--sp-faint);padding-top:12px}.sp-team-phase-heading strong{font-weight:500;color:var(--sp-ink);text-align:right}
 .sp-team-phases{list-style:none;display:flex;gap:7px;padding:14px 0 12px;margin:0}.sp-team-phases li{flex:1;font-size:11px;color:var(--sp-faint)}.sp-team-phases i{display:block;height:4px;background:var(--sp-line);border-radius:3px;margin-bottom:10px}.sp-team-phases [aria-current=step]{color:var(--sp-accent)}.sp-team-phases [aria-current=step] i{background:var(--sp-accent)}.sp-team-phases.is-complete [aria-current=step]{color:var(--sp-success)}.sp-team-phases.is-complete [aria-current=step] i{background:var(--sp-success)}
 .sp-team-footnote{color:var(--sp-faint);font-size:11px;line-height:1.5}.sp-team-footer{flex-shrink:0;padding:0 26px 14px}.sp-team-footer>.sp-team-footnote{border-top:1px solid var(--sp-line);padding-top:10px}

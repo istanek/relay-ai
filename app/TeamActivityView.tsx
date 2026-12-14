@@ -1,4 +1,5 @@
 "use client";
+import StopTeammate from "./StopTeammate";
 import { useEffect, useId, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
 import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
@@ -65,11 +66,13 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
             {assignment.started !== null && <small>Started {new Date(assignment.started).toLocaleTimeString()} · {assignment.ended === null ? "Running" : `Ended ${new Date(assignment.ended).toLocaleTimeString()}`}</small>}
             <small>Run {assignment.runId ?? "not recorded"}</small>
             <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(assignment.conversationId)}>Open assignment chat<span aria-hidden="true">↗</span></button>
+            {assignment.state === "working" && assignment.runId && <StopTeammate runId={assignment.runId} name={node.bot.name} onStopped={() => setRefresh(value => value + 1)} />}
           </details>)}
         </div> : <><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.work ? `${teamWorkLabel[node.work]} · ` : ""}{node.task}</p>{node.error && <p className="sp-team-assignment-error">{node.error}</p>}</>}
         {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" aria-controls={detailId} onClick={() => selectNode(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
         {node.lastSignal && <small>Last activity {new Date(node.lastSignal).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</small>}
         {node.id !== data.runId && !node.assignments && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
+        {node.id !== data.runId && !node.assignments && node.state === "working" && node.runId && <StopTeammate runId={node.runId} name={node.bot.name} onStopped={() => setRefresh(value => value + 1)} />}
         </div>
       </section>}
       <footer className="sp-team-footer">

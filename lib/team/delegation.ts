@@ -1,6 +1,6 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages, saveVerification } from "../storage/db";
-import { beginRun, ownRunSignal } from "../agent/runs";
-import { detachBatch, detachedBatch, takeDetachedBatch, watchForUser } from "./detachedBatch";
+import { beginRun, ownRunSignal, stopRun } from "../agent/runs";
+import { detachBatch, detachedBatch, STOPPED_BY_OWNER, takeDetachedBatch, watchForUser } from "./detachedBatch";
 import { hasQueuedMessages } from "../agent/steering";
 import { executeRun, runAnswer } from "../agent/execution";
 import { asCommandWorker, asSpecialist, asWorker, isWorker } from "./workerPolicy";
@@ -206,7 +206,42 @@ export function delegatedRuns(parentRunId: string): (AgentRun & { title: string 
 
 /** What delegate_tasks returns when the user interrupted the step ("Send now") while the batch was working: the
  * teammates were not stopped, and these are the titles of their tasks (lib/team/detachedBatch.ts). */
-export type StillWorking = { stillWorking: string[] };
+export type StillWorking = { stillWorking: string[]; teammates: TeammateState[] };
+/** How one teammate of a batch stands, as the owner is told while the batch goes on: names, a state and times, no text
+ * of its work. quietSeconds: since its run last gave a sign of life. */
+export type TeammateState = { title: string; bot: string; state: string; doing?: string; minutes: number; quietSeconds?: number };
+const PHASE_WORDS: Record<string, string> = { model_wait: "waiting for its model", model_output: "its model is answering", finishing: "finishing" };
+/** The teammates of a run, in the order they were given their tasks. */
+export function teammateStates(parentRunId: string, now = Date.now()): TeammateState[] {
+  const rows = db().prepare(`SELECT d.title, r.status, r.started, r.ended, r.bot_snapshot, a.phase, a.step_label, a.last_signal
+    FROM delegated_runs d JOIN runs r ON r.id=d.run_id LEFT JOIN run_activity a ON a.run_id=r.id WHERE d.parent_run_id=? ORDER BY d.rowid`)
+    .all(parentRunId) as { title: string; status: string; started: number; ended: number | null; bot_snapshot: string | null; phase: string | null;
+      step_label: string | null; last_signal: number | null }[];
+  return rows.map(row => {
+    let bot = ""; try { bot = String(JSON.parse(row.bot_snapshot || "{}").name ?? ""); } catch { /* An old run without a snapshot has no name to give. */ }
+    const working = row.status === "running";
+    const doing = !working ? undefined : row.phase === "step" ? row.step_label || "working" : PHASE_WORDS[row.phase ?? ""] ?? "starting";
+    return { title: row.title, bot, state: working ? "working" : row.status, ...(doing ? { doing } : {}),
+      minutes: Math.round(((row.ended ?? now) - row.started) / 6000) / 10,
+      ...(working && row.last_signal ? { quietSeconds: Math.max(0, Math.round((now - row.last_signal) / 1000)) } : {}) };
+  });
+}
+
+/**
+ * The owner stops one teammate of the batch it keeps, by the title it gave the task (stop_teammate). The teammate ends
+ * as stopped and the batch goes on with the rest; its result says who stopped it.
+ */
+export function stopTeammate(title: unknown, context: ToolContext) {
+  if (!context.runId || !detachedBatch(context.runId)) throw new Error("No teammates are working for this run; nothing was stopped.");
+  const working = delegatedRuns(context.runId).filter(run => run.status === "running"), wanted = String(title ?? "").trim().toLowerCase();
+  const found = working.filter(run => run.title.trim().toLowerCase() === wanted);
+  if (found.length !== 1) {
+    const names = working.map(run => `"${run.title}"`).join(", ") || "none";
+    throw new Error(`No working teammate has the task "${String(title ?? "")}". Working now: ${names}. Nothing was stopped.`);
+  }
+  stopRun(found[0].id, STOPPED_BY_OWNER);
+  return { stopped: found[0].title, teammates: teammateStates(context.runId) };
+}
 /**
  * The owner is wanted though its teammates still work: the user wrote a message while it waits for them, or just
  * before, or interrupted its step ("Send now"). Never for a run that is being stopped. `done` ends the watch.
@@ -223,13 +258,14 @@ function ownerWanted(runId: string, step: AbortSignal, run: AbortSignal): { want
 
 /** Waits for the batch, or, when the user writes or interrupts the step, keeps it for the run to collect: the owner
  * answers the user and the teammates go on. */
-async function batchOrStillWorking<Result>(parentId: string, titles: string[], batch: Promise<Result[]>, cancel: (reason: unknown) => void,
-  step: AbortSignal, run: AbortSignal): Promise<Result[] | StillWorking> {
+async function batchOrStillWorking<Result>(parent: { id: string; conversation_id: string }, titles: string[], batch: Promise<Result[]>,
+  cancel: (reason: unknown) => void, step: AbortSignal, run: AbortSignal): Promise<Result[] | StillWorking> {
+  const parentId = parent.id;
   const owner = ownerWanted(parentId, step, run);
   const first = await Promise.race([batch, owner.wanted]).finally(owner.done);
   if (first !== "interrupted") return first;
-  detachBatch(parentId, titles, batch, cancel);
-  return { stillWorking: titles };
+  detachBatch(parentId, parent.conversation_id, titles, batch, cancel);
+  return { stillWorking: titles, teammates: teammateStates(parentId) };
 }
 
 /**
@@ -241,7 +277,7 @@ export async function collectDetachedBatch(context: ToolContext): Promise<unknow
   if (!batch || !context.runId || !context.signal || !run) throw new Error("No teammates are working for this run.");
   const owner = ownerWanted(context.runId, context.signal, run);
   const first = await Promise.race([batch.results, owner.wanted]).finally(owner.done);
-  if (first === "interrupted") return { stillWorking: batch.titles };
+  if (first === "interrupted") return { stillWorking: batch.titles, teammates: teammateStates(context.runId) };
   takeDetachedBatch(context.runId);
   return first;
 }
@@ -345,7 +381,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     } finally { finish(); runSignal.removeEventListener("abort", cancel); }
   })).then(results => withRequestedReviews(parent.id, results));
   const stopAll = (reason: unknown) => { for (const { entry } of entries) entry.controller.abort(reason); };
-  return batchOrStillWorking(parent.id, entries.map(({ task }) => task.title), batch, stopAll, stepSignal, runSignal);
+  return batchOrStillWorking(parent, entries.map(({ task }) => task.title), batch, stopAll, stepSignal, runSignal);
 }
 
 /**

@@ -116,6 +116,9 @@ const ENTRIES: Record<string, Entry> = {
     runsCode: false },
   delegate_tasks: { group: "team", label: "Working with delegated agents", execution: CONTROL, asksFirst: false, coordinator: true,
     outsideText: "never", runsCode: false },
+  // Offered only while a batch of the run goes on beside it (lib/team/detachedBatch.ts): outside that there is nobody to stop.
+  stop_teammate: { group: "team", label: "Stopping a teammate", execution: CONTROL, asksFirst: false, coordinator: true,
+    outsideText: "never", runsCode: false },
   dispatch_coding_worker: { group: "team", label: "Working with the coding worker", execution: CONTROL, asksFirst: false,
     coordinator: true, outsideText: "never", runsCode: false },
   schedule_task: { group: "team", label: "Scheduling a task", icon: "list", execution: WRITE, asksFirst: false, coordinator: true,

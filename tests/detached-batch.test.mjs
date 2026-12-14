@@ -11,7 +11,8 @@ import { delegatedRuns } from "../lib/team/delegation.ts";
 import { abandonDetachedBatch, detachedBatch, TEAMMATES_CONTINUE, TEAMMATES_WORKING, userWrote } from "../lib/team/detachedBatch.ts";
 import { INTERRUPTED_BY_USER, interruptStep, queueMessage, takeQueuedMessages } from "../lib/agent/steering.ts";
 import { isRunRecord } from "../lib/agent/runLoopDispatch.ts";
-import { executeTool } from "../lib/tools/tools.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
+import { STOPPED_BY_OWNER } from "../lib/team/detachedBatch.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -80,8 +81,11 @@ test("a step the user interrupts returns while the teammates go on; the owner on
   const delegating = executeTool("delegate_tasks", { tasks: TASKS }, first.context);
   await until(() => mates.state.arrived > 0);
   first.interrupt();
-  const interrupted = await delegating;
-  assert.deepEqual(interrupted.result, { cancelled: true, teammates_still_working: ["One", "Two"], note: TEAMMATES_CONTINUE });
+  const interrupted = await delegating, { teammates, ...told } = interrupted.result;
+  assert.deepEqual(told, { cancelled: true, teammates_still_working: ["One", "Two"], note: TEAMMATES_CONTINUE });
+  // How each teammate stands, in names, a state and times: what the owner needs to answer "who is doing what".
+  assert.deepEqual(teammates.map(mate => [mate.title, mate.bot, mate.state]), [["One", "Forge", "working"], ["Two", "Forge", "working"]]);
+  assert.ok(teammates.every(mate => typeof mate.doing === "string" && mate.minutes >= 0), JSON.stringify(teammates));
   assert.equal(interrupted.detail, "2 teammates keep working; their results arrive after the reply");
   assert.deepEqual(statuses(s.entry.run.id), ["running", "running"], "nobody was stopped");
   assert.equal(s.entry.controller.signal.aborted, false);
@@ -112,7 +116,7 @@ test("a message the user writes while the owner waits ends the wait by itself: n
   const delegating = executeTool("delegate_tasks", { tasks: TASKS }, first.context);
   await until(() => mates.state.arrived > 0);
   queueMessage(s.conversation.id, s.entry.run.id, "How far are they?");
-  assert.deepEqual((await delegating).result, { cancelled: true, teammates_still_working: ["One", "Two"], note: TEAMMATES_CONTINUE });
+  assert.deepEqual((await delegating).result.teammates_still_working, ["One", "Two"]);
   assert.deepEqual([first.context.signal.aborted, statuses(s.entry.run.id)], [false, ["running", "running"]]);
   // Until the loop has delivered the message, the collection does not wait either: the owner answers first.
   assert.deepEqual((await executeTool("delegate_tasks", {}, s.step().context)).result.teammates_still_working, ["One", "Two"]);
@@ -143,7 +147,7 @@ test("interrupted again while it collects, the run leaves the teammates working 
   first.interrupt(); await delegating;
   const second = s.step(), collecting = executeTool("delegate_tasks", {}, second.context);
   second.interrupt();
-  assert.deepEqual((await collecting).result, { cancelled: true, teammates_still_working: ["One", "Two"], note: TEAMMATES_CONTINUE });
+  assert.deepEqual((await collecting).result.teammates_still_working, ["One", "Two"]);
   assert.deepEqual(statuses(s.entry.run.id), ["running", "running"]);
   mates.release();
   await detachedBatch(s.entry.run.id).results;
@@ -291,4 +295,44 @@ test("through the run loop without Send now: a message written while the teammat
   const second = s.provider.requests.filter(ownerRequest)[1].messages.filter(message => message.role !== "system");
   assert.deepEqual(second.slice(-3).map(message => message.role), ["assistant", "tool", "user"]);
   assert.equal(second.at(-1).content, "How far are they?");
+});
+
+test("the owner can stop one teammate of the batch it keeps: the tool is offered only then, and the others go on", async () => {
+  const mates = team(), s = await setup(mates.handler, { LLM_TEST_MAX_CONCURRENT_REQUESTS: "3" }), first = s.step();
+  const offered = bot => availableTools(bot, s.conversation.id).some(tool => tool.function.name === "stop_teammate");
+  assert.equal(offered(getBot("spark")), false, "nobody to stop: the tool is not in the catalog");
+  await assert.rejects(() => executeTool("stop_teammate", { title: "One" }, first.context), { message: "No teammates are working for this run; nothing was stopped." });
+  const delegating = executeTool("delegate_tasks", { tasks: TASKS }, first.context);
+  await until(() => mates.state.arrived > 1);
+  first.interrupt(); await delegating;
+  assert.equal(offered(getBot("spark")), true);
+  // A saved toolset that has delegate_tasks has it too; one without does not.
+  assert.deepEqual([offered({ ...getBot("spark"), tools: ["read_file", "delegate_tasks"] }), offered({ ...getBot("spark"), tools: ["read_file"] })], [true, false]);
+  const next = s.step();
+  await assert.rejects(() => executeTool("stop_teammate", { title: "Three" }, next.context),
+    { message: 'No working teammate has the task "Three". Working now: "One", "Two". Nothing was stopped.' });
+  const stopped = await executeTool("stop_teammate", { title: " two " }, next.context);
+  assert.equal(stopped.result.stopped, "Two"); assert.equal(stopped.detail, 'Stopped the teammate working on "Two"');
+  const collecting = executeTool("delegate_tasks", {}, next.context);
+  mates.release();
+  const workers = (await collecting).result.workers;
+  assert.deepEqual(workers.map(worker => [worker.title, worker.status]), [["One", "completed"], ["Two", "stopped"]]);
+  assert.equal(workers[1].error, STOPPED_BY_OWNER, "the result says who stopped it");
+  assert.equal(offered(getBot("spark")), false, "collected: nobody is left to stop");
+  assert.equal(s.entry.controller.signal.aborted, false);
+});
+
+test("the user stops one teammate from the Team view: the others go on, and the owner reads who stopped it", async () => {
+  const mates = team(), s = await setup(mates.handler, { LLM_TEST_MAX_CONCURRENT_REQUESTS: "3" });
+  const delegating = executeTool("delegate_tasks", { tasks: TASKS }, s.step().context);
+  await until(() => mates.state.arrived > 1);
+  // What the button does: the run's Stop route, for the teammate's run.
+  const one = delegatedRuns(s.entry.run.id).find(run => run.title === "One");
+  stopRun(one.id);
+  await until(() => getRun(one.id).status !== "running");
+  assert.deepEqual([statuses(s.entry.run.id).filter(status => status === "running").length, getRun(s.entry.run.id).status], [1, "running"], "the other and the owner go on");
+  mates.release();
+  const workers = (await delegating).result.workers;
+  assert.deepEqual(workers.map(worker => [worker.title, worker.status]), [["One", "stopped"], ["Two", "completed"]]);
+  assert.equal(workers[0].error, "Stopped by the user.");
 });
