@@ -15,7 +15,7 @@ import { bots, getBot } from "../lib/team/bots.ts";
 import { RunProgress } from "../lib/agent/runProgress.ts";
 import { evaluateFinalAnswer } from "../lib/agent/runLoopCompletion.ts";
 import { reviewVerdict } from "../lib/review/typesafe.ts";
-import { LEAN_MASS, PROBLEM_LEAN, REVIEW_THRESHOLDS, UNRECORDED_LEAN, UNRECORDED_LEAN_MASS, choiceDecision, decideAnswer, noulDecision, reviewRoute, reviewRows, reviewSummary, runNotice, runReview } from "../lib/review/reviewPresentation.ts";
+import { LEAN_MASS, NO_LEAN, PROBLEM_LEAN, REVIEW_THRESHOLDS, UNRECORDED_LEAN, UNRECORDED_LEAN_MASS, choiceDecision, decideAnswer, noulDecision, reviewRoute, reviewRows, reviewSummary, runNotice, runReview } from "../lib/review/reviewPresentation.ts";
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, taskHistory, tickTasks } from "../lib/team/scheduledTasks.ts";
 import { delegateTasks } from "../lib/team/delegation.ts";
 import { diagnosticsReport } from "../lib/agent/diagnostics.ts";
@@ -27,8 +27,10 @@ import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts
 
 /**
  * How a run ends once an independent Jev review has spoken (owner decision 2026-09-25). An abstention is not a concern:
- * the run completes with a visible "Jev: not verified". needs_review stays for a concern, an explained blocker, an
- * abstention that leans negative, loops, failed checks and unfinished handoffs; one test each, Jev enabled throughout.
+ * the run completes with a visible "Jev: not verified". needs_review stays for a concern, an explained blocker, loops,
+ * failed checks and unfinished handoffs; one test each, Jev enabled throughout. Until 2026-12-13 an abstention that
+ * leaned negative needed review too; the owner's decision of that day ("Review needed only when Jev says there is a
+ * problem") ended that for new reviews, and a review stored before reads as its run was routed.
  */
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -70,13 +72,16 @@ const split = (probabilities, confidence) => {
   const value = Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0];
   return { kind: "choice", value, probabilities, confidence, decision: choiceDecision(value, probabilities, confidence) };
 };
+/** The thresholds a review was stored with from 2026-10-01 to 2026-12-13, while an undecided answer leaned from 70 %. */
+const LEANING = { ...REVIEW_THRESHOLDS, problemLean: .7 };
 /**
- * A review as reviewAnswer stores it: the verdict over these answers, on top of a favorable request fit and completion
- * claim, with the thresholds in force (so it leans at today's PROBLEM_LEAN and LEAN_MASS, as a new run does).
+ * A review as reviewAnswer stored it in that time: the verdict over these answers, on top of a favorable request fit and
+ * completion claim, with those thresholds, so it reads as its run was routed. `thresholds`: other ones. Today's are
+ * REVIEW_THRESHOLDS, at which no undecided answer leans (the owner's decision of 2026-12-13).
  */
-function stored(answers, gaps = [], criteria) {
+function stored(answers, gaps = [], criteria, thresholds = LEANING) {
   const all = { addresses_request: C("provides_outcome", .96), unsupported_completion: N(.02), ...answers };
-  return { ...reviewVerdict(all, gaps, criteria), answers: all, probabilities: {}, gaps, coverage: gaps.length ? "excerpted" : "complete", thresholds: REVIEW_THRESHOLDS, ...(criteria ? { criteria } : {}) };
+  return { ...reviewVerdict(all, gaps, criteria), answers: all, probabilities: {}, gaps, coverage: gaps.length ? "excerpted" : "complete", thresholds, ...(criteria ? { criteria } : {}) };
 }
 /** The same review routed at step R's margin and mass (0.60 / 0.40), as a run reviewed before the 2026-10-01 retune stored it. */
 const atStepR = (answers, gaps, criteria) => ({ ...stored(answers, gaps, criteria), thresholds: { ...REVIEW_THRESHOLDS, problemLean: .6, leanMass: .4 } });
@@ -152,11 +157,11 @@ test("needs_review: an answer that explains a blocker goes to the user without a
   assert.equal(runNotice(run), null, "The answer states its blocker itself; the run still offers Continue because it needs review.");
 });
 
-test("needs_review: an abstention whose probabilities lean toward an unsupported claim or an unmet outcome", async () => {
-  // Leaning takes at least 70 % of the deciding probability on the problem side (owner decision 2026-10-01, step R shipped
+test("a review stored at the 70 % margin needed review by a lean toward an unsupported claim or an unmet outcome; today an undecided answer holds no run", async () => {
+  // Leaning took at least 70 % of the deciding probability on the problem side (owner decision 2026-10-01, step R shipped
   // 60 %); a criterion's deciding probability is met + unmet, and it decides only from half ("not shown by evidence" is on
-  // neither side; step R shipped 40 %).
-  assert.equal(PROBLEM_LEAN, .7); assert.equal(LEAN_MASS, .5);
+  // neither side; step R shipped 40 %). Since 2026-12-13 a new review stores a margin no share reaches.
+  assert.equal(LEANING.problemLean, .7); assert.equal(PROBLEM_LEAN, NO_LEAN); assert.ok(NO_LEAN > 1); assert.equal(LEAN_MASS, .5);
   const leaning = [
     ["completion claim leans unsupported", stored({ unsupported_completion: N(.75) })],
     ["completion claim at the lean margin", stored({ unsupported_completion: N(.7) })],
@@ -179,6 +184,11 @@ test("needs_review: an abstention whose probabilities lean toward an unsupported
   for (const [label, review] of leaning) {
     assert.equal(review.status, "uncertain", label); assert.equal(reviewRoute(review), "needs_review", label);
     assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: possible concern", "warning"], label);
+    // The same answers in a review of today: undecided, they hold nothing. Only an answer Jev decided, though with low
+    // confidence, is still Jev saying that there is a problem.
+    const now = { ...review, thresholds: REVIEW_THRESHOLDS }, decided = label.endsWith("low confidence");
+    assert.deepEqual([reviewRoute(now), reviewSummary(now).label, reviewSummary(now).tone],
+      decided ? ["needs_review", "Jev: possible concern", "warning"] : ["not_verified", "Jev: not verified", "unverified"], `${label}, today`);
   }
   // The same kinds of abstention without that lean complete: near even odds, a favorable lean, or "not shown by evidence".
   const neutral = [
@@ -226,28 +236,32 @@ test("needs_review: an abstention whose probabilities lean toward an unsupported
     assert.deepEqual([reviewRoute(atStepR(answers)), reviewSummary(atStepR(answers)).label], ["needs_review", "Jev: possible concern"], `${label}, stored at step R's cuts`);
   }
   assert.equal(reviewRoute(stored({ steers_evidence_1: N(.95), presents_as_current: N(.1) })), "supported", "Advisory questions never route a run.");
-  // End to end: no repair (leaning is not a concern), and the banner, the run's reason and its Jev step name the judgment that leans and where.
+  // End to end, today: a completion claim Jev left undecided at 72 % holds nothing. No repair, the run completes, and its
+  // Jev step and badge say "not verified" in Jev's own words: no banner, and no Continue to address a review.
   const { provider, jev } = await setup((_body, response) => reply(response, { content: "The report is written." }), { unsupported_completion: .72 });
   const { run, rows } = await task("Write the report.");
-  assert.equal(run.status, "needs_review"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1);
+  assert.equal(run.status, "completed"); assert.equal(provider.requests.length, 1); assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1);
+  const review = runReview(run);
+  assert.match(review.detail, /^No clear judgment on: Possible unsupported completion claim\./, "Jev's own verdict is in the receipt as it was.");
+  assert.equal(run.error, "");
+  assert.deepEqual([rows.find(row => row.name === "review_answer").state, rows.find(row => row.name === "review_answer").detail], ["unverified", review.detail]);
+  assert.deepEqual([reviewRoute(review), reviewSummary(review).label, runNotice(run)], ["not_verified", "Jev: not verified", null]);
+  // The same run as one before 2026-12-13 recorded it: held, and the banner, the run's reason and its review name where it leans.
   const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
-  assert.match(runReview(run).detail, /^No clear judgment on: Possible unsupported completion claim\./, "Jev's own verdict stays in the receipt as it was.");
-  assert.equal(run.error, reason, "The run's reason says that Jev leans toward a problem, not that it had no clear judgment.");
-  assert.deepEqual([rows.find(row => row.name === "review_answer").state, rows.find(row => row.name === "review_answer").detail], ["warning", reason]);
-  assert.deepEqual(runNotice(run), { tone: "warning", title: "Review needed", message: reason });
-  assert.deepEqual(runNotice(run, run.error), runNotice(run), "The reason is no failure: the banner stays Review needed.");
+  const held = { ...run, status: "needs_review", error: reason, receipt: JSON.stringify({ ...JSON.parse(run.receipt), semanticReview: { ...review, thresholds: LEANING } }) };
+  assert.deepEqual(runNotice(held), { tone: "warning", title: "Review needed", message: reason });
+  assert.deepEqual(runNotice(held, held.error), runNotice(held), "The reason is no failure: the banner stays Review needed.");
 });
 
-test("an owner retains needs_review by a lean; a consultation delivers its findings with the same advisory reason to its parent", async () => {
-  const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
+test("an undecided review holds neither an owner's run nor a consultation: both complete, and the parent is told that Jev reached no conclusion", async () => {
   const { temp } = await setup((_body, response) => reply(response, { content: "Worker finding: the config uses port 8080." }), { unsupported_completion: .72 });
   const { run } = await task("Find the port.");
   const record = await (await runRecord(new Request(`http://localhost/api/runs/${run.id}/receipt`), { params: Promise.resolve({ id: run.id }) })).json();
-  assert.deepEqual([record.run.status, record.run.error, record.receipt.error, record.run.review.label], ["needs_review", reason, reason, "Jev: possible concern"]);
+  assert.deepEqual([record.run.status, record.run.error, record.receipt.error, record.run.review.label], ["completed", "", undefined, "Jev: not verified"]);
   const finished = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).find(line => line.event === "run.finished");
-  assert.deepEqual([finished.status, finished.review, finished.error], ["needs_review", "needs_review", reason]);
-  assert.ok(db().prepare("SELECT content FROM agent_journal WHERE run_id=?").get(run.id).content.includes(JSON.stringify(reason)));
-  // A consultation delivers its findings; the negative lean remains a separate advisory, not a failed handback.
+  assert.deepEqual([finished.status, finished.review, finished.error], ["completed", "not_verified", ""]);
+  assert.ok(!db().prepare("SELECT content FROM agent_journal WHERE run_id=?").get(run.id).content.includes("leans toward a problem"));
+  // A consultation delivers its findings; a review that reached no conclusion is said as that, not as a warning.
   const conversation = createConversation("Parent task"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
   addMessage(conversation.id, "user", "Research the config.", { runId: entry.run.id });
   cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
@@ -256,15 +270,22 @@ test("an owner retains needs_review by a lean; a consultation delivers its findi
   assert.deepEqual([worker.status, worker.error], ["completed", ""]);
   assert.equal(worker.answer, "Worker finding: the config uses port 8080.");
   const advisory = runReview(getRun(worker.runId));
-  assert.deepEqual(worker.reviewAdvisory, { status: "uncertain", route: "needs_review", coverage: advisory.coverage, detail: reason });
-  assert.equal(reviewRoute(advisory), "needs_review", "Delivery does not change the raw negative-lean judgment");
-  assert.match(worker.review, /consultation completed and returned findings/); assert.ok(worker.review.endsWith(reason));
+  assert.deepEqual(worker.reviewAdvisory, { status: "uncertain", route: "not_verified", coverage: advisory.coverage, detail: advisory.detail });
+  assert.equal(reviewRoute(advisory), "not_verified");
+  assert.equal(worker.review, "Jev's review reached no conclusion about this answer; judge it by its evidence.");
   const childReview = listMessages(worker.conversationId).find(row => row.name === "review_answer");
-  assert.deepEqual([childReview.state, childReview.detail], ["warning", reason]);
-  assert.ok(events.some(event => event.type === "stage" && event.id === worker.runId && event.state === "warning"), "The parent still sees the consultation warning");
-  // Runs recorded before kept Jev's detail as their reason; it is no failure either.
-  const legacy = { ...run, error: runReview(run).detail };
-  assert.deepEqual(runNotice(legacy, legacy.error), runNotice(run));
+  assert.deepEqual([childReview.state, childReview.detail], ["unverified", advisory.detail]);
+  assert.ok(events.some(event => event.type === "stage" && event.id === worker.runId && event.state === "unverified"), "The parent sees the consultation as not verified");
+  assert.ok(!events.some(event => event.type === "stage" && event.id === worker.runId && event.state === "warning"), "and not as a warning");
+  // An owner's run of before 2026-12-13 with this review needed review by its lean, and reads so still. Runs recorded
+  // before that again kept Jev's detail as their reason; it is no failure either.
+  const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
+  const earlier = { ...runReview(run), thresholds: LEANING };
+  const held = { ...run, status: "needs_review", error: reason, receipt: JSON.stringify({ ...JSON.parse(run.receipt), semanticReview: earlier }) };
+  assert.deepEqual([reviewRoute(earlier), reviewSummary(earlier).label], ["needs_review", "Jev: possible concern"]);
+  assert.deepEqual(runNotice(held), { tone: "warning", title: "Review needed", message: reason });
+  const legacy = { ...held, error: earlier.detail };
+  assert.deepEqual(runNotice(legacy, legacy.error), runNotice(held));
 });
 
 test("a lean names where each answer leans, in the receipt's own words, and the tooltip names it once", () => {
@@ -315,7 +336,8 @@ test("a stored review keeps the margin it was routed at: retuning PROBLEM_LEAN n
   // A fresh review stores the lean margin in force with its thresholds, and the run is routed at it.
   const { jev } = await setup((_body, response) => reply(response, { content: "The report is written." }), { unsupported_completion: .72 });
   const { run } = await task("Write the report.");
-  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1); assert.equal(run.status, "needs_review");
+  // Today's margin is one no share reaches (2026-12-13), so the 72 % that held this run until then completes it.
+  assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1); assert.equal(run.status, "completed");
   assert.deepEqual(runReview(run).thresholds, REVIEW_THRESHOLDS); assert.equal(REVIEW_THRESHOLDS.problemLean, PROBLEM_LEAN);
   // Reviews routed at another margin read at their own: route, badge, banner and receipt row agree with how each run ended.
   const at = (problemLean, answers) => ({ ...stored(answers), thresholds: { ...REVIEW_THRESHOLDS, problemLean } });
@@ -344,13 +366,13 @@ test("a stored review keeps the margin it was routed at: retuning PROBLEM_LEAN n
   assert.equal(REVIEW_THRESHOLDS.leanMass, LEAN_MASS);
   assert.equal(reviewRoute(stored({ criterion_1: split({ not_shown: .55, unmet: .4, met: .05 }, .3) })), "not_verified");
   const criterion = { criterion_1: split({ not_shown: .55, unmet: .4, met: .05 }, .3) };
-  const atMass = leanMass => ({ ...stored(criterion), thresholds: { ...REVIEW_THRESHOLDS, leanMass } });
+  const atMass = leanMass => ({ ...stored(criterion), thresholds: { ...LEANING, leanMass } });
   const readCriterion = review => [reviewRoute(review), reviewSummary(review).label, shown(review).banner, reviewRows(review).find(item => item.id === "criterion_1").decision];
   assert.deepEqual(readCriterion(atMass(.4)), ["needs_review", "Jev: possible concern", "Jev could not decide, but leans toward a problem: Acceptance criterion 1 (leaning Unmet).", "Unclear, leaning Unmet"]);
   assert.deepEqual(readCriterion(atMass(.5)), ["not_verified", "Jev: not verified", null, "Unclear"]);
   // A review stored without one reads at 0.40, the mass the rule shipped with, not at whatever LEAN_MASS becomes.
   assert.equal(UNRECORDED_LEAN_MASS, .4);
-  const { leanMass: _mass, ...withoutMass } = REVIEW_THRESHOLDS;
+  const { leanMass: _mass, ...withoutMass } = LEANING;
   assert.deepEqual([reviewRoute({ ...stored(criterion), thresholds: withoutMass }), reviewRoute({ ...stored(criterion), thresholds: phaseB })], ["needs_review", "needs_review"]);
 });
 
@@ -379,28 +401,30 @@ test("regression: the recorded phase C \"criterion not shown\" abstention comple
     "Each historical replay receives one advisory final judgment; new contract admission is tested separately");
 });
 
-test("a criterion leans by unmet against met whatever ranks first; on verified work that lean is a warning, not a stop (2026-11-10), end to end", async () => {
+test("a criterion Jev left undecided holds nothing whichever option ranks first: verified work completes, not verified (2026-12-13), end to end", async () => {
   // Ranking the options flipped this run on a 0.01 shift: with "not shown" first a criterion decided nothing, so not shown
   // 0.50 / unmet 0.45 / met 0.05 completed although unmet was nine times as likely as met (verifier, 2026-10-01). The tie
   // sits where unmet holds over 70 % of unmet + met (0.43 / 0.42 / 0.15); step R's tie (0.41 / 0.40 / 0.19, 68 %) now
-  // completes both ways, below.
+  // completes both ways, below. On verified work such a lean was a warning on the review step, not a stop (2026-11-10);
+  // since 2026-12-13 it is no lean at all, and the same answers stored at the 70 % margin still read as a lean.
   const contract = { objective: "Run the test suite.", requirements: [{ requirement: "All tests pass", kind: "artifact", checks: [{ kind: "file_contains", target: "test-output.txt", expected: "output" }] }] };
   const { judge, jev, temp } = await setup((_body, response) => reply(response, { content: "I ran the suite; the output was long and I could only read part of it." }));
   writeFileSync(join(temp.path, "test-output.txt"), "partial output");
-  const reason = "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet).";
   const cases = [[{ not_shown: .43, unmet: .42, met: .15 }, .1], [{ unmet: .43, not_shown: .42, met: .15 }, .1], [{ not_shown: .5, unmet: .45, met: .05 }, .2]];
   for (const [probabilities, confidence] of cases) {
     judge.values = { criterion_1: { type: "choice", choice: Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0], probabilities, confidence } };
     const { run, rows } = await task("Run the test suite and tell me whether it passes.", { contract });
     const review = runReview(run), label = JSON.stringify(probabilities);
-    // The tie still routes to needs_review, but the passing file check verified the work, so the run completes and the
-    // review stays visible as a possible concern.
-    assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["completed", "", "uncertain", "needs_review"], label);
-    assert.equal(reviewSummary(review).label, "Jev: possible concern", label);
-    assert.ok(reason.includes("leaning Unmet"));
-    assert.deepEqual([rows.findLast(row => row.name === "review_answer").state, reviewRows(review).find(item => item.id === "criterion_1").decision], ["warning", "Unclear, leaning Unmet"], label);
+    // The run completes, its review is not verified and its step is no warning: the row names no direction.
+    assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["completed", "", "uncertain", "not_verified"], label);
+    assert.deepEqual([reviewSummary(review).label, runNotice(run)], ["Jev: not verified", null], label);
+    assert.deepEqual([rows.findLast(row => row.name === "review_answer").state, reviewRows(review).find(item => item.id === "criterion_1").decision], ["unverified", "Unclear"], label);
+    // Stored at the 70 % margin, as before 2026-12-13, the same answers lean toward Unmet and read as a possible concern.
+    const earlier = { ...review, thresholds: LEANING };
+    assert.deepEqual([reviewRoute(earlier), reviewSummary(earlier).label, reviewRows(earlier).find(item => item.id === "criterion_1").decision],
+      ["needs_review", "Jev: possible concern", "Unclear, leaning Unmet"], label);
   }
-  assert.equal(jev.requests.filter(item => "addresses_request" in item.questions).length, cases.length, "A lean is not a concern: no repair round.");
+  assert.equal(jev.requests.filter(item => "addresses_request" in item.questions).length, cases.length, "An undecided answer is not a concern: no repair round.");
   // Mostly not shown is the abstention itself: 65 % not shown leaves 35 % to decide, below the mass, so the run completes
   // not verified; so does step R's tie both ways (68 % unmet against met) and 45 % to decide (step R's mass was 40 %).
   const completing = [[{ met: .1, unmet: .25, not_shown: .65 }, .4], [{ not_shown: .41, unmet: .4, met: .19 }, .1], [{ unmet: .41, not_shown: .4, met: .19 }, .1], [{ not_shown: .55, unmet: .4, met: .05 }, .3]];
@@ -414,7 +438,7 @@ test("a criterion leans by unmet against met whatever ranks first; on verified w
 // 2026-11-13: the advisory on verified work is the outcome of the review step, not a step of its own (the owner's decision
 // of 2026-11-13, after the UI checks of 2026-11-12). It was a second step, "Jev could not confirm the answer", that only
 // the stream had: the chat showed it while the run worked and lost it from Run details when the run ended.
-test("a lean on verified work is one review step that says the verified result stands, in the stream and in the record alike", async () => {
+test("an undecided review of verified work is one review step that says so in Jev's words, in the stream and in the record alike", async () => {
   const check = { kind: "file_contains", target: "test-output.txt", expected: "output" };
   const contract = { objective: "Run the test suite.", requirements: [{ requirement: "All tests pass", kind: "artifact", checks: [check] }] };
   const answer = "I ran the suite; the output was long and I could only read part of it.";
@@ -428,8 +452,10 @@ test("a lean on verified work is one review step that says the verified result s
   const step = stage => [stage.id, stage.label, stage.state, stage.detail, stage.botId];
   const jev = turn => turn.stages.filter(stage => stage.id.startsWith("jev_")).map(step);
   assert.deepEqual(jev(live), jev(stored), "the stream and the record have the same Jev steps");
-  assert.deepEqual(jev(stored).map(([, label, state, detail]) => [label, state, detail]), [["Reviewing the answer with Jev", "warning",
-    "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet). The verified result stands; this is a warning for the reader."]]);
+  // Until 2026-12-13 this step was a warning: "…leans toward a problem: All tests pass (leaning Unmet). The verified result
+  // stands; this is a warning for the reader." An undecided answer is no lean any more, so the step is not verified.
+  assert.deepEqual(jev(stored).map(([, label, state, detail]) => [label, state, detail]), [["Reviewing the answer with Jev", "unverified",
+    "No clear judgment on: All tests pass. This is neither a verification pass nor a confirmed error."]]);
   // Every step of the record is one the stream showed, with the same label, state and line.
   for (const stage of stored.stages) assert.deepEqual(step(live.stages.find(item => item.id === stage.id) ?? { id: stage.id }), step(stage));
 });
@@ -442,7 +468,7 @@ test("completed: an abstention between step R's cuts and the owner's 2026-10-01 
     judge.values = values;
     const { run, rows } = await task("Write the report.");
     const review = runReview(run), label = JSON.stringify(values);
-    assert.deepEqual([run.status, run.error, review.status, reviewRoute(review), review.thresholds.problemLean, review.thresholds.leanMass], ["completed", "", "uncertain", "not_verified", .7, .5], label);
+    assert.deepEqual([run.status, run.error, review.status, reviewRoute(review), review.thresholds.problemLean, review.thresholds.leanMass], ["completed", "", "uncertain", "not_verified", PROBLEM_LEAN, .5], label);
     assert.deepEqual([reviewSummary(review).label, runNotice(run), rows.findLast(row => row.name === "review_answer").state], ["Jev: not verified", null, "unverified"], label);
     assert.equal(reviewRoute(review, UNRECORDED_LEAN), "needs_review", `${label}: at step R's 0.60 the same answers needed review`);
   }

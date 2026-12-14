@@ -714,6 +714,14 @@ content checks** during it (including the order of search results), and **Final 
 after it. Turning off the final review keeps the other two. Settings saved before the split keep
 all three on or off, as the single switch had them.
 
+The final review marks a task **Review needed** only when Jev says there is a problem: it flags a
+completion claim the evidence does not support, finds a requirement unmet or the request not
+addressed, or reads the answer as explaining why the work could not be done. When Jev cannot
+decide, the task completes and shows the quiet badge **Jev: not verified**, with what it could not
+judge in Run details. In 3.0.0 and before, an undecided answer that leaned toward a problem also
+marked the task **Review needed**, with a button to continue and address the review; a review often
+reads only part of a long run's evidence, and its doubt held back answers nothing was wrong with.
+
 It can also suggest an enabled skill or permitted tool group, and flag suspicious
 instructions in selected external pages or text documents. These checks are bounded
 and advisory: they do not grant permissions, remove tools, execute skills or certify

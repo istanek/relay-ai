@@ -433,10 +433,11 @@ test("an answer resting on the shared screen alone is not sent to the text-only 
   process.env.TYPESAFE_ENABLED = "false";
   assert.deepEqual(buildReceipt(s.ctx.runId).jevReview, { applicability: "not_applicable", reason: "screen_evidence" }, "a rebuilt receipt keeps what the run decided, not today's setting");
   process.env.TYPESAFE_ENABLED = "true";
-  // A failed action is text Jev can hold a claimed success against, so that run is still reviewed, lean and all.
+  // A failed action is text Jev can hold a claimed success against, so that run is still reviewed. This reviewer leaves the
+  // claim undecided at 72 %, which held the run until 2026-12-13 and since then holds nothing.
   addMessage(s.conversation.id, "tool", JSON.stringify({ error: "Focus changed; nothing was executed." }), { runId: s.ctx.runId, name: "control_shared_window", state: "error" });
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("I clicked Save.", { storedId: "stored-2" })), "break");
-  assert.equal(jev.requests.length, 1); assert.equal(s.verdict.status, "needs_review");
+  assert.equal(jev.requests.length, 1); assert.equal(s.verdict.status, "completed");
   // So is one with text sources beside the screen.
   const research = setup();
   Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });

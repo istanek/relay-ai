@@ -112,7 +112,7 @@ section 8).
 | `NOUL_YES_WITH_GAP` | 0.85 | the completion flag needs this much when tool results were shortened or omitted |
 | `CHOICE_DECIDED` | 0.60 | a choice is decided from this confidence, when its option also holds at least half the probability |
 | `CHOICE_CONCERN` | 0.75 | confidence from which a negative choice counts as a concern |
-| `PROBLEM_LEAN` | 0.70 | an undecided answer leans toward a problem when the problem side holds this share |
+| `PROBLEM_LEAN` | 1.01 (`NO_LEAN`) | an undecided answer leans toward a problem when the problem side holds this share. No share reaches 1.01, so since 2026-12-13 none leans; it was 0.70 from 2026-10-01 |
 | `LEAN_MASS` | 0.50 | a criterion leans only when met and unmet together hold at least this much |
 
 **From decisions to a status.** `reviewVerdict` (`lib/review/typesafe.ts`) returns one of three statuses; a fourth,
@@ -130,16 +130,25 @@ section 8).
 | Route | When | Result |
 |---|---|---|
 | `supported` | status `supported` | the run completes |
-| `not_verified` | `uncertain` without a lean toward a problem | the run completes with the badge "Jev: not verified" |
+| `not_verified` | `uncertain` with no answer decided on the problem side | the run completes with the badge "Jev: not verified" |
 | `unavailable` | the review did not run | the run completes, marked "Jev: unavailable" |
-| `needs_review` | `concern`, or `uncertain` with a lean toward a problem | the run ends as `needs_review` with Jev's reason, unless a recovery starts |
+| `needs_review` | `concern`, or `uncertain` with an answer decided on the problem side (a blocker the answer explains; a miss or an unmet requirement decided below `CHOICE_CONCERN`) | the run ends as `needs_review` with Jev's reason, unless a recovery starts |
+
+**An undecided answer holds no run** (the owner's decision of 2026-12-13: "Review needed only when Jev says there is a
+problem"). Until then an undecided answer that leaned toward a problem, with 70 % of its deciding probability on the
+problem side, routed to `needs_review` as well: a chat's answer was held as "Review needed" because Jev could not
+decide whether its completion claim was supported and stood at the margin, and on verified work the same lean was a
+warning on the review step. Of the three reviews the owner's profile had kept, every one was undecided, on an excerpt
+of the evidence, at 0.46, 0.70 and 0.79. A new review now stores a margin that no share reaches (`NO_LEAN`), so its
+undecided answers name no direction anywhere: the route, the badge, the banner, the review step and the rows of the
+receipt agree. A review stored with the margin 0.60 or 0.70 reads and routes as it did.
 
 Three rules in `reviewAnswerWithJev` come before that table:
 
 - **Verified work stands.** When the run's verification is current and passed, or a specialist has delivered its
-  assigned files, an `uncertain` review is only a warning and the run completes. Where the review would otherwise have
-  held the answer back, the review step's line adds "The verified result stands; this is a warning for the reader." A
-  `concern` still holds the answer back.
+  assigned files, an `uncertain` review does not hold the run and it completes. Where the review would otherwise have
+  held the answer back (an explained blocker, or a lean in a review stored before 2026-12-13), the review step's line
+  adds "The verified result stands; this is a warning for the reader." A `concern` still holds the answer back.
 - **A consultant that delivered its findings** is not held back by an `uncertain` review of them.
 - **A new user message during the review** supersedes it: the review is recorded and the run continues with the
   new request.
