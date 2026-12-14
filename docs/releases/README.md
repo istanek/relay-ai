@@ -50,6 +50,11 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   run loop that acts is now counted with its run (table `run_guards`: names and numbers, no text), where it used
   to leave a log line only. `scripts/experience-report.mjs` prints the same book for a database you name. Nothing
   in the app decides by the counts yet; see `docs/EXPERIENCE-BOOK.md`.
+- **Your chat goes before a scheduled task in the model's queue.** Where requests to a model wait for a place, as on
+  a local server that answers one at a time, a free place now goes to a waiting request of a chat you started, or
+  of a teammate below it, before a waiting request of a scheduled task or its teammates. In 3.0.0 the queue was
+  first come, first served, so a scheduled task on the one local model held up the chat you were in. A request that
+  is being answered is never interrupted.
 
 ## Published releases
 

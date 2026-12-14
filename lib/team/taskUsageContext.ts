@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { reserveTaskRound, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
+import { reserveTaskRound, runsUnattended, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
 import { reserveRoutingModelRequest, settleRoutingModelRequest } from "./routingModelUsage";
 import { acquireInference, admittedResponse } from "../models/inferenceAdmission";
 import { patientDispatcher } from "../platform/networkReset";
@@ -29,8 +29,9 @@ export function taskUsageRunId() { return usageContext.getStore()?.runId; }
  * No prompt, credentials or response body are copied into this ledger. */
 export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit, onDispatch?: () => void): Promise<Response> {
   init.signal?.throwIfAborted();
-  const release = await acquireInference(input, request.endpoint, init.signal, request.model);
   const current = usageContext.getStore();
+  // Work that runs without the user waits for a place behind the requests of a chat someone is in (inferenceAdmission.ts).
+  const release = await acquireInference(input, request.endpoint, init.signal, request.model, Boolean(current && runsUnattended(current.runId)));
   let requestId: string | undefined, routingId: string | undefined;
   try {
     init.signal?.throwIfAborted();

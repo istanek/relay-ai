@@ -5,7 +5,8 @@ import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy, modelDea
 import { taskModelFetch, withTaskUsageContext } from '../lib/team/taskUsageContext.ts';
 import { completeText, streamTurn } from '../lib/models/provider.ts';
 import { newTurnTelemetry } from '../lib/models/turnTelemetry.ts';
-import { closeDb, createConversation, db } from '../lib/storage/db.ts';
+import { closeDb, createConversation, db, insertRun } from '../lib/storage/db.ts';
+import { bindRunToTask, runsUnattended } from '../lib/team/taskCoordinator.ts';
 import { beginRun, stopRun } from '../lib/agent/runs.ts';
 import { fakeProvider, reply, tempWorkspace } from './helpers.mjs';
 
@@ -151,4 +152,44 @@ test('FIFO survives cancellation of a middle waiter and never blocks an independ
   const independent = await acquireInference('http://127.0.0.1:2/v1', 'admission'); cleanup.push(independent); independent();
   controller.abort(); await cancelled; first(); const endA = await a;
   assert.deepEqual(order, ['a']); endA(); const endB = await b; assert.deepEqual(order, ['a','b']); endB();
+});
+
+// Work that runs without the user lets a request someone is waiting for go first (owner's plan, step 4: on one local
+// model a scheduled task otherwise held up the chat the user was in for the whole of its answer).
+test('a request of work without the user waits behind one someone is waiting for, and each kind keeps its order of arrival', async () => {
+  const url = 'http://127.0.0.1:1/v1', answering = await acquireInference(url, 'admission', undefined, undefined, true); cleanup.push(answering);
+  const order = [];
+  // Each gives its place up as soon as it has it, so the order of admission is what is recorded, whatever it is.
+  const wait = (name, background) => acquireInference(url, 'admission', undefined, undefined, background).then(release => { order.push(name); release(); });
+  const waiting = [wait('background 1', true), wait('background 2', true), wait('chat 1', false), wait('chat 2', false)];
+  await delay(20);
+  assert.deepEqual(order, [], 'a request that is being answered is never interrupted, whoever waits');
+  assert.equal(inferenceAdmissionSnapshot()[0].queued, 4);
+  answering(); await Promise.all(waiting);
+  assert.deepEqual(order, ['chat 1', 'chat 2', 'background 1', 'background 2']);
+});
+
+test('the requests of a scheduled run and of the teammate below it are the ones that wait; a chat and its teammate are not', async () => {
+  const p = await server((_body, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); });
+  const workspace = tempWorkspace(); cleanup.push(() => workspace.cleanup());
+  const start = name => { const entry = beginRun(createConversation(name).id, workspace.path, 'admission', 'test'); cleanup.push(entry.dispose); return entry.run.id; };
+  const teammate = (id, parent) => {
+    insertRun({ id, conversation_id: createConversation(`Teammate ${id}`).id, status: 'running', workspace: workspace.path, endpoint: 'admission', model: 'test', started: Date.now() });
+    bindRunToTask(id, { parentRunId: parent });
+    return id;
+  };
+  const scheduled = start('Task: digest'), chat = start('Chat');
+  db().prepare('INSERT INTO scheduled_tasks(id,name,prompt,workspace,endpoint,model,next_run,created) VALUES(?,?,?,?,?,?,?,?)')
+    .run('schedule', 'Fixture', 'Digest', workspace.path, 'admission', 'test', Date.now(), Date.now());
+  db().prepare('INSERT INTO scheduled_task_runs VALUES (?,?)').run('schedule', scheduled);
+  assert.deepEqual([scheduled, teammate('below-scheduled', scheduled), chat, teammate('below-chat', chat)].map(runsUnattended), [true, true, false, false]);
+
+  const held = await acquireInference(p.url, 'admission'), order = [], request = { purpose: 'model', endpoint: 'admission', model: 'test' };
+  const send = (runId, name) => withTaskUsageContext(runId, () => taskModelFetch(request, p.url, { method: 'POST', body: '{}' }, () => order.push(name)))
+    .then(response => response.text());
+  const answers = [send(scheduled, 'scheduled'), send('below-scheduled', 'its teammate'), send(chat, 'chat')];
+  await until(() => inferenceAdmissionSnapshot()[0]?.queued === 3);
+  held();
+  assert.deepEqual(await Promise.all(answers), ['ok', 'ok', 'ok']);
+  assert.deepEqual(order, ['chat', 'scheduled', 'its teammate'], 'the chat came last and is answered first');
 });

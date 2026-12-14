@@ -403,6 +403,14 @@ started, and Continue, are never counted or held.
   hour seen when it was chosen, not a measured need.
 - **Pause.** `autonomyPaused` in `harnessSettings`. Nothing of that work starts until it is resumed: a due task and a
   requested run wait. A run that is going is not stopped by a pause.
+- **Its requests wait behind the user's.** Where requests to a model server wait for a place (a local server answers
+  one at a time, `lib/models/inferenceAdmission.ts`), a free place goes to the oldest waiting request of a chat a
+  person started, or of a teammate below it, and to work without the user only when no such request waits
+  (`runsUnattended` in `lib/team/taskCoordinator.ts`, passed by `taskModelFetch`). A request that is being answered
+  is never interrupted, and each of the two kinds keeps its order of arrival. Until 2026-12-13 the queue was first
+  come, first served, so a scheduled task on the one local model held up the chat the user was in for the whole of
+  each of its answers. A chat that keeps the model busy can hold scheduled work back for as long as it does; the
+  wait does not count against a request's time.
 - **Stop everything** pauses and stops every running run of the app, a chat's included (`stopEverything`).
 
 The Tasks panel shows the state and holds Pause, Resume and Stop everything (`app/AutonomyBar.tsx`, through the
