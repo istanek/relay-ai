@@ -88,8 +88,12 @@ export async function POST(request: Request) {
       throw new Error("Choose whether a scheduled run may continue once by itself.");
     }
     const continueUnattendedRuns = body.continueUnattendedRuns ?? harnessSettings().continueUnattendedRuns;
+    if (body.adjustFromExperience !== undefined && typeof body.adjustFromExperience !== "boolean") {
+      throw new Error("Choose whether the app may adjust settings from experience.");
+    }
+    const adjustFromExperience = body.adjustFromExperience ?? harnessSettings().adjustFromExperience;
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
-      autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, continueUnattendedRuns,
+      autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, continueUnattendedRuns, adjustFromExperience,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments, keepTeamOutcomes,
       jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview") };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;

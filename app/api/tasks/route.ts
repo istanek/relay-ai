@@ -2,6 +2,7 @@ import { pendingApprovals } from "@/lib/tools/toolApprovals";
 import { changeTask, createTask, updateTask, scheduledTasks, startScheduler, taskHistory } from "@/lib/team/scheduledTasks";
 import { cronDates } from "@/lib/team/cronSchedule";
 import { autonomyState, setAutonomyPaused, stopEverything } from "@/lib/team/autonomy";
+import { forgetSelfAdjustment, undoSelfAdjustment } from "@/lib/review/selfAdjust";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,6 +20,13 @@ export async function POST(request: Request) {
     if (body.action === "autonomy_pause") setAutonomyPaused(true);
     else if (body.action === "autonomy_resume") setAutonomyPaused(false);
     else if (body.action === "stop_everything") stopEverything();
+    // The user's word on a change the app made by itself (lib/review/selfAdjust.ts): undo takes back one that applies,
+    // forget removes the record of one that no longer does. The list is part of the diagnostics report.
+    else if (body.action === "adjustment_undo" && typeof body.id === "string") {
+      if (!undoSelfAdjustment(body.id)) throw new Error("This change no longer applies.");
+    } else if (body.action === "adjustment_forget" && typeof body.id === "string") {
+      if (!forgetSelfAdjustment(body.id)) throw new Error("Undo this change before forgetting it.");
+    }
     else if (body.action === "create") createTask(body);
     else if (body.action === "update" && typeof body.id === "string") updateTask(body.id, body);
     else if (typeof body.id === "string" && ["pause", "resume", "run", "stop", "delete"].includes(body.action)) changeTask(body.id, body.action);

@@ -21,6 +21,7 @@ import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../integratio
 import { describeError, log } from "../platform/log";
 import { needsAttention } from "../platform/attention";
 import { autonomyState } from "./autonomy";
+import { reviewSelfAdjustmentsIfDue } from "../review/selfAdjust";
 import { expirePendingApprovals } from "../tools/toolApprovals";
 
 export function scheduledTasks(): ScheduledTask[] {
@@ -343,6 +344,9 @@ export function tickTasks(now = Date.now()) {
   // Work without the user starts only while autonomy is not paused and its hour has room (lib/team/autonomy.ts). The
   // housekeeping above goes on either way; a due task keeps its date and its requested run, and starts afterwards.
   const autonomy = autonomyState(now);
+  // What the app changes by itself from the experience book, and takes back (lib/review/selfAdjust.ts). Paused
+  // autonomy changes nothing new; a change that made runs worse still goes back.
+  reviewSelfAdjustmentsIfDue(db(), now, { paused: autonomy.paused });
   if (autonomy.paused || autonomy.limitReached) return;
   const due = (task: ScheduledTask) => Math.min(task.run_requested || Infinity, task.enabled ? task.next_run : Infinity);
   for (const task of scheduledTasks().sort((a, b) => due(a) - due(b) || a.created - b.created)) {
