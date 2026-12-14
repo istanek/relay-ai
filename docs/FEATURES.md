@@ -697,6 +697,13 @@ told which files. Files that are there when you save the task start nothing, **R
 run either way, and the task's card says when the folder was last checked. It looks at up to 500
 files, four folders deep. A task a bot schedules for you has no such condition.
 
+**Or only when a web page changed.** The same field takes a page's address instead. At each
+scheduled time the app reads the page itself, without a model and without a browser, and compares
+its text with the last reading. Same text: the run is skipped. Changed text: the task runs and
+reads the page. The first reading starts nothing, and neither does a page that cannot be read; the
+task's card then says why. Only public addresses are read. A page whose text differs on every load
+(a clock, a counter) starts a run every time.
+
 **Work without you has one switch.** The top of the Tasks panel says whether scheduled work is on and
 how many model requests it has made in the last hour. **Pause** holds everything that would start
 by itself until you choose **Resume**; a run that is already going finishes. **Stop everything**

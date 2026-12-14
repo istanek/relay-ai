@@ -11,6 +11,11 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A scheduled task can run only when a web page changed.** The task editor's condition is now a choice: every
+  scheduled time, only when a folder changed, or only when a web page changed. For a page the app reads it itself
+  at each scheduled time, without a model and without a browser, and compares its text with the last reading; the
+  run starts only when the text changed, and reads the page itself. Only public addresses, and a page that cannot
+  be read starts nothing.
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
 - **Relay looks after the bots' notes.** Once a day, when nothing is running, notes the agent wrote that repeat
