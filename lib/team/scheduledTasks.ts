@@ -22,6 +22,7 @@ import { describeError, log } from "../platform/log";
 import { needsAttention } from "../platform/attention";
 import { autonomyState } from "./autonomy";
 import { expirePendingApprovals } from "../tools/toolApprovals";
+import { checkTrigger, folderState, triggerFolder, triggerInput } from "./taskTrigger";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
@@ -46,7 +47,7 @@ export function unlistedTaskChats(): Set<string> {
       AND NOT EXISTS (SELECT 1 FROM runs working WHERE working.conversation_id=r.conversation_id AND working.status='running')`).all();
   return new Set((rows as { conversation_id: string }[]).map(row => row.conversation_id));
 }
-function taskInput(input: Record<string, unknown>) {
+function taskInput(input: Record<string, unknown>, workspace: string) {
   const text = (key: string, max: number) => {
     const value = input[key];
     if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(`Enter a valid ${key} (up to ${max} characters).`);
@@ -64,17 +65,25 @@ function taskInput(input: Record<string, unknown>) {
   // Only the literal true of the task editor's checkbox turns it on: a task a bot schedules (lib/team/agentScheduling.ts)
   // passes named fields and never this one.
   const unattended = input.unattended_commands === true ? 1 : 0;
-  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended };
+  // The editor's field, like the switch above: a task a bot schedules has no condition (lib/team/taskTrigger.ts).
+  const trigger = triggerInput(input.trigger_folder, workspace, Boolean(cron || interval));
+  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger };
+}
+/** What a new condition starts from: the folder as it is now, so that files already there start nothing. */
+function baseline(workspace: string, trigger: { kind: string; config: string }): string {
+  const path = triggerFolder({ trigger_kind: trigger.kind, trigger_config: trigger.config });
+  return path === null ? "" : JSON.stringify(folderState(workspace, path));
 }
 export function createTask(input: Record<string, unknown>) {
   if (scheduledTasks().length >= 100) throw new Error("The task library is full. Remove a task first.");
-  const value = taskInput(input);
   // Capture the selected workspace now; later settings changes must not redirect a task.
   const workspace = ensureWorkspace(workspaceRoot());
+  const value = taskInput(input, workspace);
   const id = newId();
-  db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id,unattended_commands)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId, value.unattended);
+  db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id,unattended_commands,
+    trigger_kind,trigger_config,trigger_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId, value.unattended,
+      value.trigger.kind, value.trigger.config, baseline(workspace, value.trigger));
   pinGoogleTaskAccounts(id, value.botId);
   return scheduledTasks().find(task => task.id === id)!;
 }
@@ -85,11 +94,14 @@ export function updateTask(id: string, input: Record<string, unknown>) {
     if (!task) throw new Error("No such task.");
     if (task.active_run || task.run_requested) throw new Error("Stop or cancel this task before editing it.");
     // An unchanged past start time is valid when only editing instructions.
-    const value = taskInput({ ...input, next_run: input.next_run === task.next_run ? Math.max(Date.now(), task.next_run) : input.next_run });
+    const value = taskInput({ ...input, next_run: input.next_run === task.next_run ? Math.max(Date.now(), task.next_run) : input.next_run }, task.workspace);
+    // A condition that stays as it was keeps what its last check saw; a new one starts from what is there now.
+    const sameTrigger = value.trigger.kind === task.trigger_kind && value.trigger.config === task.trigger_config;
     const sameTiming = value.cron === task.cron && value.timezone === task.timezone && value.interval === task.interval_minutes && (value.cron || input.next_run === task.next_run);
-    db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=?,unattended_commands=?
-      WHERE id=?`)
-      .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, value.unattended, id);
+    db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=?,unattended_commands=?,
+      trigger_kind=?,trigger_config=?,trigger_state=? WHERE id=?`)
+      .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, value.unattended,
+        value.trigger.kind, value.trigger.config, sameTrigger ? task.trigger_state : baseline(task.workspace, value.trigger), id);
     pinGoogleTaskAccounts(id, value.botId);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
@@ -122,7 +134,7 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
 
 /** SQLite's write transaction makes claims atomic across server instances.
  * Persist the occurrence and next date before contacting any model. */
-function claimTask(id: string, now: number) {
+function claimTask(id: string, now: number, trigger?: ReturnType<typeof checkTrigger>) {
   db().exec("BEGIN IMMEDIATE");
   let entry: ReturnType<typeof beginRun> | undefined;
   try {
@@ -141,11 +153,14 @@ function claimTask(id: string, now: number) {
     const recurring = Boolean(task.cron || task.interval_minutes);
     const next = recurring && task.enabled && task.next_run <= now ? task.cron ? nextCron(task.cron, task.timezone, now) : now + task.interval_minutes * 60000 : task.next_run;
     db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
-    db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0 WHERE id=?")
-      .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, task.id);
+    // The condition's state moves with the claim: what this run is told about is not told again.
+    db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0,trigger_state=? WHERE id=?")
+      .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, trigger ? trigger.state : task.trigger_state, task.id);
     db().exec("COMMIT");
     log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
-    const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started, previousRunAt: previous?.started ?? null };
+    const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started,
+      previousRunAt: previous?.started ?? null,
+      ...(trigger ? { trigger: trigger.change ?? { kind: "folder" as const, path: trigger.path, added: [], changed: [], removed: [], more: 0 } } : {}) };
     return { entry, info };
   } catch (error) {
     db().exec("ROLLBACK"); entry?.dispose();
@@ -329,6 +344,14 @@ function launchRun(taskId: string, entry: ReturnType<typeof beginRun>, info: Sch
   }).finally(() => { jobs.delete(work); reconcileTasks(); });
   jobs.add(work);
 }
+/** An occurrence whose condition does not hold: the task moves to its next date and nothing else happens. */
+function passOver(task: ScheduledTask, now: number, state: string) {
+  // Five minutes at least, the shortest interval a task can have: a task saved without one would be checked every tick.
+  const next = task.cron ? nextCron(task.cron, task.timezone, now) : now + Math.max(5, task.interval_minutes) * 60000;
+  db().prepare("UPDATE scheduled_tasks SET next_run=?,trigger_state=? WHERE id=? AND active_run IS NULL AND next_run=?")
+    .run(next, state, task.id, task.next_run);
+  log("info", "task.trigger_unchanged", { taskId: task.id, next });
+}
 export function tickTasks(now = Date.now()) {
   if (shared.sparkTaskStopped) return;
   // The scheduler's tick is the app's regular heartbeat, which is what a daily copy needs: it costs nothing on the
@@ -348,8 +371,12 @@ export function tickTasks(now = Date.now()) {
   for (const task of scheduledTasks().sort((a, b) => due(a) - due(b) || a.created - b.created)) {
     // A task whose model is not loaded is left where it is rather than started and failed: its occurrence is not
     // consumed, nothing is written, and it runs by itself when the model is back.
+    // A task with a condition runs only when it holds (lib/team/taskTrigger.ts). A due occurrence where nothing changed
+    // is passed over here, before any chat or model request; a run the user asked for by hand starts either way.
+    const trigger = !task.active_run && due(task) <= now ? checkTrigger(task, now) : null;
+    if (trigger && !trigger.change && !task.run_requested) { passOver(task, now, trigger.state); continue; }
     if (localServerDown(resolveEndpoint(task.endpoint).baseUrl, now)) { log("info", "task.waiting_for_model", { taskId: task.id }); continue; }
-    const claimed = claimTask(task.id, now);
+    const claimed = claimTask(task.id, now, trigger);
     if (!claimed) continue;
     launchRun(task.id, claimed.entry, claimed.info);
     break;
