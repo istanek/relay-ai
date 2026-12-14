@@ -28,6 +28,8 @@ import type { AgentMemoryEntry } from "../types";
  */
 export const UPKEEP_FULL = 70, UPKEEP_UNUSED_DAYS = 60, UPKEEP_CHANGES = 5;
 export const UPKEEP_EVERY_MS = 24 * 3_600_000;
+/** No pass in the first minutes of the app's run: the user is starting work, and can still turn the switch off. */
+export const UPKEEP_FIRST_MS = 10 * 60_000;
 export type UpkeepNote = AgentMemoryEntry & { shared: boolean; supplied: number | null };
 export type UpkeepChange = { id: string; botId: string; reason: "duplicate" | "unused"; keptId: string };
 
@@ -71,7 +73,7 @@ export function upkeepChanges(notes: readonly UpkeepNote[], now: number): Upkeep
   return changes.slice(0, UPKEEP_CHANGES);
 }
 
-const shared = globalThis as typeof globalThis & { sparkMemoryUpkeepNext?: number };
+const shared = globalThis as typeof globalThis & { sparkMemoryUpkeepNext?: number; sparkMemoryUpkeepStart?: number };
 const count = (changes: readonly UpkeepChange[], reason: UpkeepChange["reason"]) => changes.filter(change => change.reason === reason).length;
 const notes = (n: number) => `${n} note${n === 1 ? "" : "s"}`;
 
@@ -94,12 +96,13 @@ export function memoryUpkeep(now = Date.now()): UpkeepChange[] {
 }
 
 /**
- * The scheduler's tick: once a day, in a quiet moment. Not while the user has the switch off (adjustFromExperience),
- * not while work without the user is paused, and not while any run is working; then it waits for the next tick. A
- * pass that fails changes nothing and is tried again the next day.
+ * The scheduler's tick: once a day, in a quiet moment. Not in the first ten minutes of the app's run, not while the
+ * user has the switch off (adjustFromExperience), not while work without the user is paused, and not while any run is
+ * working; then it is asked again in a minute. A pass that fails changes nothing and is tried again the next day.
  */
 export function memoryUpkeepIfDue(now = Date.now(), options: { paused?: boolean } = {}) {
-  if (now < (shared.sparkMemoryUpkeepNext ?? 0)) return;
+  const first = (shared.sparkMemoryUpkeepStart ??= now) + UPKEEP_FIRST_MS;
+  if (now < Math.max(first, shared.sparkMemoryUpkeepNext ?? 0)) return;
   // The stored date is read once a process and then once a day, not on every tick.
   const dueAt = lastMemoryUpkeep() + UPKEEP_EVERY_MS;
   if (dueAt > now) { shared.sparkMemoryUpkeepNext = dueAt; return; }

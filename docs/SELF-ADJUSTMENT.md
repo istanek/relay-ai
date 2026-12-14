@@ -100,7 +100,8 @@ While work without you is paused (the Tasks panel), nothing new is changed, no c
 is not gone through. A change that made runs worse is still taken back.
 
 The book is read on the scheduler's tick: a minute after the app starts, then every ten minutes. Memory is gone
-through once a day; the date is stored, so a restart does not repeat it.
+through once a day, never in the first ten minutes after the app starts; the date is stored, so a restart does not
+repeat it.
 
 ## What it cannot do
 

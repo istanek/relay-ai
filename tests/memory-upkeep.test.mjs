@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { closeDb, createConversation, db, deleteConversation, finishRun } from "../lib/storage/db.ts";
 import { anyRunWorking, archiveAgentMemory, discardArchivedMemory, forgetConversationMemories, lastMemoryUpkeep, listAgentMemories, listArchivedMemories,
   memoryUpkeepNotes, putAgentMemory, restoreAgentMemory } from "../lib/memory/agentMemory.ts";
-import { UPKEEP_CHANGES, UPKEEP_EVERY_MS, UPKEEP_FULL, UPKEEP_UNUSED_DAYS, memoryUpkeep, memoryUpkeepIfDue, sameWords, upkeepChanges } from "../lib/memory/memoryUpkeep.ts";
+import { UPKEEP_CHANGES, UPKEEP_EVERY_MS, UPKEEP_FIRST_MS, UPKEEP_FULL, UPKEEP_UNUSED_DAYS, memoryUpkeep, memoryUpkeepIfDue, sameWords, upkeepChanges }
+  from "../lib/memory/memoryUpkeep.ts";
 import { shareProjectKnowledge } from "../lib/memory/projectKnowledge.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { beginRun } from "../lib/agent/runs.ts";
@@ -18,7 +19,7 @@ const original = { ...process.env }, cleanups = [];
 afterEach(() => {
   for (const done of cleanups.splice(0).reverse()) done();
   closeDb();
-  delete globalThis.__sparkChatAttention; delete globalThis.sparkMemoryUpkeepNext;
+  delete globalThis.__sparkChatAttention; delete globalThis.sparkMemoryUpkeepNext; delete globalThis.sparkMemoryUpkeepStart;
   for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
   Object.assign(process.env, original);
 });
@@ -178,7 +179,10 @@ test("the tick goes through memory once a day, in a quiet moment, and not at all
   const { root } = setup(), chat = createConversation("PRIVATE chat", "spark");
   const repeat = (key, value) => { learned(root, `${key} a`, value, chat); learned(root, `${key} b`, value, chat); };
   repeat("One", "The first fact.");
-  const start = Date.now() + 10_000, tick = (at, options) => { delete globalThis.sparkMemoryUpkeepNext; memoryUpkeepIfDue(at, options); };
+  // The app's run began at `begun`; `start` is past its first ten minutes. A tick forgets what the last one planned, as a restart would.
+  const begun = Date.now() + 10_000, start = begun + UPKEEP_FIRST_MS, tick = (at, options) => { delete globalThis.sparkMemoryUpkeepNext; memoryUpkeepIfDue(at, options); };
+  memoryUpkeepIfDue(begun); memoryUpkeepIfDue(start - 1);
+  assert.deepEqual([listArchivedMemories(root).length, lastMemoryUpkeep()], [0, 0], "not in the first ten minutes of the app's run");
   // A run is working: not now.
   const entry = beginRun(chat.id, root, "test", "test-model"); cleanups.push(() => entry.dispose());
   tick(start);
