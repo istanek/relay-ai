@@ -11,6 +11,10 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **One teammate can be stopped.** The Team view has a **Stop** button for a single working teammate: its work
+  ends, the others go on, and the bot that gave it the task can give it to somebody else. A bot whose teammates
+  work beside it is told how each of them stands (what it is doing, for how long, when it last gave a sign of
+  life) and can stop one of them itself when you ask. Until now the only Stop ended everyone.
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
 - **Relay looks after the bots' notes.** Once a day, when nothing is running, notes the agent wrote that repeat
