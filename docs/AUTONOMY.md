@@ -373,6 +373,7 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
 | Tool rounds per attempt | `maxRounds` | 0 (Auto) | Rounds of one run. Auto uses the task allowance. |
 | Time per attempt | `maxRunSeconds` | 900 | Working time of one run in seconds. 0 removes the timer. |
 | Model requests per hour without you | `unattendedRequestsPerHour` | 300 | All work that runs without the user, together, in any hour. 0 removes the limit. |
+| Let a scheduled run continue once by itself | `continueUnattendedRuns` | off | A scheduled run that was interrupted or ended needing attention goes on once, as described below. |
 
 - Every model request is reserved against the task before it is sent (`reserveTaskRound`,
   `lib/team/taskCoordinator.ts`), so parallel workers cannot spend the same request. Continue does not reset the
@@ -412,6 +413,23 @@ started, and Continue, are never counted or held.
   each of its answers. A chat that keeps the model busy can hold scheduled work back for as long as it does; the
   wait does not count against a request's time.
 - **Stop everything** pauses and stops every running run of the app, a chat's included (`stopEverything`).
+- **Continuing by itself** (`continueUnattendedRuns`, off unless the user turns it on; `continuation` and
+  `continueTask` in `lib/team/scheduledTasks.ts`). A scheduled run that stops otherwise stays where it stopped,
+  because nobody is there to press Continue. With the setting on, when a task's occurrence has ended `interrupted`
+  (the app ended during it) or `needs_review`, the scheduler starts one more run in the same chat: a new attempt of
+  the same task, with the message Continue sends, or with the reviewer's points where Jev held the answer back. It
+  is a scheduled run like the first: nobody answers, outside content is held as before, its requests count against
+  the hourly limit, and it draws on the request allowance of the task it continues. The task records
+  `continued_unattended`.
+  - Only the occurrence's first run continues. A continuation is never continued, so an occurrence runs twice at most.
+  - Never a run that was stopped, that failed or that ran out of its limits, and never past an action whose outcome
+    is unknown (an operation still `executing` or `outcome_unknown`).
+  - Not while work without the user is paused or its hour is full, not a task the user stops or pauses meanwhile,
+    and not when a recurring task's next occurrence is already due: that one starts in its place.
+  - While the model's server is not ready (a local model still loading after a start) or another scheduled run is
+    working, the task stays on the ended run and the Tasks panel says **Waiting to continue**, for ten minutes at
+    most (`CONTINUE_WAIT_MS`). After that, and whenever it does not continue, the run is counted as it ended.
+  - The occurrence is counted by how its continuation ends: a delivered answer resets the failures in a row.
 
 The Tasks panel shows the state and holds Pause, Resume and Stop everything (`app/AutonomyBar.tsx`, through the
 tasks route). The hourly limit is in Settings → Agent → Advanced settings.
@@ -454,9 +472,12 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 - **A run that was working does not resume by itself.** When the database is next opened, and on every scheduler
   tick, a run whose owning process is gone is marked `interrupted` (`recoverInterruptedRuns`,
   `lib/storage/db.ts`). **Continue** starts a new attempt of the same task from the recorded evidence, with the
-  remaining allowance. An approval card that was waiting is gone with its run.
+  remaining allowance. An approval card that was waiting is gone with its run. The one exception is a scheduled
+  run where the user has turned on **Let a scheduled run continue once by itself** (section 7). A run the app
+  stopped as it closed is `stopped`, not `interrupted`, and never continues.
 - **Schedules continue.** A time that passed while the app was closed gives one run. A **Run now** that had not
-  started yet is still queued. An occurrence interrupted by the restart counts as a failed run.
+  started yet is still queued. An occurrence interrupted by the restart counts as a failed run, unless it
+  continues as above.
 - **Processes.** Closing the app stops the scheduler and every run and waits up to ten seconds for them to end; a
   run's background commands end with it ([COMMAND-LIFETIME.md](COMMAND-LIFETIME.md)). An action whose outcome is
   unknown still holds the lease on its folder afterwards (section 8).

@@ -10,6 +10,7 @@ import AccountsSettings from "./AccountsSettings";
 import ObsidianSettings from "./ObsidianSettings";
 import SpeechSettings from "./SpeechSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
+import UnattendedWorkSettings from "./UnattendedWorkSettings";
 import { useUiPreferences } from "./UiPreferences";
 import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
@@ -478,9 +479,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
           <p className="sp-modal-note">Applies to all agents. 32k is a practical start; larger windows need more memory. For a local model, the Server context window in Local models can override this setting.</p>
           <details className="sp-advanced"><summary>Advanced settings</summary>
           {numeric("unattendedRequestsPerHour", "Model requests per hour without you (0 = no limit)", 0, 10000)}
-          <p className="sp-modal-note">A brake on work nobody is watching: scheduled tasks and the teammates they call. When they have made this
-            many model requests within an hour, the run that asks for one more stops, you are notified, and scheduled tasks wait until the hour has
-            room. Chats you start are not counted or limited. Pause and Stop everything are in the Tasks panel.</p>
+          <UnattendedWorkSettings settings={settings} onChange={setSettings} />
           {numeric("maxTaskRequests", "Model requests per task (0 = no limit)", 0, 1000)}
           <p className="sp-modal-note">The main bot, workers, retries and auxiliary model calls share this allowance across all attempts. Set 0 to remove the fixed request limit. Usage is still recorded. Changes apply to new tasks unless you select the option below.</p>
           <label className="sp-check-field"><input type="checkbox" checked={applyTaskLimitToExisting} onChange={event => setApplyTaskLimitToExisting(event.target.checked)} /><span>Apply the request limit to unfinished tasks too<small>Keeps their recorded usage and work. Saving does not restart a stopped task.</small></span></label>

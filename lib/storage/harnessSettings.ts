@@ -33,6 +33,8 @@ export function harnessSettings(): HarnessSettings {
     // measured need: a brake on a loop, far above ordinary work.
     autonomyPaused: saved.autonomyPaused === true,
     unattendedRequestsPerHour: boundedNumber(saved.unattendedRequestsPerHour, UNATTENDED_REQUESTS_PER_HOUR, 0, 10000),
+    // Off unless turned on (owner's word of 2026-12-13): work that goes on by itself after it stopped is the user's to allow.
+    continueUnattendedRuns: saved.continueUnattendedRuns === true,
     // Settings saved before these existed had one switch for all three, typeSafeEnabled: each follows it until changed.
     jevStartChecks: saved.jevStartChecks !== false,
     jevAssistance: saved.jevAssistance !== false,

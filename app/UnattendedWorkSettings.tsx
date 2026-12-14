@@ -1,0 +1,23 @@
+"use client";
+import type { HarnessSettings } from "@/lib/types";
+
+/**
+ * What Settings > Agent > Advanced settings says and asks about work that runs without the user, under the field of its
+ * hourly limit: what the limit is for, and whether a scheduled run that stopped may go on once by itself
+ * (continueUnattendedRuns; lib/team/scheduledTasks.ts continuation). Off unless the user turns it on.
+ */
+export default function UnattendedWorkSettings({ settings, onChange }: { settings: HarnessSettings; onChange: (settings: HarnessSettings) => void }) {
+  return <>
+    <p className="sp-modal-note">A brake on work nobody is watching: scheduled tasks and the teammates they call. When they have made this
+      many model requests within an hour, the run that asks for one more stops, you are notified, and scheduled tasks wait until the hour has
+      room. Chats you start are not counted or limited. Pause and Stop everything are in the Tasks panel.</p>
+    <label className="sp-check-field">
+      <input type="checkbox" checked={settings.continueUnattendedRuns === true}
+        onChange={event => onChange({ ...settings, continueUnattendedRuns: event.target.checked })} />
+      <span>Let a scheduled run continue once by itself<small>A scheduled run that the app&apos;s end interrupted, or that ended needing
+        attention, goes on in the same chat as if you had pressed Continue, once for each occurrence. Never after an action whose outcome is
+        unknown, never a run that was stopped, failed or ran out of its limits, and not while work without you is paused or its hour is
+        full. The continuation uses the same request allowance as the run it continues. Off unless you turn it on.</small></span>
+    </label>
+  </>;
+}

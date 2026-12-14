@@ -683,6 +683,15 @@ Chats you start are never counted or held. Where a model answers one request at 
 model does, a request of a chat you are in goes before a waiting request of a scheduled task: the
 task finishes the answer it is on and then lets your chat through.
 
+**A scheduled run can continue once by itself.** A scheduled run that stops has nobody to press
+**Continue**. With **Let a scheduled run continue once by itself** on (**Settings → Agent → Advanced
+settings**; it is off unless you turn it on), a run that the app's end interrupted, or that ended
+needing attention, goes on in the same chat as if you had pressed Continue, once for each
+occurrence. It never continues after an action whose outcome is unknown, never a run that was
+stopped, failed or ran out of its limits, and not while work without you is paused or its hour is
+full. The continuation draws on the same request allowance as the run it continues, and the Tasks
+panel says **Waiting to continue** while it waits for a local model that is still loading.
+
 Every run opens a chat of its own, and the chat list shows one of them for a task: the chat of its
 last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
 chats** finds any of them. An earlier run's chat is in the list again while something is running in

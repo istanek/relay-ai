@@ -10,7 +10,9 @@ import BotAvatar from "./BotAvatar";
 import TaskEditor from "./TaskEditor";
 export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean };
 export function taskStatus(task: Task) {
-  return task.active_run ? task.waiting ? "Waiting for approval" : "Running" : task.run_requested ? "Queued" : task.enabled ? "Scheduled" : task.last_run && !task.cron && !task.interval_minutes && task.history[0]?.status === "completed" ? "Completed" : "Paused";
+  // An occurrence that ended and may go on by itself keeps the task until its model's server is ready (lib/team/scheduledTasks.ts).
+  const ended = task.active_run ? task.history.some(run => run.id === task.active_run && run.status !== "running") : false;
+  return task.active_run ? task.waiting ? "Waiting for approval" : ended ? "Waiting to continue" : "Running" : task.run_requested ? "Queued" : task.enabled ? "Scheduled" : task.last_run && !task.cron && !task.interval_minutes && task.history[0]?.status === "completed" ? "Completed" : "Paused";
 }
 const ALL_BOTS_KEY = "spark-chat.tasks.allBots";
 export default function TasksPanel({ endpoints, choice, workspace, bot, bots, initialTaskId, onClose, onOpenConversation }: {
