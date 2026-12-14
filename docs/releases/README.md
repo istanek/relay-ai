@@ -11,6 +11,11 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A scheduled task can run only when a folder changed.** A repeating task has a new option in its editor, **Run
+  only when a folder changed**, with a folder of its workspace. At each scheduled time the app looks at the folder's
+  files (names, sizes and times of change, never content). When nothing was added, changed or removed, the
+  occurrence is skipped with no chat and no model request; when something was, the run is told which files. Files
+  that are there when the task is saved start nothing, and **Run now** starts a run either way.
 - **A model in a subfolder of its download loads.** In 2.9.0 and 3.0.0, **Load** failed with "dirname is not
   defined" for every model whose files are in a subfolder of the repository they were downloaded from, as the two
   files of a split model often are (found with Qwen4-35B-A3B-UD-Q4_K_XL on 13 December 2026). A model beside its

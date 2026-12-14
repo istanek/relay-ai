@@ -342,6 +342,29 @@ desktop shell notifies the user that it waits (`needsAttention` in `lib/platform
 outside content a scheduled run asks before commands and installs even in Auto mode, unless the task is exempted in
 its editor (section 5). A recurring run does not add lessons to the bot's memory.
 
+**A task that runs only when a folder changed.** A repeating task can have a condition, set in its editor: a
+folder in its workspace (`lib/team/taskTrigger.ts`). At each scheduled time the tick looks at the folder's files,
+without a model and without running anything: their names, sizes and times of change, never their content, at most
+500 files to a depth of four folders, links not followed.
+
+- Nothing was added, changed or removed since the last look: the occurrence is passed over. No chat is opened, no
+  model request is made, nothing counts as a run or a failure, and the task moves to its next time
+  (`task.trigger_unchanged` in the log).
+- Something was: the task runs, and its run is told the folder and the files, at most twenty names of each kind
+  and a count of the rest. Names come from the disk and are stated as data: quoted, without control characters.
+- The first look is taken when the condition is saved, so files that are already there start nothing. Editing a
+  task without changing its folder keeps what the last look saw.
+- What a look saw moves only when the occurrence is passed over or its run is claimed. A change seen while the
+  task could not start, because its model was not loaded or another scheduled run was working, is still a change
+  at the next tick.
+- **Run now** starts a run whether or not anything changed, and the run is told which it was.
+- The folder must lie inside the task's workspace, or the task is refused. A task that runs once cannot have a
+  condition. A task a bot schedules, and an imported one, has none.
+
+There is no condition on new mail or on a web page yet: reading Gmail from the scheduler needs the owner's
+consent (`lib/integrations/googleWorkspacePolicy.ts`). There are no webhooks, and will not be: the HTTP perimeter
+admits the app's own session only.
+
 **Failures.** A run that ends `completed` or `needs_review` delivered an answer. Any other end counts as a failure: a
 one-time task pauses at once, a recurring one after three failures in a row (`SCHEDULE_FAILURE_LIMIT`), and the
 desktop shell notifies the user. **Resume schedule** clears the count.
@@ -491,7 +514,7 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Handoff, delegation, roles | `lib/agent/runLoopHandoff.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` |
 | Approvals | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts`, `lib/security/commandSafety.ts` |
 | Untrusted content | `lib/tools/untrustedContent.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
-| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts` |
+| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts` (a task's condition) |
 | Budgets, Stop, writer lease | `lib/team/taskCoordinator.ts`, `lib/agent/runBudget.ts`, `lib/agent/runs.ts`, `lib/agent/runLifecycle.ts`, `lib/tools/toolOperations.ts` |
 
 `tests/autonomy.test.mjs` covers schedules and delegation, `tests/specialist-delegation.test.mjs` the specialist role,
