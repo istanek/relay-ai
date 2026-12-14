@@ -703,6 +703,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-diagnostics td small, .sp-diagnostics-missing { color: var(--sp-muted); }
 .sp-diagnostics-missing { cursor: help; }
 .sp-diagnostics-recent summary { cursor: pointer; }
+.sp-diagnostics-observations { margin: 0; padding-left: 18px; line-height: 1.6; }
+.sp-diagnostics-experience td:nth-child(n+5) { white-space: nowrap; }
 .sp-diagnostics-recent table { margin-top: 6px; }
 
 /* What sets and limits the local server window (app/LocalWindowLimits.tsx), in Connections and Diagnostics. */

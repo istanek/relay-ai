@@ -1,4 +1,4 @@
-import { addMessage, updateMessage } from "../storage/db";
+import { addMessage, guardFired, updateMessage } from "../storage/db";
 import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT, THINKING_LIMIT_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
@@ -6,7 +6,6 @@ import { providerWords } from "../models/modelEndpointError";
 import { reasoningFamily } from "../models/reasoning";
 import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
 import { recordRunCall } from "./runLoopDispatch";
-import { log } from "../platform/log";
 import type { TurnConfig, TurnResult } from "../models/provider";
 import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
 import type { CutoffKind } from "./runRecoveryEpisode";
@@ -125,7 +124,7 @@ type RejectedRound = { storedId: string; content: string; reasoning: string; ear
 export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: RunContext, round: RejectedRound,
   speaker: Speaker, ledger: RunLedger, counters: RecoveryCounters, reasoningChange = "", offered: readonly string[] = []): void {
   counters.streamRecoveries++;
-  log("info", "run.guard", { runId: ctx.runId, guard: "stream-recovery", endpoint: speaker.endpoint.id, model: speaker.model });
+  guardFired(ctx.runId, "stream-recovery", { endpoint: speaker.endpoint.id, model: speaker.model, cause: error.causeKind }, "info", error.causeKind);
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
@@ -171,8 +170,8 @@ export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId:
   counters.outputRecoveries += 1; budget.recoveringOutput = true;
   if (cutoff.thinkingLimit) budget.thoughtLimit = cutoff.thinkingLimit;
   if (round !== undefined) counters.lastOutputRecoveryRound = round;
-  log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
-    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) });
+  guardFired(ctx.runId, "output-recovery", { kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
+    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) }, "info", cutoff.thinkingLimit ? "thinking-limit" : cutoff.kind);
   const reasoningChange = reduceOutputReasoning(cfg);
   const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
   const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);

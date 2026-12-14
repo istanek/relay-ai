@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, nextRequestIndex, saveJevSkip } from "../storage/db";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
@@ -54,7 +54,7 @@ export function checkpointCodingWorker(ctx: RunContext, verdict: LoopVerdict, tu
   if (executionRole() !== "implementation" || !ctx.runId || turns < CODING_WORKER_BATCH_TURNS
     || verdict.finalReason || ctx.signal?.aborted || hasQueuedMessages(ctx.runId)) return;
   closeRun(verdict, "worker_handback", `Worker checkpoint: this implementation batch is returning control to the parent after ${turns} turns. Give a concise handback of changed paths, actual check results, remaining work and the next concrete repair. Do not claim unperformed verification or whole-task completion. The parent will inspect this partial result and schedule continuation within the same task; no user Continue is required.`);
-  log("info", "run.guard", { runId: ctx.runId, guard: "worker-scheduling-checkpoint", turns });
+  guardFired(ctx.runId, "worker-scheduling-checkpoint", { turns });
 }
 
 type VerificationDeps = Pick<CompletionDeps, "ctx" | "speaker" | "ledger" | "verdict">;
@@ -136,7 +136,7 @@ export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: 
       : "Worker handback: all active checks passed, and only owner-managed contract coverage remains incomplete. "
         + "Return changed paths, recorded results and the uncovered requirements to the parent now. Only the owner may add checks.";
   closeRun(verdict, "worker_handback", reason);
-  log("info", "run.guard", { runId: ctx.runId, guard: "worker-verification-boundary", receipt: outcome.messageId, passed: saved.passed,
+  guardFired(ctx.runId, "worker-verification-boundary", { receipt: outcome.messageId, passed: saved.passed,
     ...(failed ? { sameFailureInARow: failureStreak(outcomes) } : {}) });
 }
 
@@ -227,13 +227,13 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
     seen.set(fingerprint, count + 1); blockedAnswers.set(ctx, seen);
     appendRuntimeNote(round.storedId, `TASK NOT FINISHED. ${decision.reason}\nWhat you can do:\n${decision.actions.map(action => `- ${action}`).join("\n")}`);
     ctx.emit({ type: "stage", id: `completion_blocked_${round.storedId}`, label: "Task not finished yet", icon: "chart", state: "warning", detail: decision.reason });
-    log("info", "run.guard", { runId: ctx.runId, guard: "completion-blocked", repeat: count + 1 });
+    guardFired(ctx.runId, "completion-blocked", { repeat: count + 1 });
     return "continue";
   }
   endRun(verdict, "needs_review",
     `${decision.reason} The task is unfinished: ${room ? "the same state was reported again without changes" : "no time or requests are left to continue"}.`);
   ctx.emit({ type: "error", message: verdict.finalReason });
-  log("info", "run.guard", { runId: ctx.runId, guard: "completion-stopped", repeat: count });
+  guardFired(ctx.runId, "completion-stopped", { repeat: count });
   return "break";
 }
 
@@ -252,7 +252,7 @@ function staleHandoffReply(deps: CompletionDeps, round: FinalAnswerRound): "cont
   round.retractCandidate("Replaced: the transfer was already approved and this reply repeated it.");
   if (!round.recordedOnly && guard.repairs < 1 && roundAndTimeLeft(ctx, round.round)) {
     guard.repairs++; guard.repair = true; deps.identity();
-    log("info", "run.guard", { runId: ctx.runId, guard: "handoff-repair", bot: speaker.bot.id });
+    guardFired(ctx.runId, "handoff-repair", { bot: speaker.bot.id });
     ctx.emit({ type: "stage", id: `handoff_continue_${round.storedId}`, label: `Continuing with ${speaker.bot.name}`, icon: "list", state: "done",
       detail: "The transfer is already approved. Correcting the recipient's pending-transfer reply once." });
     return "continue";

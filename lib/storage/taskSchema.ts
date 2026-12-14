@@ -44,6 +44,11 @@ export function migrateTaskSchema(handle: DatabaseSync) {
       run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
       work TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS run_guards (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, guard TEXT NOT NULL, variant TEXT NOT NULL DEFAULT '',
+      hits INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id,guard,variant)
+    );
+    CREATE TABLE IF NOT EXISTS run_guard_tracking (id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS run_context_events (
       run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
       delivery_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -102,6 +107,8 @@ export function migrateTaskSchema(handle: DatabaseSync) {
     handle.exec("ALTER TABLE run_activity ADD COLUMN task_phase TEXT CHECK(task_phase IN ('intake','assign','work','review'))");
   }
   handle.prepare("INSERT OR IGNORE INTO jev_usage_tracking VALUES (1,?)").run(Date.now());
+  // Since when a run's guards are counted: a run from before has no count, which is not a count of zero.
+  handle.prepare("INSERT OR IGNORE INTO run_guard_tracking VALUES (1,?)").run(Date.now());
 }
 
 export function appendTaskEvent(handle: DatabaseSync, taskId: string, runId: string | null, type: string, payload: unknown) {

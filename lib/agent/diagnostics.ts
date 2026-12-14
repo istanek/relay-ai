@@ -16,6 +16,8 @@ import { configPath, protectionNote, secretProtection } from "../security/secret
 import { knownSecretValues } from "../security/secretValues";
 import { catalogBreakdown } from "../models/localWindowMinimum";
 import { jevUsageWeek } from "../review/jevUsage";
+import { experienceRows } from "../review/jevOutcomeEvaluation";
+import { experienceBook, type ExperienceBook } from "../review/experienceBook";
 import { runtimeHealthSnapshot, type RuntimeHealth } from "../platform/runtimeHealth";
 
 /**
@@ -47,6 +49,8 @@ export type DiagnosticsReport = {
   /** What Jev decided over the last seven days: whether the reviewer is earning its place now, not ever. */
   review: ReviewWeek;
   jevUsage?: ReturnType<typeof jevUsageWeek>;
+  /** How each bot did on each model in the last 30 days and what its runs met on the way; null when it could not be read. */
+  experience: ExperienceBook | null;
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
 };
@@ -205,6 +209,18 @@ export function speedReport(): DiagnosticsReport["speed"] {
   return { models, recent };
 }
 
+const EXPERIENCE_DAYS = 30, EXPERIENCE_TASKS = 500;
+/**
+ * The experience book of the last 30 days, of the newest 500 tasks at most (lib/review/experienceBook.ts). A profile it
+ * cannot be read from has none, and the rest of the report stands.
+ */
+export function experienceMonth(now = Date.now()): ExperienceBook | null {
+  try {
+    const since = now - EXPERIENCE_DAYS * 86_400_000, read = experienceRows(db(), { since, limit: EXPERIENCE_TASKS });
+    return read.available ? experienceBook(read.rows, { since, guardsSince: read.guardsSince }) : null;
+  } catch { return null; }
+}
+
 /** Known credential values (environment, decrypted store, MCP and connection keys) are removed wherever they appear, on top of the pattern-based scrub. */
 function maskKnownSecrets<T>(report: T, config: ReturnType<typeof readConfig>): T {
   const secrets = [...knownSecretValues(),
@@ -251,7 +267,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     runtimeHealth: runtimeHealthSnapshot(),
     engine: (() => { const check = lastEngineCheck(); return check ? { installed: check.installed, installedAt: check.installedAt, latest: check.latest, ...(check.published ? { published: check.published } : {}) } : null; })(),
     floor: catalogBreakdown(),
-    review: reviewWeek(), jevUsage: jevUsageWeek(),
+    review: reviewWeek(), jevUsage: jevUsageWeek(), experience: experienceMonth(),
     speed: speedReport(),
     recentLog: recentLogEntries(logFile),
   }), config);

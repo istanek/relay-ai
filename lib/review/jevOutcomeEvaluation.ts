@@ -244,3 +244,75 @@ export function archivedTeamRows(handle: DatabaseSync, options: { since?: number
     usage: { requests: row.requests, inputTokens: row.input_tokens, outputTokens: row.output_tokens, completeUsage: row.complete_usage,
       reportedUsage: row.reported_usage, failedRequests: row.failed_requests } }));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The experience book's rows (lib/review/experienceBook.ts, docs/EXPERIENCE-BOOK.md): the rows above, each with what
+// its run met on the way. Names of guards, tools and failure classes with counts: no argument, path or error text.
+// ---------------------------------------------------------------------------------------------------------------------
+const FAILURE_CLASSES = ["cancelled", "budget", "invalid_arguments", "environment_changed", "policy", "transient", "verification", "tool_error",
+  "workspace_busy", "configuration"];
+/** A tool's name as a model wrote it, kept only where it is shaped like one. */
+const toolName = (value: unknown) => typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.-]{0,47}$/.test(value) ? value : "other";
+const counted = (value: unknown) => finite(value) ? value : null;
+
+export type RunDifficulties = {
+  /** Guards of the run loop that acted, as "guard" or "guard:case", and how often (run_guards). null: the run is from
+   * before guards were counted, which is not a count of zero. */
+  guards: Record<string, number> | null;
+  /** Tool calls that failed, by tool and failure class: how many, and how many no later call of the run made good. A call
+   * the user stopped is not among them. */
+  toolFailures: { tool: string; class: string; failed: number; unrecovered: number }[];
+  /** Calls to a tool the run was not given, by the name the model called. */
+  unknownTools: Record<string, number>;
+  /** From the run's speed record, null where it has none: extra model requests (transport and context retries, stream
+   * recoveries), responses cut off at the output limit, and compaction steps. */
+  retries: number | null; cutoffs: number | null; compactions: number | null;
+};
+/** semantic: Jev's verdict on the run's answer where it gave one. difficulties: null for a kept run of a deleted chat. */
+export type ExperienceRow = TeamRunRow & { semantic: string | null; difficulties: RunDifficulties | null };
+
+function receiptDifficulties(failures: unknown): Pick<RunDifficulties, "toolFailures" | "unknownTools"> {
+  const byTool = new Map<string, RunDifficulties["toolFailures"][number]>(), unknownTools: Record<string, number> = {};
+  for (const item of array(failures)) {
+    const failure = object(item), tool = toolName(failure.tool);
+    if (/^Unknown tool /.test(text(failure.detail))) { unknownTools[tool] = (unknownTools[tool] ?? 0) + 1; continue; }
+    const kind = includes(FAILURE_CLASSES, failure.class) ? failure.class as string : "tool_error";
+    if (kind === "cancelled") continue;
+    const key = `${tool}\0${kind}`, entry = byTool.get(key) ?? { tool, class: kind, failed: 0, unrecovered: 0 };
+    entry.failed++; entry.unrecovered += Number(failure.recovered !== true);
+    byTool.set(key, entry);
+  }
+  return { toolFailures: [...byTool.values()], unknownTools };
+}
+
+/**
+ * The rows of teamRunRows and, of deleted chats, the kept ones, each with what the run met: the one reading behind the
+ * experience book. `since` and `limit` as there. A database from before guards were counted reads them as unknown.
+ */
+export function experienceRows(handle: DatabaseSync, options: { since?: number; limit?: number } = {}):
+  { available: boolean; truncated: boolean; guardsSince: number | null; rows: ExperienceRow[] } {
+  const live = teamRunRows(handle, options);
+  if (!live.available) return { available: false, truncated: false, guardsSince: null, rows: [] };
+  const tracked = table(handle, "run_guards") && table(handle, "run_guard_tracking");
+  const tracking = tracked ? handle.prepare("SELECT started FROM run_guard_tracking WHERE id=1").get() as { started: number } | undefined : undefined;
+  const guardsSince = tracking?.started ?? null;
+  const guards = tracked ? handle.prepare("SELECT guard,variant,hits FROM run_guards WHERE run_id=?") : null;
+  const receipt = columns(handle, "runs").has("receipt") ? "receipt" : "''";
+  const recorded = handle.prepare(`SELECT CASE WHEN json_valid(${receipt}) THEN json_extract(${receipt},'$.failures') END AS failures,
+      CASE WHEN json_valid(${receipt}) THEN json_extract(${receipt},'$.semanticReview.status') END AS semantic,
+      CASE WHEN json_valid(stats) THEN json_extract(stats,'$.speed') END AS speed FROM runs WHERE id=?`);
+  const rows = live.rows.map((row): ExperienceRow => {
+    const run = recorded.get(row.runId) as { failures: string | null; semantic: string | null; speed: string | null } | undefined;
+    let failures: unknown = [];
+    try { failures = JSON.parse(run?.failures ?? "[]"); } catch { /* A damaged receipt has no failures to count. */ }
+    const speed = parse(run?.speed ?? "");
+    const acted = guards && guardsSince !== null && row.started >= guardsSince
+      ? Object.fromEntries((guards.all(row.runId) as { guard: string; variant: string; hits: number }[])
+        .map(guard => [guard.variant ? `${guard.guard}:${guard.variant}` : guard.guard, guard.hits])) : null;
+    return { ...row, semantic: includes(["supported", "concern", "uncertain", "unavailable"], run?.semantic) ? run!.semantic : null,
+      difficulties: { guards: acted, ...receiptDifficulties(failures), retries: counted(speed.retries), cutoffs: counted(speed.cutoffs),
+        compactions: counted(speed.compactions) } };
+  });
+  const archived = archivedTeamRows(handle, { since: options.since }).map((row): ExperienceRow => ({ ...row, semantic: null, difficulties: null }));
+  return { available: true, truncated: live.truncated, guardsSince, rows: [...archived, ...rows] };
+}

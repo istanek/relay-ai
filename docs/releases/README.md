@@ -43,6 +43,13 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   the run is offered it), and that a file which already meets the task is left as it is. The write is never refused
   or changed. Run details shows it on the step ("whole write 3 of this file in this run"). Whether models follow
   the hint is not measured yet.
+- **The experience book.** **Settings > Diagnostics > Experience** counts the last 30 days of task runs for each
+  bot on each model: how they ended, how many tasks took more than one attempt, and what the runs met on the way
+  (guards that acted, tool calls that failed and were not made good, calls to a tool the bot is not given). Counts
+  that reach five runs and three in ten of them are said as sentences. To make that possible, every guard of the
+  run loop that acts is now counted with its run (table `run_guards`: names and numbers, no text), where it used
+  to leave a log line only. `scripts/experience-report.mjs` prints the same book for a database you name. Nothing
+  in the app decides by the counts yet; see `docs/EXPERIENCE-BOOK.md`.
 
 ## Published releases
 
