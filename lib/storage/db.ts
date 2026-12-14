@@ -314,6 +314,10 @@ export function db(): DatabaseSync {
   addColumn(handle, "scheduled_tasks", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
   // The user's switch in the task editor: this task's runs are not held after outside content (lib/tools/untrustedContent.ts).
   addColumn(handle, "scheduled_tasks", "unattended_commands", "INTEGER NOT NULL DEFAULT 0");
+  // A condition on each occurrence, its settings and what its last check saw (lib/team/taskTrigger.ts).
+  addColumn(handle, "scheduled_tasks", "trigger_kind", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "scheduled_tasks", "trigger_config", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "scheduled_tasks", "trigger_state", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "conversations", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
   addColumn(handle, "messages", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "runs", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");

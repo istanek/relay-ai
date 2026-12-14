@@ -5,6 +5,7 @@ import type { ScheduledTask } from "@/lib/team/taskTypes";
 import type { BotProfile } from "@/lib/team/botTypes";
 import type { TaskReviewDraft } from "@/lib/team/taskReviewTypes";
 import TaskPromptReview from "./TaskPromptReview";
+import TaskFolderCondition from "./TaskFolderCondition";
 const localDate = (time = Date.now() + 10 * 60000) => {
   const date = new Date(time);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -15,7 +16,8 @@ const localDate = (time = Date.now() + 10 * 60000) => {
  * read as if only one bot could have tasks.
  */
 export default function TaskEditor({ task, bot, bots, endpoints, choice, workspace, onSave, onCancel }: {
-  task?: ScheduledTask; bot: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[]; choice: { endpoint: string; model: string } | null;
+  task?: ScheduledTask & { trigger_folder?: string }; bot: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[];
+  choice: { endpoint: string; model: string } | null;
   workspace?: string;
   onSave: (body: Record<string, unknown>) => Promise<boolean>; onCancel: () => void;
 }) {
@@ -29,6 +31,7 @@ export default function TaskEditor({ task, bot, bots, endpoints, choice, workspa
   const [model, setModel] = useState(task?.model || bot.model || choice?.model || ""), [endpoint, setEndpoint] = useState(task?.endpoint || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
   const [busy, setBusy] = useState(false), [preview, setPreview] = useState<number[]>([]), [previewError, setPreviewError] = useState("");
   const [unattended, setUnattended] = useState(Boolean(task?.unattended_commands));
+  const [watched, setWatched] = useState(task?.trigger_folder ?? ""), [watching, setWatching] = useState(Boolean(task?.trigger_folder));
   const reviewDraft: TaskReviewDraft = { bot_id: owner.id, name, prompt, endpoint, model, workspace: task?.workspace || workspace || "",
     schedule: { kind: kind as TaskReviewDraft["schedule"]["kind"], start: date, interval, cron, timezone } };
   useEffect(() => {
@@ -61,7 +64,8 @@ export default function TaskEditor({ task, bot, bots, endpoints, choice, workspa
     event.preventDefault(); setBusy(true);
     try { await onSave({ action: task ? "update" : "create", id: task?.id, bot_id: owner.id, name, prompt, model, endpoint,
       next_run: task && date === localDate(task.next_run) ? task.next_run : new Date(date).getTime(), interval_minutes: kind === "interval" ? interval : 0,
-      cron: kind === "cron" ? cron : "", timezone, unattended_commands: unattended }); } finally { setBusy(false); }
+      cron: kind === "cron" ? cron : "", timezone, unattended_commands: unattended, trigger_folder: watching && kind !== "once" ? watched : "" }); }
+    finally { setBusy(false); }
   }}>
     <h2>{task ? `Edit ${task.name}` : "New task"}</h2>
     {bots.length > 1 && <label>Bot<select aria-label="Bot" value={owner.id} onChange={event => chooseBot(event.target.value)}>
@@ -79,6 +83,7 @@ export default function TaskEditor({ task, bot, bots, endpoints, choice, workspa
       {!!preview.length && <p aria-label="Next scheduled times">Next: {preview.map(time => new Date(time).toLocaleString(undefined, { timeZone: timezone, timeZoneName: "short" })).join(" · ")}</p>}
     </div>}
     <div className="sp-task-fields"><label>Connection<select aria-label="Connection" required value={endpoint} onChange={event => { setEndpoint(event.target.value); setModel(endpoints.find(item => item.id === event.target.value)?.models[0] || ""); }}>{endpoint && !endpoints.some(item => item.id === endpoint) && <option value={endpoint}>{endpoint} (unavailable)</option>}{endpoints.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select></label><label>Model<input required list="task-models" value={model} onChange={event => setModel(event.target.value)} /><datalist id="task-models">{(endpoints.find(item => item.id === endpoint)?.models || []).map(item => <option key={item} value={item} />)}</datalist></label></div>
+    {kind !== "once" && <TaskFolderCondition watching={watching} folder={watched} onWatching={setWatching} onFolder={setWatched} />}
     <div className="sp-task-unattended">
       <label className="sp-bot-check">
         <input type="checkbox" checked={unattended} onChange={event => setUnattended(event.target.checked)} />

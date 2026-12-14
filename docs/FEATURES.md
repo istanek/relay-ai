@@ -679,6 +679,15 @@ says how many more there are while it is off. A new task belongs to the bot chos
 field of its editor: the selected bot unless you pick another, which also brings that bot's own
 connection and model. Editing a task can move it to another bot.
 
+**A task can run only when a folder changed.** A repeating task has **Run only when a folder
+changed** in its editor, with a folder of its workspace, for example `inbox`. At each scheduled
+time the app looks at the folder's files: their names, sizes and times of change, never their
+content. When nothing was added, changed or removed since the last look, the run is skipped: no
+chat, no model request, nothing in the task's history. When something was, the task runs and is
+told which files. Files that are there when you save the task start nothing, **Run now** starts a
+run either way, and the task's card says when the folder was last checked. It looks at up to 500
+files, four folders deep. A task a bot schedules for you has no such condition.
+
 **Work without you has one switch.** The top of the Tasks panel says whether scheduled work is on and
 how many model requests it has made in the last hour. **Pause** holds everything that would start
 by itself until you choose **Resume**; a run that is already going finishes. **Stop everything**

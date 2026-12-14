@@ -4,11 +4,15 @@ import { cronDates } from "@/lib/team/cronSchedule";
 import { autonomyState, setAutonomyPaused, stopEverything } from "@/lib/team/autonomy";
 import { forgetSelfAdjustment, undoSelfAdjustment } from "@/lib/review/selfAdjust";
 import { sameOriginJson } from "@/lib/security/http";
+import { triggerChecked, triggerFolder } from "@/lib/team/taskTrigger";
+import type { ScheduledTask } from "@/lib/team/taskTypes";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+/** What the page gets of a task's condition: the folder and when it was last checked, not the listing the check keeps. */
+const triggerForPage = (task: ScheduledTask) => ({ trigger_state: "", trigger_folder: triggerFolder(task) ?? "", trigger_checked: triggerChecked(task) });
 export async function GET() {
   startScheduler();
-  return Response.json({ autonomy: autonomyState(), tasks: scheduledTasks().map(task => ({ ...task, history: taskHistory(task.id), waiting: task.active_run ? pendingApprovals((taskHistory(task.id) as { id: string; conversation_id: string }[]).find(run => run.id === task.active_run)?.conversation_id || "").length > 0 : false })) }, { headers: { "cache-control": "no-store" } });
+  return Response.json({ autonomy: autonomyState(), tasks: scheduledTasks().map(task => ({ ...task, ...triggerForPage(task), history: taskHistory(task.id), waiting: task.active_run ? pendingApprovals((taskHistory(task.id) as { id: string; conversation_id: string }[]).find(run => run.id === task.active_run)?.conversation_id || "").length > 0 : false })) }, { headers: { "cache-control": "no-store" } });
 }
 export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Tasks require a same-origin JSON request." }, { status: 403 });

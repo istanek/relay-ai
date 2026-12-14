@@ -9,7 +9,15 @@ export type ScheduledTask = {
    * waiting for the user (lib/tools/untrustedContent.ts). Set only by the user, in the task editor; 0 for a task a bot
    * scheduled and for an imported one. */
   unattended_commands: number;
+  /** A condition on each occurrence (lib/team/taskTrigger.ts): '' for none, or "folder". trigger_config: its settings as
+   * JSON. trigger_state: what the last check saw, as JSON; the tasks route does not send it to the page. */
+  trigger_kind: string; trigger_config: string; trigger_state: string;
 };
 
 /** What an unattended run is told about itself (lib/team/scheduledTasks.ts → runChat options). */
-export type ScheduledRunInfo = { name: string; recurring: boolean; intervalMinutes: number; cron: string; timezone: string; startedAt: number; previousRunAt: number | null };
+export type ScheduledRunInfo = { name: string; recurring: boolean; intervalMinutes: number; cron: string; timezone: string; startedAt: number; previousRunAt: number | null;
+  /** The task's condition and what changed since it was last checked; absent for a task without one. */
+  trigger?: TriggerChange };
+/** What changed in the folder a task watches, as its run is told: names below the folder, at most TRIGGER_NAMES of
+ * each, and how many more there are. All three empty: nothing changed, and the user started the run by hand. */
+export type TriggerChange = { kind: "folder"; path: string; added: string[]; changed: string[]; removed: string[]; more: number };

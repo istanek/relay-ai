@@ -8,7 +8,8 @@ import { runReviewSummary } from "@/lib/review/reviewPresentation";
 import AutonomyBar from "./AutonomyBar";
 import BotAvatar from "./BotAvatar";
 import TaskEditor from "./TaskEditor";
-export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean };
+/** trigger_folder, trigger_checked: the folder the task watches ('' for none) and when it was last looked at (the tasks route). */
+export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean; trigger_folder?: string; trigger_checked?: number };
 export function taskStatus(task: Task) {
   // An occurrence that ended and may go on by itself keeps the task until its model's server is ready (lib/team/scheduledTasks.ts).
   const ended = task.active_run ? task.history.some(run => run.id === task.active_run && run.status !== "running") : false;
@@ -78,6 +79,8 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, bots, in
         <header><h2>{task.name}</h2><span role="status">{owner && `${owner} · `}{taskStatus(task)}</span></header>
         <p className="sp-task-prompt">{task.prompt}</p>
         <p className="sp-modal-note">{task.cron ? `${task.cron} · ${task.timezone}` : task.interval_minutes ? `Every ${task.interval_minutes} minutes` : "One time"}{Boolean(task.enabled) && ` · Next: ${new Date(task.next_run).toLocaleString(undefined, task.cron ? { timeZone: task.timezone, timeZoneName: "short" } : undefined)}`} · {task.model}{Boolean(task.unattended_commands) && " · Runs commands without waiting"}</p>
+        {task.trigger_folder && <p className="sp-modal-note">Runs only when the folder {task.trigger_folder} changed
+          {task.trigger_checked ? ` · last checked ${new Date(task.trigger_checked).toLocaleString()}` : ""}</p>}
         <small className="sp-task-workspace">{task.workspace}</small>{task.last_error && <p role="status" className="sp-modal-warn">{task.last_error}</p>}
         <div className="sp-task-actions">
           {active ? <><button disabled={busy} type="button" onClick={() => onOpenConversation(active.conversation_id)}>{task.waiting ? "Review approval" : "Open running chat"}</button><button disabled={busy} type="button" onClick={() => void action({ action: "stop", id: task.id })}>Stop task</button></> : <button disabled={busy || Boolean(task.run_requested)} type="button" onClick={() => void action({ action: "run", id: task.id })}>Run now</button>}
