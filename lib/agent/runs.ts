@@ -84,6 +84,10 @@ export function activeRunSignal(id: string | undefined, conversationId: string):
   return entry.controller.signal;
 }
 
+/** The signal of a run that lives in this process: Stop, its time limit and the app's end abort it, a step of it that the
+ * user interrupts does not (lib/agent/steering.ts). undefined for a run this process does not hold. */
+export const ownRunSignal = (id: string): AbortSignal | undefined => active().get(id)?.controller.signal;
+
 /** User review time does not consume the agent's execution budget, nor that of the run that delegated it. */
 export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: () => void } {
   const entry = active().get(id);

@@ -1,5 +1,7 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages, saveVerification } from "../storage/db";
-import { beginRun } from "../agent/runs";
+import { beginRun, ownRunSignal } from "../agent/runs";
+import { detachBatch, detachedBatch, takeDetachedBatch, watchForUser } from "./detachedBatch";
+import { hasQueuedMessages } from "../agent/steering";
 import { executeRun, runAnswer } from "../agent/execution";
 import { asCommandWorker, asSpecialist, asWorker, isWorker } from "./workerPolicy";
 import { existsSync } from "node:fs";
@@ -202,12 +204,58 @@ export function delegatedRuns(parentRunId: string): (AgentRun & { title: string 
   return db().prepare(`SELECT r.*, d.title FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? ORDER BY r.started, r.id`).all(parentRunId) as (AgentRun & { title: string })[];
 }
 
+/** What delegate_tasks returns when the user interrupted the step ("Send now") while the batch was working: the
+ * teammates were not stopped, and these are the titles of their tasks (lib/team/detachedBatch.ts). */
+export type StillWorking = { stillWorking: string[] };
+/**
+ * The owner is wanted though its teammates still work: the user wrote a message while it waits for them, or just
+ * before, or interrupted its step ("Send now"). Never for a run that is being stopped. `done` ends the watch.
+ */
+function ownerWanted(runId: string, step: AbortSignal, run: AbortSignal): { wanted: Promise<"interrupted">; done: () => void } {
+  const watch = watchForUser(runId);
+  const wanted = new Promise<"interrupted">(resolve => {
+    const check = () => { if (!run.aborted) resolve("interrupted"); };
+    void watch.wrote.then(check);
+    if (step.aborted || hasQueuedMessages(runId)) check(); else step.addEventListener("abort", check, { once: true });
+  });
+  return { wanted, done: watch.done };
+}
+
+/** Waits for the batch, or, when the user writes or interrupts the step, keeps it for the run to collect: the owner
+ * answers the user and the teammates go on. */
+async function batchOrStillWorking<Result>(parentId: string, titles: string[], batch: Promise<Result[]>, cancel: (reason: unknown) => void,
+  step: AbortSignal, run: AbortSignal): Promise<Result[] | StillWorking> {
+  const owner = ownerWanted(parentId, step, run);
+  const first = await Promise.race([batch, owner.wanted]).finally(owner.done);
+  if (first !== "interrupted") return first;
+  detachBatch(parentId, titles, batch, cancel);
+  return { stillWorking: titles };
+}
+
+/**
+ * The batch that went on while the owner answered the user, collected by the run once it has. Waits for the
+ * teammates that still work; when the user writes or interrupts again, it leaves them working again.
+ */
+export async function collectDetachedBatch(context: ToolContext): Promise<unknown[] | StillWorking> {
+  const batch = detachedBatch(context.runId), run = context.runId ? ownRunSignal(context.runId) : undefined;
+  if (!batch || !context.runId || !context.signal || !run) throw new Error("No teammates are working for this run.");
+  const owner = ownerWanted(context.runId, context.signal, run);
+  const first = await Promise.race([batch.results, owner.wanted]).finally(owner.done);
+  if (first === "interrupted") return { stillWorking: batch.titles };
+  takeDetachedBatch(context.runId);
+  return first;
+}
+
 /** Parent awaits the whole batch, so it cannot mutate the shared workspace
- * while its workers read. Child policy is enforced at tool dispatch as well. */
+ * while its workers read. Child policy is enforced at tool dispatch as well. A step the user interrupts returns
+ * while the teammates go on (StillWorking); the run's own signal, not the step's, is what stops them. */
 export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext) {
   const parent = context.runId ? getRun(context.runId) : null;
   if (isWorker() || !parent || parent.status !== "running" || parent.conversation_id !== context.conversationId || !context.signal) throw new Error("Delegation requires an active parent run.");
   context.signal.throwIfAborted();
+  if (detachedBatch(parent.id)) throw new Error("Teammates of the earlier batch are still working. Their results arrive first; no new batch was started.");
+  // Stop, the run's time limit and the app's end stop the teammates. "Send now" interrupts the owner's step only.
+  const stepSignal = context.signal, runSignal = ownRunSignal(parent.id) ?? stepSignal;
   if (tasks.length > MAX_WIDTH) throw new Error(`Delegate at most ${MAX_WIDTH} tasks per batch.`);
   const sender: BotProfile = context.bot ?? (parent.bot_snapshot ? JSON.parse(parent.bot_snapshot) : getBot());
   const { taskEndpoint, assertCapacity } = batchPlaces(tasks, parent, context);
@@ -256,11 +304,11 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     db().exec("ROLLBACK"); for (const { entry } of entries) entry.dispose(); throw error;
   }
   const turn = workspaceTurns();
-  return Promise.all(entries.map(async ({ entry, task, outputs, commands }) => {
+  const batch = Promise.all(entries.map(async ({ entry, task, outputs, commands }) => {
     const specialist = outputs.length > 0, { start, finish } = turn(specialist ? "files" : commands ? "commands" : "read");
-    const cancel = () => entry.controller.abort(context.signal!.reason);
-    context.signal!.addEventListener("abort", cancel, { once: true });
-    if (context.signal!.aborted) cancel();
+    const cancel = () => entry.controller.abort(runSignal.reason);
+    runSignal.addEventListener("abort", cancel, { once: true });
+    if (runSignal.aborted) cancel();
     try {
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
       const step = { id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, icon: "list" }, stepDetail = `Delegated by ${sender.name}`;
@@ -294,8 +342,10 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       try { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed", message); } catch { /* Preserve the original error. */ }
       entry.dispose();
       return { title: task.title, answer: "", truncated: false, status: "failed", error: message, runId: entry.run.id, conversationId: entry.run.conversation_id, usage: null };
-    } finally { finish(); context.signal!.removeEventListener("abort", cancel); }
+    } finally { finish(); runSignal.removeEventListener("abort", cancel); }
   })).then(results => withRequestedReviews(parent.id, results));
+  const stopAll = (reason: unknown) => { for (const { entry } of entries) entry.controller.abort(reason); };
+  return batchOrStillWorking(parent.id, entries.map(({ task }) => task.title), batch, stopAll, stepSignal, runSignal);
 }
 
 /**

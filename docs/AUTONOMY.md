@@ -87,6 +87,30 @@ all of them (`delegateTasks`, `lib/team/delegation.ts`). Each task is its own ru
 parent in `delegated_runs`. At most three delegated runs of one parent are active at a time; there is no cap on how
 many batches a run may send. A delegated run cannot delegate.
 
+**The user writes while a batch works.** The owner waits for its whole batch. Until 14 December 2026 a message the
+user wrote meanwhile waited with it, and "Send now", which interrupts the owner's step so that the message arrives
+at once, also stopped every teammate of the batch. Now a message written while the owner waits for its teammates
+ends the wait by itself (owner's word of that day, after trying it), "Send now" does the same, and the teammates
+go on (`lib/team/detachedBatch.ts`):
+
+- The waiting `delegate_tasks` call returns at once, saying which teammates keep working. What stops a
+  teammate is the owner's run ending (Stop, its time limit, the app's end), not the owner's step.
+- The owner answers the user. While the batch is kept, the owner may call reading tools and keep its plan, and
+  nothing else: a write, a command or another batch is refused before it starts, so that the owner does not change
+  what its teammates read. This tightens what a call is admitted for; no worker's permissions change.
+- When the owner has answered (a reply without a tool call), the run collects the batch itself: a `delegate_tasks`
+  call of the run's own (`collectTeamResults`, `lib/agent/runLoopDispatch.ts`), which waits for the teammates that
+  still work and stores their results the way a batch's results are always stored. The next round starts with
+  them. No model request is made while it waits. Another message, or "Send now", during the wait leaves the
+  teammates working again.
+- A run that ends while a batch is kept stops its teammates, and a run at its last round does not wait for them.
+  A collection that fails is not tried again: the teammates are stopped and the owner reads why.
+- On a connection that serves one request at a time the owner's reply waits its turn at the model like any other
+  request; on one that serves several it does not wait.
+
+A message written during any other step waits for that step, or for "Send now", as before. The coding worker
+(`dispatch_coding_worker`) is not part of this: a message waits for it, and interrupting its step stops it.
+
 **More than three at once** only where the user has said that a connection serves several requests at once:
 `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` of two or more (`lib/team/delegationWidth.ts`). More than three may
 then be active only when every one of them has a place of its own on such a connection, so that none of the wider

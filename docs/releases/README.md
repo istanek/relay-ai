@@ -32,6 +32,11 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   files (names, sizes and times of change, never content). When nothing was added, changed or removed, the
   occurrence is skipped with no chat and no model request; when something was, the run is told which files. Files
   that are there when the task is saved start nothing, and **Run now** starts a run either way.
+- **You can write to a bot while its teammates work.** A bot that had given tasks to teammates and was waiting for
+  them could only be reached by **Send now**, which stopped the teammates and threw their work away; a message
+  without it waited for all of them. Now a message written while the bot waits reaches it at once and the
+  teammates go on: the bot answers, then takes their results and carries on. While they work the bot reads but
+  does not write, run commands or start another batch. **Stop** still stops everyone.
 - **A model in a subfolder of its download loads.** In 2.9.0 and 3.0.0, **Load** failed with "dirname is not
   defined" for every model whose files are in a subfolder of the repository they were downloaded from, as the two
   files of a split model often are (found with Qwen4-35B-A3B-UD-Q4_K_XL on 13 December 2026). A model beside its
