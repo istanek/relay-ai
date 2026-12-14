@@ -26,7 +26,7 @@ import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "../prompt/observations";
 import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "../storage/db";
-import { taskWorkerRows, taskWorkerRuns } from "../storage/db";
+import { guardFired, taskWorkerRows, taskWorkerRuns } from "../storage/db";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside, runWorkspaceCommand, searchWorkspace, validateExpectedHash, workspaceRoot, writeWorkspaceFile } from "./workspace";
@@ -632,7 +632,7 @@ function repeatedWrite(file: { changeId: string; path: string }, context: ToolCo
     const canEdit = availableTools(context.bot, context.conversationId).some(tool => tool.function.name === "edit_file");
     const hint = repeatedWriteHint(count, file.path, canEdit);
     if (!hint) return;
-    log("info", "run.guard", { runId: context.runId, guard: "repeated-write", count });
+    guardFired(context.runId, "repeated-write", { count });
     return { count, hint };
   } catch { return; }
 }

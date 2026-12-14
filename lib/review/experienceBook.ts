@@ -34,6 +34,7 @@ const GUARD_WORDS: Record<string, string> = {
   "completion-stopped": "the run ended unfinished after reporting the same state again",
   "handoff-repair": "a reply repeated a transfer that was already approved",
   "stated-limit": "the prompt stated a larger response limit than the request had",
+  "repeated-write": "one file was written whole for the third time or more",
   "worker-scheduling-checkpoint": "a coding worker handed its batch back at its turn limit",
   "worker-verification-boundary": "a coding worker handed back after its verification",
 };
