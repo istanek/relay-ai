@@ -5,6 +5,7 @@ import { describeLocalWindow, type LocalWindowFacts } from "@/lib/models/localWi
 import ServerContextWindow, { windowSummary, type WindowSaved } from "./ServerContextWindow";
 import type { LocalServerView, LocalSpeed } from "./LocalModelsPage";
 import { speedBasis } from "@/lib/models/reasoningMenu";
+import { sameGgufModel } from "@/lib/models/modelFiles";
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const tokens = (value: number) => value.toLocaleString("en-US");
@@ -37,7 +38,7 @@ export default function RunningModelCard({ server, models, busy, failure, facts,
   const foreign = Boolean((server?.occupied || server?.running) && !server?.ours && !server?.loading);
   // Until the first status arrives the card says so, rather than "Nothing loaded" for a model that is running.
   const state = !server && !busy ? "checking" : busy === "stop" ? "stopping" : loadingName ? "loading" : serving ? "running" : server?.ours ? "unresponsive" : foreign ? "busy" : "idle";
-  const loaded = models.find(model => model.loaded) ?? (server?.model ? models.find(model => model.format !== "safetensors" && model.name === server.model) : undefined);
+  const loaded = models.find(model => model.loaded) ?? (server?.model ? models.find(model => model.format !== "safetensors" && sameGgufModel(model.name, server.model)) : undefined);
   const changing = Boolean(busy || server?.loading);
   // The facts describe the running or loading model, else the last one loaded. A card about no model, or about
   // another one (a load that has not started its server yet), shows only the saved window; with nothing running, for the next Load.

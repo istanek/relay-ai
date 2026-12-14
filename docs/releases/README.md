@@ -29,6 +29,12 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   set aside and 54.4 GiB of RAM was therefore planned with 70% of 54.4 GiB, and a 34 GiB model that loads with room
   to spare was "Not recommended for this computer". The app now reads how much memory is installed and counts what
   is installed beside RAM: that computer plans with 88.5 GiB.
+- **A split model goes by its name, not by its first file's.** A model downloaded in several files was listed,
+  served and selected under its first file's name, part number included
+  ("Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002"), and with the size of that first file only. It now goes by the name
+  without the part number and shows the size of all its parts. The name is also the one the local server is started
+  with, so after an update choose **Reload** once: the bot is then set to the shorter name. A bot or a task still
+  set to the longer name keeps working, because a local server with one model answers under any name.
 
 ## Published releases
 

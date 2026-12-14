@@ -92,7 +92,7 @@ test("Hugging Face pins revisions, downloads complete GGUF shards, checks hashes
   assert.ok(readFileSync(join(done.destination,[...weights.keys()][1])).equals([...weights.values()][1]));
   await assert.rejects(startModelDownload("owner/model",revision,"gguf",[...weights.keys()][0]),/already installed/);
   await assert.rejects(hubManifest("../evil"),/repository ID/);
-  const shards=Array.from({length:12},(_,i)=>({path:`m-${String(i+1).padStart(5,'0')}-of-00012.gguf`,bytes:ggufModel().length}));const folder=join(modelHome(),"tail-test");mkdirSync(folder);for(const f of shards)writeFileSync(join(folder,f.path),ggufModel());assert.equal(listLocalModels().filter(m=>m.name.startsWith('m-')).length,1);
+  const shards=Array.from({length:12},(_,i)=>({path:`m-${String(i+1).padStart(5,'0')}-of-00012.gguf`,bytes:ggufModel().length}));const folder=join(modelHome(),"tail-test");mkdirSync(folder);for(const f of shards)writeFileSync(join(folder,f.path),ggufModel());assert.equal(listLocalModels().filter(m=>m.name==='m').length,1);
 });
 test("failed and cancelled model downloads never appear as loadable models", async () => {
   setup();const revision="b".repeat(40);let slow=false;
