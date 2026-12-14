@@ -55,7 +55,8 @@ import { closesAfterUnusable, discardedOutputTokens, DISCARDED_AFTER_TEXT_FROM, 
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
-import { dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
+import { collectTeamResults, dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
+import { abandonDetachedBatch, detachedBatch } from "../team/detachedBatch";
 import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "../models/turnTelemetry";
@@ -803,6 +804,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // The user added something while the model was answering: the answer stays visible and the next round starts with the new
         // message, instead of checking and closing a task the user has already extended.
         if (hasQueuedMessages(options.runId) && roundAndTimeLeft(ctx, round)) { log("info", "steering.continue", { runId: options.runId, round }); continue; }
+        // Teammates of a batch that went on after "Send now" (lib/team/detachedBatch.ts): the owner has answered the user, so
+        // the run collects them now, under this round's step, and the next round starts with their results.
+        if (detachedBatch(options.runId) && roundAndTimeLeft(ctx, round)) {
+          log("info", "team.collect", { runId: options.runId, round });
+          const collected = await collectTeamResults({ ctx: { ...ctx, signal: step.signal }, speaker, verdict, ledger, requestIndex });
+          options.signal?.throwIfAborted();
+          // A collection that failed is not tried again: the teammates are stopped, and the owner reads why.
+          if (collected.state === "error") await abandonDetachedBatch(options.runId, new Error("The teammates' results could not be collected."));
+          continue;
+        }
         if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision }) === "continue") continue;
         break;
       }
@@ -850,6 +861,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // A request that failed or was stopped while it was prepared was never sent; its notes would only be read later.
     if (draft && !draft.sent) try { takeBackDraft(); } catch { /* The run's own error matters more; an unsent note only costs a later prefix. */ }
     endStep(options.runId);
+    // Teammates that still work for this run end with it: nothing works on in a workspace nobody owns.
+    if (await abandonDetachedBatch(options.runId, Object.assign(new Error("The owner's run ended before these teammates returned."), { name: "AbortError" }))) {
+      log("info", "team.abandoned", { runId: options.runId });
+    }
     if (options.runId) endCodeProgress(options.runId, emit);
     emit({ type: "stats", stats: stats() });
   }

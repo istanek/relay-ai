@@ -9,7 +9,8 @@ import { assertWritableArgument } from "../prompt/historicalArguments";
 import { botToolText } from "../team/botImage";
 import { handoffContext } from "../team/handoffContext";
 import { runToolOperation } from "./toolOperations";
-import { FILE_WRITERS, SCREEN_TOOLS, toolExecutionPolicy } from "./toolRegistry";
+import { FILE_WRITERS, SCREEN_TOOLS, toolExecutionPolicy, toolSpec } from "./toolRegistry";
+import { detachedBatch, TEAMMATES_CONTINUE, TEAMMATES_WORKING } from "../team/detachedBatch";
 import { assertRunMayAct } from "../agent/runLifecycle";
 import { log } from "../platform/log";
 import { runEvidenceContract, runEvidenceIndex } from "../prompt/runEvidenceContext";
@@ -391,7 +392,8 @@ async function modelTakesImages(context: ToolContext): Promise<boolean> {
 export const executeTool: ToolRunner = async (name, args, context) => {
   args = structuredClone(args);
   context.signal?.throwIfAborted();
-  normalizeArguments(name, args);
+  // The collection of a batch that went on has no tasks to check; every other call is checked against its definition.
+  if (!collectsTeammates(name, args, context)) normalizeArguments(name, args);
   const { computerAccess, parentCoding } = admitCall(name, args, context);
   const direct = await runWithoutOperation(name, args, context);
   if (direct) return direct;
@@ -463,6 +465,9 @@ function normalizeArguments(name: string, args: Record<string, unknown>): void {
  * Whether this bot, role and chat may make the call at all: browser targets, computer access, the worker role, a
  * specialist's files, the coding coordinator, the bot's toolset and Google access. Nothing has run yet.
  */
+/** delegate_tasks without tasks, while a batch of this run is kept: the collection of that batch, not a new one. */
+const collectsTeammates = (name: string, args: Record<string, unknown>, context: ToolContext): boolean =>
+  name === "delegate_tasks" && !Array.isArray(args.tasks) && Boolean(detachedBatch(context.runId));
 function admitCall(name: string, args: Record<string, unknown>, context: ToolContext) {
   // A stale/hallucinated tool call must not create another browser, including
   // after the selected source disconnected during this same user turn.
@@ -479,6 +484,11 @@ function admitCall(name: string, args: Record<string, unknown>, context: ToolCon
   const computerAccess = assertComputerToolAccess(name, context);
   if (computerAccess && name === "run_command" && args.background === true) throw new Error("Computer repair commands run in the foreground with approval for each action. Background commands are unavailable in this mode.");
   if (!workerToolAllowed(name)) throw new Error(workerToolRefusal());
+  // While teammates of a batch that went on after "Send now" work in this workspace, or their results are not
+  // delivered, the owner reads and keeps its plan, nothing else (lib/team/detachedBatch.ts).
+  if (detachedBatch(context.runId) && !(toolExecutionPolicy(name).effect === "read" || toolSpec(name).bookkeeping || collectsTeammates(name, args, context))) {
+    throw notStarted(new Error(TEAMMATES_WORKING));
+  }
   assertSpecialistWrite(name, args, context.workspace ?? workspaceRoot());
   const parentCoding = codingTask(context.runId);
   if (parentCoding && !codingCoordinatorToolAllowed(name)) throw notStarted(new Error("The coding coordinator cannot execute implementation, arbitrary shell or MCP/setup actions. Use dispatch_coding_worker for implementation and verify_task for pinned verification; no action was started."));
@@ -520,8 +530,15 @@ async function runWithoutOperation(name: string, args: Record<string, unknown>, 
     return scheduleTaskFromAgent(args, context, context.workspace ?? workspaceRoot());
   }
   if (name === "delegate_tasks") {
-    const { delegateTasks } = await import("../team/delegation");
-    const results = await delegateTasks(args.tasks as import("../team/delegation").DelegatedTask[], context);
+    const { delegateTasks, collectDetachedBatch } = await import("../team/delegation");
+    // A call without tasks while a batch is kept is the run's own (collectTeamResults in lib/agent/runLoopDispatch.ts):
+    // it waits for the teammates that went on after "Send now" and returns what the interrupted call would have.
+    const results = collectsTeammates(name, args, context) ? await collectDetachedBatch(context)
+      : await delegateTasks(args.tasks as import("../team/delegation").DelegatedTask[], context);
+    if (!Array.isArray(results)) {
+      return { result: { cancelled: true, teammates_still_working: results.stillWorking, note: TEAMMATES_CONTINUE },
+        detail: `${results.stillWorking.length} teammates keep working; their results arrive after the reply` };
+    }
     return { result: { workers: results }, detail: `${results.length} delegated workers returned; review each status and evidence.` };
   }
   if (name === "dispatch_coding_worker") {

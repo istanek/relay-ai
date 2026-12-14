@@ -44,7 +44,7 @@ export function recordRoundRow(ctx: Pick<RunContext, "conversationId" | "runId" 
  * prefix is how the record tells the run's own rows from a model's response (isRunRecord): they carry the speaker's bot
  * like any round, so a row without a bot no longer marks them.
  */
-const RUN_CALLS = ["screen_context", "resume_verify", "inspect_verify", "verify", "jev", "recover", "stream_recovery"] as const;
+const RUN_CALLS = ["screen_context", "resume_verify", "inspect_verify", "verify", "jev", "recover", "stream_recovery", "team"] as const;
 export type RunCall = typeof RUN_CALLS[number];
 
 /** One call the run makes for itself, on a round of its own. Without a key the call is named after the row that holds it. */
@@ -212,6 +212,17 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   ctx.emit({ type: "stage", id: call.id, label, detail, icon, state, ...(images.length ? { attachments: images } : {}) });
   observeProgress(ctx, name, args, JSON.parse(payload), state, call.id);
   return { result: JSON.parse(payload), detail, state, messageId: toolMessage.id };
+}
+
+/**
+ * The teammates of a batch that went on after "Send now" (lib/team/detachedBatch.ts) are collected by the run itself,
+ * once the owner has answered the user: a delegate_tasks call of the run's own, on a round of its own, which waits for
+ * the teammates that still work and stores their results the way a batch's results are always stored. The owner reads
+ * it as the result of delegating, which it is. Interrupted by another "Send now", it leaves the teammates working.
+ */
+export function collectTeamResults(deps: Omit<DispatchDeps, "handoff">): Promise<RecordedToolOutcome> {
+  const call = recordRunCall(deps.ctx, deps.speaker, "team", "delegate_tasks");
+  return dispatchToolCall(call, { ...deps, handoff: async () => { throw new Error("Collecting teammates' results hands nothing off."); } });
 }
 
 /** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */
