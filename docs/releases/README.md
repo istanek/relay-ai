@@ -35,6 +35,14 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   without the part number and shows the size of all its parts. The name is also the one the local server is started
   with, so after an update choose **Reload** once: the bot is then set to the shorter name. A bot or a task still
   set to the longer name keeps working, because a local server with one model answers under any name.
+- **An agent that keeps writing one file whole is told so.** In a task of 11 December 2026 a brief asked for a
+  length of "~3-5 kB", and two teammates brought their file down to it by writing all of it again, 32 and 24 times,
+  which took 21 of the task's 24 minutes; every write succeeded, and its result named the bytes they steered by. From
+  the third whole write of one file in one run, the result of that write now says how many times the run has written
+  the file, that every such write sends the complete file again, that `edit_file` changes part of it (said only when
+  the run is offered it), and that a file which already meets the task is left as it is. The write is never refused
+  or changed. Run details shows it on the step ("whole write 3 of this file in this run"). Whether models follow
+  the hint is not measured yet.
 
 ## Published releases
 

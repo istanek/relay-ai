@@ -13,8 +13,9 @@ import { FILE_WRITERS, SCREEN_TOOLS, toolExecutionPolicy } from "./toolRegistry"
 import { assertRunMayAct } from "../agent/runLifecycle";
 import { log } from "../platform/log";
 import { runEvidenceContract, runEvidenceIndex } from "../prompt/runEvidenceContext";
-import { trackedFileMutation } from "./fileChanges";
+import { trackedFileMutation, wholeFileWrites } from "./fileChanges";
 import { lastReadHash } from "./fileReadVersion";
+import { repeatedWriteHint } from "./repeatedWrites";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
 import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
@@ -623,6 +624,19 @@ function approvalArguments(name: string, args: Record<string, unknown>, root: st
     : name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;
 }
 
+/** The hint for a file its run keeps writing whole (lib/tools/repeatedWrites.ts). The write is done by now, and
+ * nothing here may fail it: a count that cannot be read means no hint. */
+function repeatedWrite(file: { changeId: string; path: string }, context: ToolContext): { count: number; hint: string } | undefined {
+  try {
+    const count = wholeFileWrites(file.changeId);
+    const canEdit = availableTools(context.bot, context.conversationId).some(tool => tool.function.name === "edit_file");
+    const hint = repeatedWriteHint(count, file.path, canEdit);
+    if (!hint) return;
+    log("info", "run.guard", { runId: context.runId, guard: "repeated-write", count });
+    return { count, hint };
+  } catch { return; }
+}
+
 /** One admitted and approved call, as executeTool prepared it. */
 type AdmittedCall = { name: string; args: Record<string, unknown>; context: ToolContext; root: string;
   computerAccess: ReturnType<typeof assertComputerToolAccess>; parentCoding: ReturnType<typeof codingTask>;
@@ -827,7 +841,11 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       try {
         const file = trackedFileMutation(args.path as string, "write_file", { ...context, workspace: root }, expectedHash =>
           writeWorkspaceFile(args.path as string, args.content as string, root, args.expected_hash as string | undefined ?? expectedHash));
-        return finishMutation(file, `${file.replaced ? "Replaced" : "Created"} ${file.path}; readback verified`);
+        const again = repeatedWrite(file, context);
+        const saved = `${file.replaced ? "Replaced" : "Created"} ${file.path}; readback verified`;
+        if (!again) return finishMutation(file, saved);
+        const hinted = { ...file, hint: again.hint };
+        return finishMutation(hinted, `${saved}; whole write ${again.count} of this file in this run`);
       } catch (error) {
         const conflict = htmlVersionConflict(error, root);
         if (!conflict) throw error;
