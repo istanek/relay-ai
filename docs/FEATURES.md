@@ -738,7 +738,11 @@ newest first; a page snapshot that repeats an earlier one is sent as what change
 that tried a page click by click is read whole. Jev reads text only. An answer that rests on the
 shared screen or a Chrome tab alone, with no other tool result (a search, a fetched page, a file, a
 command, an MCP call) and no failed or stopped action, is not sent to it and shows **Jev: Not
-checked**; check that result on screen yourself. A run that failed or stopped before its answer was
+checked**; check that result on screen yourself. The same holds for an answer that rests on a
+picture alone: an image you attached to the request, or one the bot opened to look at. Jev would
+be given the file's name and no pixel, and in 3.0.0 it could flag a correct description as a claim
+without evidence and mark the chat **Review needed**. A request that also carries a document, and a
+run with any result in text, is still reviewed. A run that failed or stopped before its answer was
 never sent and does not say this.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.

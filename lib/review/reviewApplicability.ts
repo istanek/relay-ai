@@ -89,13 +89,23 @@ const NO_EVIDENCE_TOOLS = new Set([...BOOKKEEPING_TOOLS, ...RUN_RECORDS]);
  * interactive turn of a screen-sharing or Chrome chat opens with a frame (lib/agent/llm.ts), so a screen row next to them
  * decides nothing (review 2026-10-21). So is one with a failed or stopped action: Jev can hold a claimed success
  * against an error it can read.
+ *
+ * A picture is the same case (owner's report of 2026-12-14): the user attached an image, the bot opened it with
+ * view_image and said what it shows, and Jev, given the file's name and size and no pixel, flagged the answer as a
+ * completion claim without supporting evidence at 0.82. An answer that rests on pictures alone, ones the user attached
+ * to this run's request or ones the run opened, is not sent either, with a reason of its own. A request that also
+ * carries a document, and a run with any result in text, is still reviewed.
  */
+const PICTURE_TOOLS: readonly string[] = [...SCREEN_TOOLS, "view_image"];
 export function screenReviewApplicability(runId?: string): RunReceipt["jevReview"] {
   const run = runId ? getRun(runId) : null;
   if (!run) return undefined;
-  const rows = listMessages(run.conversation_id).filter(row => row.run_id === runId && row.role === "tool");
-  if (rows.some(row => row.state === "error" || (!NO_EVIDENCE_TOOLS.has(row.name) && !(row.state === "done" && SCREEN_TOOLS.includes(row.name))))) return undefined;
-  const screens = rows.filter(row => row.state === "done" && SCREEN_TOOLS.includes(row.name)).map(row => row.id);
-  if (!screens.length || !listAttachments(screens).some(file => file.kind === "image")) return undefined;
-  return { applicability: "not_applicable", reason: "screen_evidence" };
+  const own = listMessages(run.conversation_id).filter(row => row.run_id === runId), rows = own.filter(row => row.role === "tool");
+  const picture = (row: { name: string; state: string }) => row.state === "done" && PICTURE_TOOLS.includes(row.name);
+  if (rows.some(row => row.state === "error" || (!NO_EVIDENCE_TOOLS.has(row.name) && !picture(row)))) return undefined;
+  const pictured = (names: readonly string[]) => rows.filter(row => row.state === "done" && names.includes(row.name)).map(row => row.id);
+  if (listAttachments(pictured(SCREEN_TOOLS)).some(file => file.kind === "image")) return { applicability: "not_applicable", reason: "screen_evidence" };
+  const files = listAttachments([...pictured(["view_image"]), ...own.filter(row => row.role === "user").map(row => row.id)]);
+  if (files.length && files.every(file => file.kind === "image")) return { applicability: "not_applicable", reason: "image_evidence" };
+  return undefined;
 }

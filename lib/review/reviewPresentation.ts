@@ -328,6 +328,10 @@ export function receiptReviewSummary(receipt?: Pick<RunReceipt, "semanticReview"
   if (receipt?.jevReview?.applicability === "not_applicable" && receipt.jevReview.reason === "screen_evidence") {
     return { label: "Jev: Not checked", detail: "This answer rests on the shared screen, and Jev reads text only, so it was not sent for review. Check the result on screen.", tone: "neutral" };
   }
+  if (receipt?.jevReview?.applicability === "not_applicable" && receipt.jevReview.reason === "image_evidence") {
+    return { label: "Jev: Not checked", tone: "neutral",
+      detail: "This answer rests on a picture, and Jev reads text only, so it was not sent for review. Check the answer against the picture." };
+  }
   return null;
 }
 export function runReviewSummary(run?: Pick<AgentRun, "receipt"> | null): ReturnType<typeof reviewSummary> {

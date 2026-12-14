@@ -70,6 +70,12 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   step is no longer a warning. **Review needed** remains for a problem Jev decided on (an unsupported completion
   claim, an unmet requirement, a request not addressed) and for an answer that explains why the work could not be
   done. Runs reviewed before the change read as they ended.
+- **An answer about a picture is not sent to Jev.** Jev reads text only. When you attached an image and asked what
+  it shows, Jev was given the file's name and no pixel, and could flag a correct description as a claim without
+  supporting evidence: the chat was marked **Review needed**. An answer that rests on pictures alone, ones attached
+  to the request or opened by the bot, is no longer sent and shows **Jev: Not checked**, as an answer that rests on
+  the shared screen already did. A request that also carries a document, and a run with any result in text, is
+  still reviewed.
 
 ## Published releases
 
