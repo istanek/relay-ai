@@ -2,13 +2,15 @@ import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { resolveInside } from "../tools/workspace";
 import type { ScheduledTask, TriggerChange } from "./taskTypes";
+import { checkPageTrigger, pageInput, triggerPage, type PageConfig } from "./pageTrigger";
 
 /**
  * A condition on a scheduled task's occurrence: the task runs only when something changed, and its run is told what.
  * The scheduler's tick checks it without a model and without running any code (lib/team/scheduledTasks.ts tickTasks);
  * an occurrence where nothing changed is passed over, with no chat and no model request.
  *
- * One kind so far, **folder**: the files of a folder in the task's workspace, by size and time of change. It reads
+ * Two kinds. **page**: a web page's text (lib/team/pageTrigger.ts). **folder**: the files of a folder in the task's
+ * workspace, by size and time of change. It reads
  * names, sizes and times, never a file's content. The folder is inside the workspace or the task is refused
  * (resolveInside), links are not followed, and at most TRIGGER_FILES files to a depth of TRIGGER_DEPTH are looked at.
  *
@@ -17,8 +19,8 @@ import type { ScheduledTask, TriggerChange } from "./taskTypes";
  * change seen while the task could not start (the model not loaded, another scheduled run working) is still a change
  * at the next tick.
  *
- * Not here: new mail (reading Gmail from the scheduler needs the owner's consent, lib/integrations/googleWorkspacePolicy.ts)
- * and a web page's content. Webhooks never: the HTTP perimeter admits the app's own session only.
+ * Not here: new mail (reading Gmail from the scheduler needs the owner's consent, lib/integrations/googleWorkspacePolicy.ts).
+ * Webhooks never: the HTTP perimeter admits the app's own session only.
  */
 export const TRIGGER_FILES = 500, TRIGGER_DEPTH = 4;
 /** Names a run is told for each of added, changed and removed; the rest are a count. */
@@ -34,8 +36,15 @@ export type TriggerConfig = { path: string };
  * workspace and must lie inside it; a task that runs once cannot have a condition, since passing its one occurrence
  * over would leave nothing.
  */
-export function triggerInput(folder: unknown, workspace: string, recurring: boolean): { kind: "" | "folder"; config: string } {
-  if (folder === undefined || folder === null || folder === "") return { kind: "", config: "" };
+export function triggerInput(input: { folder?: unknown; page?: unknown }, workspace: string, recurring: boolean):
+  { kind: "" | "folder" | "page"; config: string } {
+  const { folder } = input, blank = (value: unknown) => value === undefined || value === null || value === "";
+  if (!blank(input.page)) {
+    if (!blank(folder)) throw new Error("A task has one condition: a folder or a page, not both.");
+    if (!recurring) throw new Error("A task that runs only when a page changed needs a repeating schedule.");
+    return { kind: "page", config: JSON.stringify({ url: pageInput(input.page) } satisfies PageConfig) };
+  }
+  if (blank(folder)) return { kind: "", config: "" };
   if (typeof folder !== "string" || folder.length > 300) throw new Error("Name the folder to watch by its path in the workspace (up to 300 characters).");
   const path = folder.trim().replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "") || ".";
   if (!recurring) throw new Error("A task that runs only when a folder changed needs a repeating schedule.");
@@ -82,8 +91,10 @@ function parseState(stored: string): FolderState | null {
     return { files: state.files, limited: state.limited === true, checked: Number(state.checked) || 0 };
   } catch { return null; }
 }
-/** When the task's condition was last checked, for the Tasks panel; 0 before the first check. */
-export const triggerChecked = (task: Pick<ScheduledTask, "trigger_state">): number => parseState(task.trigger_state)?.checked ?? 0;
+/** When the task's condition was last checked, for the Tasks panel; 0 before the first check. Either kind's state says. */
+export function triggerChecked(task: Pick<ScheduledTask, "trigger_state">): number {
+  try { return Number((JSON.parse(task.trigger_state) as { checked?: unknown }).checked) || 0; } catch { return 0; }
+}
 
 /** What differs between two listings, each list in name order. */
 export function folderChange(before: FolderState, after: FolderState): { added: string[]; changed: string[]; removed: string[] } {
@@ -97,17 +108,28 @@ export function folderChange(before: FolderState, after: FolderState): { added: 
 }
 
 /**
- * The tick's check of a task's condition. null: the task has none. `change` is what the run would be told, absent
- * when nothing changed; `state` is what the task stores when the occurrence is passed over or claimed. A task without
- * a stored listing (imported, or its state unreadable) takes this check as its baseline and starts nothing.
+ * The tick's check of a task's condition. null: the task has none. "wait": a page is being read; ask again on a later
+ * tick. `change` is what the run would be told, absent when nothing changed; `unchanged` is what a run the user
+ * starts by hand is told instead; `state` is what the task stores when the occurrence is passed over or claimed. A
+ * task without a stored state (imported, or unreadable) takes this check as its baseline and starts nothing.
+ * byHand: the user asked for a run, which does not wait for a page to be read.
  */
-export function checkTrigger(task: ScheduledTask, now = Date.now()): { state: string; path: string; change?: TriggerChange } | null {
+export type TriggerCheck = { state: string; change?: TriggerChange; unchanged: TriggerChange };
+export function checkTrigger(task: ScheduledTask, now = Date.now(), byHand = false): TriggerCheck | "wait" | null {
+  const url = triggerPage(task);
+  if (url !== null) {
+    const unchanged: TriggerChange = { kind: "page", url, changed: false };
+    if (byHand) return { state: task.trigger_state, unchanged };
+    const page = checkPageTrigger(task, url, now);
+    return page === "wait" ? "wait" : { ...page, unchanged };
+  }
   const path = triggerFolder(task);
   if (path === null) return null;
+  const unchanged: TriggerChange = { kind: "folder", path, added: [], changed: [], removed: [], more: 0 };
   const after = folderState(task.workspace, path, now), state = JSON.stringify(after), before = parseState(task.trigger_state);
-  if (!before) return { state, path };
+  if (!before) return { state, unchanged };
   const { added, changed, removed } = folderChange(before, after), total = added.length + changed.length + removed.length;
-  if (!total) return { state, path };
+  if (!total) return { state, unchanged };
   const told = { added: added.slice(0, TRIGGER_NAMES), changed: changed.slice(0, TRIGGER_NAMES), removed: removed.slice(0, TRIGGER_NAMES) };
-  return { state, path, change: { kind: "folder", path, ...told, more: total - told.added.length - told.changed.length - told.removed.length } };
+  return { state, unchanged, change: { kind: "folder", path, ...told, more: total - told.added.length - told.changed.length - told.removed.length } };
 }

@@ -24,7 +24,7 @@ import { autonomyState } from "./autonomy";
 import { reviewSelfAdjustmentsIfDue } from "../review/selfAdjust";
 import { memoryUpkeepIfDue } from "../memory/memoryUpkeep";
 import { expirePendingApprovals } from "../tools/toolApprovals";
-import { checkTrigger, folderState, triggerFolder, triggerInput } from "./taskTrigger";
+import { checkTrigger, folderState, triggerFolder, triggerInput, type TriggerCheck } from "./taskTrigger";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
@@ -68,10 +68,11 @@ function taskInput(input: Record<string, unknown>, workspace: string) {
   // passes named fields and never this one.
   const unattended = input.unattended_commands === true ? 1 : 0;
   // The editor's field, like the switch above: a task a bot schedules has no condition (lib/team/taskTrigger.ts).
-  const trigger = triggerInput(input.trigger_folder, workspace, Boolean(cron || interval));
+  const trigger = triggerInput({ folder: input.trigger_folder, page: input.trigger_page }, workspace, Boolean(cron || interval));
   return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger };
 }
-/** What a new condition starts from: the folder as it is now, so that files already there start nothing. */
+/** What a new condition starts from: the folder as it is now, so that files already there start nothing. A page has
+ * no reading yet; its first check records it (lib/team/pageTrigger.ts). */
 function baseline(workspace: string, trigger: { kind: string; config: string }): string {
   const path = triggerFolder({ trigger_kind: trigger.kind, trigger_config: trigger.config });
   return path === null ? "" : JSON.stringify(folderState(workspace, path));
@@ -136,7 +137,7 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
 
 /** SQLite's write transaction makes claims atomic across server instances.
  * Persist the occurrence and next date before contacting any model. */
-function claimTask(id: string, now: number, trigger?: ReturnType<typeof checkTrigger>) {
+function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
   db().exec("BEGIN IMMEDIATE");
   let entry: ReturnType<typeof beginRun> | undefined;
   try {
@@ -162,7 +163,7 @@ function claimTask(id: string, now: number, trigger?: ReturnType<typeof checkTri
     log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
     const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started,
       previousRunAt: previous?.started ?? null,
-      ...(trigger ? { trigger: trigger.change ?? { kind: "folder" as const, path: trigger.path, added: [], changed: [], removed: [], more: 0 } } : {}) };
+      ...(trigger ? { trigger: trigger.change ?? trigger.unchanged } : {}) };
     return { entry, info };
   } catch (error) {
     db().exec("ROLLBACK"); entry?.dispose();
@@ -380,7 +381,9 @@ export function tickTasks(now = Date.now()) {
     // consumed, nothing is written, and it runs by itself when the model is back.
     // A task with a condition runs only when it holds (lib/team/taskTrigger.ts). A due occurrence where nothing changed
     // is passed over here, before any chat or model request; a run the user asked for by hand starts either way.
-    const trigger = !task.active_run && due(task) <= now ? checkTrigger(task, now) : null;
+    const trigger = !task.active_run && due(task) <= now ? checkTrigger(task, now, Boolean(task.run_requested)) : null;
+    // A page is being read: this task is looked at again on a later tick, and the others are not kept waiting.
+    if (trigger === "wait") continue;
     if (trigger && !trigger.change && !task.run_requested) { passOver(task, now, trigger.state); continue; }
     if (localServerDown(resolveEndpoint(task.endpoint).baseUrl, now)) { log("info", "task.waiting_for_model", { taskId: task.id }); continue; }
     const claimed = claimTask(task.id, now, trigger);

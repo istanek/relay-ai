@@ -9,6 +9,7 @@ import { addMessage, closeDb, createConversation, db, finishRun } from "../lib/s
 import { beginRun } from "../lib/agent/runs.ts";
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, tickTasks, updateTask } from "../lib/team/scheduledTasks.ts";
 import { TRIGGER_FILES, TRIGGER_NAMES, checkTrigger, folderChange, folderState, triggerChecked, triggerFolder, triggerInput } from "../lib/team/taskTrigger.ts";
+import { pageHash, pageWords, triggerPage } from "../lib/team/pageTrigger.ts";
 import { scheduledRunInstruction } from "../lib/prompt/prompts.ts";
 import { RUN_CONTEXT_LABEL } from "../lib/prompt/runContext.ts";
 import { GET } from "../app/api/tasks/route.ts";
@@ -68,14 +69,14 @@ test("a listing stops at its limit and says so", () => {
 
 test("the condition a task is saved with: a folder inside the workspace, named relative to it, and only on a repeating task", () => {
   const temp = tempWorkspace(); cleanups.push(temp.cleanup);
-  for (const none of [undefined, null, ""]) assert.deepEqual(triggerInput(none, temp.path, true), { kind: "", config: "" });
-  assert.deepEqual(triggerInput(" ./inbox\\new/ ", temp.path, true), { kind: "folder", config: '{"path":"inbox/new"}' });
-  assert.deepEqual(triggerInput(".", temp.path, true), { kind: "folder", config: '{"path":"."}' }, "the workspace itself");
-  assert.throws(() => triggerInput("../outside", temp.path, true), /outside the workspace/);
-  assert.throws(() => triggerInput(join(temp.path, "..", "elsewhere"), temp.path, true), /outside the workspace/);
-  assert.throws(() => triggerInput("inbox", temp.path, false), /needs a repeating schedule/);
-  assert.throws(() => triggerInput("x".repeat(301), temp.path, true), /up to 300 characters/);
-  assert.throws(() => triggerInput(7, temp.path, true), /Name the folder/);
+  for (const none of [undefined, null, ""]) assert.deepEqual(triggerInput({ folder: none }, temp.path, true), { kind: "", config: "" });
+  assert.deepEqual(triggerInput({ folder: " ./inbox\\new/ " }, temp.path, true), { kind: "folder", config: '{"path":"inbox/new"}' });
+  assert.deepEqual(triggerInput({ folder: "." }, temp.path, true), { kind: "folder", config: '{"path":"."}' }, "the workspace itself");
+  assert.throws(() => triggerInput({ folder: "../outside" }, temp.path, true), /outside the workspace/);
+  assert.throws(() => triggerInput({ folder: join(temp.path, "..", "elsewhere") }, temp.path, true), /outside the workspace/);
+  assert.throws(() => triggerInput({ folder: "inbox" }, temp.path, false), /needs a repeating schedule/);
+  assert.throws(() => triggerInput({ folder: "x".repeat(301) }, temp.path, true), /up to 300 characters/);
+  assert.throws(() => triggerInput({ folder: 7 }, temp.path, true), /Name the folder/);
   assert.equal(triggerFolder({ trigger_kind: "folder", trigger_config: '{"path":"inbox"}' }), "inbox");
   for (const damaged of [{ trigger_kind: "", trigger_config: '{"path":"inbox"}' }, { trigger_kind: "folder", trigger_config: "{not json" },
     { trigger_kind: "folder", trigger_config: "{}" }, { trigger_kind: "mail", trigger_config: '{"path":"inbox"}' }]) assert.equal(triggerFolder(damaged), null);
@@ -87,7 +88,7 @@ test("a check says what changed in at most twenty names of each kind, and a task
   assert.equal(checkTrigger({ ...task, trigger_kind: "" }), null, "no condition");
   put(temp.path, "inbox/old.txt");
   const first = checkTrigger(task, 5);
-  assert.deepEqual([first.change, first.path, JSON.parse(first.state).checked], [undefined, "inbox", 5], "nothing to compare with: nothing starts");
+  assert.deepEqual([first.change, first.unchanged.path, JSON.parse(first.state).checked], [undefined, "inbox", 5], "nothing to compare with: nothing starts");
   assert.equal(checkTrigger({ ...task, trigger_state: first.state }).change, undefined, "nothing changed");
   for (let index = 0; index < TRIGGER_NAMES + 3; index++) put(temp.path, `inbox/n${String(index).padStart(2, "0")}.txt`);
   rmSync(join(temp.path, "inbox/old.txt"));
@@ -199,4 +200,88 @@ test("the Tasks panel gets the folder and when it was last checked, not the list
   assert.deepEqual([watched.trigger_folder, watched.trigger_state, watched.trigger_checked > 0], ["inbox", "", true]);
   assert.ok(!JSON.stringify(watched).includes("file-7.txt"));
   assert.deepEqual([plain.trigger_kind, plain.trigger_folder, plain.trigger_checked], ["", "", 0]);
+});
+
+// A condition on a web page (lib/team/pageTrigger.ts). The scheduler's reader is replaced: the real one connects to
+// public addresses only.
+const page = (body, more = {}) => ({ ok: true, status: 200, contentType: "text/html; charset=utf-8", body, ...more });
+function reader(pages) {
+  const calls = [];
+  globalThis.sparkPageReader = async url => { calls.push(url.toString()); const next = pages.shift(); if (next instanceof Error) throw next; return next; };
+  cleanups.push(() => { delete globalThis.sparkPageReader; delete globalThis.sparkPageChecks; });
+  return calls;
+}
+const pageWatcher = extra => createTask({ name: "Watch the page", prompt: "Say what changed on the page.", endpoint: "test", model: "test-model",
+  next_run: Date.now() + 3_600_000, interval_minutes: 60, bot_id: "spark", trigger_page: "https://example.com/news", ...extra });
+/** A tick starts the read; the next one, once the read is done, acts on it. */
+const twoTicks = async () => { await tick(); await new Promise(resolve => setTimeout(resolve, 20)); await tick(); };
+
+test("a page's fingerprint is of its words: scripts, styles, comments and markup do not change it, a changed word does", () => {
+  const first = pageHash(page('<html><head><style>p{color:red}</style><script nonce="a1">var t=1</script></head><body><!-- 10:01 --><p class="x">Release 3.1 is  out.</p></body></html>'));
+  const sameWords = pageHash(page('<html><head><style>p{color:blue}</style><script nonce="b2">var t=2</script></head><body><!-- 10:02 --><div><p>Release 3.1 is out.</p></div></body></html>'));
+  assert.equal(first, sameWords);
+  assert.notEqual(first, pageHash(page("<p>Release 3.2 is out.</p>")));
+  assert.equal(pageWords("<p>One&nbsp;<b>two</b></p>\n<script>three</script>"), "One two");
+  assert.notEqual(pageHash(page('{"v":1}', { contentType: "application/json" })), pageHash(page('{"v":2}', { contentType: "application/json" })), "a page that is not HTML is compared as it is");
+});
+
+test("the page a task is saved with: http or https, no name and password, one condition, and only on a repeating task", () => {
+  const temp = tempWorkspace(); cleanups.push(temp.cleanup);
+  assert.deepEqual(triggerInput({ page: " https://example.com/news " }, temp.path, true), { kind: "page", config: '{"url":"https://example.com/news"}' });
+  assert.throws(() => triggerInput({ page: "ftp://example.com/file" }, temp.path, true), /Only http and https pages/);
+  assert.throws(() => triggerInput({ page: "https://user:secret@example.com/" }, temp.path, true), /name and password/);
+  assert.throws(() => triggerInput({ page: "example.com/news" }, temp.path, true), /full address/);
+  assert.throws(() => triggerInput({ page: "https://example.com/" + "x".repeat(2000) }, temp.path, true), /up to 2000 characters/);
+  assert.throws(() => triggerInput({ page: "https://example.com/", folder: "inbox" }, temp.path, true), /one condition/);
+  assert.throws(() => triggerInput({ page: "https://example.com/" }, temp.path, false), /needs a repeating schedule/);
+  assert.equal(triggerPage({ trigger_kind: "page", trigger_config: '{"url":"https://example.com/"}' }), "https://example.com/");
+  assert.equal(triggerPage({ trigger_kind: "folder", trigger_config: '{"url":"https://example.com/"}' }), null);
+});
+
+test("a page that did not change is passed over, the first reading starts nothing, and a changed page starts a run that is told the address only", async () => {
+  const { bodies } = await setup();
+  const calls = reader([page("<p>Version 1</p>"), page("<p>Version  1</p><script>tick()</script>"), page("<p>Version 2: SECRET WORDS OF THE PAGE</p>")]);
+  const task = pageWatcher();
+  assert.deepEqual([taskNow(task).trigger_kind, taskNow(task).trigger_config, taskNow(task).trigger_state], ["page", '{"url":"https://example.com/news"}', ""]);
+  // The first reading is the baseline.
+  due(task); await tick();
+  assert.deepEqual([runsOf(task), bodies.length, calls.length], [0, 0, 1], "the tick started the read and did not wait for it");
+  await new Promise(resolve => setTimeout(resolve, 20)); await tick();
+  assert.deepEqual([runsOf(task), bodies.length, taskNow(task).next_run > Date.now(), triggerChecked(taskNow(task)) > 0], [0, 0, true, true]);
+  // The same words: passed over.
+  due(task); await twoTicks();
+  assert.deepEqual([runsOf(task), bodies.length, calls.length], [0, 0, 2]);
+  // Other words: the task runs, and its run reads the address, not the page.
+  due(task); await twoTicks();
+  assert.deepEqual([runsOf(task), calls.length], [1, 3]);
+  const told = context(bodies[0]);
+  assert.match(told, /This run started because the web page "https:\/\/example\.com\/news" changed since it was last checked\. Nothing of the page is in this note: read it\./);
+  assert.ok(!JSON.stringify(bodies).includes("SECRET WORDS"), "nothing the page says reaches the model through the condition");
+  assert.ok(!taskNow(task).trigger_state.includes("Version"), "the task keeps a fingerprint, not the page");
+});
+
+test("a page that cannot be read starts nothing, keeps what was last seen, and the task's card says the check failed", async () => {
+  const { bodies } = await setup();
+  reader([page("<p>Version 1</p>"), new Error("example.com does not resolve to a public address."), page("", { ok: false, status: 503 }), page("<p>Version 1</p>")]);
+  const task = pageWatcher();
+  due(task); await twoTicks();
+  const seen = JSON.parse(taskNow(task).trigger_state).hash;
+  due(task); await twoTicks();
+  assert.deepEqual([runsOf(task), JSON.parse(taskNow(task).trigger_state).hash, JSON.parse(taskNow(task).trigger_state).error],
+    [0, seen, "example.com does not resolve to a public address."]);
+  due(task); await twoTicks();
+  assert.equal(JSON.parse(taskNow(task).trigger_state).error, "The page answered 503.");
+  const { tasks } = await (await GET()).json(), card = tasks.find(item => item.id === task.id);
+  assert.deepEqual([card.trigger_page, card.trigger_folder, card.trigger_error, card.trigger_state], ["https://example.com/news", "", "The page answered 503.", ""]);
+  // Readable again and unchanged: passed over, and the failure is gone.
+  due(task); await twoTicks();
+  assert.deepEqual([runsOf(task), bodies.length, JSON.parse(taskNow(task).trigger_state).error], [0, 0, undefined]);
+});
+
+test("Run now does not wait for the page: the run starts at once and is told it was started by hand", async () => {
+  const { bodies } = await setup(), calls = reader([]);
+  const task = pageWatcher();
+  changeTask(task.id, "run"); await tick();
+  assert.deepEqual([runsOf(task), calls.length], [1, 0]);
+  assert.match(context(bodies[0]), /This task runs when the web page "https:\/\/example\.com\/news" changed; this run was started by hand, without checking the page\./);
 });
