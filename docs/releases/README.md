@@ -11,6 +11,11 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **Send now no longer stops the teammates.** A bot that had given tasks to teammates and was waiting for them
+  could only be reached by **Send now**, which stopped the teammates and threw their work away. Now they go on:
+  the bot answers your message, then takes the teammates' results and carries on. While they work the bot reads
+  but does not write, run commands or start another batch. **Stop** still stops everyone, and a message queued
+  with Enter alone still waits for the teammates.
 - **A model in a subfolder of its download loads.** In 2.9.0 and 3.0.0, **Load** failed with "dirname is not
   defined" for every model whose files are in a subfolder of the repository they were downloaded from, as the two
   files of a split model often are (found with Qwen4-35B-A3B-UD-Q4_K_XL on 13 December 2026). A model beside its

@@ -605,6 +605,14 @@ You can type while the agent works. **Enter** queues the message: it waits above
 agent takes it at its next step, and then appears in the chat. **Ctrl+Enter** (or **Send now**)
 also interrupts the current step, so the agent turns to the message at once.
 
+**Send now while teammates work does not stop them.** Until now it did: a bot waiting for its
+teammates was interrupted by ending their work, which was thrown away. Now the teammates go on, the
+bot answers your message, and when it has answered it takes their results and carries on with the
+task. While the teammates work the bot can read but not write, run commands or start another batch,
+so that it does not change files they are reading. On a model that answers one request at a time
+the bot's reply waits for the request the model is working on. **Stop** still stops everyone. A
+message you queue with **Enter** alone waits for the teammates, as before.
+
 **Stop** ends a run at any point, and what it already did is kept. A run that stops for your review
 says why in its banner, such as the same unfinished state coming back. A run that hit its output
 limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer

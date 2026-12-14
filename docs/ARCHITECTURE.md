@@ -94,7 +94,8 @@ sequenceDiagram
 text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptions and personas as stable bytes.
 
 Steering (`lib/agent/steering.ts`) delivers messages the user types during a run at the start of the next round, or
-interrupts the round ("Send now"). Turn rewind (`lib/agent/turnRewind.ts`) takes back the latest exchange so it can be
+interrupts the round ("Send now"). A batch of delegated teammates is not stopped by that: it goes on, and the run
+collects it once the owner has answered (`lib/team/detachedBatch.ts`; [AUTONOMY.md](AUTONOMY.md), section 3). Turn rewind (`lib/agent/turnRewind.ts`) takes back the latest exchange so it can be
 edited or regenerated. Continue resumes an unfinished task from its recorded evidence (`lib/agent/continuePrompt.ts`,
 `lib/agent/runRecovery.ts`).
 
