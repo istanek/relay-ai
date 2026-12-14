@@ -70,6 +70,12 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   step is no longer a warning. **Review needed** remains for a problem Jev decided on (an unsupported completion
   claim, an unmet requirement, a request not addressed) and for an answer that explains why the work could not be
   done. Runs reviewed before the change read as they ended.
+- **Measuring tools for developers.** The agent benchmark can run with the model's thinking on and reports what
+  the thinking cost (`--reasoning`); `scripts/agent-benchmark-compare.mjs` compares two reports and says by its exit
+  code whether the second is worse; `scripts/recorded-case.mjs` makes a benchmark case from an exported run, and the
+  suite `recorded` runs such cases; `scripts/request-recorder.mjs` and `scripts/request-replay.mjs` record a model
+  request and send it again with one change. Scripts, tests and documents only (`docs/AGENT-BENCHMARK.md`); nothing
+  the app runs changes.
 - **An answer about a picture is not sent to Jev.** Jev reads text only. When you attached an image and asked what
   it shows, Jev was given the file's name and no pixel, and could flag a correct description as a claim without
   supporting evidence: the chat was marked **Review needed**. An answer that rests on pictures alone, ones attached
