@@ -24,3 +24,22 @@ export function benchmarkFailureMarkdown(results) {
     "", "The JSON report contains the bounded event trace when available.", "",
   ])];
 }
+
+const known = value => value === null || value === undefined ? "unknown" : String(value);
+/** One line of the Markdown report: what the run's thinking was set to and what it cost. */
+export function thinkingLine(report) {
+  const summary = report.summary, level = report.provider.reasoning ?? "off";
+  const tokens = summary.reasoningTokens === null ? "no turn reported reasoning tokens"
+    : `${summary.reasoningTokens} reasoning tokens reported by ${summary.turnsWithReasoningTokens} turns`;
+  return `Reasoning: ${level}. Response limit: ${known(report.limits.maxTokens)} tokens. Thinking: ${tokens}; `
+    + `${summary.thoughtBytes} bytes of thought recorded; ${summary.outputCutoffs} responses cut off at the limit.`;
+}
+/** A table of each turn's thinking, for a run with thinking on. Times are the app's own clock. */
+export function thinkingTable(results) {
+  const rows = results.flatMap(row => (row.turns ?? []).filter(turn => turn.thinking).map(turn => ({ row, turn, thinking: turn.thinking })));
+  return ["", "## Thinking per turn", "",
+    "| case | attempt | turn | level | reasoning tokens | largest request | thought bytes | first content ms | model ms | cut off |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...rows.map(({ row, turn, thinking }) => [row.id, row.attempt, turn.turn, known(thinking.level), known(thinking.tokens), known(thinking.largest),
+      thinking.thoughtBytes, known(thinking.firstContentMs), known(thinking.modelMs), known(thinking.cutoffs)].join(" | ")).map(line => `| ${line} |`)];
+}

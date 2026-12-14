@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { teamCases, gradeTeamFacts } from "../tests/fixtures/team-benchmark.mjs";
-import { gradeBenchmarkTurn } from "./agent-benchmark-core.mjs";
+import { gradeBenchmarkTurn, turnThinking } from "./agent-benchmark-core.mjs";
 import { handedBack, teamRunRows } from "./team-outcomes-core.mjs";
 
 const scenario = teamCases.find(item => item.id === process.argv[2]);
@@ -116,6 +116,8 @@ try {
       passed: grade.passed && team.passed, outcomePassed: grade.passed, teamPassed: team.passed, checks: [...grade.checks, ...team.checks], facts,
       rounds: stats.rounds ?? null, toolCalls: stats.toolCalls ?? null, promptTokens: stats.promptTokens ?? null, completionTokens: stats.completionTokens ?? null, usageEstimated: stats.estimated ?? null,
       verification: verification ? { passed: verification.passed, checks: verification.results.length } : null,
+      // The owner's own thinking; a teammate's is in its own run.
+      thinking: turnThinking(stats, rows),
       toolErrors: rows.filter(row => row.role === "tool" && row.state === "error").length,
       answerBytes: Buffer.byteLength(outcome.answer), answerSha256: createHash("sha256").update(outcome.answer).digest("hex") });
     phase = "execute";

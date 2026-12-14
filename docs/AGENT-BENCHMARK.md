@@ -66,7 +66,7 @@ are **not an OS sandbox**. Use an appropriate disposable machine for untrusted
 models or adversarial cases.
 
 Defaults are 90 seconds and 12 rounds per turn, one repetition. `--seconds` allows
-10–300, `--rounds` 2–24, and `--repeat` 1–5. A parent process enforces a further
+10–900, `--rounds` 2–64, and `--repeat` 1–5. A parent process enforces a further
 bounded worker deadline; on Windows it terminates that worker's process tree if
 needed. Temporary profiles are removed after each case. A locked directory is
 reported rather than silently claimed to have been removed.
@@ -85,6 +85,172 @@ credentials or generated source. The cases and oracles are public and small: the
 are useful for regression comparisons, not evidence of broad task competence or
 resistance to an adversary gaming the grader. Do not tune on this set and then
 describe the same set as independent accuracy evidence.
+
+## Run with the model's thinking on
+
+```powershell
+node scripts/agent-benchmark.mjs --real --reasoning high --only en-code-repair --seconds 600
+node scripts/agent-benchmark.mjs --suite team --real --reasoning auto --only team-consultations --seconds 600
+```
+
+Without `--reasoning` the benchmark connection runs with thinking off, as every report before
+13 December 2026 did. That hides what a real run spends most of its time on: in four of the
+owner's delegating runs on a remote model, thinking took 5 to 381 of the 23 to 407 seconds of
+model time, and one first round thought 16,384 tokens where another thought 255 for a task of a
+similar size (measured 6 December 2026). `--reasoning` takes the values of a connection's **Reasoning**
+setting, `off`, `auto`, `low`, `medium`, `high` or `max`, and sets it on the benchmark
+connection; what goes on the wire for a level depends on the provider and model, as in the app
+(`lib/models/reasoning.ts`). It applies to the tasks and team suites; the reliability suite is
+scripted and refuses it.
+
+A thought is spent from the same response limit as the answer. A run without thinking keeps
+2,048 tokens; with `--reasoning` the limit is the app's own default, 16,384, and
+`--max-tokens` (128–65536) sets another. A thinking round can take minutes, so `--seconds`
+reaches 900.
+
+Every turn of a report has `thinking`:
+
+| Field | What it is |
+| --- | --- |
+| `level` | The level the run resolved to |
+| `tokens`, `perRequest`, `largest` | Reasoning tokens of the run, the median per request and the largest request; `null` where the provider does not report them, as llama.cpp does not |
+| `thoughtBytes` | The bytes of thought the run recorded. Always known, so it is what two runs on one provider are compared by |
+| `firstContentMs` | The median time from sending a request to the first text of its answer: the thinking and the wait before it |
+| `modelMs` | All the time spent waiting for and reading the model |
+| `cutoffs` | Responses that ended at the response limit |
+
+The summary adds them up, `report.md` says them in one line and, for a run with thinking on,
+in a table per turn. A report holds sizes and times, never the text of a thought. In a team
+case the fields are the owner's; a teammate's thinking is in its own run. With `--mock` the
+option sets the same things and the scripted provider thinks nothing, so the numbers are zero:
+only `--real` measures a model.
+
+## Recorded suite: cases from your own runs
+
+```powershell
+node scripts/recorded-case.mjs C:\Users\you\Desktop\run-abc123.json --out D:\relay-cases --id release-notes
+node scripts/agent-benchmark.mjs --suite recorded --cases D:\relay-cases --real --repeat 3
+```
+
+The five authored tasks are small on purpose. A fourth suite runs your own tasks: a run
+export, the download in **Run details**, already holds the request, the task contract with
+its machine-checkable checks, and every tool call and result of the run.
+`scripts/recorded-case.mjs` makes a case from one:
+
+| Part of the case | Where it comes from |
+| --- | --- |
+| The request | The receipt's request, or the first message of the run |
+| The checks a later run is judged by | The active checks of the run's contract of the kinds `file_exists`, `file_absent`, `file_contains`, `file_not_contains`, `command`, and `file_unchanged` where the file is among the starting files |
+| `initial/`, the files the workspace starts with | Every file the run read whole, from its first line, before it wrote it, and whose text hashes to the hash that read reported |
+| `notGraded` | Checks the benchmark cannot judge: `browser` (needs the app's page verifier), `source_url` and `source_read` (about the run's own record), and a `file_unchanged` whose earlier content is unknown |
+| `gaps` | In words, what the export does not hold: a file the run changed whose earlier content it never read, a file read in part, tools the benchmark's one bot lacks (`delegate_tasks`, the browser, web search), coding workers, an export that was shortened |
+
+A case is `<folder>/<id>/case.json` and `<folder>/<id>/initial/`. Read it before you rely on
+it and fill in what the gaps name. A case holds your request and your files' text, so the
+command refuses a folder inside the repository, and it never overwrites a case.
+
+`--suite recorded --cases <folder>` runs every case of the folder the way the task suite
+runs its own: the same bot with file, command, contract, plan and verification tools, one
+process and disposable profile per case, the files of `initial/` copied into the workspace.
+After the run each check is judged again from the workspace; a command check is run by the
+app's own command host, so it means what it meant in the recorded run. Defaults: 300 seconds
+and 32 rounds per turn. With `--mock` a case runs only if its turn has a `mock` plan of tool
+calls, which a case made from an export does not: that mode exists for the tests.
+
+A report names each case and its checks (a file check by its path, a command check by its
+number) and never holds a request, a file's text or a command. Its fingerprint covers every
+`case.json` and every file under `initial/`, so `agent-benchmark-compare.mjs` refuses to
+compare reports over cases that changed.
+
+What a recorded case is not: an independent oracle. Its checks are the ones a model wrote
+for the recorded run, so a pass means "done as that run defined done". A check that was too
+weak there is too weak here, and a task that needed teammates or the web is run by one bot
+without them. The cases say whether a change breaks your own tasks; they do not say how good
+a model is.
+
+## Compare two reports
+
+```powershell
+node scripts/agent-benchmark.mjs --real --repeat 3 --out tests/.tmp/bench/before
+# change one thing: the model, its reasoning, a persona
+node scripts/agent-benchmark.mjs --real --repeat 3 --out tests/.tmp/bench/after
+node scripts/agent-benchmark-compare.mjs tests/.tmp/bench/before/results.json tests/.tmp/bench/after/results.json
+```
+
+`scripts/agent-benchmark-compare.mjs` reads two reports of the same suite and says whether the
+second is worse than the first. It is the rule a change can be kept or taken back by without
+anyone reading the reports:
+
+| Exit code | Verdict | When |
+| --- | --- | --- |
+| 0 | `same` or `better` | No case passes less often than in the baseline, and every case of the baseline was run |
+| 1 | `worse` | A case passes less often, or a case of the baseline is missing from the candidate |
+| 2 | not comparable | Another suite, mock against real, cases or a grader that changed (`fixtureSha256`), or a file that is not a report |
+
+A case is compared by how many of its attempts passed, so a candidate that fixes two cases and
+breaks one is worse. Time, reported tokens and recorded thought are shown as totals over the
+shared cases with their ratios and never decide the verdict; a candidate that takes more than
+`--slower` times the baseline's time (1.25 by default) is marked slower. `--json` prints the
+result for another program, `--out` also writes the Markdown to a file, and
+`--allow-fixture-change` matches cases by id across reports whose fixtures differ.
+
+With one attempt per case a difference of one case can be chance, and the comparison says so
+when either side has fewer than three. It compares outcomes; it does not test whether a
+difference is significant.
+
+## Record one request and replay it with one change
+
+```powershell
+node scripts/request-recorder.mjs --to http://192.168.1.20:8080 --out D:\relay-requests
+# in Relay AI: give the connection the address http://127.0.0.1:3990/v1, run the task, stop the recorder, put the address back
+node scripts/request-replay.mjs D:\relay-requests\request-0001.json --to http://192.168.1.20:8080/v1 --repeat 8 --variants variants.json --extract tasks.*.bot_id
+```
+
+A whole run answers "did the task get done". Whether one change of wording, of a request field
+or of a thinking level makes a model decide differently is a smaller question, and one run
+cannot answer it: the same request gives different answers. The method that works is to send
+the exact request again several times as it was and several times with the one change, and
+count what came back. It was done by hand on 6 and 7 December 2026: which fields make a
+thinking model answer after a cut thought, and whether a line about a teammate's record moves
+the owner's choice of teammate, eight replays each way.
+
+`scripts/request-recorder.mjs` is a proxy on this computer between the app and a model
+server. Every request passes through unchanged, and each chat request is saved as one file:
+its path, its body as it went on the wire, and the response's status, size and times. A body
+holds the whole conversation, the persona and the tool list, so the folder must be outside
+the repository. No header is ever written, so no key, and no text of an answer.
+
+`scripts/request-replay.mjs` sends one recording again. `--variants` names a JSON file of
+named lists of transforms; without it the recording is sent as it was.
+
+```json
+{ "recorded": [],
+  "no thinking": [{ "set": { "chat_template_kwargs.enable_thinking": false } }],
+  "with the record": [{ "appendSystem": "\nForge: 1 of 6 tasks failed." }] }
+```
+
+| Transform | What it changes in a copy of the recorded body |
+| --- | --- |
+| `{ "set": { "a.b": value } }` | Fields by dotted path: `model`, `max_tokens`, `reasoning_effort`, `chat_template_kwargs.enable_thinking` |
+| `{ "unset": ["a.b"] }` | Removes fields |
+| `{ "appendSystem": "text" }` | Adds text to the first system message, or a system message when there is none |
+| `{ "replaceText": { "from": "…", "to": "…" } }` | In every message's text; a `from` that occurs nowhere is an error |
+| `{ "dropTool": "name" }` | Removes a tool the request offers; one it does not offer is an error |
+
+Every variant is built before anything is sent, so a mistake in one costs no request. Each
+answer is reduced to what it decided: `answer`, `empty`, `cut` (ended at the response
+limit with nothing usable), `error 502`, or `calls delegate_tasks`. `--extract` adds a
+path read from the first call's arguments (`--extract-from` names another call), so that
+"which teammate got the task" is counted and not only "it delegated":
+`calls delegate_tasks [reviewer]`. The report gives, per variant, how often each kind of
+answer came and the medians of total time, time to the first output, thought and answer
+size. It holds no text of a request or of an answer.
+
+This sends real requests: each costs what a request costs on that server, and the first one
+loads a local model. A key comes from `SPARK_REPLAY_KEY` in the environment, never from an
+argument. Only OpenAI-compatible chat completions are recorded for replay and replayed. A
+difference between variants over a handful of requests can be chance; the tool counts and
+does not test significance.
 
 ## Harness reliability regressions
 
