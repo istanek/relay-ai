@@ -9,7 +9,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.0.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.0.0 by the change below. A change made after a release is listed here until the next one.
+
+- **An answer about a picture is not sent to Jev.** Jev reads text only. When you attached an image and asked what
+  it shows, Jev was given the file's name and no pixel, and could flag a correct description as a claim without
+  supporting evidence: the chat was marked **Review needed**. An answer that rests on pictures alone, ones attached
+  to the request or opened by the bot, is no longer sent and shows **Jev: Not checked**, as an answer that rests on
+  the shared screen already did. A request that also carries a document, and a run with any result in text, is
+  still reviewed.
 
 ## Published releases
 

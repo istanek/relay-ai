@@ -758,7 +758,8 @@ which are stored with every review.
 coordinator, its workers and a designated code reviewer: `codingReviewApplicability` in
 `lib/review/reviewApplicability.ts`), where code is judged by the coordinator's source review and by checks; the
 conversation has read content from a connected Google account (`hasGoogleSources`), which is never sent out; the run's
-only evidence is screen images (`screenReviewApplicability`); the answer is the closing turn of verified work; or the
+only evidence is screen images, or pictures the user attached or the run opened with `view_image`
+(`screenReviewApplicability`); the answer is the closing turn of verified work; or the
 completion decision did not accept the answer, since the review comes after `completed`.
 
 ## 13. Finding out what a run did

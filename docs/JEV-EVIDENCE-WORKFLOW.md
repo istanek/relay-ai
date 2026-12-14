@@ -194,14 +194,23 @@ The final review is skipped, and the run's outcome rests on the harness alone, w
   [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md);
 - the chat holds content from a connected Google account (`hasGoogleSources`): such content is never sent, and the
   judgments before and during the work are skipped for that chat as well;
-- the run's only evidence is what it saw on a shared screen or in a Chrome tab (`screenReviewApplicability`): Jev
-  reads text, and the pixels are not sent;
+- the run's only evidence is what it saw on a shared screen or in a Chrome tab, or pictures: ones attached to its
+  request or opened with `view_image` (`screenReviewApplicability`). Jev reads text, and the pixels are not sent;
 - the answer is the closing turn of a run that reached a limit or stopped making progress. On verified work the
   run completes without a review; otherwise it ends as `needs_review`;
 - the harness did not accept the answer in the first place.
 
 Images are never sent in any case. A review of a run that used them says so in its advisory text, and an omitted
 image blocks a recovery, not the run.
+
+**An answer that rests on pictures alone is not sent** (`screenReviewApplicability`, since 2026-12-14). The rule for
+the shared screen and a Chrome tab covers pictures too: an image attached to the run's own request, and one the run
+opened with `view_image`. The owner attached an image and asked what it shows; Jev was given the `view_image`
+result, the file's name and size and no pixel, flagged the answer as a completion claim without supporting evidence
+at 0.82, and the chat was marked "Review needed". Such a run now completes with "Jev: Not checked" and the reason
+`image_evidence` on its receipt (`screen_evidence` for the screen). It is still reviewed when Jev has anything to
+read: a request that also carries a document, any other tool result, or a failed or stopped action. A picture of an
+earlier turn is not this run's request.
 
 ## What Jev does not judge
 

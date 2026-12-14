@@ -495,3 +495,71 @@ test("a screen run that ends before its answer, or that completed with Jev off, 
   process.env.TYPESAFE_ENABLED = "true";
   assert.equal(buildReceipt(s.ctx.runId).jevReview, undefined, "its answer completed while Jev was off");
 });
+
+// Owner's report of 2026-12-14: an image attached to the request, opened with view_image, and an answer that said what it
+// shows. Jev was given the file's name and size and no pixel, and flagged the answer at 0.82: "Review needed".
+const PIXELS = { mime: "image/webp", kind: "image", text: "", data: "data:image/webp;base64,FAKE_PIXELS" };
+const jevFlagging = async () => {
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .95 }, "jev-test")))); cleanups.push(() => jev.close());
+  return jev;
+};
+/** A run with Jev on whose request is the given message; `image` attaches a picture to it, `document` a text file. */
+function pictureRun(jev, { image = true, document = false } = {}) {
+  const s = setup();
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  const request = addMessage(s.conversation.id, "user", "What is in the picture?", { runId: s.ctx.runId });
+  if (image) addAttachment(request.id, { name: "image.webp", ...PIXELS });
+  if (document) addAttachment(request.id, { name: "notes.txt", mime: "text/plain", kind: "text", text: "The picture shows a harbour.", data: "" });
+  const viewed = (state = "done") => {
+    const row = addMessage(s.conversation.id, "tool", JSON.stringify(state === "done" ? { path: "attachments/image.webp", imageMime: "image/webp", bytes: 370, sha256: "a".repeat(64) }
+      : { error: "The image could not be read." }), { runId: s.ctx.runId, name: "view_image", state });
+    if (state === "done") addAttachment(row.id, { name: "image.webp", ...PIXELS });
+  };
+  return { ...s, viewed };
+}
+
+test("an answer that rests on a picture alone, attached to the request or opened by the run, is not sent to the text-only reviewer", async () => {
+  const jev = await jevFlagging();
+  for (const opened of [false, true]) {
+    const s = pictureRun(jev);
+    if (opened) s.viewed();
+    assert.equal(await evaluateFinalAnswer(s.deps, s.round("The picture shows a harbour. I went through it twice.")), "break");
+    assert.equal(jev.requests.length, 0, "no metered review of pixels Jev never receives");
+    assert.equal(s.verdict.status, "completed"); assert.equal(s.verdict.finalReason, "");
+    const receipt = buildReceipt(s.ctx.runId);
+    assert.deepEqual(receipt.jevReview, { applicability: "not_applicable", reason: "image_evidence" });
+    assert.deepEqual(receiptReviewSummary(receipt), { label: "Jev: Not checked", tone: "neutral", detail: receiptReviewSummary(receipt).detail });
+    assert.match(receiptReviewSummary(receipt).detail, /rests on a picture.*text only/);
+    process.env.TYPESAFE_ENABLED = "false";
+    assert.deepEqual(buildReceipt(s.ctx.runId).jevReview, { applicability: "not_applicable", reason: "image_evidence" }, "a rebuilt receipt keeps what the run decided");
+  }
+});
+
+test("a picture beside anything Jev can read does not keep the answer from it", async () => {
+  const jev = await jevFlagging();
+  const reviewed = async (label, prepare, options) => {
+    const s = pictureRun(jev, options), before = jev.requests.length;
+    prepare(s);
+    assert.equal(await evaluateFinalAnswer(s.deps, s.round("The picture shows a harbour, as the notes say.")), "break");
+    assert.equal(jev.requests.length, before + 1, label); assert.equal(buildReceipt(s.ctx.runId).jevReview, undefined, label);
+    return s;
+  };
+  // A result in text: a file the run read, a search, a command.
+  await reviewed("a file read beside the picture", s => { s.viewed();
+    addMessage(s.conversation.id, "tool", JSON.stringify({ path: "notes.md", content: "A harbour at dusk." }), { runId: s.ctx.runId, name: "read_file", state: "done" }); });
+  // A picture that could not be opened is an error Jev can hold a claim against.
+  await reviewed("a view_image that failed", s => s.viewed("error"));
+  // A document attached with the picture is text the answer may rest on.
+  await reviewed("a document attached beside the picture", () => {}, { document: true });
+  // No picture at all: an ordinary chat answer, reviewed as it always was.
+  const plain = await reviewed("no picture", () => {}, { image: false });
+  assert.equal(plain.verdict.status, "needs_review", "and a claim Jev flags still holds the run");
+  // A picture of an earlier turn is not this run's request.
+  const s = setup();
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  addAttachment(addMessage(s.conversation.id, "user", "What is in the picture?", { runId: "an-earlier-run" }).id, { name: "image.webp", ...PIXELS });
+  addMessage(s.conversation.id, "user", "And what would you call it?", { runId: s.ctx.runId });
+  const before = jev.requests.length;
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("I would call it Harbour at dusk.")), "break");
+  assert.equal(jev.requests.length, before + 1, "the follow-up carries no picture of its own");
+});

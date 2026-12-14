@@ -14,6 +14,10 @@ import { pinWorkerProjectChecks } from "../review/codingVerification";
 import { artifactPaths } from "../review/artifactVerification";
 import { FILE_WRITERS } from "../tools/toolRegistry";
 
+/** Why the run's completion did not send its answer to Jev, where that was because it rests on pixels Jev never receives. */
+function picturesOnly(reason: string): RunReceipt["jevReview"] {
+  return reason === "screen_evidence" || reason === "image_evidence" ? { applicability: "not_applicable", reason } : undefined;
+}
 const artifactKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
 
 export function buildReceipt(runId: string): RunReceipt {
@@ -31,7 +35,7 @@ export function buildReceipt(runId: string): RunReceipt {
     // Not checked for its screen evidence only where the run's completion decided not to send the answer: never for a run
     // that failed or stopped before it or one Jev skipped for another reason, nor by the Jev setting of a later rebuild.
     const applicability = codingReviewApplicability(runId)
-      ?? (jevSkip(runId) === "screen_evidence" ? { applicability: "not_applicable" as const, reason: "screen_evidence" as const } : undefined);
+      ?? picturesOnly(jevSkip(runId));
     if (applicability) receipt.jevReview = applicability;
   }
   // Keep worker authorship separate from this run's changes. Only direct children belong to this receipt;
