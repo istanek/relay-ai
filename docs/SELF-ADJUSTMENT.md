@@ -13,7 +13,8 @@ The owner's rule for changes Relay makes to itself has four tiers (decided 10 De
 | Only with your consent | A new bot, tools that run commands or write files, anything that adds power | A card with the evidence |
 | Never | The security modules, approvals, limits, its own permissions | Rule 3 of [AGENTS.md](../AGENTS.md) |
 
-What is built so far is one change of the first tier: the depth a model thinks at.
+What is built so far is two changes of the first tier: the depth a model thinks at, and the upkeep of the bots'
+memory.
 
 ## The change: a model thinks one step lower
 
@@ -64,16 +65,42 @@ A change that did no harm in twenty runs is kept and no longer watched. It still
 One record a model: while a record exists, whatever its state, Relay changes nothing else about that model's
 thinking by itself. **Forget** removes a record that no longer applies and lets Relay decide afresh.
 
+## The upkeep of memory: notes are set aside, never deleted
+
+A bot keeps up to a hundred notes for a workspace and a hundred for all chats. Until this existed nobody looked
+after them: a scope filled with repeats and with notes no run was ever given, and a full scope refuses the next
+lesson. Once a day, in a moment when no run is working, Relay goes through them (`lib/memory/memoryUpkeep.ts`). It
+makes no model request.
+
+| Rule | What is set aside |
+|---|---|
+| A repeat | Of notes of one bot that say the same (compared without case, spacing and closing punctuation), all but one. Kept is your own note, else one shared with the project, else the newest. A note for all chats also stands for the same note of a workspace. |
+| An unused note in a scope that is filling up | From 70 notes in a scope: notes written, and last supplied to a run, more than 60 days ago, the longest unused first, until the scope is under 70. |
+
+- **Never** a note you wrote, and never a note with a copy in the project's shared knowledge.
+- **Nothing is deleted.** A note is moved to an archive as it was. **Settings → Identity & memory → Memory** lists
+  what was set aside for the bot, each with the reason, **Restore** and **Delete**. Restore puts the note back with
+  its words, dates and source chat; it is refused, and the note stays set aside, while a note of the same name
+  exists or the scope is full, so it never overwrites anything.
+- **Five notes a pass at most**, repeats first, so one pass cannot empty a memory.
+- **You are told** by a notification that says how many notes and why, and no word of any note.
+- Forgetting what a chat taught, when you delete the chat, also forgets the notes of it that were set aside.
+
+What it cannot do yet: merge notes that say nearly the same in different words, or retire a note a newer one
+contradicts. Both need a model's reading. "Supplied to a run" is read from the runs that are still kept: a note
+last supplied in a chat you deleted looks unused.
+
 ## The switch, and what stops it
 
 **Settings → Agent → Advanced settings → Let Relay adjust itself from experience** (`adjustFromExperience`), on
 unless you turn it off. Off, nothing is changed and no record applies; the records stay, and apply again when it is
 turned back on.
 
-While work without you is paused (the Tasks panel), nothing new is changed and no change goes a step further. A
-change that made runs worse is still taken back.
+While work without you is paused (the Tasks panel), nothing new is changed, no change goes a step further and memory
+is not gone through. A change that made runs worse is still taken back.
 
-The book is read on the scheduler's tick: a minute after the app starts, then every ten minutes.
+The book is read on the scheduler's tick: a minute after the app starts, then every ten minutes. Memory is gone
+through once a day; the date is stored, so a restart does not repeat it.
 
 ## What it cannot do
 
@@ -95,6 +122,8 @@ The book is read on the scheduler's tick: a minute after the app starts, then ev
 | Deciding a change, counting the runs since, taking it back, the notices, Undo and Forget | `lib/review/selfAdjust.ts` |
 | The level a run uses | `lib/models/modelReasoning.ts` (`runReasoning`) |
 | The scheduler's call | `lib/team/scheduledTasks.ts` (`tickTasks`) |
+| The upkeep of memory: its rules and the daily pass | `lib/memory/memoryUpkeep.ts` |
+| The archive: setting a note aside, restoring, deleting | `lib/memory/agentMemory.ts` (`agent_memory_archive`), `app/MemoryArchive.tsx`, the memory route |
 | The list and the switch in Settings | `app/SelfAdjustments.tsx`, `app/UnattendedWorkSettings.tsx`; Undo and Forget go through the tasks route, with Pause and Stop everything |
 
 The records are stored with the settings (`self.adjustments`), so every backup holds them. They hold names, levels
@@ -108,3 +137,9 @@ one record a model; the runs since a change and only they; the automatic return 
 bad run; the further step and the return at the lowest one; kept after twenty runs; the user's later choice ending
 the record; the pause; the stored list; and, through a real database, the change from recorded runs to the level the
 next run uses, the notice, Undo and Forget through the route, the automatic return, the switch, and the tick.
+
+`tests/memory-upkeep.test.mjs`: what counts as the same words; which note of a repeat is kept; a note for all chats
+against a workspace's; the unused rule at, under and over seventy notes; five notes a pass; a note set aside and
+restored unchanged; that only an agent's unshared note can be set aside; Restore refused instead of overwriting; a
+source chat deleted meanwhile, and a chat forgotten on purpose; the recall records; the pass, its notice and the
+memory file; the daily tick with a working run, the pause and the switch; and the Settings route.

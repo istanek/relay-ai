@@ -239,6 +239,7 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
 - **Settings.** Agent settings are a JSON row (`harnessSettings`, `lib/storage/harnessSettings.ts`); connections and their
   keys are in `config.env` and the encrypted secret store; UI preferences in `lib/storage/uiPreferences.ts`. The changes
   the app made by itself are records laid over those settings, never rewrites of them (`lib/storage/selfAdjustments.ts`).
+  A note its daily upkeep of memory sets aside is moved to `agent_memory_archive`, never deleted (`lib/memory/memoryUpkeep.ts`).
 - **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON

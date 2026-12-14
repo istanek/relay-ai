@@ -650,6 +650,13 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it
   goes to the model (`obs_recall`).
 - **Search across sessions** — find something you discussed in another chat.
+- **Upkeep of a bot's notes** — once a day, when nothing is running, Relay sets aside notes the
+  agent wrote that repeat another note, and, once a memory holds 70 of its 100 notes, notes no run
+  was given for 60 days. It never moves a note you wrote or one shared with the project, at most
+  five notes a day, and it deletes nothing: **Settings → Identity & memory → Memory** lists what was
+  set aside under the bot's notes, each with **Restore** and **Delete**, and you get a notification
+  when it happens. It makes no model request. It follows **Let Relay adjust itself from
+  experience** in Settings → Agent → Advanced settings.
 
 If historical notes and task journals prevent the current request from fitting,
 the app leaves those excerpts out of the prompt and tells the agent how to retrieve
