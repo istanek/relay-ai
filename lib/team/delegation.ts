@@ -1,6 +1,7 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages, saveVerification } from "../storage/db";
 import { beginRun, ownRunSignal } from "../agent/runs";
-import { detachBatch, detachedBatch, takeDetachedBatch } from "./detachedBatch";
+import { detachBatch, detachedBatch, takeDetachedBatch, watchForUser } from "./detachedBatch";
+import { hasQueuedMessages } from "../agent/steering";
 import { executeRun, runAnswer } from "../agent/execution";
 import { asCommandWorker, asSpecialist, asWorker, isWorker } from "./workerPolicy";
 import { existsSync } from "node:fs";
@@ -206,32 +207,40 @@ export function delegatedRuns(parentRunId: string): (AgentRun & { title: string 
 /** What delegate_tasks returns when the user interrupted the step ("Send now") while the batch was working: the
  * teammates were not stopped, and these are the titles of their tasks (lib/team/detachedBatch.ts). */
 export type StillWorking = { stillWorking: string[] };
-/** Resolves when the step is interrupted while the run itself goes on; never for a run that is being stopped. */
-function stepInterrupted(step: AbortSignal, run: AbortSignal): Promise<"interrupted"> {
-  return new Promise(resolve => {
+/**
+ * The owner is wanted though its teammates still work: the user wrote a message while it waits for them, or just
+ * before, or interrupted its step ("Send now"). Never for a run that is being stopped. `done` ends the watch.
+ */
+function ownerWanted(runId: string, step: AbortSignal, run: AbortSignal): { wanted: Promise<"interrupted">; done: () => void } {
+  const watch = watchForUser(runId);
+  const wanted = new Promise<"interrupted">(resolve => {
     const check = () => { if (!run.aborted) resolve("interrupted"); };
-    if (step.aborted) check(); else step.addEventListener("abort", check, { once: true });
+    void watch.wrote.then(check);
+    if (step.aborted || hasQueuedMessages(runId)) check(); else step.addEventListener("abort", check, { once: true });
   });
+  return { wanted, done: watch.done };
 }
 
-/** Waits for the batch, or, when the user interrupts the step ("Send now"), keeps it for the run to collect: the owner
+/** Waits for the batch, or, when the user writes or interrupts the step, keeps it for the run to collect: the owner
  * answers the user and the teammates go on. */
 async function batchOrStillWorking<Result>(parentId: string, titles: string[], batch: Promise<Result[]>, cancel: (reason: unknown) => void,
   step: AbortSignal, run: AbortSignal): Promise<Result[] | StillWorking> {
-  const first = await Promise.race([batch, stepInterrupted(step, run)]);
+  const owner = ownerWanted(parentId, step, run);
+  const first = await Promise.race([batch, owner.wanted]).finally(owner.done);
   if (first !== "interrupted") return first;
   detachBatch(parentId, titles, batch, cancel);
   return { stillWorking: titles };
 }
 
 /**
- * The batch that went on after "Send now", collected by the run once the owner has answered the user. Waits for the
- * teammates that still work; interrupted again, it leaves them working again.
+ * The batch that went on while the owner answered the user, collected by the run once it has. Waits for the
+ * teammates that still work; when the user writes or interrupts again, it leaves them working again.
  */
 export async function collectDetachedBatch(context: ToolContext): Promise<unknown[] | StillWorking> {
   const batch = detachedBatch(context.runId), run = context.runId ? ownRunSignal(context.runId) : undefined;
   if (!batch || !context.runId || !context.signal || !run) throw new Error("No teammates are working for this run.");
-  const first = await Promise.race([batch.results, stepInterrupted(context.signal, run)]);
+  const owner = ownerWanted(context.runId, context.signal, run);
+  const first = await Promise.race([batch.results, owner.wanted]).finally(owner.done);
   if (first === "interrupted") return { stillWorking: batch.titles };
   takeDetachedBatch(context.runId);
   return first;

@@ -1,10 +1,12 @@
 /**
  * A batch of delegated teammates that goes on after its tool call returned.
  *
- * delegate_tasks waits for its whole batch. Until 2026-12-14 "Send now" (lib/agent/steering.ts), which interrupts the
- * step of the round so that a message the user added arrives at once, also stopped every teammate of a running
- * batch: their work was thrown away so that the owner could answer. Now the tool call returns, saying that the
- * teammates keep working, and the batch is kept here under the owner's run:
+ * delegate_tasks waits for its whole batch. Until 2026-12-14 a message the user wrote meanwhile waited with it, and
+ * "Send now" (lib/agent/steering.ts), which interrupts the step of the round so that the message arrives at once, also
+ * stopped every teammate of the batch: their work was thrown away so that the owner could answer. Now a message the
+ * user writes while the owner waits for its teammates ends the wait by itself (owner's word of 2026-12-14, after
+ * trying it: the message sat in the queue until "Send now" was pressed), "Send now" does the same, and either way the
+ * tool call returns, saying that the teammates keep working, and the batch is kept here under the owner's run:
  *
  * - the owner answers the user, with reading tools only while a batch is kept (admitCall in lib/tools/tools.ts): it
  *   must not write where its teammates read;
@@ -14,8 +16,9 @@
  * - a run that ends while a batch is kept stops the teammates (abandonDetachedBatch): nothing works on without an
  *   owner.
  *
- * Without "Send now" nothing here is used and a batch is awaited as before. Pure bookkeeping, one process: a run and
- * its teammates live and end in the process that started them.
+ * While the user writes nothing a batch is awaited as before, and a message written during any other step waits for
+ * that step, as before. Pure bookkeeping, one process: a run and its teammates live and end in the process that
+ * started them.
  */
 export type DetachedBatch = {
   titles: string[]; detached: number;
@@ -26,7 +29,7 @@ export type DetachedBatch = {
   /** Stops the teammates that still work. */
   cancel: (reason: unknown) => void;
 };
-const store = globalThis as typeof globalThis & { sparkDetachedBatches?: Map<string, DetachedBatch> };
+const store = globalThis as typeof globalThis & { sparkDetachedBatches?: Map<string, DetachedBatch>; sparkTeammateWaits?: Map<string, () => void> };
 const batches = (): Map<string, DetachedBatch> => store.sparkDetachedBatches ??= new Map<string, DetachedBatch>();
 
 export function detachBatch(runId: string, titles: string[], results: Promise<unknown[]>, cancel: (reason: unknown) => void, now = Date.now()): DetachedBatch {
@@ -50,6 +53,24 @@ export async function abandonDetachedBatch(runId: string | undefined, reason: un
   if (!batch) return false;
   if (!batch.finished) batch.cancel(reason);
   await batch.results.catch(() => undefined);
+  return true;
+}
+
+const waits = (): Map<string, () => void> => store.sparkTeammateWaits ??= new Map<string, () => void>();
+/** The owner of this run starts waiting for its teammates. `wrote` resolves when the user writes a message for the run
+ * meanwhile; `done` ends the watch. */
+export function watchForUser(runId: string): { wrote: Promise<"wrote">; done: () => void } {
+  let tell: () => void = () => undefined;
+  const wrote = new Promise<"wrote">(resolve => { tell = () => resolve("wrote"); });
+  waits().set(runId, tell);
+  return { wrote, done: () => { if (waits().get(runId) === tell) waits().delete(runId); } };
+}
+/** The user queued a message for this run (lib/agent/steering.ts): an owner that waits for its teammates stops
+ * waiting. False when the run is not waiting for teammates; its step is then left alone. */
+export function userWrote(runId: string): boolean {
+  const tell = waits().get(runId);
+  if (!tell) return false;
+  tell();
   return true;
 }
 

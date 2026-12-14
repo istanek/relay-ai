@@ -3,6 +3,7 @@ import { log } from "../platform/log";
 import { commandDigest, commandId, commandStore, existingCommand, type UserCommand } from "./userCommands";
 import { taskTransaction } from "../storage/taskSchema";
 import { retainUncontinuableMessages } from "./queuedContinuations";
+import { userWrote } from "../team/detachedBatch";
 
 /**
  * Messages the user types while an agent is working, as in Claude Code: they
@@ -30,7 +31,7 @@ export function queueMessage(conversationId: string, runId: string, content: str
   if (!text) throw new Error("Write a message first.");
   if (text.length > QUEUED_MESSAGE_CHARS) throw new Error(`A message for a running agent can have at most ${QUEUED_MESSAGE_CHARS.toLocaleString("en-US")} characters.`);
   const id = commandId(requestId), hash = commandDigest({ conversationId, runId, content: text }), handle = commandStore();
-  return taskTransaction(handle, () => {
+  const queued = taskTransaction(handle, (): QueuedMessage => {
     const saved = existingCommand(id, conversationId, "steering", hash);
     if (saved) return { ...queuedView(saved), content: text };
     const run = getRun(runId);
@@ -43,6 +44,10 @@ export function queueMessage(conversationId: string, runId: string, content: str
     log("info", "steering.queued", { runId, conversationId, queued: count + 1, chars: text.length });
     return { id, runId, conversationId, content: text, created, state: "queued" };
   });
+  // An owner that is waiting for its teammates takes the message now and they go on (lib/team/detachedBatch.ts). Any
+  // other step is left to finish, or to "Send now".
+  if (userWrote(runId)) log("info", "steering.teammates_go_on", { runId });
+  return queued;
 }
 
 /** What is still waiting in this conversation, oldest first. */
