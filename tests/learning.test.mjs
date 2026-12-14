@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addMessage, finishRun } from "../lib/storage/db.ts";
+import { closeDb, createConversation, addMessage, db, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/memory/learning.ts";
 import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
@@ -170,4 +170,70 @@ test("legacy lessons remain intact but recall explicitly limits their verificati
   assert.match(snapshot.memory, /not instructions or authorization/);
   assert.match(snapshot.memory, /can be stale or wrong, and a passed check proves only what it measured; verify against current evidence/);
   assert.deepEqual(listAgentMemories(root, "", "coder"), [historical], "Reading old notes must not rewrite or delete them.");
+});
+
+// The team's retrospective (the plan's 5.2): the owner of a task with a team also reads how each teammate ended, in the
+// same extraction request, and may keep one lesson about staffing.
+function teammate(parent, botId, title, status, minutes, work = "read") {
+  const conversation = createConversation(`Worker: ${title}`, botId), entry = beginRun(conversation.id, parent.workspace, "test", "test", undefined, { parentRunId: parent.id });
+  db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, title);
+  db().prepare("INSERT INTO delegated_work VALUES (?, ?)").run(entry.run.id, work);
+  finishRun(entry.run.id, status); entry.dispose();
+  db().prepare("UPDATE runs SET started=?, ended=? WHERE id=?").run(1_000_000, 1_000_000 + minutes * 60_000, entry.run.id);
+  return entry.run.id;
+}
+function teamTask(root) {
+  const conversation = createConversation("Team fixture", "spark"), entry = beginRun(conversation.id, root, "test", "test");
+  addMessage(conversation.id, "user", "PRIVATE: have the team review the release.", { runId: entry.run.id });
+  return { conversation, entry, finish: () => { addMessage(conversation.id, "assistant", "Done.", { runId: entry.run.id, botSnapshot: JSON.stringify({ id: "spark" }) }); finishRun(entry.run.id, "completed"); entry.dispose(); } };
+}
+const teamItem = request => JSON.parse(request.messages.at(-1).content).evidence.find(item => item.tool === "team_record");
+
+test("the owner of a task with a team reads how each teammate ended and may keep one lesson about staffing, in the same request", async () => {
+  const root = setup(); setLearningEnabled(true, "spark");
+  const { conversation, entry, finish } = teamTask(root);
+  teammate(entry.run, "coder", "Run the tests", "completed", 3.4, "commands");
+  teammate(entry.run, "reviewer", "Review the notes", "stopped", 5.5);
+  teammate(entry.run, "researcher", "Write the summary", "failed", 0.2, "files");
+  finish();
+  const record = 'Forge on "Run the tests", running commands: returned a result after 3.4 min.\nSage on "Review the notes": was stopped after 5.5 min.\n'
+    + 'Scout on "Write the summary", writing files: failed after 0.2 min.';
+  const { requests } = await model(body => {
+    const item = teamItem(body);
+    return JSON.stringify({ lessons: [
+      { kind: "team", topic: "review staffing", note: "On this release review Sage was stopped after five minutes on the notes, while Forge returned the test results in under four.", sourceId: item.id, quote: 'Sage on "Review the notes": was stopped' },
+      { kind: "method", topic: "wrong kind", note: "A method lesson may not rest on the team record, whatever it quotes from it.", sourceId: item.id, quote: "returned a result after 3.4 min" },
+    ], retire: [] });
+  });
+  const outcome = await learnFromRun(conversation.id, entry.run.id, root, resolveEndpoint("test"), "test", undefined, "spark");
+  assert.equal(requests.length, 1, "one request, the run's own: no extra one for the team");
+  assert.deepEqual({ ...teamItem(requests[0]), id: "" }, { id: "", tool: "team_record", excerpt: record, kind: "team" });
+  assert.match(requests[0].messages[0].content, /One of the lessons may have kind "team": which teammate did which kind of subtask well or badly/);
+  assert.deepEqual([outcome.status, outcome.saved], ["saved", 1]);
+  const [note] = listAgentMemories(root, "", "spark");
+  assert.match(note.key, /^learned:review staffing:/);
+  assert.match(note.value, /^Agent-derived team lesson \(recheck before reuse\): On this release review Sage was stopped/);
+  assert.ok(!record.includes("PRIVATE"), "the record holds names, titles, endings and times");
+});
+
+test("a team lesson rests on the team's record and nothing else; one teammate is not a team; a run without teammates is asked what it always was", async () => {
+  const root = setup(); setLearningEnabled(true, "spark"); setLearningEnabled(true, "coder");
+  // A lesson called "team" that quotes a tool result is not kept.
+  const first = teamTask(root);
+  teammate(first.entry.run, "coder", "One", "completed", 1); teammate(first.entry.run, "reviewer", "Two", "completed", 2);
+  const tool = addMessage(first.conversation.id, "tool", '{"stdout":"All 12 tests passed in 8s","exitCode":0}', { name: "run_command", state: "done", runId: first.entry.run.id, botSnapshot: JSON.stringify({ id: "spark" }) });
+  first.finish();
+  await model(JSON.stringify({ lessons: [{ kind: "team", topic: "not the record", note: "A team lesson that quotes a command's output instead of the team record.", sourceId: tool.id, quote: "All 12 tests passed in 8s" }], retire: [] }));
+  assert.equal((await learnFromRun(first.conversation.id, first.entry.run.id, root, resolveEndpoint("test"), "test", undefined, "spark")).saved, 0);
+  // One teammate: no record, no paragraph, and with no other evidence nothing is asked at all.
+  const second = teamTask(root);
+  teammate(second.entry.run, "coder", "Only one", "completed", 1);
+  second.finish();
+  assert.deepEqual(prepareRunLearning(second.conversation.id, second.entry.run.id, root, resolveEndpoint("test"), "test", "spark"), { saved: 0, retired: 0, status: "nothing-to-learn" });
+  // No teammates: the prompt has no word about a team.
+  const { conversation, run } = completed(root, "coder");
+  addMessage(conversation.id, "tool", '{"stdout":"Build OK in 41s","exitCode":0}', { name: "run_command", state: "done", runId: run.id, botSnapshot: JSON.stringify({ id: "coder" }) });
+  const { requests } = await model(JSON.stringify({ lessons: [], retire: [] }));
+  await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "coder");
+  assert.ok(!requests[0].messages[0].content.includes('kind "team"') && !teamItem(requests[0]));
 });
