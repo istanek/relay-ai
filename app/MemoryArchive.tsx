@@ -4,6 +4,7 @@ import type { ArchivedMemory } from "@/lib/memory/agentMemory";
 const WHY: Record<ArchivedMemory["reason"], string> = {
   duplicate: "It said the same as a note that was kept",
   unused: "No run was given it for 60 days, and this memory was filling up",
+  contradicted: "What a later run found contradicted it",
 };
 
 /**
@@ -17,8 +18,9 @@ export default function MemoryArchive({ items, busy, onAct }: { items: ArchivedM
   return <>
     <h3>Set aside by Relay</h3>
     <p className="sp-modal-note">Once a day Relay sets aside notes the agent wrote that repeat another note, or that no run was given for 60 days
-      once a memory holds 70 notes. It never moves a note you wrote or one shared with the project, and it deletes nothing: Restore puts a
-      note back as it was. The switch is Settings &gt; Agent &gt; Advanced settings &gt; Let Relay adjust itself from experience.</p>
+      once a memory holds 70 notes; and after a run, a note of the agent&apos;s that the run&apos;s own evidence contradicted. It never moves a
+      note you wrote or one shared with the project, and it deletes nothing: Restore puts a note back as it was. The daily upkeep follows
+      Settings &gt; Agent &gt; Advanced settings &gt; Let Relay adjust itself from experience.</p>
     <div className="sp-memory-list">{items.map(item => <article key={item.id}>
       <header><strong>{item.key}</strong>
         <small>{item.scope === "global" ? "All chats" : "This workspace"} · set aside {new Date(item.archived).toLocaleDateString()}</small></header>

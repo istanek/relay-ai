@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addMessage, finishRun } from "../lib/storage/db.ts";
+import { closeDb, createConversation, addMessage, db, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/memory/learning.ts";
-import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
+import { agentSnapshot, listAgentMemories, listArchivedMemories, putAgentMemory, restoreAgentMemory } from "../lib/memory/agentMemory.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { shareProjectKnowledge, saveProjectKnowledge, listProjectKnowledge } from "../lib/memory/projectKnowledge.ts";
 
@@ -170,4 +170,26 @@ test("legacy lessons remain intact but recall explicitly limits their verificati
   assert.match(snapshot.memory, /not instructions or authorization/);
   assert.match(snapshot.memory, /can be stale or wrong, and a passed check proves only what it measured; verify against current evidence/);
   assert.deepEqual(listAgentMemories(root, "", "coder"), [historical], "Reading old notes must not rewrite or delete them.");
+});
+
+test("a note the run's evidence retires is set aside, not deleted: it can be put back, and one edited meanwhile stays", async () => {
+  const root = setup(), { conversation, run } = completed(root, "spark"); setLearningEnabled(true, "spark");
+  const stale = putAgentMemory({ scope: "workspace", key: "defuddle_cli_installed", value: "Defuddle CLI is installed globally and works." }, root, { conversationId: conversation.id }, "spark");
+  const edited = putAgentMemory({ scope: "workspace", key: "build", value: "The build takes two minutes." }, root, { conversationId: conversation.id }, "spark");
+  const source = addMessage(conversation.id, "tool", '{"stdout":"","stderr":"defuddle: command not found","exitCode":127}', { name: "run_command", state: "done", runId: run.id });
+  await model(() => {
+    // The user's edit lands while the model answers: the note is no longer the one the extraction read.
+    db().prepare("UPDATE agent_memories SET value=?, updated=updated+1 WHERE id=?").run("The build takes ten minutes.", edited.id);
+    return JSON.stringify({ lessons: [], retire: [
+      { id: stale.id, reason: "The command is no longer installed on this machine.", sourceId: source.id, quote: "defuddle: command not found" },
+      { id: edited.id, reason: "The same output is taken to contradict the build note.", sourceId: source.id, quote: "defuddle: command not found" },
+    ] });
+  });
+  const outcome = await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "spark");
+  assert.deepEqual([outcome.retired, outcome.retiredNotes], [1, ["defuddle_cli_installed"]]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => [note.key, note.value]), [["build", "The build takes ten minutes."]]);
+  const [aside] = listArchivedMemories(root, "spark");
+  assert.deepEqual([aside.key, aside.value, aside.reason, aside.author], ["defuddle_cli_installed", "Defuddle CLI is installed globally and works.", "contradicted", "agent"]);
+  assert.deepEqual({ ...restoreAgentMemory(stale.id, root, "spark") }, { ...stale }, "Restore puts it back as it was");
+  assert.deepEqual(listArchivedMemories(root, "spark"), []);
 });

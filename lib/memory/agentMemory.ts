@@ -157,7 +157,7 @@ export function forgetAgentMemory(id: string, workspace: string, expectedUpdated
  * note that was kept. Until 2026-12-14 the only way a note left memory was forgetAgentMemory, which deletes it, so no
  * change of memory the app made by itself could have been taken back.
  */
-export type ArchivedMemory = AgentMemoryEntry & { archived: number; reason: "duplicate" | "unused"; kept_id: string };
+export type ArchivedMemory = AgentMemoryEntry & { archived: number; reason: "duplicate" | "unused" | "contradicted"; kept_id: string };
 /** What the upkeep reads: every note, whether it has a copy in project knowledge, and when it was last supplied to a
  * run (null: never, as far as the kept runs say; the runs of a deleted chat are gone with their record). */
 export function memoryUpkeepNotes(): (AgentMemoryEntry & { shared: boolean; supplied: number | null })[] {
@@ -176,15 +176,16 @@ export const markMemoryUpkeep = (now: number) => setSetting("memory.upkeep.last"
 
 /**
  * Sets a note aside instead of deleting it. Only a note the agent wrote that has no copy in project knowledge: a
- * user's note and a shared one are never the upkeep's to move. False when the note is not such a note any more.
+ * user's note and a shared one are never the upkeep's to move. False when the note is not such a note any more, or,
+ * where the caller says what it read (expectedUpdated), was changed since.
  */
-export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"], keptId = "", now = Date.now()): boolean {
+export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"], keptId = "", now = Date.now(), expectedUpdated?: number): boolean {
   const handle = db();
   handle.exec("BEGIN IMMEDIATE");
   try {
     const note = handle.prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
       AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
-    if (!note) { handle.exec("COMMIT"); return false; }
+    if (!note || (expectedUpdated !== undefined && note.updated !== expectedUpdated)) { handle.exec("COMMIT"); return false; }
     handle.prepare(`INSERT OR REPLACE INTO agent_memory_archive
       (id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated,archived,reason,kept_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, note.source_conversation_id, note.source_message_id, note.created, note.updated,
