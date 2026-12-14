@@ -237,7 +237,8 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   (contract, verification), settings, tasks (`lib/storage/taskSchema.ts`), artifacts (`lib/review/artifactRegistry.ts`), the
   operation journal (`lib/tools/toolOperations.ts`) and more. Tests use an in-memory database.
 - **Settings.** Agent settings are a JSON row (`harnessSettings`, `lib/storage/harnessSettings.ts`); connections and their
-  keys are in `config.env` and the encrypted secret store; UI preferences in `lib/storage/uiPreferences.ts`.
+  keys are in `config.env` and the encrypted secret store; UI preferences in `lib/storage/uiPreferences.ts`. The changes
+  the app made by itself are records laid over those settings, never rewrites of them (`lib/storage/selfAdjustments.ts`).
 - **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON
@@ -336,7 +337,7 @@ in its root. The modules to open first in each area:
 |---|---|---|
 | `lib/agent/` | The run loop and the life of a run | `runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
 | `lib/harness/` | The pure rules of the harness (section 6) | `contract.ts`, `checks.ts`, `completion.ts`, `codingDeadEnd.ts`, `tokenBudget.ts`, `arguments.ts` |
-| `lib/review/` | Verification of the contract's checks, and the reviewer Jev | `taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts`; `typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts`; `experienceBook.ts` (what the recorded runs came to and met, [EXPERIENCE-BOOK.md](EXPERIENCE-BOOK.md)) |
+| `lib/review/` | Verification of the contract's checks, and the reviewer Jev | `taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts`; `typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts`; `experienceBook.ts` (what the recorded runs came to and met, [EXPERIENCE-BOOK.md](EXPERIENCE-BOOK.md)); `selfAdjust.ts` (what the app changes by itself from it, and takes back, [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 | `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `teamCard.ts`, `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `delegationWidth.ts`, `teamBoard.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
 | `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolRegistry.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
 | `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |

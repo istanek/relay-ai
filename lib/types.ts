@@ -163,6 +163,12 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
    */
   autonomyPaused: boolean; unattendedRequestsPerHour: number; continueUnattendedRuns: boolean;
   /**
+   * The app may change a setting of the first tier by itself when the experience book shows a reason, and takes the
+   * change back when the runs after it end worse (lib/review/selfAdjust.ts; the changes are records laid over the
+   * user's settings, lib/storage/selfAdjustments.ts). On unless the user turns it off; off, no record applies.
+   */
+  adjustFromExperience: boolean;
+  /**
    * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
    */

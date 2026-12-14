@@ -16,8 +16,11 @@ import { log } from "./log";
  *   (lib/tools/toolApprovals.ts UNATTENDED_APPROVAL_MS).
  * - autonomy_cap: work without the user reached its hourly limit of model requests and a run of it stopped
  *   (lib/team/taskCoordinator.ts reserveTaskRound).
+ * - self_adjusted: the app changed a setting by itself from the experience book, or took such a change back
+ *   (lib/review/selfAdjust.ts). Nothing waits here; the user is told what changed and where to undo it.
  */
-export type Attention = { kind: "schedule_paused" | "unattended_approval" | "autonomy_cap"; title: string; reason: string; conversationId?: string };
+export type Attention = { kind: "schedule_paused" | "unattended_approval" | "autonomy_cap" | "self_adjusted"; title: string; reason: string;
+  conversationId?: string };
 
 export function needsAttention(item: Attention) {
   log("warn", "attention", { kind: item.kind, title: item.title.slice(0, 120), reason: item.reason.slice(0, 300), conversationId: item.conversationId });

@@ -92,6 +92,11 @@ routing and staffing by what a bot did on a model, the upkeep of memory, and a r
 change. Each of those is a change of its own with its own measurement; the book only has to count the same way for
 all of them.
 
+The first reader is built: a model that keeps spending whole responses on thinking thinks one step lower in new
+runs, by a change Relay makes itself, announces, lists with Undo and takes back when the runs after it end worse
+([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)). It reads the same rows as the book, `experienceRows`, and the guard
+`output-recovery:reasoning`.
+
 ## Tests
 
 `tests/run-guards.test.mjs`: a guard that acts is counted with its run, by guard and case, the count holds none of

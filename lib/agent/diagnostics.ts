@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { db, dbPath } from "../storage/db";
 import { logDirectory, scrub } from "../platform/log";
 import { envKey, readConfig } from "../models/provider";
-import { harnessSettings } from "../storage/harnessSettings";
+import { harnessSettings, selfAdjustments } from "../storage/harnessSettings";
+import type { SelfAdjustment } from "../storage/selfAdjustments";
 import { workspaceRoot } from "../tools/workspace";
 import { schedulerRunning } from "../team/scheduledTasks";
 import { lastEngineCheck } from "../models/nativeRuntime";
@@ -51,6 +52,9 @@ export type DiagnosticsReport = {
   jevUsage?: ReturnType<typeof jevUsageWeek>;
   /** How each bot did on each model in the last 30 days and what its runs met on the way; null when it could not be read. */
   experience: ExperienceBook | null;
+  /** The changes the app made by itself from the experience book, newest first, and whether it may make any
+   * (lib/review/selfAdjust.ts). */
+  adjustments: { enabled: boolean; items: SelfAdjustment[] };
   speed: { models: SpeedModel[]; recent: SpeedRun[] };
   recentLog: { ts: string; level: string; event: string; detail: string }[];
 };
@@ -268,6 +272,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     engine: (() => { const check = lastEngineCheck(); return check ? { installed: check.installed, installedAt: check.installedAt, latest: check.latest, ...(check.published ? { published: check.published } : {}) } : null; })(),
     floor: catalogBreakdown(),
     review: reviewWeek(), jevUsage: jevUsageWeek(), experience: experienceMonth(),
+    adjustments: { enabled: settings.adjustFromExperience, items: selfAdjustments().sort((a, b) => b.made - a.made) },
     speed: speedReport(),
     recentLog: recentLogEntries(logFile),
   }), config);

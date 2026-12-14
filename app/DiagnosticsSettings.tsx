@@ -6,6 +6,7 @@ import { reviewWeekLine } from "@/lib/review/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";
 import JevUsageView from "./JevUsageView";
 import ExperienceView from "./ExperienceView";
+import SelfAdjustments from "./SelfAdjustments";
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const duration = (seconds: number) => seconds < 90 ? `${seconds} s` : seconds < 5400 ? `${Math.round(seconds / 60)} min` : `${(seconds / 3600).toFixed(1)} h`;
@@ -188,6 +189,8 @@ export default function DiagnosticsSettings() {
       <SpeedSection speed={report.speed} />
       <h3>Experience · last 30 days</h3>
       <ExperienceView book={report.experience} />
+      <h3>Changes Relay made by itself</h3>
+      <SelfAdjustments adjustments={report.adjustments} onChanged={() => void refresh()} />
       {report.jevUsage && <><h3>Jev · last {report.jevUsage.days} days</h3><JevUsageView usage={report.jevUsage.summary} /></>}
       <h3>Recent warnings and errors</h3>
       {report.recentLog.length ? <ol className="sp-diagnostics-log">{report.recentLog.map((entry, index) => <li key={index}><span className={`sp-diagnostics-level is-${entry.level}`}>{entry.level}</span> <time dateTime={entry.ts}>{entry.ts.replace("T", " ").slice(0, 19)}</time> <strong>{entry.event}</strong> <code>{entry.detail}</code></li>)}</ol> : <p className="sp-modal-note">Nothing in the tail of the current log.</p>}

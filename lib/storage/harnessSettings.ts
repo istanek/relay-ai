@@ -2,6 +2,7 @@ import { clearTeamOutcomeArchive, getSetting, setSetting } from "./db";
 import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
 import { RECOMMENDED_OUTPUT_TOKENS } from "../agent/outputBudget";
+import { parseAdjustments, serializeAdjustments, type SelfAdjustment } from "./selfAdjustments";
 
 /** The default of unattendedRequestsPerHour. */
 export const UNATTENDED_REQUESTS_PER_HOUR = 300;
@@ -35,6 +36,8 @@ export function harnessSettings(): HarnessSettings {
     unattendedRequestsPerHour: boundedNumber(saved.unattendedRequestsPerHour, UNATTENDED_REQUESTS_PER_HOUR, 0, 10000),
     // Off unless turned on (owner's word of 2026-12-13): work that goes on by itself after it stopped is the user's to allow.
     continueUnattendedRuns: saved.continueUnattendedRuns === true,
+    // On unless turned off (owner's tiers of 2026-12-10: the first tier changes at once, with a way back).
+    adjustFromExperience: saved.adjustFromExperience !== false,
     // Settings saved before these existed had one switch for all three, typeSafeEnabled: each follows it until changed.
     jevStartChecks: saved.jevStartChecks !== false,
     jevAssistance: saved.jevAssistance !== false,
@@ -54,6 +57,11 @@ export function jevEnabled(part: JevPart, settings: HarnessSettings = harnessSet
   if (!settings.typeSafeEnabled) return false;
   return part === "start" ? settings.jevStartChecks : part === "assist" ? settings.jevAssistance : settings.jevAnswerReview;
 }
+
+/** The record of the changes the app made by itself (lib/storage/selfAdjustments.ts), oldest first: kept beside the
+ * settings the changes are laid over, and in every backup with them. */
+export const selfAdjustments = (): SelfAdjustment[] => parseAdjustments(getSetting("self.adjustments") || "");
+export const saveSelfAdjustments = (list: readonly SelfAdjustment[]) => setSetting("self.adjustments", serializeAdjustments(list));
 
 /** Turning the outcome counts off also deletes the ones kept so far: the switch is how they are cleared. */
 export function saveHarnessSettings(settings: HarnessSettings) {

@@ -15,8 +15,9 @@ export const isReasoningChoice = (value: unknown): value is ReasoningChoice => R
  */
 export type ModelReasoningChoice = ReasoningChoice | "on";
 export const isModelReasoningChoice = (value: unknown): value is ModelReasoningChoice => value === "on" || isReasoningChoice(value);
-/** Whose choice a run uses: the model's own, or its connection's (which may be Auto). */
-export type ReasoningSource = "model" | "connection";
+/** Whose choice a run uses: the model's own, its connection's (which may be Auto), or a level the app laid over the
+ * user's choice by itself from the experience book (lib/models/modelReasoning.ts). */
+export type ReasoningSource = "model" | "connection" | "experience";
 /** A cap for one run or request: "low" for output recovery and closing answers, "off" for titles, summaries and lessons. */
 export type ReasoningFloor = "low" | "off";
 /** Ollama's /api/show `thinking`: the levels a model accepts (false: it can stop thinking) and its default. */
