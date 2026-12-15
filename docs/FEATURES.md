@@ -818,7 +818,8 @@ chats, show their outcome only.
 **Relay adjusts itself from experience.** One thing in the app decides by these counts. When a
 response spent its whole limit on thinking in at least three of a model's ten newest runs, new runs
 of that model think one step lower, its own tasks and its work as a teammate each by their own count: Medium where your choice thinks without a cap (Auto, On, High,
-Max), then Low, never Off. You get a notification each time. Your own setting is not rewritten: the
+Max), then Low, never Off. Only runs since Relay was last updated are counted: what an earlier
+version met may be what the update fixed. You get a notification each time. Your own setting is not rewritten: the
 model menu keeps showing what you chose, and **Settings → Diagnostics → Changes Relay made by
 itself** lists each change with **Undo**. Choosing a level yourself also ends it. Relay takes a
 change back by itself, and tells you, when the runs after it end worse than the runs before it

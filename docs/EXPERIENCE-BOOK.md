@@ -84,6 +84,8 @@ kind and how it ended) and adds to each what its run met:
 - A guard that acted is the app correcting course. It says where runs needed help, not that the model was at fault,
   and a run in which a guard acted may have ended well because of it.
 - The thresholds are choices, not tests of significance. Five runs are few.
+- The book counts its 30 days whatever version of Relay made the runs, so it can show what an update fixed. The
+  rule that acts on it reads only the runs since the last update ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
 - "Not made good" means that no later call of the same run repeated the failed one with success. A run that reached
   its goal another way still counts the failure.
 - It holds bot IDs and names, connection IDs, model names, tool names, guard names, failure classes, counts and

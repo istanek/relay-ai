@@ -24,6 +24,12 @@ planning needs. A run counts against the model when one of its responses spent i
 `output-recovery`, case `reasoning`. The run itself recovers, by asking again without thinking, but the response it
 lost is paid in full, often minutes on a local model, and the next run starts at the same depth and loses one again.
 
+Only the runs since Relay became the version it is now are read (`versionSince` in
+`lib/storage/harnessSettings.ts`): what a run met under an earlier version may be what the update fixed. In the
+owner's own profile eight unfinished runs of one evening, of a fault that was fixed the next day, still stood
+against a bot a week later. The time is noted at the first reading after an update; a profile that has seen no
+change of version leaves nothing out.
+
 **When it acts.** The guard acted in at least three of those runs, and there are at least five of them.
 
 **What it does.** New runs of that model in that kind of work, its own tasks or its work as a teammate, think one
@@ -120,6 +126,8 @@ repeat it.
 - Runs from before guards were counted, and runs of chats deleted before 2026-12-15, have outcomes only and are
   not read. A run of a chat deleted since then is kept with what it met and counts like any other
   ([TEAM-OUTCOMES.md](TEAM-OUTCOMES.md), "Runs of deleted chats").
+- A version is known by its number. A preview build that carries the number of the release before it is the same
+  version, so what was fixed between two builds of one number still counts until the number changes.
 - Nothing here touches a limit, an approval, a permission or a security module, and no change adds power.
 
 ## Where the code is
