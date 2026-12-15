@@ -1079,6 +1079,24 @@ export function runGuards(runId: string): RunGuardCount[] {
   return db().prepare("SELECT guard,variant,hits FROM run_guards WHERE run_id=? ORDER BY guard,variant").all(runId) as RunGuardCount[];
 }
 
+/** The newest run of a scheduled task that delivered an answer: one that completed or ended for review. */
+export type DeliveredTaskRun = { id: string; conversation_id: string; started: number; ended: number | null };
+export function lastDeliveredTaskRun(taskId: string): DeliveredTaskRun | undefined {
+  return db().prepare(`SELECT r.id, r.conversation_id, r.started, r.ended FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id
+    WHERE t.task_id=? AND r.status IN ('completed','needs_review') ORDER BY r.started DESC, r.rowid DESC LIMIT 1`)
+    .get(taskId) as DeliveredTaskRun | undefined;
+}
+/** Which run was told whose report, and whether that report came from a run that had read outside content: the record
+ * the outside-content rule reads (lib/tools/untrustedContent.ts). What is passed on is decided in lib/team/lastReport.ts. */
+export function saveCarriedReport(runId: string, fromRun: string, outside: boolean) {
+  db().prepare("INSERT INTO carried_reports (run_id, from_run, outside) VALUES (?,?,?)").run(runId, fromRun, outside ? 1 : 0);
+}
+/** A run that continues `fromRun` in its chat has before it what that run was given, and is recorded as that run was. */
+export function continueCarriedReport(fromRun: string, runId: string) {
+  db().prepare("INSERT INTO carried_reports (run_id, from_run, outside) SELECT ?, from_run, outside FROM carried_reports WHERE run_id=?")
+    .run(runId, fromRun);
+}
+
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
   const handle = db();
   taskTransaction(handle, () => {
