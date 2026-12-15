@@ -166,6 +166,12 @@ of 2026-12-14, which loosens that module on purpose). The owner of the task deci
   owner's own teammates writes or runs anything.
 - It may give a part to itself or to the teammates its own bot profile allows; it is told who they are. The
   teammate's own tool list still decides: a bot without `delegate_tasks` gets none as a worker.
+- Each teammate below it may open at most ten pages with `fetch_page` (`lib/team/readingAllowance.ts`; the owner's
+  word of 2026-12-15). It is told so at the end of its assignment, the delegating teammate is told so with the list
+  of whom it may ask, and the eleventh read is refused before anything is fetched, with a message that asks for a
+  report from what was read. A read that failed does not count. In the owner's trial of that day such readers
+  opened 25 to 38 pages each and the slowest ran 22 minutes while everyone above it waited. A web search and the
+  built-in browser are not counted, and the owner's own teammates, the delegating one included, have no allowance.
 - Every run of the tree is an attempt of the owner's task and draws on its one request allowance. Stop reaches
   the whole tree, the team panel shows it, and the steps of the lower teammates appear in the owner's chat.
 
