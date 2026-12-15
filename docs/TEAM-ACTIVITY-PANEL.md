@@ -84,6 +84,10 @@ works on both levels: a bot that has a task from the owner and reads for the del
 the delegating teammate's card is its one coordinating run, whose **Open worker chat** opens the chat in which it is
 the task's own run and its readers are its teammates. Without this the readers' runs were merged into the cards of
 the first level and the second level could not be seen (found in the owner's trial of 2026-12-15).
+A card of that lower level says whom it reads for where another card says its role: **Reads for Einstein**, or
+**Reads a part for itself** when the delegating teammate gave a part to a second run of its own bot. The same bot
+can stand on both levels, and the lines alone did not say which card was whose. The role recorded for each run is
+unchanged and is what the card's details list.
 
 **The model on the cards.** Under its role a card names the model its run was started with and that model's
 connection, for example `glm-5.3-flash · GB300`, so a card that waits for a model says which one. The name of the

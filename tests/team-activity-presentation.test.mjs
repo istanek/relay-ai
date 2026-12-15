@@ -189,10 +189,15 @@ test('the readers of a teammate that delegates have cards of their own, a level 
   assert.deepEqual(card('agent:einstein>mia').assignments.map(item => item.runId), ['r1', 'r2']);
   assert.deepEqual(card('agent:einstein>mia').assignments[0].assignedBy, [{ id: 'lead', name: 'einstein' }]);
   assert.equal(card('agent:einstein>einstein').runId, 'r3');
+  // The same bot stands on both levels, so a card of the lower one says whom it reads for in place of its role.
+  assert.deepEqual(['agent:einstein', 'agent:mia', 'agent:einstein>mia', 'agent:einstein>einstein'].map(id => card(id).role),
+    ['Consultation', 'Consultation', 'Reads for einstein', 'Reads a part for itself']);
+  assert.equal(card('agent:einstein>mia').assignments[0].role, 'Consultation', 'the recorded role of each run is untouched');
   assert.deepEqual(result.edges.map(edge => `${edge.from}->${edge.to}`).sort(), ['agent:einstein->agent:einstein>einstein', 'agent:einstein->agent:einstein>mia',
     'root->agent:einstein', 'root->agent:mia']);
   // In the delegating teammate's own chat it is the task's run: its readers are one level, as an owner's teammates are.
   const inside = teamActivityPresentation({ ...snapshot, runId: 'lead', nodes: [lead, ...readers], edges: snapshot.edges.filter(edge => edge.from === 'lead') });
   assert.deepEqual(inside.nodes.map(node => node.id), ['lead', 'agent:mia']);
   assert.deepEqual(inside.nodes[0].tasks.map(task => task.runId), ['r3']);
+  assert.ok(inside.nodes.every(node => node.role === 'Consultation'), 'there they are its teammates, as an owner\'s are: no card reads for another');
 });
