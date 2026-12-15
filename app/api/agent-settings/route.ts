@@ -13,6 +13,7 @@ import { db } from "@/lib/storage/db";
 import { updatePendingTaskRequestLimits } from "@/lib/team/taskCoordinator";
 import { sameOriginJson } from "@/lib/security/http";
 import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/security/secretStore";
+import { jevServiceSettings } from "@/lib/review/jevService";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 /**
@@ -65,7 +66,12 @@ export async function POST(request: Request) {
     if (!/^[A-Za-z0-9_.-]{1,100}$/.test(typeSafeModel)) throw new Error("Invalid TypeSafe model name.");
     const newKey = body.typeSafeApiKey === undefined ? "" : validateApiKey(body.typeSafeApiKey);
     if (newKey && body.removeTypeSafeKey === true) throw new Error("Choose either replacing or removing the TypeSafe key.");
-    if (typeSafeEnabled && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured() && !savedKeyUnopened("TYPESAFE_API_KEY")))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn Jev off.");
+    // Only the service Jev uses needs its key or address (lib/review/jevService.ts).
+    const jevChoice = jevServiceSettings(body, harnessSettings());
+    if (typeSafeEnabled && jevChoice.jevService === "typesafe" && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured() && !savedKeyUnopened("TYPESAFE_API_KEY")))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn Jev off.");
+    if (typeSafeEnabled && jevChoice.jevService === "local" && !jevChoice.jevLocalUrl) {
+      throw new Error("Enter the address of Jev's local service before enabling Jev, or turn Jev off.");
+    }
     if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
     // An older client that does not send the switch keeps the saved choice.
     const saveAttachments = body.saveAttachments ?? harnessSettings().saveAttachments;
@@ -95,7 +101,7 @@ export async function POST(request: Request) {
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
       autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, continueUnattendedRuns, adjustFromExperience,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments, keepTeamOutcomes,
-      jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview") };
+      jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview"), ...jevChoice };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
     if (body.removeTypeSafeKey === true) cleared.add("TYPESAFE_API_KEY");
     requireSettingsRevision(body.revision, agentSettingsRevision());

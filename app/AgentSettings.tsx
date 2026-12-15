@@ -417,7 +417,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
           <details className="sp-help-details"><summary>Network discovery details</summary><p>Checks this computer and up to two nearby private network segments on port 11434. Ollama must allow network connections. Add other servers by URL in Advanced options.</p></details>
         </div>}
         {tab === "services" && <div className="sp-agent-fields">
-          <h3>Jev · TypeSafe</h3>
+          <h3>Jev</h3>
           {/* One switch here, labelled "Review completed answers", used to turn off all of Jev, routing and suggestions
               included (audit 2026-10-21). Jev itself, then its three jobs, each on its own. */}
           <label className="sp-agent-field"><span>Use Jev</span><input type="checkbox" checked={settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, typeSafeEnabled: event.target.checked })} /></label>

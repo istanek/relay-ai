@@ -9,7 +9,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.1.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.1.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **Jev can run on this computer.** Settings → Jev, X & search has **Jev service**: TypeSafe, as before, or
+  **This computer**, a decision model that llama-server serves at `/v1/systemone`, such as NVIDIA Nemotron 3.5
+  Decision 8B. Jev's questions, thresholds and routing stay the same, and the local service gets no key. With a
+  TypeSafe key set, a review goes to TypeSafe whenever the local server does not answer, and the review says so; to
+  keep everything on this computer, remove the TypeSafe key. On Jev's labelled set it agreed on 28 of 30 scored tasks
+  (TypeSafe 30 of 30), with no needless concern.
 
 ## Published releases
 

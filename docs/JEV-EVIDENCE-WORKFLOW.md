@@ -22,7 +22,18 @@ and a set of questions. A question is one of two types:
   every option.
 
 The app turns these numbers into decisions in its own code. The key is `TYPESAFE_API_KEY`; another address can be
-set with `TYPESAFE_BASE_URL`, which must be HTTPS unless it is localhost. Every string in a request is masked first:
+set with `TYPESAFE_BASE_URL`, which must be HTTPS unless it is localhost.
+
+The service can instead be a decision model on this computer (Settings, Jev service: This computer; `jevService`
+and `jevLocalUrl` in the harness settings, `lib/review/jevService.ts`). It is a llama-server that serves the same
+`/v1/systemone` request and answer: llama.cpp's decision models, for example NVIDIA Nemotron 3.5 Decision 8B. Its address must be on this computer. It gets no key and no pinned model: the server
+answers with the model it loaded, and the review records that name. The questions, thresholds and routing are the
+same as for TypeSafe. When it does not answer and a TypeSafe key is set, TypeSafe is asked the same masked request
+with its pinned model, and the review's advisory says that TypeSafe reviewed it (the owner's choice of 2026-12-16); a
+stopped run is not handed on. Without the key Jev is unavailable, as without a key for TypeSafe. `scripts/jev-eval.mjs --local <url>` measures it on the labelled set; on 2026-12-15 it agreed on 28 of the
+30 scored scenarios at the stored thresholds (TypeSafe 30 of 30), with no needless concern.
+
+Every string in a request is masked first:
 the secrets the app knows by value, MCP server tokens and environment values, and credential-shaped text
 (`typeSafeMask`).
 
@@ -196,8 +207,8 @@ review returns, before anything else is scheduled.
 
 The final review is skipped, and the run's outcome rests on the harness alone, when:
 
-- Jev or its answer-review switch is off. Without a key no request is sent either: the review comes back
-  `unavailable` and the run completes;
+- Jev or its answer-review switch is off. Without a key, or with neither the address of the local service nor a
+  TypeSafe key, no request is sent either: the review comes back `unavailable` and the run completes;
 - the run belongs to coding orchestration: a coordinator, a coding worker, or a source review the contract of a
   coding task asked for (`codingReviewApplicability`). The coordinator and the checks decide there; see
   [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md);
@@ -231,7 +242,8 @@ assertions and steps.
 
 `tests/review-followup.test.mjs` (the evidence: its budget, repeats, earlier runs), `tests/review-recovery.test.mjs`,
 `tests/jev-quality.test.mjs`, `tests/jev-eval.test.mjs`,
-`tests/jev-switches.test.mjs`, `tests/jev-run-context.test.mjs` and `tests/final-review-completion.test.mjs`.
+`tests/jev-switches.test.mjs`, `tests/jev-run-context.test.mjs`, `tests/jev-service.test.mjs` (the local service) and
+`tests/final-review-completion.test.mjs`.
 `scripts/live-jev-evidence.mjs` drives the real desktop, the configured service and a real model in an isolated
 profile; it needs `SPARK_LIVE_JEV_EVIDENCE=1`. The record of its runs is
 [reports/JEV-EVIDENCE-VALIDATION-2026-10-22.md](reports/JEV-EVIDENCE-VALIDATION-2026-10-22.md).

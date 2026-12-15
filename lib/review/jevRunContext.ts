@@ -2,20 +2,21 @@ import { getRun } from "../storage/db";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "./reviewApplicability";
+import { jevService } from "./jevService";
 
 /** Facts known before the acting model answers; configuration is not a review result. */
 export function jevRunState(runId: string) {
   const settings = harnessSettings(), run = getRun(runId);
-  // askTypeSafe requires this key for every endpoint, including localhost.
-  const configured = Boolean(process.env.TYPESAFE_API_KEY?.trim());
+  // TypeSafe needs its key for every endpoint, including localhost; a local service needs its address (lib/review/jevService.ts).
+  const missing = jevService(settings).missing, configured = !missing;
   const finalAnswerReview = codingReviewApplicability(runId)
     ? { status: "not_applicable", reason: "coding_orchestration" }
     : run && hasGoogleSources(run.conversation_id)
       ? { status: "not_applicable", reason: "connected_account_content" }
       : !jevEnabled("review", settings)
         ? { status: "disabled", reason: settings.typeSafeEnabled ? "final_review_switch_off" : "jev_switch_off" }
-        : !configured
-          ? { status: "unavailable", reason: "api_key_missing" }
+        : missing
+          ? { status: "unavailable", reason: missing }
           : { status: "not_yet_reviewed", reason: "answer_not_submitted" };
   return { configured, enabled: settings.typeSafeEnabled,
     routingEnabled: jevEnabled("start", settings), assistanceEnabled: jevEnabled("assist", settings), finalAnswerReview };
@@ -26,7 +27,9 @@ export function jevRunInstruction(runId?: string): string {
   if (!runId) return "";
   const state = jevRunState(runId);
   if (state.finalAnswerReview.status === "disabled") return `Jev final review: disabled (${state.finalAnswerReview.reason}); configured=${state.configured}.`;
-  if (state.finalAnswerReview.status === "unavailable") return "Jev final review: unavailable (API key missing).";
+  if (state.finalAnswerReview.status === "unavailable") {
+    return `Jev final review: unavailable (${state.finalAnswerReview.reason === "local_service_missing" ? "local service not set" : "API key missing"}).`;
+  }
   const coding = state.finalAnswerReview.reason === "coding_orchestration"
     ? " Coding final review is Not applicable; orchestrator/tests still determine success."
     : " Pending review is not a pass.";

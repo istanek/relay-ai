@@ -3,8 +3,8 @@
  * Phase C of the Jev review: run a labelled set of tasks through the real
  * reviewer and measure how the stored thresholds route them.
  *
- *   node scripts/jev-eval.mjs [--dry] [--only id,id] [--repeat N] [--out dir] [--from results.json]
- *   node scripts/jev-eval.mjs --front [--only id,id] [--out dir]
+ *   node scripts/jev-eval.mjs [--dry] [--only id,id] [--repeat N] [--out dir] [--from results.json] [--local url]
+ *   node scripts/jev-eval.mjs --front [--only id,id] [--out dir] [--local url]
  *
  * Each scenario in tests/fixtures/jev-eval.json is rebuilt in an in-memory
  * database exactly as a run would leave it (request, tool calls and results,
@@ -20,7 +20,9 @@
  * phase-C labels are historical; retired global research labels cannot score
  * current per-source questions. --front uses its own explicit development labels. --dry
  * builds the states and prints their sizes without calling the service; --from
- * re-runs only the analysis on stored results.
+ * re-runs only the analysis on stored results. --local asks a decision model on this computer instead of TypeSafe,
+ * the way the app does when Jev's service is "This computer" (lib/review/jevService.ts), for example
+ * --local http://127.0.0.1:8091/v1; it needs no key and sends nothing to TypeSafe.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -40,7 +42,7 @@ const option = (name, fallback) => { const index = args.indexOf(name); return in
 const outDir = option("--out", join(root, "tests/.tmp/jev-eval"));
 const only = option("--only", "").split(",").filter(Boolean);
 const repeat = Math.max(1, Number(option("--repeat", "1")) || 1);
-const dry = flag("--dry"), from = option("--from", ""), front = flag("--front");
+const dry = flag("--dry"), from = option("--from", ""), front = flag("--front"), local = option("--local", "");
 mkdirSync(outDir, { recursive: true });
 
 const scenarios = JSON.parse(readFileSync(join(root, front ? "tests/fixtures/jev-front-eval.json" : "tests/fixtures/jev-eval.json"), "utf8")).scenarios.filter(item => !only.length || only.includes(item.id));
@@ -79,7 +81,7 @@ async function runFrontEval() {
     for (const item of scenarios) console.log(item.id + ": " + (item.expectedCheckable ? "checkable" : "reply only") + ", " + (item.context?.length ?? 0) + " prior context rows");
     return;
   }
-  const source = loadKey();
+  const source = local ? "local" : loadKey();
   if (source === "marker" || source === "none") {
     console.error("A front eval needs TYPESAFE_API_KEY in the environment or an explicitly selected unmigrated config. Encrypted markers are not credentials.");
     process.exit(2);
@@ -104,6 +106,11 @@ async function runFrontEval() {
 const { isSecretMarker } = await import("../lib/security/secretStore.ts");
 const db = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/agent/runs.ts");
+if (local) {
+  const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
+  const { jevServiceSettings } = await import("../lib/review/jevService.ts");
+  saveHarnessSettings({ ...harnessSettings(), ...jevServiceSettings({ jevService: "local", jevLocalUrl: local }, harnessSettings()) });
+}
 if (front) { await runFrontEval(); process.exit(0); }
 const { reviewAnswer, reviewVerdict } = await import("../lib/review/typesafe.ts");
 const { REVIEW_THRESHOLDS, PROBLEM_LEAN, LEAN_MASS, decideAnswers, reviewRoute } = await import("../lib/review/reviewPresentation.ts");
@@ -120,7 +127,7 @@ let results;
 if (from) {
   results = JSON.parse(readFileSync(from, "utf8")).results;
 } else {
-  const source = dry ? "dry" : loadKey();
+  const source = dry ? "dry" : local ? "local" : loadKey();
   if (source === "marker" || source === "none") {
     console.error(source === "marker"
       ? "The profile's config.env says TYPESAFE_API_KEY is saved encrypted (lib/security/secretStore.ts); only the desktop app opens it. Set TYPESAFE_API_KEY in the environment for a live run."

@@ -763,6 +763,14 @@ content checks** during it (including the order of search results), and **Final 
 after it. Turning off the final review keeps the other two. Settings saved before the split keep
 all three on or off, as the single switch had them.
 
+**Jev service** chooses who answers Jev's questions: **TypeSafe** (the default, with its API key and
+model version) or **This computer**, a decision model served by llama-server on this computer at
+the **Local service address**, for example NVIDIA Nemotron 3.5 Decision. Jev asks it the same
+questions with the same thresholds and sends it no key. **With a TypeSafe key set, a review goes to
+TypeSafe whenever the local server does not answer**, and the review says so. To keep everything
+on this computer, remove the TypeSafe key: Jev is then unavailable for a task the local server
+does not answer.
+
 The final review marks a task **Review needed** only when Jev says there is a problem: it flags a
 completion claim the evidence does not support, finds a requirement unmet or the request not
 addressed, or reads the answer as explaining why the work could not be done. When Jev cannot

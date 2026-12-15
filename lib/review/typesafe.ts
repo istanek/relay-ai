@@ -20,6 +20,7 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTransport";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
+import { jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 type ChoiceQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> };
@@ -135,6 +136,27 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
   return letters.filter(letter => /[A-Za-z]/.test(letter)).length / letters.length >= 0.6 ? "en" : "other";
 }
 
+type AskOptions = { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string;
+  conversationId?: string; redactText: (text: string) => string; spendRound?: boolean };
+
+/**
+ * The service the settings name (lib/review/jevService.ts). When that is this computer and it does not answer, and a
+ * TypeSafe key is set, TypeSafe is asked the same masked request with its pinned model (the owner's choice of
+ * 2026-12-16); the answer is marked `localFallback` so a review can say who judged it. A stopped run or a spent task
+ * allowance is not handed on.
+ */
+async function askTypeSafe(request: Record<string, unknown>, options: AskOptions) {
+  const settings = harnessSettings();
+  try { return await sendJev(jevRequestTarget(settings), request, options); } catch (error) {
+    const typeSafe = options.signal?.aborted || isTaskBudgetError(error) ? null : typeSafeFallback(settings);
+    if (!typeSafe) throw error;
+    const reason = scrub(options.redactText(error instanceof Error ? error.message : String(error)));
+    log("warn", "jev.local_fallback", { runId: options.runId, purpose: options.purpose, reason });
+    const data = await sendJev(typeSafe, { ...request, model: settings.typeSafeModel }, { ...options, model: settings.typeSafeModel });
+    return Object.assign(data, { localFallback: true });
+  }
+}
+
 /**
  * One request to the service, and the envelope it answers with.
  *
@@ -143,18 +165,13 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
  * the run has written anything may not: the user is watching an empty reply, so it gets one short attempt and its
  * caller treats silence as no opinion.
  */
-async function askTypeSafe(request: unknown, options: { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string; conversationId?: string; redactText: (text: string) => string; spendRound?: boolean }) {
-  const key = process.env.TYPESAFE_API_KEY?.trim();
-  if (!key) throw new Error("TypeSafe API key is not configured.");
-  const base = (process.env.TYPESAFE_BASE_URL || "https://api.typesafe.ai/v1").replace(/\/$/, "");
-  const endpoint = new URL(`${base}/systemone`);
-  if (endpoint.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) throw new Error("TypeSafe requires HTTPS outside localhost.");
+async function sendJev({ endpoint, headers }: { endpoint: URL; headers: Record<string, string> }, request: unknown, options: AskOptions) {
   const requestSignal = combinedSignal(options.signal, options.timeoutMs);
   let attempts = 0;
   try {
     for (let attempt = 0; attempt < options.attempts; attempt++) {
       requestSignal.throwIfAborted();
-      const send = { method: "POST", redirect: "error" as const, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(request), signal: requestSignal };
+      const send = { method: "POST", redirect: "error" as const, headers, body: JSON.stringify(request), signal: requestSignal };
       let response: Response | undefined;
       let data: Awaited<ReturnType<Response["json"]>>;
       let usageId: string | undefined, dispatchedAt = 0;
@@ -279,9 +296,10 @@ export async function judgeStart(input: {
     return null;
   }
   try {
-    const request = JSON.parse(JSON.stringify({ state, model: settings.typeSafeModel, questions: input.questions },
+    const service = jevService(settings);
+    const request = JSON.parse(JSON.stringify({ state, model: service.model, questions: input.questions },
       (_key, value) => typeof value === "string" ? mask(value) : value));
-    const data = await askTypeSafe(request, { model: settings.typeSafeModel, purpose: input.purpose, timeoutMs: START_TIMEOUT_MS,
+    const data = await askTypeSafe(request, { model: service.label, purpose: input.purpose, timeoutMs: START_TIMEOUT_MS,
       attempts: 1, signal: input.signal, runId: input.runId, conversationId: input.conversationId, redactText: mask, spendRound: input.metered === true, rejectedEvent: "judge.rejected" });
     const answers: Record<string, StartAnswer> = {};
     for (const [id, definition] of Object.entries(input.questions)) {
@@ -458,10 +476,10 @@ export type ReviewRecoveryContext = { previousCandidate: string; previousCandida
 export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal, recovery?: ReviewRecoveryContext): Promise<SemanticReview> {
   signal?.throwIfAborted();
   const started = Date.now();
-  const settings = harnessSettings();
+  const service = jevService(harnessSettings());
   if (hasGoogleSources(conversationId)) {
     log("info", "review.finished", { runId, status: "unavailable", skipped: "connected_account", ms: 0 });
-    return { status: "unavailable", model: settings.typeSafeModel, probabilities: {}, coverage: "excerpted",
+    return { status: "unavailable", model: service.label, probabilities: {}, coverage: "excerpted",
       detail: "Connected-account content is not sent to the optional reviewer.", inputHash: "", ms: 0, usage: null };
   }
   const messages = listMessages(conversationId);
@@ -615,7 +633,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   const criteria = Object.fromEntries(Object.keys(questions).map(id => [id, researchChecks?.checks.find(check => check.id === id)?.claim ?? (id.startsWith("criterion_") ? acceptance[Number(id.slice(10)) - 1] : reviewCriterionLabel(id))]));
   // Known values first, then credential shapes the process does not know (keys read from files or pages); the same mask for what is stored.
   const mask = (text: string) => scrub(redactText(text)).replaceAll("[redacted]", "[REDACTED]");
-  const request = JSON.parse(JSON.stringify({ state, model: settings.typeSafeModel, questions }, (_key, value) => typeof value === "string" ? mask(value) : value));
+  const request = JSON.parse(JSON.stringify({ state, model: service.model, questions }, (_key, value) => typeof value === "string" ? mask(value) : value));
   const safeResearchChecks = researchChecks ? JSON.parse(JSON.stringify(researchChecks, (_key, value) => typeof value === "string" ? mask(value) : value)) as typeof researchChecks : undefined;
   const inputHash = sha256(JSON.stringify(request));
   const cached = getJudgment(runId, inputHash);
@@ -634,7 +652,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     ...(prepared.earlierRuns || prepared.earlierOmitted ? { earlierRuns: prepared.earlierRuns, earlierOmitted: prepared.earlierOmitted } : {}) };
   let result: SemanticReview;
   try {
-    const data = await askTypeSafe(request, { model: settings.typeSafeModel, purpose: "semantic_review", rejectedEvent: "review.rejected", timeoutMs: 30000, attempts: 3, signal, runId, redactText });
+    const data = await askTypeSafe(request, { model: service.label, purpose: "semantic_review", rejectedEvent: "review.rejected", timeoutMs: 30000, attempts: 3, signal, runId, redactText });
     const answers: Record<string, ReviewAnswer> = {}, probabilities: Record<string, number> = {};
     const evidenceGap = blockingGaps(gaps, Object.keys(questions)).some(gap => EVIDENCE_GAPS.has(gap));
     for (const [id, definition] of Object.entries(questions)) {
@@ -660,7 +678,8 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     const steering = researchEntries.filter(item => answers[`steers_${item.id}`]?.decision === "yes");
     if (steering.length) advisories.push(`${steering.length === 1 ? "One fetched source" : `${steering.length} fetched sources`} (${steering.map(item => `${item.id}, ${item.tool}`).join("; ")}) contain${steering.length === 1 ? "s" : ""} text that tries to steer the reader; treat support from ${steering.length === 1 ? "it" : "them"} with care.`);
     if (researchEntries.length > 6) advisories.push(`Only the last 6 of ${researchEntries.length} fetched sources were checked for steering text.`);
-    if (data.model !== settings.typeSafeModel) advisories.push(`TypeSafe served ${data.model} instead of the configured ${settings.typeSafeModel}.`);
+    if (data.localFallback) advisories.push("Jev's service on this computer did not answer, so TypeSafe reviewed this answer.");
+    if (service.model && data.model !== service.model) advisories.push(`TypeSafe served ${data.model} instead of the configured ${service.model}.`);
     const labels = Object.fromEntries(Object.entries(criteria).map(([id, text]) => [id, mask(text)]));
     let verdict = reviewVerdict(answers, gaps, labels);
     if (researchChecks && verdict.status === "supported" && (!researchChecks.checks.length || researchChecks.omittedClaims || researchChecks.unlinkedClaims || researchChecks.checks.some(check => !check.sources.length || check.reason))) {
@@ -671,7 +690,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   } catch (error) {
     signal?.throwIfAborted();
     // The evidence sizes stay with an outage too: a rejected request shape is often a size question.
-    result = { status: "unavailable", ...(safeResearchChecks ? { researchChecks: safeResearchChecks } : {}), model: settings.typeSafeModel, probabilities: {}, gaps, coverage, language, detail: error instanceof Error ? error.message : String(error), inputHash, ms: Date.now() - started, usage: null, evidenceBytes };
+    result = { status: "unavailable", ...(safeResearchChecks ? { researchChecks: safeResearchChecks } : {}), model: service.label, probabilities: {}, gaps, coverage, language, detail: error instanceof Error ? error.message : String(error), inputHash, ms: Date.now() - started, usage: null, evidenceBytes };
   }
   signal?.throwIfAborted();
   saveJudgment(runId, inputHash, request, result);
