@@ -63,6 +63,25 @@ export function jevEnabled(part: JevPart, settings: HarnessSettings = harnessSet
 export const selfAdjustments = (): SelfAdjustment[] => parseAdjustments(getSetting("self.adjustments") || "");
 export const saveSelfAdjustments = (list: readonly SelfAdjustment[]) => setSetting("self.adjustments", serializeAdjustments(list));
 
+/**
+ * Since when the app has been the version it is now (process.env.SPARK_APP_VERSION, set when it was built; "" where it
+ * runs from source). What runs met under an earlier version may be what the update fixed: in the owner's own profile
+ * eight unfinished runs of one evening, of a fault fixed the next day, still stood against a bot a week later
+ * (2026-12-15). A rule that acts on the experience book therefore reads the runs from here on.
+ * 0: this profile has seen no change of version, so nothing is left out. The first reading after an update notes `now`.
+ */
+export function versionSince(now = Date.now()): number {
+  const version = process.env.SPARK_APP_VERSION || "";
+  let seen: { version?: unknown; since?: unknown } | null = null;
+  try { seen = JSON.parse(getSetting("app.version_seen") || "null"); } catch { /* A note that cannot be read is no note. */ }
+  const since = seen && typeof seen.version === "string" && typeof seen.since === "number" && Number.isFinite(seen.since) && seen.since >= 0
+    ? seen.since : null;
+  if (since !== null && seen!.version === version) return since;
+  const from = since === null ? 0 : now;
+  setSetting("app.version_seen", JSON.stringify({ version, since: from }));
+  return from;
+}
+
 /** Turning the outcome counts off also deletes the ones kept so far: the switch is how they are cleared. */
 export function saveHarnessSettings(settings: HarnessSettings) {
   setSetting("harness.settings", JSON.stringify(settings));
