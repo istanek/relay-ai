@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { READER_PAGES } from "./readingAllowance";
 import { addBotVersion, botVersion, botVersions, db, newId } from "../storage/db";
 import { taskTransaction } from "../storage/taskSchema";
 import { BOT_PRESETS, DEFAULT_BOT, type BotProfile, type BotVersion } from "./botTypes";
@@ -226,7 +227,8 @@ function protectedComputerInstruction(askForCommands: boolean): string {
 function readersInstruction(bot: BotProfile, roster: BotProfile[]): string[] {
   const mates = bot.teammates.flatMap(id => roster.filter(item => item.id === id));
   return ["You may give reading tasks with delegate_tasks to (bot_id: name, specialty):", `- ${bot.id}: yourself, for an independent part`,
-    ...mates.map(mate => `- ${mate.id}: ${mate.name}, ${mate.description}`)];
+    ...mates.map(mate => `- ${mate.id}: ${mate.name}, ${mate.description}`),
+    `Each may open at most ${READER_PAGES} pages for its part: give each a part it can cover with that.`];
 }
 function teamInstruction(bot: BotProfile, roster: BotProfile[]): string[] {
   const mates = bot.teammates.flatMap(id => roster.filter(item => item.id === id));

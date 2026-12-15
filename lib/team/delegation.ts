@@ -26,6 +26,7 @@ import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "../review/reviewPresentation";
 import { BYTES_PER_TOKEN } from "../harness/tokenBudget";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
+import { endReadingAllowance, grantReadingAllowance, readingNote } from "./readingAllowance";
 
 /**
  * outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises.
@@ -179,7 +180,11 @@ function runTeammate(entry: ReturnType<typeof beginRun>, kind: BatchEntry, conte
   const emit = kind.delegates ? nestedSteps(context.emit, entry.run.id, progress) : progress;
   const run = () => executeRun(entry, emit, { modelReasoning: context.modelReasoning });
   if (kind.outputs.length) return kind.delegates ? asDelegatingSpecialist(kind.outputs, run) : asSpecialist(kind.outputs, run);
-  return kind.commands ? asCommandWorker(run) : kind.delegates ? asDelegatingWorker(run) : asWorker(run);
+  if (kind.commands || kind.delegates) return kind.commands ? asCommandWorker(run) : asDelegatingWorker(run);
+  // Called in the role of the run that delegates: a worker's own teammate reads within a page allowance.
+  if (!isWorker()) return asWorker(run);
+  grantReadingAllowance(entry.run.id);
+  return asWorker(run).finally(() => endReadingAllowance(entry.run.id));
 }
 /** The steps of a delegating teammate's own teammates pass up to the chat that shows the teammate: nothing runs out
  * of sight. Nothing else of the teammate's stream does. */
@@ -343,7 +348,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       entries.push({ entry, task, outputs: outputsByTask[index], commands: commandsByTask[index], delegates: delegatesByTask[index] });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       recordDelegatedWork(entry.run.id, outputsByTask[index].length ? "files" : commandsByTask[index] ? "commands" : "read");
-      const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
+      const message = addMessage(conversation.id, "user", nested ? task.prompt + readingNote() : task.prompt, { runId: entry.run.id });
       for (const image of images) addAttachment(message.id, image);
     }
     db().exec("COMMIT");

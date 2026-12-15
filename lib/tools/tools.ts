@@ -11,6 +11,7 @@ import { handoffContext } from "../team/handoffContext";
 import { runToolOperation } from "./toolOperations";
 import { FILE_WRITERS, SCREEN_TOOLS, toolExecutionPolicy, toolSpec } from "./toolRegistry";
 import { detachedBatch, TEAMMATES_CONTINUE, TEAMMATES_WORKING } from "../team/detachedBatch";
+import { takePageRead } from "../team/readingAllowance";
 import { assertRunMayAct } from "../agent/runLifecycle";
 import { log } from "../platform/log";
 import { runEvidenceContract, runEvidenceIndex } from "../prompt/runEvidenceContext";
@@ -759,6 +760,8 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       return { result: { ...result, passesRemaining: remainingXPasses() }, detail: `${args.query} - ${result.sources.length} sources from X Search · ${Math.round(result.elapsedMs / 1000)}s${result.searchCalls ? ` · ${result.searchCalls} provider searches` : ""}` };
     }
     case "fetch_page": {
+      // A teammate's own teammate reads within a page allowance; a read that fails gives its page back.
+      const giveBack = takePageRead(context.runId);
       // Loopback and private hosts only when the user's own message names them (lib/tools/pageFetch.ts).
       const page = await fetchPage(args.url as string, context.signal, {
         allowPrivate: host => userNamedHost(context.conversationId, host),
@@ -768,7 +771,7 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
           log("info", "tool.read_retry", { runId: context.runId, tool: name, ...retry });
           context.progress?.("Reading the page again after a temporary connection or server problem.");
         },
-      });
+      }).catch(error => { giveBack(); throw error; });
       // While the user's own tab or window is this turn's page, a fetched copy must not pass for it.
       const separate = hasSelectedBrowserTarget(context.conversationId, context.bot?.id);
       return { result: separate ? { note: SEPARATE_COPY_NOTE, ...page } : page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };

@@ -9,6 +9,7 @@ import { asCommandWorker, asDelegatingSpecialist, asDelegatingWorker, asSpeciali
   executionPolicy, executionRole, isWorker, runsCommands, specialistOutputs, WORKER_INSTRUCTION, workerInstruction, workerToolAllowed, workerToolRefusal,
 } from "../lib/team/workerPolicy.ts";
 import { teamActivityPresentation } from "../lib/client/teamActivityPresentation.ts";
+import { readingNote } from "../lib/team/readingAllowance.ts";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { delegatedRuns } from "../lib/team/delegation.ts";
@@ -21,7 +22,7 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  closeDb(); delete globalThis.sparkDetachedBatches; delete globalThis.sparkTeammateWaits;
+  closeDb(); delete globalThis.sparkDetachedBatches; delete globalThis.sparkTeammateWaits; delete globalThis.sparkReadingAllowances;
   for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
   Object.assign(process.env, initial);
 });
@@ -76,6 +77,7 @@ test("the delegation tool offers delegate on a task, and a delegating teammate i
   const told = personaInstruction(forge, roster, true, true), plain = personaInstruction(forge, roster, true);
   assert.ok(told.startsWith(plain), "the worker's persona is as before, and the readers follow it");
   assert.match(told, /You may give reading tasks with delegate_tasks to \(bot_id: name, specialty\):\n- coder: yourself, for an independent part\n- spark: Spark, /);
+  assert.match(told, /\nEach may open at most 10 pages for its part: give each a part it can cover with that\.$/, "and how much each of them may read");
   assert.ok(!plain.includes("delegate_tasks"), "a worker that may not delegate is told nothing about it");
   // The teammate's own tool list still decides.
   const offers = bot => asDelegatingWorker(() => availableTools(bot)).some(tool => tool.function.name === "delegate_tasks");
@@ -91,7 +93,8 @@ const toolRows = body => body.messages.filter(message => message.role === "tool"
 function tree(lead, seen = []) {
   return (body, response) => {
     const user = text(body), part = /Part (one|two|three|four)/.exec(user)?.[0];
-    seen.push({ who: part ?? (user.includes("Task lead") ? "lead" : "other"), delegate: offered(body, "delegate_tasks"), told: JSON.stringify(body.messages).includes("give parts of it to up to three teammates") });
+    seen.push({ who: part ?? (user.includes("Task lead") ? "lead" : "other"), delegate: offered(body, "delegate_tasks"), told: JSON.stringify(body.messages).includes("give parts of it to up to three teammates"),
+      allowances: [...(globalThis.sparkReadingAllowances?.values() ?? [])].map(allowance => allowance.limit), note: user.includes("Reading allowance:") });
     if (part) return reply(response, { content: `${part} read.` });
     const rows = toolRows(body);
     if (!rows.length) return lead(response);
@@ -134,6 +137,19 @@ test("a teammate whose task says delegate gives reading tasks to teammates of it
   for (const run of readers) assert.ok(steps.includes(run.id), `the step of ${run.title} reached the owner's chat`);
   const nodes = teamActivitySnapshot(s.entry.run.id).nodes.map(node => node.runId ?? node.id);
   for (const id of [lead.runId, ...readers.map(run => run.id)]) assert.ok(nodes.includes(id), "the team panel has every run of the tree");
+  // A reader below a teammate has a page allowance (owner's word, 2026-12-15): it is told in its assignment, the
+  // allowance lasts as long as its run, and the lead, which is the owner's own teammate, has none.
+  for (const run of readers) {
+    const assignment = listMessages(run.conversation_id).find(row => row.role === "user").content;
+    assert.ok(assignment.endsWith(readingNote()), `${run.title} is told its allowance`);
+  }
+  assert.ok(!listMessages(lead.conversationId).find(row => row.role === "user").content.includes("Reading allowance"), "the lead is not a reader");
+  assert.deepEqual([first("lead").note, first("lead").allowances], [false, []], "nothing is granted before the lead delegates");
+  for (const part of ["Part one", "Part two"]) {
+    assert.equal(first(part).note, true, part);
+    assert.ok(first(part).allowances.length >= 1 && first(part).allowances.every(limit => limit === 10), `${part} reads within ten pages`);
+  }
+  assert.equal(globalThis.sparkReadingAllowances.size, 0, "the allowance ends with the reader's run");
 });
 
 test("without delegate on its task a teammate cannot delegate, and is told that it may only read", async () => {
