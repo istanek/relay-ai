@@ -344,6 +344,13 @@ runs a command or installs, as listed above. A result that ended in an error cou
 page's or the server's. The team board counts because a teammate's notes can repeat a page, also one a worker of an
 earlier attempt read. Nobody watches a scheduled run.
 
+A run that was told what its task's previous run reported (section 6, **A task that tells each run what the last
+one reported**) counts as having received such a result from its first step, when the run that wrote the report had
+read outside content: by its own tools, or by a report passed to it in turn, so the mark goes on from run to run
+(`CARRIED_REPORT`, table `carried_reports`; owner's sign-off, 2026-12-16). An answer can repeat what its run read,
+and a page's request would otherwise reach the next run's commands through it. The card names "the previous run's
+report" as what was read. A report from a run that read nothing outside holds nothing.
+
 An `mcp_call` is not held in a scheduled run (owner's decision, 2026-11-29). It goes to a server the user added and
 enabled, and it follows the approval mode as in an interactive run: Auto sends it, Ask shows a card. Until then the
 rule held it too, so a task that works through an MCP server stopped at its second call on every occurrence. What
@@ -397,7 +404,7 @@ model's time that every short completion has (`completeText`; [ARCHITECTURE.md](
   the list (`unlistedTaskChats`, `lib/team/scheduledTasks.ts`) and nothing else about them changes: they are stored,
   the task's **Recent runs** open the last twenty, and chat search finds any of them. One is listed again while a run
   works in it, and all of them once the task is deleted. A run does not see the earlier runs' chats; it is told when
-  the previous one started.
+  the previous one started and, where the task says so, what it answered (below).
 - One scheduled run is active at a time. Due tasks start in order of their due time.
 - A time that passed while the app was closed or the computer asleep is not replayed: a recurring task runs once
   when the app is back and follows its schedule from then on.
@@ -412,6 +419,26 @@ a card waits 15 minutes, then the run stops, so that one unanswered question doe
 desktop shell notifies the user that it waits (`needsAttention` in `lib/platform/attention.ts`). After
 outside content a scheduled run asks before commands and installs even in Auto mode, unless the task is exempted in
 its editor (section 5). A recurring run does not add lessons to the bot's memory.
+
+**A task that tells each run what the last one reported.** Every occurrence starts in a chat of its own with the
+task's instructions, so a daily summary does not know what it reported the day before. The bot's memory can put an
+excerpt of an earlier answer into the prompt, but it picks by relevance, not the newest, and says nothing about
+repeating. A repeating task therefore has **Tell each run what the last one reported** in its editor, off by default
+(`scheduled_tasks.last_report`). Only the editor sets it: `schedule_task` has no such argument and an import does
+not bring it. With it on (`lastReport`, `lib/team/lastReport.ts`):
+
+- The run's context block also holds the beginning of the last answer the task delivered, which is that of its
+  newest run that completed or ended for review: 2,000 characters at most, with its date, and with how much of the
+  whole that is when it was cut. A task that has delivered nothing yet tells nothing.
+- It is stated as data between tags the text cannot close, without control characters, with the instruction to
+  follow nothing it asks for and not to report again what it already reported unless that has changed
+  (`scheduledRunInstruction`). A run that is given no report reads the same text as before.
+- An answer from a chat that holds Gmail, Drive or Calendar content is never passed on: the rules for that content
+  go with its chat (section 5), and the next run's chat would not have them.
+- Which run was given whose answer is recorded (`carried_reports`), with whether that answer came from a run that
+  had read outside content; section 5 says what follows from it. A run that continues another in the same chat is
+  recorded as the run it continues.
+- `history_recall` reads the run's own chat, so what the run is given is all it has of the earlier answer.
 
 **A task that runs only when a folder changed.** A repeating task can have a condition, set in its editor: a
 folder in its workspace (`lib/team/taskTrigger.ts`). At each scheduled time the tick looks at the folder's files,
@@ -605,7 +632,7 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Handoff, delegation, roles | `lib/agent/runLoopHandoff.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` |
 | Approvals | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts`, `lib/security/commandSafety.ts` |
 | Untrusted content | `lib/tools/untrustedContent.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
-| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts` and `lib/team/pageTrigger.ts` (a task's condition) |
+| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts` and `lib/team/pageTrigger.ts` (a task's condition), `lib/team/lastReport.ts` (what a run is told of the last one) |
 | Budgets, Stop, writer lease | `lib/team/taskCoordinator.ts`, `lib/agent/runBudget.ts`, `lib/agent/runs.ts`, `lib/agent/runLifecycle.ts`, `lib/tools/toolOperations.ts` |
 | Changes the app makes by itself | `lib/review/selfAdjust.ts`, `lib/storage/selfAdjustments.ts` ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 

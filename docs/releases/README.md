@@ -9,7 +9,16 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.1.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.1.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A task can be told what it reported last time.** Every run of a scheduled task starts in a chat of its own, so
+  a daily summary did not know what it had said the day before. A repeating task has **Tell each run what the last
+  one reported** in its editor, off unless you turn it on: a run is then given the beginning of the last answer the
+  task delivered (2,000 characters at most) as information, with the request to report what is new. Protection
+  against outside content is tightened with it: when the earlier run had read a web page, search results or an MCP
+  result, the run that is told its report counts as having read them too, so its commands and installs wait for
+  approval unless the task's own switch lets them run. An answer from a chat with Gmail, Drive or Calendar content
+  is never passed on.
 
 ## Published releases
 

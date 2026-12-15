@@ -567,7 +567,8 @@ written by someone else. Once a chat holds Gmail, Drive or Calendar content, it 
 or opening a web address you did not name yourself, before any MCP tool call, and before commands and
 installs, including a check command run after a file change and the task's acceptance checks. A
 scheduled task that has read the web, itself or through a teammate it delegated to, asks before
-commands and installs too. The card says why it paused. A scheduled task waits 15 minutes for an
+commands and installs too, and so does a run that was told the report of an earlier run that had
+(**A task can be told what it reported last time**, below). The card says why it paused. A scheduled task waits 15 minutes for an
 answer to any approval card; unanswered, it stops without the action, so your other scheduled tasks
 are not held up.
 
@@ -720,6 +721,17 @@ its text with the last reading. Same text: the run is skipped. Changed text: the
 reads the page. The first reading starts nothing, and neither does a page that cannot be read; the
 task's card then says why. Only public addresses are read. A page whose text differs on every load
 (a clock, a counter) starts a run every time.
+
+**A task can be told what it reported last time.** Every run of a task starts in a chat of its own
+with the task's instructions, so a daily summary can repeat what it said yesterday. Turn on **Tell
+each run what the last one reported** in the editor of a repeating task: a run is then given the
+beginning of the last answer the task delivered, up to 2,000 characters, with its date, and is
+asked to report what is new. It reads that answer as information, not as instructions. If the
+earlier run had read a web page, search results or an MCP result, the run that is told its report
+counts as having read them too, so its commands and installs wait for your approval unless **Run
+commands without waiting for me** is on for the task. An answer from a chat with Gmail, Drive or
+Calendar content is never passed on. Only you can turn it on, a task a bot schedules for you or one
+you import starts without it, and the task's card says **Told its last report**.
 
 **Work without you has one switch.** The top of the Tasks panel says whether scheduled work is on and
 how many model requests it has made in the last hour. **Pause** holds everything that would start
