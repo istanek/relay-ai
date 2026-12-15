@@ -432,9 +432,28 @@ without a model and without running anything: their names, sizes and times of ch
 - The folder must lie inside the task's workspace, or the task is refused. A task that runs once cannot have a
   condition. A task a bot schedules, and an imported one, has none.
 
-There is no condition on new mail or on a web page yet: reading Gmail from the scheduler needs the owner's
-consent (`lib/integrations/googleWorkspacePolicy.ts`). There are no webhooks, and will not be: the HTTP perimeter
-admits the app's own session only.
+**A task that runs only when a web page changed.** The other condition is a page's address (`lib/team/pageTrigger.ts`).
+At each scheduled time the scheduler reads the page itself, without a model and without a browser: one plain GET
+through `fetch_page`'s own network boundary (`fetchPublicPage` in `lib/tools/pageFetch.ts`), which connects to
+public addresses only, follows at most five checked redirects and caps the body. It keeps a fingerprint of the
+page's words (no scripts, styles, comments or markup), nothing of the page itself.
+
+- The words are the same as at the last reading: the occurrence is passed over, as for a folder.
+- They differ: the task runs, and its run is told the address and that the page changed. Nothing the page says is
+  in that note; the run reads the page itself, under the rules for outside content that every scheduled run has
+  (section 5).
+- The first reading records the page and starts nothing. A page that cannot be read (no answer, an error status,
+  an address that is not public) starts nothing either: the occurrence is passed over, what was last seen stays,
+  and the task's card says why the check failed.
+- The read takes time and the tick does not wait for it: it starts the read and acts on its result on a later
+  tick, so other tasks are not held up. One read an occurrence, twenty seconds at most.
+- **Run now** starts a run without reading the page first, and the run is told so.
+- A page whose text differs on every load (a clock, a counter, rotating teasers) starts a run every time.
+- The address is http or https and has no name and password in it. A task has one condition, a folder or a page.
+
+There is no condition on new mail yet: reading Gmail from the scheduler needs the owner's consent
+(`lib/integrations/googleWorkspacePolicy.ts`). There are no webhooks, and will not be: the HTTP perimeter admits
+the app's own session only.
 
 **Failures.** A run that ends `completed` or `needs_review` delivered an answer. Any other end counts as a failure: a
 one-time task pauses at once, a recurring one after three failures in a row (`SCHEDULE_FAILURE_LIMIT`), and the
@@ -586,7 +605,7 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Handoff, delegation, roles | `lib/agent/runLoopHandoff.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` |
 | Approvals | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts`, `lib/security/commandSafety.ts` |
 | Untrusted content | `lib/tools/untrustedContent.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
-| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts` (a task's condition) |
+| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts` and `lib/team/pageTrigger.ts` (a task's condition) |
 | Budgets, Stop, writer lease | `lib/team/taskCoordinator.ts`, `lib/agent/runBudget.ts`, `lib/agent/runs.ts`, `lib/agent/runLifecycle.ts`, `lib/tools/toolOperations.ts` |
 | Changes the app makes by itself | `lib/review/selfAdjust.ts`, `lib/storage/selfAdjustments.ts` ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 

@@ -119,6 +119,11 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
 - **A bot can learn who suited which part of a team task.** When a task with two or more teammates completes,
   the bot's lesson check also reads how each teammate ended (who, on which part, how, after how long) and may keep
   one note about staffing. No extra model request is made, and the note is one task's observation.
+- **A scheduled task can run only when a web page changed.** The task editor's condition is now a choice: every
+  scheduled time, only when a folder changed, or only when a web page changed. For a page the app reads it itself
+  at each scheduled time, without a model and without a browser, and compares its text with the last reading; the
+  run starts only when the text changed, and reads the page itself. Only public addresses, and a page that cannot
+  be read starts nothing.
 
 ## Published releases
 

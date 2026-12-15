@@ -34,6 +34,11 @@ export function scheduledRunInstruction(info: ScheduledRunInfo): string {
  * are stated as data: quoted, without control characters, and at most twenty of each kind. */
 function triggerInstruction(trigger: TriggerChange | undefined): string {
   if (!trigger) return "";
+  if (trigger.kind === "page") {
+    const page = JSON.stringify(trigger.url);
+    return trigger.changed ? ` This run started because the web page ${page} changed since it was last checked. Nothing of the page is in this note: read it.`
+      : ` This task runs when the web page ${page} changed; this run was started by hand, without checking the page.`;
+  }
   const names = (list: string[]) => list.map(name => JSON.stringify(name.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200))).join(", ");
   const parts = [trigger.added.length ? `new: ${names(trigger.added)}` : "", trigger.changed.length ? `changed: ${names(trigger.changed)}` : "",
     trigger.removed.length ? `removed: ${names(trigger.removed)}` : ""].filter(Boolean);
