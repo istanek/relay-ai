@@ -128,7 +128,7 @@ is too wide is refused before any worker starts, with the reason.
 | Built-in browser | yes | yes |
 | Writes | no file, apart from screenshots the browser saves under `screenshots/` | also its assigned files, and only those, with `write_file`, `edit_file` or `generate_image` |
 | Runs commands | only when its task says `commands: true` (below) | no |
-| Delegates | only when its task says `delegate: true` (below), to teammates that only read | no |
+| Delegates | only when its task says `delegate: true` (below), to teammates that only read | the same |
 | Calls MCP tools, changes memory | no | no |
 | Runs alongside others | yes; one that runs commands has the folder to itself | yes: each writes only its own files |
 
@@ -150,13 +150,17 @@ sign-off of 2026-12-10, which loosens that module on purpose). The owner of the 
   parent settles its processes and releases its writer lease first (section 8), and the parent's earlier
   verification is cleared afterwards, because a command may have changed the files.
 
-**A consultation that delegates.** A task with `delegate: true` also gives its teammate `delegate_tasks`, to split
+**A teammate that delegates.** A task with `delegate: true` also gives its teammate `delegate_tasks`, to split
 a broad task among teammates of its own (`asDelegatingWorker` in `lib/team/workerPolicy.ts`; the owner's sign-off
 of 2026-12-14, which loosens that module on purpose). The owner of the task decides it for each task.
 
-- It stays a consultation in everything else: it changes no file, runs no command, and answers for the whole
-  task: what its teammates return it reports as its own findings. A task that may delegate has neither `outputs`
-  nor `commands`.
+- Without `outputs` it stays a consultation in everything else: it changes no file, runs no command, and answers
+  for the whole task: what its teammates return it reports as its own findings.
+- With `outputs` it is a specialist that delegates (`asDelegatingSpecialist`; the owner's sign-off of 2026-12-15,
+  a second loosening on purpose): it writes its assigned files, and only those, from what its teammates return.
+  In the owner's trial of that day the owner bot asked for exactly this, was refused, and ran the teammate twice,
+  once to collect and once to write. A task that may delegate still has no `commands`: that pair is refused
+  before anything starts.
 - The teammates below it only read. A batch of its own with `outputs`, `commands` or `delegate` is refused before
   anything starts, and so is a fourth teammate, so a task's tree is two levels deep at most and nothing below the
   owner's own teammates writes or runs anything.

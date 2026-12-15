@@ -281,7 +281,7 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   it needs commands among its own tools, and it has the working folder to itself while it works. The
   bot that delegates can also let a teammate split one broad task among up to three teammates of
   its own: those only read and advise, nobody below them delegates, and the teammate reports what
-  they found as its own result. The caller weighs what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
+  they found as its own result, or writes the file it was asked for from it. The caller weighs what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
   it has now, the bot that delegates also reads how they ended: how many came back with a result
   and how many did not. The **Team** tab of the side panel shows this work as it happens: the card
   of the bot that delegates counts its subagents, every card names the model and connection its

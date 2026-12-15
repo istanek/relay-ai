@@ -77,7 +77,8 @@ Cards of retrieved sources are never merged into a bot's card. The grouping is d
 recorded runs are unchanged, and it does not claim that a later run resumed an earlier one.
 
 **A level for a teammate's own teammates.** The one exception to a card per bot is a teammate that delegates (a
-task given with `delegate`, see [AUTONOMY.md](AUTONOMY.md)): the runs it started have cards of their own, one per
+task given with `delegate`, see [AUTONOMY.md](AUTONOMY.md), whether it only reads or also writes its files): the
+runs it started have cards of their own, one per
 bot, a level below its card, with the lines of assignment from it. So the map is the task's tree, also where one bot
 works on both levels: a bot that has a task from the owner and reads for the delegating teammate has two cards, and
 the delegating teammate's card is its one coordinating run, whose **Open worker chat** opens the chat in which it is
