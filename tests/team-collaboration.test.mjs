@@ -169,6 +169,9 @@ test('a delegated run says what it may do, and one waiting for the working folde
   assert.deepEqual(['Run the tests', 'Build it', 'Write the notes', 'Read the docs', 'Delegated before the record'].map(task => nodes[task].work),
     ['commands', 'commands', 'files', 'read', undefined]);
   assert.equal(nodes['Team fixture'].work, undefined, "the task's own run is not delegated work");
+  // The card's role follows the work: the one that writes its files is a specialist, the others are consulted.
+  assert.deepEqual(['Run the tests', 'Build it', 'Write the notes', 'Read the docs', 'Delegated before the record', 'Team fixture'].map(task => nodes[task].role),
+    ['Consultation', 'Consultation', 'Specialist', 'Consultation', 'Consultation', 'Orchestrator']);
   assert.equal(nodes['Run the tests'].status, 'Running a command');
   assert.deepEqual([nodes['Build it'].status, nodes['Build it'].state], ['Waiting for its turn', 'working']);
   assert.match(nodes['Build it'].detail, /runs commands has the working folder to itself/);

@@ -26,6 +26,12 @@ function identity(snapshot: string | null, fallback: string): BotIdentity {
   try { const bot = JSON.parse(snapshot || ""); if (bot && typeof bot.id === "string" && typeof bot.name === "string" && typeof bot.avatar === "string" && typeof bot.color === "string") return botIdentity(bot); } catch { /* Old runs can lack a snapshot. */ }
   try { return botIdentity(getBot(fallback)); } catch { return { id: fallback, name: "Former agent", avatar: "?", color: "#9999a5" }; }
 }
+/**
+ * What a delegated run is called on its card. A coding worker implements; a teammate that writes its assigned files is
+ * a specialist (the owner's word of 2026-12-15: beside "Writes files" the card said "Consultation"); every other one,
+ * and a run delegated before its work was recorded, is consulted.
+ */
+const delegatedRole = (row: Row) => row.coding ? "Implementation" : row.work === "files" ? "Specialist" : "Consultation";
 const WAITING_DETAIL = "A teammate that runs commands has the working folder to itself. "
   + "This one starts when the teammates it waits for have finished.";
 /** Read the current attempt and its actual descendants. No fabricated planned workers or inferred context edges. */
@@ -67,7 +73,7 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
       : row.phase === "model_output" ? "Responding" : row.phase === "step" ? row.step_label || "Working" : row.phase === "finishing" ? "Finishing" : "Preparing";
     const original = identity(row.bot_snapshot, row.bot_id), bot = identity(row.actor || row.bot_snapshot, row.bot_id);
     return { id: row.id, runId: row.id, conversationId: row.conversation_id, bot,
-      role: row.id === runId ? row.child_count ? "Orchestrator" : "Task owner" : row.coding ? "Implementation" : "Consultation",
+      role: row.id === runId ? row.child_count ? "Orchestrator" : "Task owner" : delegatedRole(row),
       task: (row.task || row.title).slice(0, 180), status, ...(row.error ? { error: row.error.slice(0, 1000) } : {}),
       state: row.status === "running" ? row.cancel_requested ? "stopped" : row.approval ? "attention" : "working" : row.status === "completed" ? "completed" : row.status === "stopped" ? "stopped" : "attention",
       detail: row.status === "needs_review" ? "This run ended with unresolved checks or findings. Open Run details in the chat to see what needs attention."

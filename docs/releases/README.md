@@ -13,6 +13,9 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **The team view calls a teammate that writes files a specialist.** Its card said **Consultation** beside
+  **Writes files**; it now says **Specialist**. A teammate that only reads, or runs commands to check, is still a
+  consultation.
 - **Relay looks after the bots' notes.** Once a day, when nothing is running, notes the agent wrote that repeat
   another note are set aside, and, once a memory holds 70 of its 100 notes, notes no run was given for 60 days. A
   note you wrote and a note shared with the project are never moved, at most five notes a day are, and nothing is
