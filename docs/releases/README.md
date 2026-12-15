@@ -9,7 +9,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.1.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.1.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A run nobody answered says so.** A scheduled run that waits for your approval stops after 15 minutes without
+  the action, and a run you started after 24 hours. Its chat said only **Stopped**, as for a run you stopped
+  yourself; what had happened was in the Tasks panel and in a notification. The chat now says that nobody answered
+  its approval and what **Continue task** does: it starts the run again from the saved progress as a run you
+  started, so the action asks again in Ask mode and goes ahead in Auto mode unless it is one that always asks.
+  Nothing about approvals themselves changed.
 
 ## Published releases
 
