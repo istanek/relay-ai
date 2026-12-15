@@ -40,22 +40,53 @@ function delegatedWork(group: TeamActivityNode[], snapshot: TeamActivitySnapshot
   return { ...(tasks.length ? { tasks } : {}), ...(started.length ? { subagents: subagentSummary(started) } : {}) };
 }
 
-/** One current-task card per bot; every actual assignment remains inspectable. Never rewrite the saved run graph. */
-export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamActivitySnapshot {
-  const groups = new Map<string, TeamActivityNode[]>(), aliases = new Map<string, string>();
-  for (const node of snapshot.nodes) {
+/**
+ * Which card a run belongs to. One card per bot, except below a teammate that delegates: a teammate that reads or
+ * writes its assigned files, is not the task's own run and gave this run its task. Its readers have cards of their
+ * own, a level below its card, so the tree of the task is the tree on the map, also where one bot works on both levels.
+ */
+function cardKeys(snapshot: TeamActivitySnapshot) {
+  const byId = new Map(snapshot.nodes.map(node => [node.id, node])), keys = new Map<string, string>();
+  /** The delegating teammate that gave this run its task; undefined for a run the task's own run started. */
+  const lead = (node: TeamActivityNode): TeamActivityNode | undefined => {
+    const from = byId.get(snapshot.edges.find(edge => edge.kind === "assignment" && edge.to === node.id)?.from ?? "");
+    return from && from.id !== snapshot.runId && (from.work === "read" || from.work === "files") ? from : undefined;
+  };
+  const key = (node: TeamActivityNode): string => {
     // Retrieved history is context, not another assignment of the current task.
-    const key = node.state === "source" ? `source:${node.id}` : `bot:${node.bot.id}`;
-    const group = groups.get(key) ?? [];
+    if (node.state === "source") return `source:${node.id}`;
+    if (!keys.has(node.id)) {
+      keys.set(node.id, node.bot.id);
+      const from = lead(node);
+      if (from) keys.set(node.id, `${key(from)}>${node.bot.id}`);
+    }
+    return keys.get(node.id)!;
+  };
+  return { key, lead };
+}
+/**
+ * What a card a level below a delegating teammate says in place of its role: whom it reads for. The same bot can
+ * stand on both levels, and the lines alone did not say which card is whose (the owner's trial of 2026-12-15: "prijde
+ * mi to uz zmateny").
+ */
+const readerRole = (node: TeamActivityNode, lead: TeamActivityNode) =>
+  lead.bot.id === node.bot.id ? "Reads a part for itself" : `Reads for ${lead.bot.name}`;
+
+/** One current-task card per bot and level; every actual assignment remains inspectable. Never rewrite the saved run graph. */
+export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamActivitySnapshot {
+  const groups = new Map<string, TeamActivityNode[]>(), aliases = new Map<string, string>(), cards = cardKeys(snapshot);
+  for (const node of snapshot.nodes) {
+    const key = cards.key(node), group = groups.get(key) ?? [];
     group.push(node); groups.set(key, group);
   }
-  for (const group of groups.values()) {
-    const id = group.find(node => node.id === snapshot.runId)?.id ?? (group[0].state === "source" ? group[0].id : `agent:${group[0].bot.id}`);
+  for (const [key, group] of groups) {
+    const id = group.find(node => node.id === snapshot.runId)?.id ?? (group[0].state === "source" ? group[0].id : `agent:${key}`);
     group.forEach(node => aliases.set(node.id, id));
   }
   const nodes = [...groups.values()].map(group => {
-    const delegated = delegatedWork(group, snapshot);
-    if (group.length === 1) return { ...group[0], id: aliases.get(group[0].id)!, ...delegated };
+    const delegated = delegatedWork(group, snapshot), lead = cards.lead(group[0]);
+    const reads = lead ? { role: readerRole(group[0], lead) } : {};
+    if (group.length === 1) return { ...group[0], id: aliases.get(group[0].id)!, ...delegated, ...reads };
     const active = group.filter(node => node.state === "working" || node.state === "attention" && node.ended === null);
     const attention = group.filter(node => node.state === "attention"), completed = group.filter(node => node.state === "completed"), stopped = group.filter(node => node.state === "stopped");
     const stopping = stopped.filter(node => node.ended === null);
@@ -78,7 +109,7 @@ export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamAc
     }));
     const starts = group.flatMap(node => node.started === null ? [] : [node.started]);
     return { ...primary, id: aliases.get(primary.id)!, state, status,
-      role: root?.role ?? (roles.length === 1 ? roles[0] : "Multiple roles"),
+      role: root?.role ?? reads.role ?? (roles.length === 1 ? roles[0] : "Multiple roles"),
       detail: `${group.length} assignments in this task. Each assignment keeps its own result and evidence.`, assignmentSummary: counts,
       started: starts.length ? Math.min(...starts) : null,
       ended: active.length || stopping.length ? null : maximum(group.map(node => node.ended)),

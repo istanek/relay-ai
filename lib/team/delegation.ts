@@ -3,7 +3,8 @@ import { beginRun, ownRunSignal } from "../agent/runs";
 import { detachBatch, detachedBatch, takeDetachedBatch, watchForUser } from "./detachedBatch";
 import { hasQueuedMessages } from "../agent/steering";
 import { executeRun, runAnswer } from "../agent/execution";
-import { asCommandWorker, asSpecialist, asWorker, isWorker } from "./workerPolicy";
+import { asCommandWorker, asDelegatingSpecialist, asDelegatingWorker, asSpecialist, asWorker, delegatesFurther, isWorker } from "./workerPolicy";
+import type { Emit, StreamEvent } from "../types";
 import { existsSync } from "node:fs";
 import { resolveInside } from "../tools/workspace";
 import { quiesceRunResources } from "../agent/runResources";
@@ -19,21 +20,26 @@ import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "../models/localModels";
 import { contextLimit, resolveEndpoint } from "../models/provider";
 import { statedConcurrency } from "../models/inferenceAdmission";
-import { MAX_WIDTH, placesServed, widthProblem, type WorkerSeat } from "./delegationWidth";
+import { BASE_WIDTH, MAX_WIDTH, placesServed, widthProblem, type WorkerSeat } from "./delegationWidth";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "../tools/imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "../review/reviewPresentation";
 import { BYTES_PER_TOKEN } from "../harness/tokenBudget";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
+import { endReadingAllowance, grantReadingAllowance, readingNote } from "./readingAllowance";
 
 /**
  * outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises.
  * commands: the teammate may also run commands in the workspace to test or check what it reports (workerPolicy.ts
  * asCommandWorker, owner's sign-off 2026-12-10). A command can change anything there, so it has the folder to itself
  * (workspaceTurns below).
+ * delegate: the teammate may give parts of its task to up to three teammates of its own, who only read
+ * (workerPolicy.ts asDelegatingWorker, owner's sign-off 2026-12-14). One level: nobody below it delegates. With
+ * outputs it also writes those files from what they return (asDelegatingSpecialist, owner's sign-off 2026-12-15);
+ * with commands it is refused.
  */
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[];
-  commands?: boolean };
+  commands?: boolean; delegate?: boolean };
 
 const MAX_OUTPUTS = 8;
 
@@ -147,6 +153,49 @@ function batchPlaces(tasks: DelegatedTask[], parent: AgentRun, context: ToolCont
 }
 
 /**
+ * Which tasks of a batch let their teammate delegate parts of them, and what a teammate that delegates may ask for.
+ * nested: the batch is a teammate's own (delegatesFurther). Its teammates only read: a file, a command or a third
+ * level below a teammate would be work the owner neither assigned nor reviews.
+ */
+function delegatingTasks(tasks: DelegatedTask[], outputsByTask: string[][], nested: boolean): boolean[] {
+  const delegates = tasks.map(task => task.delegate === true);
+  const more = (index: number) => tasks[index].commands === true || outputsByTask[index].length > 0;
+  if (nested) {
+    if (tasks.length > BASE_WIDTH) throw new Error(`A teammate gives tasks to at most ${BASE_WIDTH} teammates of its own. Nothing was started.`);
+    if (tasks.some((_, index) => delegates[index] || more(index))) {
+      throw new Error("Teammates of a teammate only read and advise: no outputs, no commands and no further delegation. Nothing was started.");
+    }
+  }
+  if (delegates.some((flag, index) => flag && tasks[index].commands === true)) {
+    throw new Error("A task that may delegate (delegate) runs no commands (commands). Nothing was started.");
+  }
+  return delegates;
+}
+const NO_PARENT = "Delegation requires an active parent run.";
+/** What a task of a batch lets its teammate do beyond reading: write these files, run commands, or delegate. */
+type BatchEntry = { outputs: string[]; commands: boolean; delegates: boolean };
+/** Runs one teammate in the role its task gave it (lib/team/workerPolicy.ts). A worker is part of its parent's task: a
+ * Reasoning change made while the task runs applies from the next message. */
+function runTeammate(entry: ReturnType<typeof beginRun>, kind: BatchEntry, context: ToolContext, progress: (event: StreamEvent) => void) {
+  const emit = kind.delegates ? nestedSteps(context.emit, entry.run.id, progress) : progress;
+  const run = () => executeRun(entry, emit, { modelReasoning: context.modelReasoning });
+  if (kind.outputs.length) return kind.delegates ? asDelegatingSpecialist(kind.outputs, run) : asSpecialist(kind.outputs, run);
+  if (kind.commands || kind.delegates) return kind.commands ? asCommandWorker(run) : asDelegatingWorker(run);
+  // Called in the role of the run that delegates: a worker's own teammate reads within a page allowance.
+  if (!isWorker()) return asWorker(run);
+  grantReadingAllowance(entry.run.id);
+  return asWorker(run).finally(() => endReadingAllowance(entry.run.id));
+}
+/** The steps of a delegating teammate's own teammates pass up to the chat that shows the teammate: nothing runs out
+ * of sight. Nothing else of the teammate's stream does. */
+function nestedSteps(emit: Emit | undefined, runId: string, also: (event: StreamEvent) => void) {
+  return (event: StreamEvent) => {
+    also(event);
+    if (emit && event.type === "stage" && delegatedRuns(runId).some(run => run.id === event.id)) emit(event);
+  };
+}
+
+/**
  * Which tasks of a batch let their teammate run commands, after the parent has let go of the workspace for the
  * teammates that will use it. A specialist writes files and a command can change them, so the coordinator must not
  * hold the folder while it waits for either; a task cannot be both.
@@ -251,7 +300,9 @@ export async function collectDetachedBatch(context: ToolContext): Promise<unknow
  * while the teammates go on (StillWorking); the run's own signal, not the step's, is what stops them. */
 export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext) {
   const parent = context.runId ? getRun(context.runId) : null;
-  if (isWorker() || !parent || parent.status !== "running" || parent.conversation_id !== context.conversationId || !context.signal) throw new Error("Delegation requires an active parent run.");
+  // A teammate delegates only when its own task said so (workerPolicy.ts delegatesFurther).
+  const nested = isWorker(), refused = nested && !delegatesFurther();
+  if (refused || !parent || parent.status !== "running" || parent.conversation_id !== context.conversationId || !context.signal) throw new Error(NO_PARENT);
   context.signal.throwIfAborted();
   if (detachedBatch(parent.id)) throw new Error("Teammates of the earlier batch are still working. Their results arrive first; no new batch was started.");
   // Stop, the run's time limit and the app's end stop the teammates. "Send now" interrupts the owner's step only.
@@ -272,11 +323,12 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     prepared.push({ task, images: await taskImages(task, context, parent.workspace) });
   }
   const outputsByTask = assignedOutputs(tasks, parent.workspace, Boolean(codingTask(parent.id)));
+  const delegatesByTask = delegatingTasks(tasks, outputsByTask, nested);
   const commandsByTask = await freeWorkspace(parent.id, tasks, outputsByTask);
   context.signal.throwIfAborted();
   const allowance = answerAllowance(contextLimit(resolveEndpoint(context.endpoint || parent.endpoint)), tasks.length);
   // Reserve the complete batch synchronously, before any provider request.
-  const entries: { entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string }; outputs: string[]; commands: boolean }[] = [];
+  const entries: (BatchEntry & { entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string } })[] = [];
   db().exec("BEGIN IMMEDIATE");
   try {
     assertGoogleConversationAccess(context.conversationId, sender.id);
@@ -293,10 +345,10 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       // Consultations inherit the configured deadline and shared task allowance,
       // including unlimited settings; read-only work has no separate hidden timer.
       const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, undefined, { parentRunId: parent.id });
-      entries.push({ entry, task, outputs: outputsByTask[index], commands: commandsByTask[index] });
+      entries.push({ entry, task, outputs: outputsByTask[index], commands: commandsByTask[index], delegates: delegatesByTask[index] });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       recordDelegatedWork(entry.run.id, outputsByTask[index].length ? "files" : commandsByTask[index] ? "commands" : "read");
-      const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
+      const message = addMessage(conversation.id, "user", nested ? task.prompt + readingNote() : task.prompt, { runId: entry.run.id });
       for (const image of images) addAttachment(message.id, image);
     }
     db().exec("COMMIT");
@@ -304,7 +356,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     db().exec("ROLLBACK"); for (const { entry } of entries) entry.dispose(); throw error;
   }
   const turn = workspaceTurns();
-  const batch = Promise.all(entries.map(async ({ entry, task, outputs, commands }) => {
+  const batch = Promise.all(entries.map(async ({ entry, task, outputs, commands, delegates }) => {
     const specialist = outputs.length > 0, { start, finish } = turn(specialist ? "files" : commands ? "commands" : "read");
     const cancel = () => entry.controller.abort(runSignal.reason);
     runSignal.addEventListener("abort", cancel, { once: true });
@@ -314,9 +366,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const step = { id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, icon: "list" }, stepDetail = `Delegated by ${sender.name}`;
       context.emit?.({ type: "stage", ...step, detail: stepDetail, state: "active" });
       await start;
-      // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
-      const run = () => executeRun(entry, childWriteProgress(context.emit, step, stepDetail), { modelReasoning: context.modelReasoning });
-      const result = await (specialist ? asSpecialist(outputs, run) : commands ? asCommandWorker(run) : asWorker(run));
+      const result = await runTeammate(entry, { outputs, commands, delegates }, context, childWriteProgress(context.emit, step, stepDetail));
       // A command may have changed the files: the parent's earlier verification no longer covers them.
       if (commands) { releaseWorkspaceWriter(entry.run.id); saveVerification(context.conversationId, null); }
       if (specialist) {

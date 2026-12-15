@@ -106,6 +106,12 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   to the request or opened by the bot, is no longer sent and shows **Jev: Not checked**, as an answer that rests on
   the shared screen already did. A request that also carries a document, and a run with any result in text, is
   still reviewed.
+- **A teammate can split its task among teammates of its own.** The bot that delegates can mark a task so that
+  its teammate may give parts of it to up to three teammates, who only read and advise; nobody below them
+  delegates. The teammate reports what they found as its own result, or writes the file it was asked for from it;
+  it runs no commands. Each of the teammates below it may open at most ten web pages. Every run counts against the
+  task's one request allowance, Stop reaches all of them and the team panel shows the whole tree. Until now a
+  delegated run could never delegate.
 
 ## Published releases
 
