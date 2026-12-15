@@ -117,7 +117,9 @@ repeat it.
   change are watched, and why every number here is a choice rather than a test of significance.
 - A run is counted for the model it started on, also when a handoff inside it moved the work to another bot's model.
 - Delegated work is one kind: a coding worker, a teammate that writes files and one that only reads share a level.
-- Runs from before guards were counted, and the runs kept of deleted chats, have outcomes only and are not read.
+- Runs from before guards were counted, and runs of chats deleted before 2026-12-15, have outcomes only and are
+  not read. A run of a chat deleted since then is kept with what it met and counts like any other
+  ([TEAM-OUTCOMES.md](TEAM-OUTCOMES.md), "Runs of deleted chats").
 - Nothing here touches a limit, an approval, a permission or a security module, and no change adds power.
 
 ## Where the code is
