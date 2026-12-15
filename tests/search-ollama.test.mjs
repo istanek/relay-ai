@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clearSearchKeyRejections, search, searchKeyRejection, searchReady } from "../lib/tools/search.ts";
+import { clearSearchKeyRejections, search, searchKeyRejection, searchReady, SNIPPET_CHARS } from "../lib/tools/search.ts";
 import { connectionSettings } from "../lib/models/connections.ts";
 import { closeDb, createConversation } from "../lib/storage/db.ts";
 import { classifyFailure } from "../lib/tools/failures.ts";
@@ -213,4 +213,24 @@ test("Google Custom Search's 400 for an invalid key is a refused key; another 40
   body = { error: { code: 400, message: "Request contains an invalid argument.", errors: [{ reason: "invalid" }], status: "INVALID_ARGUMENT" } };
   await assert.rejects(executeTool("web_search", { query: "Current research" }, { conversationId }), /rejected this request\. Check the API key, engine ID/);
   assert.equal(searchKeyRejection("google-cse"), null, "a wrong engine ID is not a refused key");
+});
+
+test("a search result hands on a bounded snippet, however much text the provider returned for it", async () => {
+  // Ollama's search returns a page's whole text as a result's content. In the owner's runs up to 2026-12-15 one
+  // web_search result averaged 250,000 characters, and every later request of the run carried it again.
+  setup(); process.env.SEARCH_OLLAMA_KEY = "test-ollama-search-key";
+  const page = "Whole page. ".repeat(60000), exact = "x".repeat(SNIPPET_CHARS), split = `${"y".repeat(SNIPPET_CHARS - 1)}\u{1F600} and more`;
+  globalThis.fetch = async () => Response.json({ results: [{ ...validResult, content: page }, validResult,
+    { ...validResult, title: "Exact", content: exact }, { ...validResult, title: "Split", content: split }] });
+  const results = await search("Current research", 4);
+  assert.equal(page.length, 720000);
+  assert.equal(results[0].snippet, `${page.slice(0, SNIPPET_CHARS).trimEnd()}…`, "the start of the text, marked as cut");
+  assert.ok(results[0].snippet.length <= SNIPPET_CHARS + 1);
+  assert.equal(results[1].snippet, "Search evidence.", "a short snippet is handed on as it came");
+  assert.equal(results[2].snippet, exact, "text of exactly the bound is not marked as cut");
+  assert.equal(results[3].snippet, `${"y".repeat(SNIPPET_CHARS - 1)}…`, "a character is not cut in half");
+  const conversationId = createConversation("Bounded search").id;
+  const { result } = await executeTool("web_search", { query: "Current research", count: 4 }, { conversationId });
+  assert.ok(JSON.stringify(result).length < 4 * (SNIPPET_CHARS + 1000), "what the model reads of one search is bounded");
+  assert.equal(result.results.length, 4, "every result is still there, with its address to fetch");
 });

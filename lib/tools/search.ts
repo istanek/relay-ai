@@ -254,9 +254,19 @@ export async function searchOllama(query: string, count = 6, signal?: AbortSigna
   }));
 }
 
+/**
+ * The most of one result's text that a search hands on. A snippet says whether a result is worth opening; the page
+ * itself comes from fetch_page, which has its own bound. Ollama's search returns each page's whole text as the
+ * result's content: in the owner's runs up to 2026-12-15 a web_search result averaged 250,000 characters and the
+ * largest was 1.1 million, and a run sends every earlier result again with each later request.
+ */
+export const SNIPPET_CHARS = 2000;
+const boundSnippets = (results: SearchResult[]): SearchResult[] => results.map(result => result.snippet.length <= SNIPPET_CHARS ? result
+  : { ...result, snippet: `${result.snippet.slice(0, SNIPPET_CHARS).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…` });
+
 export async function search(query: string, count = 6, signal?: AbortSignal): Promise<SearchResult[]> {
   const provider = searchProvider();
-  try { return await searchWith(provider, query, count, signal); } catch (error) {
+  try { return boundSnippets(await searchWith(provider, query, count, signal)); } catch (error) {
     // The first refusal is kept, with its time, until the key changes or search settings are saved.
     if (error instanceof SearchKeyRejectedError && !searchKeyRejection(provider)) keyRejections().set(provider, { fingerprint: keyFingerprint(provider), since: Date.now(), message: error.message });
     throw error;
@@ -278,7 +288,7 @@ export async function agentSearch(query: string, count = 6, signal?: AbortSignal
     }
   }
   try {
-    return { results: await searchDuckDuckGo(query, count, signal), provider: "duckduckgo",
+    return { results: boundSnippets(await searchDuckDuckGo(query, count, signal)), provider: "duckduckgo",
       note: `${rejected} These results come from DuckDuckGo instead. Tell the user once that the key needs replacing in Settings > Jev, X & search; do not retry ${provider}.` };
   } catch (error) {
     signal?.throwIfAborted();

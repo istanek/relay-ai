@@ -13,6 +13,11 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A web search no longer fills the conversation with whole pages.** Ollama's search returns the whole text of
+  every page it finds, and Relay handed all of it to the model: one search result averaged 250,000 characters in the
+  owner's runs and the largest was 1.1 million, sent again with every later request of the run. A result now
+  carries at most 2,000 characters of its text; the page is read with fetch_page as before. In a trial of
+  2026-12-15 three teammates that searched the web used 2.3 to 2.7 million input tokens each.
 - **Relay looks after the bots' notes.** Once a day, when nothing is running, notes the agent wrote that repeat
   another note are set aside, and, once a memory holds 70 of its 100 notes, notes no run was given for 60 days. A
   note you wrote and a note shared with the project are never moved, at most five notes a day are, and nothing is
