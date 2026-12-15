@@ -76,6 +76,14 @@ details list every assignment with its task, status, role, who assigned it, its 
 Cards of retrieved sources are never merged into a bot's card. The grouping is display only: the endpoint and the
 recorded runs are unchanged, and it does not claim that a later run resumed an earlier one.
 
+**A level for a teammate's own teammates.** The one exception to a card per bot is a teammate that delegates (a
+task given with `delegate`, see [AUTONOMY.md](AUTONOMY.md)): the runs it started have cards of their own, one per
+bot, a level below its card, with the lines of assignment from it. So the map is the task's tree, also where one bot
+works on both levels: a bot that has a task from the owner and reads for the delegating teammate has two cards, and
+the delegating teammate's card is its one coordinating run, whose **Open worker chat** opens the chat in which it is
+the task's own run and its readers are its teammates. Without this the readers' runs were merged into the cards of
+the first level and the second level could not be seen (found in the owner's trial of 2026-12-15).
+
 **The model on the cards.** Under its role a card names the model its run was started with and that model's
 connection, for example `glm-5.3-flash · GB300`, so a card that waits for a model says which one. The name of the
 connection is the one in Settings; the connection's ID stands in once it is no longer configured. A bot with several
@@ -126,8 +134,8 @@ Under the map, a footer shows the stage of the whole task: Intake, Assign, Work,
 
 - `tests/team-collaboration.test.mjs`: the snapshot, its edges, stages, approval and Stop, context records, what a
   delegated run may do, its wait for the working folder, and each run's model and connection.
-- `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot, the rows of delegated runs and the
-  count of subagents.
+- `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot, the level below a teammate that
+  delegates, the rows of delegated runs and the count of subagents.
 - `tests/delegation-commands.test.mjs`: a real delegation records what each teammate may do.
 - `tests/team-board.test.mjs`: the line for notes read from the team board.
 - `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).

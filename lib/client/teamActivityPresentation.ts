@@ -40,17 +40,36 @@ function delegatedWork(group: TeamActivityNode[], snapshot: TeamActivitySnapshot
   return { ...(tasks.length ? { tasks } : {}), ...(started.length ? { subagents: subagentSummary(started) } : {}) };
 }
 
-/** One current-task card per bot; every actual assignment remains inspectable. Never rewrite the saved run graph. */
-export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamActivitySnapshot {
-  const groups = new Map<string, TeamActivityNode[]>(), aliases = new Map<string, string>();
-  for (const node of snapshot.nodes) {
+/**
+ * Which card a run belongs to. One card per bot, except below a teammate that delegates: a read-only teammate that is
+ * not the task's own run and gave this run its task. Its readers have cards of their own, a level below its card, so
+ * the tree of the task is the tree on the map, also where one bot works on both levels.
+ */
+function cardKeys(snapshot: TeamActivitySnapshot): (node: TeamActivityNode) => string {
+  const byId = new Map(snapshot.nodes.map(node => [node.id, node])), keys = new Map<string, string>();
+  const giver = (node: TeamActivityNode) => byId.get(snapshot.edges.find(edge => edge.kind === "assignment" && edge.to === node.id)?.from ?? "");
+  const key = (node: TeamActivityNode): string => {
     // Retrieved history is context, not another assignment of the current task.
-    const key = node.state === "source" ? `source:${node.id}` : `bot:${node.bot.id}`;
-    const group = groups.get(key) ?? [];
+    if (node.state === "source") return `source:${node.id}`;
+    if (!keys.has(node.id)) {
+      keys.set(node.id, node.bot.id);
+      const from = giver(node);
+      if (from && from.id !== snapshot.runId && from.work === "read") keys.set(node.id, `${key(from)}>${node.bot.id}`);
+    }
+    return keys.get(node.id)!;
+  };
+  return key;
+}
+
+/** One current-task card per bot and level; every actual assignment remains inspectable. Never rewrite the saved run graph. */
+export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamActivitySnapshot {
+  const groups = new Map<string, TeamActivityNode[]>(), aliases = new Map<string, string>(), cardKey = cardKeys(snapshot);
+  for (const node of snapshot.nodes) {
+    const key = cardKey(node), group = groups.get(key) ?? [];
     group.push(node); groups.set(key, group);
   }
-  for (const group of groups.values()) {
-    const id = group.find(node => node.id === snapshot.runId)?.id ?? (group[0].state === "source" ? group[0].id : `agent:${group[0].bot.id}`);
+  for (const [key, group] of groups) {
+    const id = group.find(node => node.id === snapshot.runId)?.id ?? (group[0].state === "source" ? group[0].id : `agent:${key}`);
     group.forEach(node => aliases.set(node.id, id));
   }
   const nodes = [...groups.values()].map(group => {

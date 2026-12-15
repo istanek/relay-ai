@@ -171,3 +171,28 @@ test('a card names the model of the run it shows, and the label has only what is
   assert.deepEqual(card.assignments.map(teamModelLabel), ['small-model · Local', 'glm-5.3-flash · GB300'], 'each assignment keeps its own');
   assert.equal(teamModelLabel(result.nodes[0]), '', 'a run recorded without a model shows none');
 });
+
+test('the readers of a teammate that delegates have cards of their own, a level below its card', () => {
+  // The run of 2026-12-15: Spark gave Einstein a task it may split and Mia a task of her own; Einstein gave two parts to
+  // Mia and one to itself. One card per bot put Mia's three runs on one card and hid the second level of the tree.
+  const lead = { ...worker('lead', 'einstein', 1, 'Coordinating'), work: 'read' }, own = { ...worker('own', 'mia', 1), work: 'files' };
+  const readers = [{ ...worker('r1', 'mia', 2), work: 'read' }, { ...worker('r2', 'mia', 2), work: 'read' }, { ...worker('r3', 'einstein', 2), work: 'read' }];
+  const snapshot = graph([lead, own, ...readers]);
+  for (const edge of snapshot.edges) if (edge.to.startsWith('r')) edge.from = 'lead';
+  const original = structuredClone(snapshot), result = teamActivityPresentation(snapshot);
+  assert.deepEqual(snapshot, original, 'presentation never changes the recorded graph');
+  assert.deepEqual(result.nodes.map(node => node.id), ['root', 'agent:einstein', 'agent:mia', 'agent:einstein>mia', 'agent:einstein>einstein']);
+  const card = id => result.nodes.find(node => node.id === id);
+  assert.equal(card('agent:einstein').runId, 'lead'); assert.equal(card('agent:einstein').assignments, undefined, 'the lead card is its one run');
+  assert.equal(card('agent:einstein').subagents, '3 subagents · 3 working');
+  assert.equal(card('agent:mia').runId, 'own'); assert.equal(card('agent:mia').assignments, undefined, 'her own task is not mixed with what she reads for Einstein');
+  assert.deepEqual(card('agent:einstein>mia').assignments.map(item => item.runId), ['r1', 'r2']);
+  assert.deepEqual(card('agent:einstein>mia').assignments[0].assignedBy, [{ id: 'lead', name: 'einstein' }]);
+  assert.equal(card('agent:einstein>einstein').runId, 'r3');
+  assert.deepEqual(result.edges.map(edge => `${edge.from}->${edge.to}`).sort(), ['agent:einstein->agent:einstein>einstein', 'agent:einstein->agent:einstein>mia',
+    'root->agent:einstein', 'root->agent:mia']);
+  // In the delegating teammate's own chat it is the task's run: its readers are one level, as an owner's teammates are.
+  const inside = teamActivityPresentation({ ...snapshot, runId: 'lead', nodes: [lead, ...readers], edges: snapshot.edges.filter(edge => edge.from === 'lead') });
+  assert.deepEqual(inside.nodes.map(node => node.id), ['lead', 'agent:mia']);
+  assert.deepEqual(inside.nodes[0].tasks.map(task => task.runId), ['r3']);
+});
