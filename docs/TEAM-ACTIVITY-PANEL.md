@@ -64,7 +64,8 @@ with workers the root card is the **Orchestrator**. No card is created for a wor
 
 **Assignments (solid arrows)** come from the recorded parent and child runs. A worker's status, a pending approval and
 an accepted Stop are read from the database. A completed worker does not complete its parent. A coding worker's card
-has the role **Implementation**; every other delegated run, a specialist included, is labelled **Consultation**.
+has the role **Implementation**, a teammate that writes its assigned files **Specialist**, and every other
+delegated run **Consultation** (until 3.0.0 a specialist's card said Consultation too, beside its **Writes files**).
 Selecting a card shows its task, its current status and the sources of its context, and **Open worker chat** opens
 the worker's recorded conversation.
 

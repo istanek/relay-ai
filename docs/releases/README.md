@@ -11,6 +11,35 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.0.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A note that a run's findings retire can be put back.** The lesson check after a run deleted a note of the
+  agent's that the run's own evidence contradicted. It now sets the note aside, in the same list as the daily
+  upkeep's (**Settings → Identity & memory → Memory**), with **Restore**.
+- **A bot can learn who suited which part of a team task.** When a task with two or more teammates completes,
+  the bot's lesson check also reads how each teammate ended (who, on which part, how, after how long) and may keep
+  one note about staffing. No extra model request is made, and the note is one task's observation.
+- **A teammate can split its task among teammates of its own.** The bot that delegates can mark a task so that
+  its teammate may give parts of it to up to three teammates, who only read and advise; nobody below them
+  delegates. The teammate reports what they found as its own result, or writes the file it was asked for from it;
+  it runs no commands. Each of the teammates below it may open at most ten web pages. Every run counts against the
+  task's one request allowance, Stop reaches all of them and the team panel shows the whole tree. Until now a
+  delegated run could never delegate.
+- **One teammate can be stopped.** The Team view has a **Stop** button for a single working teammate: its work
+  ends, the others go on, and the bot that gave it the task can give it to somebody else. A bot whose teammates
+  work beside it is told how each of them stands (what it is doing, for how long, when it last gave a sign of
+  life) and can stop one of them itself when you ask. Until now the only Stop ended everyone.
+- **A scheduled task can run only when a web page changed.** The task editor's condition is now a choice: every
+  scheduled time, only when a folder changed, or only when a web page changed. For a page the app reads it itself
+  at each scheduled time, without a model and without a browser, and compares its text with the last reading; the
+  run starts only when the text changed, and reads the page itself. Only public addresses, and a page that cannot
+  be read starts nothing.
+- **A web search no longer fills the conversation with whole pages.** Ollama's search returns the whole text of
+  every page it finds, and Relay handed all of it to the model: one search result averaged 250,000 characters in the
+  owner's runs and the largest was 1.1 million, sent again with every later request of the run. A result now
+  carries at most 2,000 characters of its text; the page is read with fetch_page as before. In a trial of
+  2026-12-15 three teammates that searched the web used 2.3 to 2.7 million input tokens each.
+- **The team view calls a teammate that writes files a specialist.** Its card said **Consultation** beside
+  **Writes files**; it now says **Specialist**. A teammate that only reads, or runs commands to check, is still a
+  consultation.
 - **Relay looks after the bots' notes.** Once a day, when nothing is running, notes the agent wrote that repeat
   another note are set aside, and, once a memory holds 70 of its 100 notes, notes no run was given for 60 days. A
   note you wrote and a note shared with the project are never moved, at most five notes a day are, and nothing is
@@ -106,32 +135,6 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   to the request or opened by the bot, is no longer sent and shows **Jev: Not checked**, as an answer that rests on
   the shared screen already did. A request that also carries a document, and a run with any result in text, is
   still reviewed.
-- **A teammate can split its task among teammates of its own.** The bot that delegates can mark a task so that
-  its teammate may give parts of it to up to three teammates, who only read and advise; nobody below them
-  delegates. The teammate reports what they found as its own result, or writes the file it was asked for from it;
-  it runs no commands. Each of the teammates below it may open at most ten web pages. Every run counts against the
-  task's one request allowance, Stop reaches all of them and the team panel shows the whole tree. Until now a
-  delegated run could never delegate.
-- **One teammate can be stopped.** The Team view has a **Stop** button for a single working teammate: its work
-  ends, the others go on, and the bot that gave it the task can give it to somebody else. A bot whose teammates
-  work beside it is told how each of them stands (what it is doing, for how long, when it last gave a sign of
-  life) and can stop one of them itself when you ask. Until now the only Stop ended everyone.
-- **A bot can learn who suited which part of a team task.** When a task with two or more teammates completes,
-  the bot's lesson check also reads how each teammate ended (who, on which part, how, after how long) and may keep
-  one note about staffing. No extra model request is made, and the note is one task's observation.
-- **A scheduled task can run only when a web page changed.** The task editor's condition is now a choice: every
-  scheduled time, only when a folder changed, or only when a web page changed. For a page the app reads it itself
-  at each scheduled time, without a model and without a browser, and compares its text with the last reading; the
-  run starts only when the text changed, and reads the page itself. Only public addresses, and a page that cannot
-  be read starts nothing.
-- **A note that a run's findings retire can be put back.** The lesson check after a run deleted a note of the
-  agent's that the run's own evidence contradicted. It now sets the note aside, in the same list as the daily
-  upkeep's (**Settings → Identity & memory → Memory**), with **Restore**.
-- **A web search no longer fills the conversation with whole pages.** Ollama's search returns the whole text of
-  every page it finds, and Relay handed all of it to the model: one search result averaged 250,000 characters in the
-  owner's runs and the largest was 1.1 million, sent again with every later request of the run. A result now
-  carries at most 2,000 characters of its text; the page is read with fetch_page as before. In a trial of
-  2026-12-15 three teammates that searched the web used 2.3 to 2.7 million input tokens each.
 
 ## Published releases
 
