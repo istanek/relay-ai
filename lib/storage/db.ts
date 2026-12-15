@@ -246,7 +246,7 @@ export function db(): DatabaseSync {
       bot_id TEXT NOT NULL, bot_name TEXT NOT NULL, endpoint TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
       started INTEGER NOT NULL, ended INTEGER, verification TEXT, verified INTEGER, batch_verified INTEGER,
       files_written INTEGER NOT NULL, scheduled INTEGER NOT NULL, requests INTEGER NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
-      complete_usage INTEGER NOT NULL, reported_usage INTEGER NOT NULL, failed_requests INTEGER NOT NULL
+      complete_usage INTEGER NOT NULL, reported_usage INTEGER NOT NULL, failed_requests INTEGER NOT NULL, met TEXT
     );
     CREATE TABLE IF NOT EXISTS bot_profile_versions (
       id INTEGER PRIMARY KEY, bot_id TEXT NOT NULL, saved INTEGER NOT NULL, author TEXT NOT NULL, run_id TEXT,
@@ -340,6 +340,8 @@ export function db(): DatabaseSync {
   // carry theirs. A compaction step moves it past every earlier run's turn, a restore or a cold local server to the newest
   // row; '' is every turn.
   addColumn(handle, "agent_state", "reasoning_from", "TEXT NOT NULL DEFAULT ''");
+  // What a run of a deleted chat met (ArchivedOutcomeRow.met, owner's decision of 2026-12-15); NULL in a row kept before.
+  addColumn(handle, "team_outcome_archive", "met", "TEXT");
 
   // Preserve existing notes and run IDs while adding independent bot ownership.
   // Unattributed legacy notes belong to Spark; they must not leak to other bots.
@@ -687,12 +689,14 @@ type DeleteConversationOptions = { forgetMemories?: boolean; removeBackups?: boo
  * One run of a deleted chat as the team outcome report counts it (archivableOutcomes in lib/review/jevOutcomeEvaluation.ts):
  * its bot, connection and model, the role and kind of task, how it ended, when, and its requests and tokens. No ID of the
  * chat, the task or the run, no title and no text of the work, so a row cannot be led back to what was said.
+ * met: what the run met on its way, as the JSON keptDifficulties there writes (names from the app's code and counts), or
+ * null where that was not read.
  * task: which of the deletion's tasks the run belonged to, counted from 0; the archive gives each a number of its own.
  */
 export type ArchivedOutcomeRow = { task: number; role: string; kind: string; botId: string; botName: string; endpoint: string; model: string; status: string;
   started: number; ended: number | null; verification: string | null; verified: boolean | null; batchVerified: boolean | null; filesWritten: number;
   scheduled: boolean; requests: number; inputTokens: number | null; outputTokens: number | null; completeUsage: number; reportedUsage: number;
-  failedRequests: number };
+  failedRequests: number; met?: string | null };
 /** The most runs the archive keeps; the oldest go first. */
 export const TEAM_OUTCOME_ARCHIVE_RUNS = 20000;
 
@@ -700,13 +704,13 @@ function archiveTeamOutcomes(handle: DatabaseSync, rows: readonly ArchivedOutcom
   if (!rows.length) return;
   const base = (handle.prepare("SELECT COALESCE(MAX(task),0) AS n FROM team_outcome_archive").get() as { n: number }).n + 1, now = Date.now();
   const insert = handle.prepare(`INSERT INTO team_outcome_archive (archived,task,role,kind,bot_id,bot_name,endpoint,model,status,started,ended,verification,
-    verified,batch_verified,files_written,scheduled,requests,input_tokens,output_tokens,complete_usage,reported_usage,failed_requests)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    verified,batch_verified,files_written,scheduled,requests,input_tokens,output_tokens,complete_usage,reported_usage,failed_requests,met)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const flag = (value: boolean | null) => value === null ? null : Number(value);
   for (const row of rows) {
     insert.run(now, base + row.task, row.role, row.kind, row.botId, row.botName, row.endpoint, row.model, row.status, row.started, row.ended, row.verification,
       flag(row.verified), flag(row.batchVerified), row.filesWritten, Number(row.scheduled), row.requests, row.inputTokens, row.outputTokens, row.completeUsage,
-      row.reportedUsage, row.failedRequests);
+      row.reportedUsage, row.failedRequests, row.met ?? null);
   }
   handle.prepare("DELETE FROM team_outcome_archive WHERE id <= (SELECT MAX(id) FROM team_outcome_archive) - ?").run(TEAM_OUTCOME_ARCHIVE_RUNS);
 }

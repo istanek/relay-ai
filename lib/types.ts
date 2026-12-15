@@ -151,8 +151,9 @@ export type SettingsStep = { before: SettingsBase; after: SettingsBase };
 export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/prompt/attachmentFiles.ts). */
   saveAttachments: boolean;
-  /** Keep how a deleted chat's runs went, as counts without any text, for the team outcome report and an owner's team card
-   * (team_outcome_archive in lib/storage/db.ts). Turning it off deletes the counts kept so far. */
+  /** Keep how a deleted chat's runs went and what they met on the way, as counts without any text, for the team outcome
+   * report, the experience book and an owner's team card (team_outcome_archive in lib/storage/db.ts). Turning it off
+   * deletes the counts kept so far. */
   keepTeamOutcomes: boolean;
   /**
    * Work that runs without the user: a scheduled run and the workers below it (lib/team/autonomy.ts). autonomyPaused:

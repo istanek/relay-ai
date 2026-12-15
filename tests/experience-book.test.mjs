@@ -6,7 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, guardFired, insertRun, saveReceipt } from "../lib/storage/db.ts";
-import { archivableOutcomes, experienceRows, teamRunRows } from "../lib/review/jevOutcomeEvaluation.ts";
+import { archivableOutcomes, archivedTeamRows, experienceRows, teamRunRows } from "../lib/review/jevOutcomeEvaluation.ts";
+import { toolNames } from "../lib/tools/toolRegistry.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
+import { DELETE } from "../app/api/conversations/[id]/route.ts";
 import { experienceBook, experienceMarkdown, guardWords, OBSERVE_FROM } from "../lib/review/experienceBook.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { getBot } from "../lib/team/bots.ts";
@@ -91,11 +94,112 @@ test("a run from before guards were counted, and a run without a speed record, r
   assert.match(experienceMarkdown(book), /Guards were counted in 0 of them/);
 });
 
-test("a deleted chat's runs stay in the book with their outcome only, and a database without tasks is unmeasured", () => {
+// What the app's deletion keeps (app/api/conversations/[id]/route.ts): the rows with what their runs met, and a tool by
+// its name only where it is the app's own.
+const ownTools = new Set(toolNames(() => true));
+const keepWithMet = family => archivableOutcomes(experienceRows(db(), { conversations: family }).rows, name => ownTools.has(name));
+
+// The owner's decision of 2026-12-15. Until then a kept run had its outcome only, and in a profile whose chats are
+// deleted (the owner's: 95 of the last 101 runs) the book had nothing else to count and no rule could read a guard.
+test("a deleted chat's runs keep what they met: guards, failed calls of the app's own tools and how many calls went to tools not given, no text", () => {
+  const temp = setup(), kept = owner(temp, "spark", "model-a");
+  teammate(temp, kept, "worker-1", "researcher", "model-b");
+  guardFired(kept.runId, "output-recovery", { kind: "reasoning" }, "info", "reasoning");
+  guardFired(kept.runId, "output-recovery", { kind: "reasoning" }, "info", "reasoning");
+  guardFired(kept.runId, "stagnation", { rounds: 9 }, "warn");
+  finish(kept, "needs_review", { review: "concern", speed: { retries: 2, cutoffs: 1, compactions: 0 }, failures: [
+    { tool: "edit_file", class: "invalid_arguments", detail: "PRIVATE old_string matches more than once", recovered: true },
+    { tool: "edit_file", class: "invalid_arguments", detail: "PRIVATE old_string is required" },
+    // Shaped like a tool's name, but not the app's own: a tool of a server the user installed is not named.
+    { tool: "private_server_search", class: "transient", detail: "PRIVATE fetch failed" },
+    { tool: "private_server_send", class: "transient", detail: "PRIVATE fetch failed", recovered: true },
+    // A name a model made up for a tool the run was not given: counted, not kept.
+    { tool: "secret_plan_tool", class: "invalid_arguments", detail: "Unknown tool secret_plan_tool. Available: read_file, write_file." },
+    { tool: "secret_plan_tool", class: "invalid_arguments", detail: "Unknown tool secret_plan_tool. Available: read_file, write_file." },
+    { tool: "PRIVATE not a tool name", class: "made up", detail: "PRIVATE" },
+  ] });
+  const ids = [kept.conversation.id, kept.runId, kept.taskId];
+  deleteConversation(kept.conversation.id, { outcomes: keepWithMet });
+
+  const read = experienceRows(db()), ownerRow = read.rows.find(row => row.role === "owner"), mate = read.rows.find(row => row.role !== "owner");
+  assert.equal(read.rows.length, 2); assert.match(ownerRow.runId, /^archived-run-\d+$/);
+  assert.deepEqual(ownerRow.difficulties, {
+    guards: { "output-recovery:reasoning": 2, stagnation: 1 },
+    toolFailures: [{ tool: "edit_file", class: "invalid_arguments", failed: 2, unrecovered: 1 }, { tool: "other", class: "transient", failed: 2, unrecovered: 1 },
+      { tool: "other", class: "tool_error", failed: 1, unrecovered: 1 }],
+    unknownTools: { other: 2 }, retries: 2, cutoffs: 1, compactions: 0,
+  });
+  assert.equal(ownerRow.semantic, null, "Jev's verdict is not among what is kept");
+  assert.deepEqual(mate.difficulties, { guards: {}, toolFailures: [], unknownTools: {}, retries: null, cutoffs: null, compactions: null },
+    "a run that met nothing says so: none is not unknown");
+  // The kept row itself: short keys, names of the app's code and numbers.
+  const stored = db().prepare("SELECT * FROM team_outcome_archive ORDER BY id").all(), text = JSON.stringify(stored);
+  assert.equal(stored.find(row => row.role === "owner").met, '{"g":{"output-recovery:reasoning":2,"stagnation":1},'
+    + '"f":[["edit_file","invalid_arguments",2,1],["other","transient",2,1],["other","tool_error",1,1]],"u":2,"r":2,"c":1,"k":0}');
+  for (const secret of ["PRIVATE", "private_server", "secret_plan_tool", "matches more than once", "worker-1", ...ids]) assert.ok(!text.includes(secret), secret);
+  // The book counts them as it counts the runs of a chat that exists.
+  const book = experienceBook(read.rows, { guardsSince: read.guardsSince });
+  assert.equal(book.keptRuns, 0, "no run here has its outcome only"); assert.equal(book.guardedRuns, 2);
+  assert.deepEqual(book.guards.map(guard => [guard.guard, guard.hits, guard.runs]), [["output-recovery:reasoning", 2, 1], ["stagnation", 1, 1]]);
+  assert.deepEqual(book.unknownTools.map(tool => [tool.tool, tool.calls]), [["other", 2]]);
+  assert.doesNotMatch(experienceMarkdown(book), /kept from deleted chats/);
+});
+
+test("a kept row holds what the reading accepts, whatever wrote it: a name that is not one, or a row that cannot be read, says nothing", () => {
+  const temp = setup(), kept = owner(temp, "spark", "model-a");
+  finish(kept, "completed");
+  deleteConversation(kept.conversation.id, { outcomes: keepWithMet });
+  const met = stored => { db().prepare("UPDATE team_outcome_archive SET met=?").run(stored); return experienceRows(db()).rows[0].difficulties; };
+  assert.deepEqual(met('{"g":{"PRIVATE guard":1,"stagnation":"many","context-retry":3},"f":[["PRIVATE tool","transient",1,1],["read_file","made up",1,1],'
+    + '["read_file","transient",2,-1],["read_file","transient",2,1]],"u":1,"r":null,"c":"x","k":4}'),
+    { guards: { "context-retry": 3 }, toolFailures: [{ tool: "read_file", class: "transient", failed: 2, unrecovered: 1 }], unknownTools: { other: 1 },
+      retries: null, cutoffs: null, compactions: 4 });
+  for (const unreadable of ["not JSON", '{"g":[],"f":[],"u":0}', '{"g":null,"f":"none","u":0}', '{"g":null,"f":[],"u":-1}', "", null]) {
+    assert.equal(met(unreadable), null, String(unreadable));
+  }
+  assert.deepEqual(met('{"g":null,"f":[],"u":0,"r":null,"c":null,"k":null}').guards, null, "guards that were not counted stay unknown");
+  // An archive from before the column existed reads as it did.
+  const older = new DatabaseSync(":memory:");
+  older.exec(`CREATE TABLE team_outcome_archive (id INTEGER PRIMARY KEY, archived INTEGER, task INTEGER, role TEXT, kind TEXT, bot_id TEXT, bot_name TEXT,
+    endpoint TEXT, model TEXT, status TEXT, started INTEGER, ended INTEGER, verification TEXT, verified INTEGER, batch_verified INTEGER, files_written INTEGER,
+    scheduled INTEGER, requests INTEGER, input_tokens INTEGER, output_tokens INTEGER, complete_usage INTEGER, reported_usage INTEGER, failed_requests INTEGER);
+    INSERT INTO team_outcome_archive VALUES (1, 1, 1, 'owner', 'answer', 'spark', 'Spark', 'test', 'model-a', 'completed', 10, 20, 'unverified', 0, NULL, 0, 0, 1, 1, 1, 1, 1, 0)`);
+  assert.deepEqual(archivedTeamRows(older).map(row => [row.botId, row.status]), [["spark", "completed"]]);
+  older.close();
+});
+
+test("the app's own deletion keeps what the chat's runs met, and nothing of a chat that is forgotten or while the record is off", async () => {
+  const temp = setup();
+  // A chat whose run has ended and is no longer held by the app: the route refuses one that is still working.
+  const chat = () => {
+    const conversation = createConversation("PRIVATE title", "spark"), entry = beginRun(conversation.id, temp.path, "test", "model-a");
+    addMessage(conversation.id, "user", "PRIVATE request", { runId: entry.run.id });
+    guardFired(entry.run.id, "stagnation", { rounds: 9 }, "warn");
+    finish({ runId: entry.run.id }, "needs_review", { failures: [{ tool: "edit_file", class: "invalid_arguments", detail: "PRIVATE" },
+      { tool: "private_server_search", class: "transient", detail: "PRIVATE" }] });
+    entry.dispose();
+    return conversation.id;
+  };
+  const remove = (id, query = "") => DELETE(new Request(`http://localhost/api/conversations/${id}${query}`, { method: "DELETE" }), { params: Promise.resolve({ id }) });
+  const kept = () => experienceRows(db()).rows.map(row => row.difficulties);
+  assert.equal((await remove(chat())).status, 200);
+  assert.deepEqual(kept(), [{ guards: { stagnation: 1 }, toolFailures: [{ tool: "edit_file", class: "invalid_arguments", failed: 1, unrecovered: 1 },
+    { tool: "other", class: "transient", failed: 1, unrecovered: 1 }], unknownTools: {}, retries: null, cutoffs: null, compactions: null }]);
+  assert.ok(!JSON.stringify(db().prepare("SELECT * FROM team_outcome_archive").all()).match(/PRIVATE|private_server/));
+  assert.equal((await remove(chat(), "?forget=1")).status, 200);
+  assert.equal(kept().length, 1, "a chat deleted with what the bots learned from it leaves nothing");
+  saveHarnessSettings({ ...harnessSettings(), keepTeamOutcomes: false });
+  assert.equal(kept().length, 0, "switching the record off deletes what the runs met with their counts");
+  assert.equal((await remove(chat())).status, 200);
+  assert.equal(kept().length, 0, "and nothing is kept while it is off");
+});
+
+test("a run kept without what it met stays in the book with its outcome only, and a database without tasks is unmeasured", () => {
   const temp = setup(), kept = owner(temp, "spark", "model-a"), other = owner(temp, "reviewer", "model-b");
   teammate(temp, kept, "worker-1", "researcher", "model-b");
   guardFired(kept.runId, "stagnation");
   finish(kept, "completed"); finish(other, "completed");
+  // As a chat was deleted before 2026-12-15: the report's rows alone.
   deleteConversation(kept.conversation.id, { outcomes: family => archivableOutcomes(teamRunRows(db(), { conversations: family }).rows) });
   const read = experienceRows(db()), book = experienceBook(read.rows);
   assert.equal(read.rows.length, 3);

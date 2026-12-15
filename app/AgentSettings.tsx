@@ -469,10 +469,10 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             <input type="checkbox" checked={settings.keepTeamOutcomes !== false}
               onChange={event => setSettings({ ...settings, keepTeamOutcomes: event.target.checked })} />
             <span>Keep outcome counts of deleted chats<small>When you delete a chat, the app keeps how its runs went as numbers: which bot and model
-              worked in which role, how each run ended, when, and how many requests and tokens it used. No title, message, file name or other text
-              is kept, and nothing is kept of a chat you delete together with what the bots learned from it. The team outcome report reads these
-              counts, and a bot that delegates is told from them how the tasks given to each teammate ended. Turning this off deletes the
-              counts kept so far.</small></span>
+              worked in which role, how each run ended, when, how many requests and tokens it used, and what it met on the way: which of the
+              app&apos;s safeguards acted and which of its tools failed, and how often. No title, message, file name or other text is kept, and nothing
+              of a chat you delete together with what the bots learned from it. The team outcome report and the experience book read these counts,
+              and a bot that delegates is told from them how its teammates&apos; tasks ended. Turning this off deletes the counts kept so far.</small></span>
           </label>
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />

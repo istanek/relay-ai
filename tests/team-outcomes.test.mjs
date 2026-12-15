@@ -230,9 +230,13 @@ test("deleting a chat keeps how its runs went as counts: the report has the same
   const kept = db().prepare("SELECT * FROM team_outcome_archive ORDER BY id").all(), text = JSON.stringify(kept);
   assert.equal(kept.length, 3); assert.equal(new Set(kept.map(row => row.task)).size, 1, "one task");
   for (const secret of ["PRIVATE", task.conversation.id, task.runId, task.taskId, "worker-consult", "worker-writer"]) assert.ok(!text.includes(secret), secret);
+  // 2026-12-15: one column more, "met", for what a run met on its way (the owner's decision of that day; names of the
+  // app's code and counts, tests/experience-book.test.mjs). A deletion that reads only the report's rows, as this one
+  // does, keeps none of it.
   assert.deepEqual(Object.keys(kept[0]).sort(), ["archived", "batch_verified", "bot_id", "bot_name", "complete_usage", "ended", "endpoint", "failed_requests",
-    "files_written", "id", "input_tokens", "kind", "model", "output_tokens", "reported_usage", "requests", "role", "scheduled", "started", "status", "task",
+    "files_written", "id", "input_tokens", "kind", "met", "model", "output_tokens", "reported_usage", "requests", "role", "scheduled", "started", "status", "task",
     "verification", "verified"]);
+  assert.ok(kept.every(row => row.met === null));
   // The rows of the report carry the archive's own IDs, never one that existed.
   assert.ok(archivedTeamRows(db()).every(row => /^archived-run-\d+$/.test(row.runId) && /^archived-task-\d+$/.test(row.taskId)));
   assert.equal(archivedTeamRows(db(), { since: Date.now() + 1000 }).length, 0, "since counts for the kept runs too");
