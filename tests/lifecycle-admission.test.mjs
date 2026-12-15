@@ -18,6 +18,7 @@ import { getBot } from '../lib/team/bots.ts';
 import { botIdentity } from '../lib/team/botTypes.ts';
 import { createTask, tickTasks, settleTasks, stopScheduler, scheduledTasks } from '../lib/team/scheduledTasks.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { runNotice } from '../lib/review/reviewPresentation.ts';
 
 const original = { ...process.env }, entries = [], cleanups = [];
 // The native probe is asynchronous. Cold SQLite fixture setup on hosted ARM
@@ -235,4 +236,40 @@ test('after unattended Ask expires, the actual scheduler admits the next due tas
   const secondRun = scheduledTasks().find(item => item.id === second.id).last_run;
   assert.equal(getRun(firstRun).status, 'stopped'); assert.equal(getRun(secondRun).status, 'completed');
   assert.equal(calls, 2); assert.equal(existsSync(join(root, 'unapproved.txt')), false);
+});
+
+// What the chat says of a run nobody answered (N8 of the owner's plan for persistent agents, 2026-12-15). Until then it
+// said "Stopped", as for a run the user stopped, and what had happened was in the Tasks panel and a notification only.
+// Both reasons here are the real ones: the scheduler's run after 15 minutes, a run a person started after a day.
+test('a run that stopped because nobody answered its approval says so in its chat, and a run the user stopped reads as before', async () => {
+  const root = setup();
+  const provider = await fakeProvider((_body, response) => reply(response, { calls: [{ name: 'write_file', args: { path: 'unapproved.txt', content: 'Must not be written' } }] }));
+  cleanups.push(() => provider.close());
+  process.env.LLM_TEST_URL = provider.url; saveHarnessSettings({ approvalMode: 'ask' });
+  const next = 'Continue starts it again from the saved progress as a run you started: the action then follows your approval mode, so it asks again in Ask and goes ahead in Auto unless it is one that always asks.';
+  // A scheduled run: the scheduler starts it, and its card waits 15 minutes.
+  const now = Date.now();
+  const task = createTask({ name: 'Needs approval', prompt: 'Write a short note.', endpoint: 'test', model: 'fixture', next_run: now - 10, interval_minutes: 0, bot_id: 'coder' });
+  tickTasks(now);
+  await waitFor(() => { const active = scheduledTasks().find(item => item.id === task.id)?.active_run; return active && pendingApprovals(getRun(active).conversation_id).length; });
+  expirePendingApprovals(Date.now() + UNATTENDED_APPROVAL_MS + 100); await settleTasks();
+  const scheduled = getRun(scheduledTasks().find(item => item.id === task.id).last_run);
+  assert.equal(scheduled.status, 'stopped');
+  assert.deepEqual(runNotice(scheduled), { tone: 'warning', title: 'Nobody answered its approval',
+    message: `This scheduled run asked for your approval and stopped after 15 minutes without that action, so that other scheduled tasks could run. ${next}` });
+  // A run a person started: its card waits a day.
+  const own = start(root);
+  addMessage(own.conv.id, 'user', 'Write a short note.', { runId: own.entry.run.id });
+  const running = executeRun(own.entry);
+  await waitFor(() => pendingApprovals(own.conv.id).length);
+  expirePendingApprovals(Date.now() + 24 * 3_600_000 + 100);
+  const ended = getRun((await running).run.id);
+  assert.equal(ended.status, 'stopped');
+  assert.deepEqual(runNotice(ended), { tone: 'warning', title: 'Nobody answered its approval',
+    message: `This run asked for your approval and stopped after 24 hours without that action. ${next}` });
+  // A run the user stopped is not that, whatever its reason says.
+  const stopped = start(root);
+  finishRun(stopped.entry.run.id, 'stopped', 'Stopped by the user.');
+  assert.deepEqual(runNotice(getRun(stopped.entry.run.id)), { tone: 'neutral', title: 'Stopped', message: 'You can continue from the saved progress.' });
+  assert.equal(existsSync(join(root, 'unapproved.txt')), false);
 });
