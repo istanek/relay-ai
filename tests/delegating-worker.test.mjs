@@ -46,7 +46,7 @@ test("a consultation whose task lets it delegate gains delegate_tasks and nothin
 test("the delegation tool offers delegate on a task, and a delegating teammate is told whom it may give reading tasks to", () => {
   useProvider("http://127.0.0.1:1/v1");
   const definition = availableTools().find(tool => tool.function.name === "delegate_tasks").function;
-  assert.deepEqual(definition.parameters.properties.tasks.items.properties.delegate, { type: "boolean", description: "May split its task among readers; alone." });
+  assert.deepEqual(definition.parameters.properties.tasks.items.properties.delegate, { type: "boolean", description: "May split its task among readers; no outputs, no commands." });
   assert.ok(definition.description.includes("With delegate:true it may split its task among readers; no deeper."), definition.description);
   assert.ok(!definition.description.includes("No nesting"));
   const forge = getBot("coder"), roster = bots();
