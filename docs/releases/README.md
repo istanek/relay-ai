@@ -127,6 +127,11 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
 - **A note that a run's findings retire can be put back.** The lesson check after a run deleted a note of the
   agent's that the run's own evidence contradicted. It now sets the note aside, in the same list as the daily
   upkeep's (**Settings → Identity & memory → Memory**), with **Restore**.
+- **A web search no longer fills the conversation with whole pages.** Ollama's search returns the whole text of
+  every page it finds, and Relay handed all of it to the model: one search result averaged 250,000 characters in the
+  owner's runs and the largest was 1.1 million, sent again with every later request of the run. A result now
+  carries at most 2,000 characters of its text; the page is read with fetch_page as before. In a trial of
+  2026-12-15 three teammates that searched the web used 2.3 to 2.7 million input tokens each.
 
 ## Published releases
 

@@ -408,7 +408,9 @@ resulting files and run fresh checks itself before completion, even when the wor
 ### The web
 
 - **Web search** through Ollama's hosted search service (needs an Ollama account key; works
-  independently of the chat model). When the provider refuses its saved key, that search and the
+  independently of the chat model). A result carries its title, its address and at most 2,000
+  characters of its text, enough to judge whether to open it; the page itself is read with
+  **Fetch a page**. When the provider refuses its saved key, that search and the
   following ones come from DuckDuckGo and say so, and Settings → Jev, X & search shows the refusal
   until the key is replaced or the settings are saved again.
 - **X.com search**, with a per-run cap on passes.
