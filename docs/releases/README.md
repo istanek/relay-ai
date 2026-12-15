@@ -116,6 +116,9 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   ends, the others go on, and the bot that gave it the task can give it to somebody else. A bot whose teammates
   work beside it is told how each of them stands (what it is doing, for how long, when it last gave a sign of
   life) and can stop one of them itself when you ask. Until now the only Stop ended everyone.
+- **A bot can learn who suited which part of a team task.** When a task with two or more teammates completes,
+  the bot's lesson check also reads how each teammate ended (who, on which part, how, after how long) and may keep
+  one note about staffing. No extra model request is made, and the note is one task's observation.
 
 ## Published releases
 

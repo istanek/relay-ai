@@ -188,6 +188,14 @@ of 2026-12-14, which loosens that module on purpose). The owner of the task deci
 - Every run of the tree is an attempt of the owner's task and draws on its one request allowance. Stop reaches
   the whole tree, the team panel shows it, and the steps of the lower teammates appear in the owner's chat.
 
+**A team's retrospective.** When a task that had two or more teammates completes and the owner bot learns from its
+runs, the lesson extraction is also shown how each teammate ended: its name, the title of its task, whether it ran
+commands or wrote files, how it ended and after how many minutes (`teamRecord` in `lib/memory/learning.ts`). One of
+the run's lessons may then be about staffing (kind `team`), and only when it quotes that record; a lesson of another
+kind may not rest on it. It is the request the run's lessons already cost, with one more excerpt and one more
+paragraph of instruction: a task without a team is asked exactly what it was asked before, and a task whose only
+evidence is one teammate's record is not asked at all. The note says what was observed in one task, not why.
+
 **Specialists work at the same time** (the owner's word of 2026-12-11, after three reviewers with a file each had
 worked one after another for 35 minutes and the third never started). A specialist can write nothing but its
 assigned files and no two teammates of a batch are assigned the same file, so its writer lease covers the one file
