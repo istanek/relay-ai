@@ -124,6 +124,9 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   at each scheduled time, without a model and without a browser, and compares its text with the last reading; the
   run starts only when the text changed, and reads the page itself. Only public addresses, and a page that cannot
   be read starts nothing.
+- **A note that a run's findings retire can be put back.** The lesson check after a run deleted a note of the
+  agent's that the run's own evidence contradicted. It now sets the note aside, in the same list as the daily
+  upkeep's (**Settings → Identity & memory → Memory**), with **Restore**.
 
 ## Published releases
 

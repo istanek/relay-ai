@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "../storage/db";
-import { forgetAgentMemory, listAgentMemories, putAgentMemory, memorySafeText, memoryBotId, messagesForMemoryBot, runMemoryBot } from "./agentMemory";
+import { archiveAgentMemory, exportAgentMemories, listAgentMemories, putAgentMemory, memorySafeText, memoryBotId, messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -185,8 +185,12 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
       // Sharing is an explicit user choice. Automatic cleanup must not cascade-delete
       // that project copy (which the user may also have edited). Explicit Forget still can.
       if (db().prepare("SELECT 1 FROM project_knowledge WHERE source_note_id=?").get(note.id)) continue;
-      try { forgetAgentMemory(note.id, workspace, note.updated, botId); retired++; retiredNotes.push(note.key); }
-      catch { /* A concurrent edit keeps the note. */ }
+      // Set aside, not deleted (agent_memory_archive): a retirement the app makes by itself can be taken back in
+      // Settings > Identity & memory, like the notes its daily upkeep sets aside. A concurrent edit keeps the note.
+      try {
+        if (!archiveAgentMemory(note.id, "contradicted", "", Date.now(), note.updated)) continue;
+        exportAgentMemories(botId); retired++; retiredNotes.push(note.key);
+      } catch { /* A note that cannot be moved stays where it is. */ }
     }
     if ((snapshot.outcome ?? "completed") === "completed") for (const procedure of procedures.slice(0, 1)) {
       signal?.throwIfAborted();

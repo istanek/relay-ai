@@ -678,7 +678,9 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   five notes a day, and it deletes nothing: **Settings → Identity & memory → Memory** lists what was
   set aside under the bot's notes, each with **Restore** and **Delete**, and you get a notification
   when it happens. It makes no model request. It follows **Let Relay adjust itself from
-  experience** in Settings → Agent → Advanced settings.
+  experience** in Settings → Agent → Advanced settings. A note that the lesson check after a run
+  retires, because what the run found contradicted it, is set aside in the same list instead of
+  deleted.
 
 If historical notes and task journals prevent the current request from fitting,
 the app leaves those excerpts out of the prompt and tells the agent how to retrieve
