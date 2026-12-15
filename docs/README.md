@@ -53,8 +53,8 @@ The current release is **3.0.0**: [release notes](releases/RELEASE-3.0.0.md) and
 | [WINDOWS-ARM64-RUNNER.md](WINDOWS-ARM64-RUNNER.md) | The Windows ARM64 CI runner. |
 | [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark: task, reliability (`npm run test:harness`) and team suites. |
 
-[images/](images/) holds the pictures the documents use: the component diagram shown in the root README, a
-development snapshot of 11 December 2026 with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
+[images/](images/) holds the pictures the documents use: the component diagram shown in the root README, as of
+release 3.1.0 (15 December 2026) with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
 the [architecture overview of 1.0.6](images/architecture-overview-1.0.6.svg), kept as history.
 
 ## Dated documents
