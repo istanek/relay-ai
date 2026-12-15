@@ -266,6 +266,9 @@ export function db(): DatabaseSync {
       run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
       PRIMARY KEY (task_id, run_id)
     );
+    CREATE TABLE IF NOT EXISTS carried_reports (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, from_run TEXT NOT NULL, outside INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS agent_state (
       conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
       plan TEXT NOT NULL DEFAULT '[]',
@@ -314,6 +317,8 @@ export function db(): DatabaseSync {
   addColumn(handle, "scheduled_tasks", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
   // The user's switch in the task editor: this task's runs are not held after outside content (lib/tools/untrustedContent.ts).
   addColumn(handle, "scheduled_tasks", "unattended_commands", "INTEGER NOT NULL DEFAULT 0");
+  // The user's switch in the task editor: each run is told what the task's last run reported (lib/team/lastReport.ts).
+  addColumn(handle, "scheduled_tasks", "last_report", "INTEGER NOT NULL DEFAULT 0");
   // A condition on each occurrence, its settings and what its last check saw (lib/team/taskTrigger.ts).
   addColumn(handle, "scheduled_tasks", "trigger_kind", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "trigger_config", "TEXT NOT NULL DEFAULT ''");
