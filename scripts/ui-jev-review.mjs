@@ -71,11 +71,11 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
       // Routing above still succeeds; only the post-answer advisory review loses its connection.
       if (scenario === "network-unavailable" || attempt === 1) return response.destroy();
     }
-    // An abstention (.39) completes as not verified; one leaning toward an unsupported claim (.72, the lean margin is 0.70)
-    // needs review, and so does a request fit split 0.28 / 0.38 / 0.34, whose two ways to miss the request hold 72 %
-    // together. A criterion "not shown" first (0.50) whose unmet is nine times its met, at the deciding mass of half,
-    // leans the same way, but on verified work: that run completes with the lean as its warning (2026-11-12, see below).
-    // A claim at .62, which step R's margin of 0.60 sent to needs_review, now completes as not verified. A claim over a long
+    // An abstention (.39) completes as not verified, and since the owner's decision of 2026-12-13 (commit 12985ec) so does
+    // every answer Jev left undecided, wherever most of its probability is: a claim at .72, which the lean margin of 0.70
+    // sent to needs_review until then; a request fit split 0.28 / 0.38 / 0.34, whose two ways to miss the request hold
+    // 72 % together; and, on verified work, a criterion "not shown" first (0.50) whose unmet is nine times its met. A
+    // claim at .62, which step R's margin of 0.60 sent to needs_review, completes as not verified too. A claim over a long
     // log is flagged (.96) as advisory evidence. A separate cautious answer gets favorable judgments on the same excerpt.
     const values = scenario === "leaning-choice" ? { addresses_request: { type: "choice", choice: "explains_blocker", probabilities: { provides_outcome: .28, explains_blocker: .38, other: .34 }, confidence: .1 } }
       : scenario === "leaning-criterion" ? { criterion_1: { type: "choice", choice: "not_shown", probabilities: { met: .05, unmet: .45, not_shown: .5 }, confidence: .2 } }
@@ -236,15 +236,16 @@ try {
   // 2026-11-12: the link was "Download full run record" until commit 4564d36 of 2026-11-02 named it for what the file
   // is for; docs/TESTING.md and docs/releases/TESTING-2.6.0.md call it by the same name.
   const recordLink = page.getByRole("link", { name: "Download diagnostic run record", exact: true });
-  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["leaning-criterion", "Jev: possible concern"], ["between-cuts", "Jev: not verified"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["network-recovered", "Jev: checks supported"], ["network-unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["concern-partial", "Jev: concern found"], ["supported-partial", "Jev: not verified"]]) {
+  for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: not verified"], ["leaning-choice", "Jev: not verified"], ["leaning-criterion", "Jev: not verified"], ["between-cuts", "Jev: not verified"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["network-recovered", "Jev: checks supported"], ["network-unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["concern-partial", "Jev: concern found"], ["supported-partial", "Jev: not verified"]]) {
     console.log(`Checking Jev review scenario: ${scenario}`);
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
     const badge = page.locator(".sp-review-note").filter({ hasText: label }); await badge.waitFor();
-    // 2026-11-12: "leaning-criterion" left this list. Its work is verified, so its lean is a warning on a completed run
-    // and no banner (see that scenario below).
-    assert.equal(await page.locator(".sp-run-outcome").count(), ["concern", "concern-partial", "leaning", "leaning-choice"].includes(scenario) ? 1 : 0);
+    // 2026-11-12: "leaning-criterion" left this list. Its work is verified, so its lean was a warning on a completed run
+    // and no banner. 2026-12-15: "leaning" and "leaning-choice" left it too: an undecided answer holds no run (see those
+    // scenarios below). A banner is for a concern.
+    assert.equal(await page.locator(".sp-run-outcome").count(), ["concern", "concern-partial"].includes(scenario) ? 1 : 0);
     if (scenario === "not-verified") {
       // A completed run: the badge, with its reason written out in the details, is the only marker; no banner and no Continue.
       assert.equal(await badge.getAttribute("data-tone"), "unverified");
@@ -275,59 +276,66 @@ try {
       await page.locator(".sp-receipt > summary").click(); await reviewStep("unverified");
       await shot("not-verified-receipt-dark.png");
     }
+    // What no receipt of a fresh review says any more: a direction for an answer Jev left undecided.
+    const namesNoDirection = async () => assert.equal(await page.locator(".sp-jev-criteria").getByText(/leaning/).count(), 0, "no direction is named for an undecided answer");
     if (scenario === "leaning") {
-      const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
-      await page.locator(".sp-run-outcome").getByText(reason, { exact: false }).waitFor();
-      await shot("leaning-dark.png");
-      await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
-      // A lean gives continuationBrief something to hand the next run, so the button carries it instead of saying
-      // only "Continue task" (lib/review/reviewPresentation.ts).
-      await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
-      // The run's reason is the lean, on the Jev step and in the run record, and Run details does not repeat it as an error.
-      assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
-      await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Flagged", { exact: true }).waitFor();
+      // 2026-12-15: an undecided answer holds no run (the owner's decision of 2026-12-13, commit 12985ec: PROBLEM_LEAN is a
+      // margin no share reaches). Until then .72 was past the lean margin of 0.70: this run ended as needs_review under a
+      // banner with "Continue and address the review", and its badge said "Jev: possible concern". It now completes as
+      // any abstention does: the badge with its reason, no banner (asserted above), no Continue, and a receipt row
+      // that names no direction. A review stored at the 70 % margin still reads as it was routed; that is covered by
+      // tests/run-outcome.test.mjs, since this check has no stored review to open.
+      assert.equal(await badge.getAttribute("data-tone"), "unverified");
+      assert.equal(await page.getByRole("button", { name: /^Continue/ }).count(), 0, "a completed run offers no Continue");
+      await openDetails();
+      assert.equal(await reviewReason.textContent(), "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass.");
+      await reviewStep("unverified");
+      await page.locator(".sp-jev-criteria").getByText("Unclear", { exact: true }).waitFor();
+      await page.locator(".sp-jev-criteria").getByText(/72 % yes/).waitFor();
+      await namesNoDirection();
       assert.equal(await page.locator(".sp-run-error-detail").count(), 0);
       const record = await (await sessionFetch(env, url + await recordLink.getAttribute("href"))).json();
-      assert.deepEqual([record.run.status, record.run.error], ["needs_review", reason]);
+      assert.deepEqual([record.run.status, record.run.error, record.run.review.label], ["completed", "", "Jev: not verified"]);
+      await shot("leaning-dark.png");
     }
     if (scenario === "leaning-choice") {
-      // Neither way to miss the request holds the lean alone; the banner, the tooltip and the receipt name the side that leans.
-      await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Addresses your request (leaning Does not provide the outcome).", { exact: false }).waitFor();
-      await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
-      assert.equal(await reviewReason.textContent(), "Leans toward a problem: Addresses your request (leaning Does not provide the outcome). Check the answer before relying on it.");
-      await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Does not provide the outcome", { exact: true }).waitFor();
+      // Neither way to miss the request is decided, and the two together are no lean any more (see "leaning"): the run
+      // completes as not verified, and the receipt shows the split without naming a side.
+      assert.equal(await badge.getAttribute("data-tone"), "unverified");
+      assert.equal(await page.getByRole("button", { name: /^Continue/ }).count(), 0, "a completed run offers no Continue");
+      await openDetails();
+      assert.equal(await reviewReason.textContent(), "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass.");
+      await page.locator(".sp-jev-criteria").getByText("Unclear", { exact: true }).waitFor();
+      await namesNoDirection();
       const split = page.locator(".sp-jev-criteria").getByText("Explains a blocker 38 % · Does not address it 34 % · Provides the outcome 28 % · confidence 0.10", { exact: true }); await split.waitFor();
       assert.ok(await muted(split), "the split is drawn in the dark theme's muted ink, not the light theme's gray");
       await shot("leaning-choice-dark.png");
     }
     if (scenario === "leaning-criterion") {
-      // "Not shown" ranks first, yet the criterion leans by unmet against met, not by which option ranks first.
-      // 2026-11-12: a requirement reaches Jev only on work whose verification passed and is current, and there an
-      // abstention, leaning or not, is a warning shown with the result, not a reason to hold the run (the owner's
-      // decision of 2026-11-10: reviewAnswerWithJev in lib/agent/runLoopCompletion.ts, "Advisory on verified work" in
-      // docs/HARNESS.md section 12; commit efe5ef3). Until then this run ended as needs_review under a banner with
-      // "Continue and address the review". Now it completes: the badge, its reason and the Jev step carry the lean,
-      // and there is neither a banner (asserted above) nor a Continue.
-      const reason = "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet).";
-      assert.equal(await badge.getAttribute("data-tone"), "warning");
+      // "Not shown" ranks first and unmet is nine times met. Until 2026-12-13 that was a lean, shown as a warning on this
+      // completed run: a requirement reaches Jev only on work whose verification passed and is current, and there an
+      // abstention holds nothing (the owner's decision of 2026-11-10: reviewAnswerWithJev in
+      // lib/agent/runLoopCompletion.ts, "Advisory on verified work" in docs/HARNESS.md section 12; commit efe5ef3). It
+      // is no lean now, so the review step is "not verified", not a warning, and the badge and the record say "Jev:
+      // not verified". The run completed before and completes now: no banner (asserted above) and no Continue.
+      assert.equal(await badge.getAttribute("data-tone"), "unverified");
       assert.equal(await page.getByRole("button", { name: /^Continue/ }).count(), 0, "a completed run offers no Continue");
       await openDetails();
-      assert.equal(await reviewReason.textContent(), "Leans toward a problem: All tests pass (leaning Unmet). Check the answer before relying on it.");
-      // 2026-11-13: the review step says that the verified result stands. That was a second step, "Jev could not confirm the
-      // answer", which only the stream had, so Run details lost it when the run ended (UI checks of 2026-11-12, "Observed
-      // and left for a decision"); it is now the line of the review step itself, recorded and streamed alike
+      assert.equal(await reviewReason.textContent(), "No clear judgment on: All tests pass. This is not a confirmed error or a verification pass.");
+      // 2026-11-13: one review step, recorded and streamed alike, not a second "Jev could not confirm the answer"
       // (reviewAnswerWithJev in lib/agent/runLoopCompletion.ts, the owner's decision of 2026-11-13).
-      assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(),
-        `${reason} The verified result stands; this is a warning for the reader.`);
+      assert.equal((await (await reviewStep("unverified")).locator("small").first().textContent()).trim(),
+        "No clear judgment on: All tests pass. This is neither a verification pass nor a confirmed error.");
       assert.equal(await page.locator(".sp-run-steps li").filter({ hasText: "Jev could not confirm the answer" }).count(), 0, "one review step, not two");
       // The verification the result stands on is in the same list, before the review.
       const verified = page.locator(".sp-run-steps li").filter({ hasText: "Checking completion" });
       assert.deepEqual([await verified.getAttribute("data-state"), (await verified.locator("small").first().textContent()).trim()], ["done", "1/1 checks passed; 1/1 requirements covered"]);
-      await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Unmet", { exact: true }).waitFor();
+      await page.locator(".sp-jev-criteria").getByText("Unclear", { exact: true }).waitFor();
+      await namesNoDirection();
       await page.locator(".sp-jev-criteria").getByText("Not shown by evidence 50 % · Unmet 45 % · Met 5 % · confidence 0.20", { exact: true }).waitFor();
       assert.equal(await page.locator(".sp-run-error-detail").count(), 0);
       const record = await (await sessionFetch(env, url + await recordLink.getAttribute("href"))).json();
-      assert.deepEqual([record.run.status, record.run.error, record.run.review.label], ["completed", "", "Jev: possible concern"]);
+      assert.deepEqual([record.run.status, record.run.error, record.run.review.label], ["completed", "", "Jev: not verified"]);
       await shot("leaning-criterion-dark.png");
     }
     if (scenario === "between-cuts") {
@@ -447,18 +455,19 @@ try {
   assert.equal(readFileSync(join(temp.path, "recovered.html"), "utf8"), "<!doctype html><title>Recovered code</title>");
   assert.equal(codingTurns, 3);
   await shot("coding-recovered.png");
-  // Diagnostics says the same: the not verified runs (the abstentions, one between step R's margin and today's, and the
-  // favorable partial review) are completed with their badge, the leaning one needs review.
-  // 2026-11-12: four, where there were three. The criterion lean on verified work completes now (see "leaning-criterion"
-  // above), and Diagnostics counts every completed answer Jev did not verify, "including negative leans"
-  // (lib/agent/diagnostics.ts, counts.notVerified). Its row reads completed with the lean's badge.
+  // Diagnostics says the same: the not verified runs are completed with their badge, and only a concern needs review.
+  // 2026-12-15: six, where there were four. The two answers past the earlier lean margin complete as not verified now
+  // (the owner's decision of 2026-12-13; see "leaning" above), beside the abstention, the claim between the two earlier
+  // margins, the criterion on verified work and the favorable partial review. Diagnostics counts every completed answer
+  // Jev did not verify (lib/agent/diagnostics.ts, counts.notVerified), and no row of a fresh review carries a lean's badge.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Diagnostics", exact: true }).click();
   const diagnostics = page.getByRole("region", { name: "Diagnostics", exact: true });
-  await diagnostics.getByText(/4 completed not verified by Jev/).waitFor();
+  await diagnostics.getByText(/6 completed not verified by Jev/).waitFor();
   await diagnostics.getByText("Recent runs", { exact: true }).click();
   const recentRows = await diagnostics.getByRole("table", { name: "Recent runs", exact: true }).locator("tbody tr").allInnerTexts();
-  for (const expected of [/completed · Jev: not verified/, /needs_review · Jev: possible concern/, /completed · Jev: possible concern/, /needs_review · Jev: concern found/, /completed · Jev: unavailable/]) assert.ok(recentRows.some(row => expected.test(row)), `${expected} in ${JSON.stringify(recentRows)}`);
+  for (const expected of [/completed · Jev: not verified/, /needs_review · Jev: concern found/, /completed · Jev: unavailable/]) assert.ok(recentRows.some(row => expected.test(row)), `${expected} in ${JSON.stringify(recentRows)}`);
+  assert.ok(!recentRows.some(row => /possible concern/.test(row)), `no lean among fresh reviews in ${JSON.stringify(recentRows)}`);
   await shot("diagnostics-dark.png");
   await page.getByRole("button", { name: "Done", exact: true }).click();
   // Tasks: a scheduled run Jev could not verify is delivered (no failure counted) and its history line carries the badge.
