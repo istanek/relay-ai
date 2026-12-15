@@ -13,6 +13,8 @@
  * - once the owner has answered, the run collects the batch itself, as a delegate_tasks call of its own
  *   (collectTeamResults in lib/agent/runLoopDispatch.ts), and the results reach the owner the way a batch's results
  *   always do;
+ * - while a batch is kept the owner is told how each teammate stands, and may stop one of them (stop_teammate): the
+ *   user asked for it, or it is stuck. Its result arrives as stopped, and its task can go to another teammate;
  * - a run that ends while a batch is kept stops the teammates (abandonDetachedBatch): nothing works on without an
  *   owner.
  *
@@ -21,7 +23,7 @@
  * started them.
  */
 export type DetachedBatch = {
-  titles: string[]; detached: number;
+  conversationId: string; titles: string[]; detached: number;
   /** Every teammate has returned; the results are still to be collected. */
   finished: boolean;
   /** Settles when every teammate has returned, with what delegate_tasks would have returned. */
@@ -32,8 +34,9 @@ export type DetachedBatch = {
 const store = globalThis as typeof globalThis & { sparkDetachedBatches?: Map<string, DetachedBatch>; sparkTeammateWaits?: Map<string, () => void> };
 const batches = (): Map<string, DetachedBatch> => store.sparkDetachedBatches ??= new Map<string, DetachedBatch>();
 
-export function detachBatch(runId: string, titles: string[], results: Promise<unknown[]>, cancel: (reason: unknown) => void, now = Date.now()): DetachedBatch {
-  const batch: DetachedBatch = { titles, detached: now, finished: false, results, cancel };
+export function detachBatch(runId: string, conversationId: string, titles: string[], results: Promise<unknown[]>, cancel: (reason: unknown) => void,
+  now = Date.now()): DetachedBatch {
+  const batch: DetachedBatch = { conversationId, titles, detached: now, finished: false, results, cancel };
   const finish = () => { batch.finished = true; };
   results.then(finish, finish);
   batches().set(runId, batch);
@@ -41,6 +44,9 @@ export function detachBatch(runId: string, titles: string[], results: Promise<un
 }
 /** The batch kept for a run: still working, or finished and not collected. */
 export const detachedBatch = (runId: string | undefined): DetachedBatch | undefined => runId ? batches().get(runId) : undefined;
+/** Whether the owner of this chat has a batch kept: what offers it the tool that stops one teammate. */
+export const keptBatchIn = (conversationId: string | undefined): boolean =>
+  Boolean(conversationId) && [...batches().values()].some(batch => batch.conversationId === conversationId && !batch.finished);
 /** The batch is the collector's now. */
 export function takeDetachedBatch(runId: string): DetachedBatch | undefined {
   const batch = batches().get(runId);
@@ -74,9 +80,18 @@ export function userWrote(runId: string): boolean {
   return true;
 }
 
+/** The owner's tool that stops one teammate of a kept batch. A bot whose saved toolset has delegate_tasks has it too:
+ * saved toolsets predate it, and whoever may start a teammate may stop it. */
+export const STOP_TOOL = "stop_teammate";
+export const impliedStopTool = (tools: readonly string[] | undefined, name: string): boolean =>
+  name === STOP_TOOL && Boolean(tools?.includes("delegate_tasks"));
+/** What a teammate stopped this way ends with, which its result tells the owner. */
+export const STOPPED_BY_OWNER = "Stopped by the bot that gave it the task.";
+
 /** What the owner reads in the result of the interrupted delegate_tasks call. */
 export const TEAMMATES_CONTINUE = "The teammates were not stopped: they keep working on their tasks. Their results are delivered to you as a delegate_tasks "
-  + "result after you have replied to the user. Until then you have reading tools only. Do not start, repeat or redo their tasks.";
+  + "result after you have replied to the user. Until then you have reading tools only, and stop_teammate for one the user wants "
+  + "stopped or that is stuck. Do not start, repeat or redo their tasks.";
 /** What a call that is refused while a batch is kept is told. */
 export const TEAMMATES_WORKING = "Teammates of the earlier batch are still working in this workspace, or their results have not been delivered yet. "
   + "Until then only reading tools are available. Reply to the user now; the teammates' results follow your reply. Nothing was started.";

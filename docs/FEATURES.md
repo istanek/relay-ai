@@ -618,6 +618,12 @@ another batch, so that it does not change files they are reading. On a model tha
 request at a time the bot's reply waits for the request the model is working on. **Stop** still
 stops everyone. During any other step a message waits for the step, or for **Send now**, as before.
 
+**Stopping one teammate.** In the Team view, the details of a teammate that is working have a
+**Stop** button for that teammate alone: its work ends, the others go on, and the bot that gave it
+the task reads that you stopped it and can give the task to somebody else. While a bot's teammates
+work beside it, the bot can also stop one of them itself when you ask it to, and it is told how
+each of them stands: what it is doing, for how long, and when it last gave a sign of life.
+
 **Stop** ends a run at any point, and what it already did is kept. A run that stops for your review
 says why in its banner, such as the same unfinished state coming back. A run that hit its output
 limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer

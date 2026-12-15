@@ -112,6 +112,10 @@ The source is ahead of 3.0.0 by the changes below. A change made after a release
   it runs no commands. Each of the teammates below it may open at most ten web pages. Every run counts against the
   task's one request allowance, Stop reaches all of them and the team panel shows the whole tree. Until now a
   delegated run could never delegate.
+- **One teammate can be stopped.** The Team view has a **Stop** button for a single working teammate: its work
+  ends, the others go on, and the bot that gave it the task can give it to somebody else. A bot whose teammates
+  work beside it is told how each of them stands (what it is doing, for how long, when it last gave a sign of
+  life) and can stop one of them itself when you ask. Until now the only Stop ended everyone.
 
 ## Published releases
 

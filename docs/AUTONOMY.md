@@ -103,10 +103,23 @@ go on (`lib/team/detachedBatch.ts`):
   still work and stores their results the way a batch's results are always stored. The next round starts with
   them. No model request is made while it waits. Another message, or "Send now", during the wait leaves the
   teammates working again.
+- The owner is told how each teammate stands in that result: its task, its bot, whether it works, what it is
+  doing, for how many minutes, and how long ago its run last gave a sign of life. Names, a state and times; no
+  text of its work.
+- The owner may stop one of them with `stop_teammate`, by the task's title: the user asked for it, or it is stuck.
+  The tool is in the owner's catalog only while a batch is kept, so no other request carries its definition, and a
+  bot whose saved toolset has `delegate_tasks` has it too. The teammate ends as stopped, with "Stopped by the bot
+  that gave it the task" in its result, the others go on, and its task can go to another teammate in a later
+  batch.
 - A run that ends while a batch is kept stops its teammates, and a run at its last round does not wait for them.
   A collection that fails is not tried again: the teammates are stopped and the owner reads why.
 - On a connection that serves one request at a time the owner's reply waits its turn at the model like any other
   request; on one that serves several it does not wait.
+
+**Stopping one teammate yourself.** In the Team view a working teammate's details have **Stop** *name*
+(`app/StopTeammate.tsx`; the run's Stop route). It ends that teammate and the teammates below it; the others go on,
+whether or not the owner is waiting for them, and the owner reads in the result that the user stopped it. The
+chat's own Stop still ends everyone.
 
 A message written during any other step waits for that step, or for "Send now", as before. The coding worker
 (`dispatch_coding_worker`) is not part of this: a message waits for it, and interrupting its step stops it.
