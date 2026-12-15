@@ -236,7 +236,8 @@ export function stopTeammate(title: unknown, context: ToolContext) {
   const working = delegatedRuns(context.runId).filter(run => run.status === "running"), wanted = String(title ?? "").trim().toLowerCase();
   const found = working.filter(run => run.title.trim().toLowerCase() === wanted);
   if (found.length !== 1) {
-    const names = working.map(run => `"${run.title}"`).join(", ") || "none";
+    // In the order the tasks were given: delegatedRuns orders by start time, and two teammates can start in one millisecond.
+    const names = teammateStates(context.runId).filter(mate => mate.state === "working").map(mate => `"${mate.title}"`).join(", ") || "none";
     throw new Error(`No working teammate has the task "${String(title ?? "")}". Working now: ${names}. Nothing was stopped.`);
   }
   stopRun(found[0].id, STOPPED_BY_OWNER);
