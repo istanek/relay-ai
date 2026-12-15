@@ -3,9 +3,12 @@
 // below them delegates, and every run of the tree draws on the task's one allowance.
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { asCommandWorker, asDelegatingWorker, asSpecialist, asWorker, DELEGATING_WORKER_NOTE, delegatesFurther, executionPolicy, executionRole, isWorker,
-  runsCommands, WORKER_INSTRUCTION, workerInstruction, workerToolAllowed, workerToolRefusal } from "../lib/team/workerPolicy.ts";
+import { asCommandWorker, asDelegatingSpecialist, asDelegatingWorker, asSpecialist, asWorker, DELEGATING_SPECIALIST_NOTE, DELEGATING_WORKER_NOTE, delegatesFurther,
+  executionPolicy, executionRole, isWorker, runsCommands, specialistOutputs, WORKER_INSTRUCTION, workerInstruction, workerToolAllowed, workerToolRefusal,
+} from "../lib/team/workerPolicy.ts";
+import { teamActivityPresentation } from "../lib/client/teamActivityPresentation.ts";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { delegatedRuns } from "../lib/team/delegation.ts";
@@ -43,10 +46,30 @@ test("a consultation whose task lets it delegate gains delegate_tasks and nothin
   asCommandWorker(() => assert.deepEqual([runsCommands(), workerToolAllowed("run_command")], [true, true], "a command worker still runs commands"));
 });
 
+test("a specialist whose task lets it delegate gains delegate_tasks and is a specialist in every other respect", () => {
+  // Owner's sign-off, 2026-12-15: "Ano, povol", asked whether a delegating teammate may also write the file it was given.
+  const plain = asSpecialist(["report.md"], () => ({ told: workerInstruction(), refusal: workerToolRefusal() }));
+  asDelegatingSpecialist(["report.md"], () => {
+    assert.deepEqual([executionRole(), isWorker(), delegatesFurther(), runsCommands()], ["specialist", true, true, false]);
+    assert.deepEqual(specialistOutputs(), ["report.md"], "its files are the ones it was given");
+    assert.deepEqual([executionPolicy().mayDelegate, executionPolicy().verifiesArtifacts], [false, false], "the specialist's own row is unchanged");
+    for (const allowed of ["delegate_tasks", "write_file", "edit_file", "read_file", "browser"]) assert.equal(workerToolAllowed(allowed), true, allowed);
+    for (const refused of ["run_command", "ensure_runtime", "verify_task", "memory", "mcp_call", "schedule_task", "handoff_to_bot", "dispatch_coding_worker"]) {
+      assert.equal(workerToolAllowed(refused), false, refused);
+    }
+    assert.equal(workerInstruction(), plain.told + DELEGATING_SPECIALIST_NOTE, "the specialist's instruction, then what it may also do");
+    assert.match(DELEGATING_SPECIALIST_NOTE, /They only read and advise: give them no outputs and no commands, and they cannot delegate further\./);
+    assert.match(DELEGATING_SPECIALIST_NOTE, /That replaces what is said above about not delegating\. .* write your files from it\.$/);
+    assert.match(workerToolRefusal(), /^This specialist may read, use the browser, generate images, write its assigned files and give reading tasks/);
+  });
+  assert.match(plain.refusal, /^A specialist may read, use the browser, generate images and write its assigned files only\./, "a plain specialist is told what it was");
+  assert.ok(!plain.told.includes("delegate_tasks"), "and nothing about delegating");
+});
+
 test("the delegation tool offers delegate on a task, and a delegating teammate is told whom it may give reading tasks to", () => {
   useProvider("http://127.0.0.1:1/v1");
   const definition = availableTools().find(tool => tool.function.name === "delegate_tasks").function;
-  assert.deepEqual(definition.parameters.properties.tasks.items.properties.delegate, { type: "boolean", description: "May split its task among readers; no outputs, no commands." });
+  assert.deepEqual(definition.parameters.properties.tasks.items.properties.delegate, { type: "boolean", description: "May split its task among readers; not with commands." });
   assert.ok(definition.description.includes("With delegate:true it may split its task among readers; no deeper."), definition.description);
   assert.ok(!definition.description.includes("No nesting"));
   const forge = getBot("coder"), roster = bots();
@@ -143,12 +166,45 @@ test("the teammates of a teammate only read: outputs, commands, a third level an
   }
 });
 
-test("a task either may delegate, creates files or runs commands: the owner's batch is refused when it asks for two of them", async () => {
+test("a task that may delegate runs no commands: the owner's batch is refused before anything starts", async () => {
   const s = await setup(tree(split(PARTS)));
   await assert.rejects(() => executeTool("delegate_tasks", { tasks: [leadTask({ commands: true })] }, s.context),
-    { message: "A task that may delegate (delegate) neither creates files (outputs) nor runs commands (commands). Nothing was started." });
-  await assert.rejects(() => executeTool("delegate_tasks", { tasks: [leadTask({ outputs: ["report.md"] })] }, s.context), /neither creates files \(outputs\) nor runs commands/);
+    { message: "A task that may delegate (delegate) runs no commands (commands). Nothing was started." });
   assert.equal(delegatedRuns(s.entry.run.id).length, 0);
+});
+
+test("a task with delegate and outputs: the teammate has readers and writes its file from what they return", async () => {
+  // Owner's sign-off, 2026-12-15. In their trial that morning the owner bot asked for exactly this, was refused, and ran
+  // the teammate twice: once to collect with readers, once to write the file.
+  const seen = [];
+  const s = await setup((body, response) => {
+    const part = /Part (one|two)/.exec(text(body))?.[0], rows = toolRows(body);
+    seen.push({ who: part ?? "lead", tools: (body.tools ?? []).map(tool => tool.function.name), told: JSON.stringify(body.messages).includes("write your files from it") });
+    if (part) return reply(response, { content: `${part} read.` });
+    if (!rows.length) return reply(response, { calls: [{ name: "delegate_tasks", args: { tasks: PARTS } }] });
+    if (rows.length === 1) return reply(response, { calls: [{ name: "write_file", args: { path: "report.md", content: `# Report\n\n${rows[0].includes("Part one read.") ? "Both parts read." : "No parts."}\n` } }] });
+    reply(response, { content: "The report is in report.md." });
+  });
+  const done = await executeTool("delegate_tasks", { tasks: [leadTask({ outputs: ["report.md"] })] }, s.context);
+  const [lead] = done.result.workers;
+  assert.deepEqual([lead.status, lead.answer], ["completed", "The report is in report.md."], lead.error);
+  assert.equal(readFileSync(join(s.temp.path, "report.md"), "utf8"), "# Report\n\nBoth parts read.\n", "written from what the readers returned");
+  const readers = delegatedRuns(lead.runId);
+  assert.deepEqual(readers.map(run => `${run.title} ${run.status}`).sort(), ["One completed", "Two completed"]);
+  const first = who => seen.find(request => request.who === who);
+  assert.deepEqual(["delegate_tasks", "write_file", "run_command"].map(name => first("lead").tools.includes(name)), [true, true, false], "a specialist that also delegates");
+  assert.equal(first("lead").told, true, "and is told so");
+  for (const part of ["Part one", "Part two"]) {
+    assert.deepEqual(["delegate_tasks", "write_file", "run_command"].map(name => first(part).tools.includes(name)), [false, false, false], `${part} only reads`);
+  }
+  // The teammates below it are held to reading, as below a consultation that delegates.
+  await assert.rejects(() => asDelegatingSpecialist(["report.md"], () => executeTool("delegate_tasks", { tasks: [{ ...PARTS[0], outputs: ["notes.txt"] }] },
+    { ...s.context, runId: lead.runId, conversationId: lead.conversationId })), /Teammates of a teammate only read and advise|Delegation requires an active parent run/);
+  // The Team view: the lead writes files, and its readers are a level below its card.
+  const snapshot = teamActivitySnapshot(s.entry.run.id), leadNode = snapshot.nodes.find(node => node.runId === lead.runId);
+  assert.equal(leadNode.work, "files");
+  const shown = teamActivityPresentation(snapshot);
+  assert.deepEqual(shown.nodes.map(node => node.id).sort(), [s.entry.run.id, "agent:coder", "agent:coder>coder", "agent:coder>reviewer"].sort());
 });
 
 test("Stop reaches the whole tree: the lead and its readers end with the owner", async () => {

@@ -3,7 +3,7 @@ import { beginRun, ownRunSignal } from "../agent/runs";
 import { detachBatch, detachedBatch, takeDetachedBatch, watchForUser } from "./detachedBatch";
 import { hasQueuedMessages } from "../agent/steering";
 import { executeRun, runAnswer } from "../agent/execution";
-import { asCommandWorker, asDelegatingWorker, asSpecialist, asWorker, delegatesFurther, isWorker } from "./workerPolicy";
+import { asCommandWorker, asDelegatingSpecialist, asDelegatingWorker, asSpecialist, asWorker, delegatesFurther, isWorker } from "./workerPolicy";
 import type { Emit, StreamEvent } from "../types";
 import { existsSync } from "node:fs";
 import { resolveInside } from "../tools/workspace";
@@ -33,7 +33,9 @@ import { finalReviewEvidence } from "../review/finalReviewEvidence";
  * asCommandWorker, owner's sign-off 2026-12-10). A command can change anything there, so it has the folder to itself
  * (workspaceTurns below).
  * delegate: the teammate may give parts of its task to up to three teammates of its own, who only read
- * (workerPolicy.ts asDelegatingWorker, owner's sign-off 2026-12-14). One level: nobody below it delegates.
+ * (workerPolicy.ts asDelegatingWorker, owner's sign-off 2026-12-14). One level: nobody below it delegates. With
+ * outputs it also writes those files from what they return (asDelegatingSpecialist, owner's sign-off 2026-12-15);
+ * with commands it is refused.
  */
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[];
   commands?: boolean; delegate?: boolean };
@@ -163,8 +165,8 @@ function delegatingTasks(tasks: DelegatedTask[], outputsByTask: string[][], nest
       throw new Error("Teammates of a teammate only read and advise: no outputs, no commands and no further delegation. Nothing was started.");
     }
   }
-  if (delegates.some((flag, index) => flag && more(index))) {
-    throw new Error("A task that may delegate (delegate) neither creates files (outputs) nor runs commands (commands). Nothing was started.");
+  if (delegates.some((flag, index) => flag && tasks[index].commands === true)) {
+    throw new Error("A task that may delegate (delegate) runs no commands (commands). Nothing was started.");
   }
   return delegates;
 }
@@ -176,7 +178,7 @@ type BatchEntry = { outputs: string[]; commands: boolean; delegates: boolean };
 function runTeammate(entry: ReturnType<typeof beginRun>, kind: BatchEntry, context: ToolContext, progress: (event: StreamEvent) => void) {
   const emit = kind.delegates ? nestedSteps(context.emit, entry.run.id, progress) : progress;
   const run = () => executeRun(entry, emit, { modelReasoning: context.modelReasoning });
-  if (kind.outputs.length) return asSpecialist(kind.outputs, run);
+  if (kind.outputs.length) return kind.delegates ? asDelegatingSpecialist(kind.outputs, run) : asSpecialist(kind.outputs, run);
   return kind.commands ? asCommandWorker(run) : kind.delegates ? asDelegatingWorker(run) : asWorker(run);
 }
 /** The steps of a delegating teammate's own teammates pass up to the chat that shows the teammate: nothing runs out

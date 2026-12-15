@@ -41,9 +41,9 @@ function delegatedWork(group: TeamActivityNode[], snapshot: TeamActivitySnapshot
 }
 
 /**
- * Which card a run belongs to. One card per bot, except below a teammate that delegates: a read-only teammate that is
- * not the task's own run and gave this run its task. Its readers have cards of their own, a level below its card, so
- * the tree of the task is the tree on the map, also where one bot works on both levels.
+ * Which card a run belongs to. One card per bot, except below a teammate that delegates: a teammate that reads or
+ * writes its assigned files, is not the task's own run and gave this run its task. Its readers have cards of their
+ * own, a level below its card, so the tree of the task is the tree on the map, also where one bot works on both levels.
  */
 function cardKeys(snapshot: TeamActivitySnapshot): (node: TeamActivityNode) => string {
   const byId = new Map(snapshot.nodes.map(node => [node.id, node])), keys = new Map<string, string>();
@@ -54,7 +54,7 @@ function cardKeys(snapshot: TeamActivitySnapshot): (node: TeamActivityNode) => s
     if (!keys.has(node.id)) {
       keys.set(node.id, node.bot.id);
       const from = giver(node);
-      if (from && from.id !== snapshot.runId && from.work === "read") keys.set(node.id, `${key(from)}>${node.bot.id}`);
+      if (from && from.id !== snapshot.runId && (from.work === "read" || from.work === "files")) keys.set(node.id, `${key(from)}>${node.bot.id}`);
     }
     return keys.get(node.id)!;
   };
