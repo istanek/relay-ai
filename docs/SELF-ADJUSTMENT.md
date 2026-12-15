@@ -18,14 +18,16 @@ memory.
 
 ## The change: a model thinks one step lower
 
-**What is read.** For each model on each connection, its ten newest runs whose guards were counted. A run counts
-against the model when one of its responses spent its whole limit on thinking and said nothing: the guard
+**What is read.** For each model on each connection, its ten newest runs whose guards were counted, its own tasks
+and the tasks it did as a teammate apart: thinking that is wasted on a teammate's small task may be what an owner's
+planning needs. A run counts against the model when one of its responses spent its whole limit on thinking and said nothing: the guard
 `output-recovery`, case `reasoning`. The run itself recovers, by asking again without thinking, but the response it
 lost is paid in full, often minutes on a local model, and the next run starts at the same depth and loses one again.
 
 **When it acts.** The guard acted in at least three of those runs, and there are at least five of them.
 
-**What it does.** New runs of that model think one step lower:
+**What it does.** New runs of that model in that kind of work, its own tasks or its work as a teammate, think one
+step lower:
 
 | Your choice for the model | Runs use |
 |---|---|
@@ -44,7 +46,7 @@ showing what you chose. The record applies only while your choice is still the o
 uses it logs its Reasoning source as `experience`.
 
 **You are told.** Each change raises a notification (the same channel as a schedule that paused itself): "Thinking
-of *model*: Medium instead of Auto", with the count it was made on.
+of *model* as a teammate: Medium instead of Auto", or "on its own tasks", with the count it was made on.
 
 ## How a change goes back
 
@@ -62,8 +64,9 @@ of *model*: Medium instead of Auto", with the count it was made on.
 
 A change that did no harm in twenty runs is kept and no longer watched. It still has Undo.
 
-One record a model: while a record exists, whatever its state, Relay changes nothing else about that model's
-thinking by itself. **Forget** removes a record that no longer applies and lets Relay decide afresh.
+One record a model and kind of work: while a record exists, whatever its state, Relay changes nothing else about
+that model's thinking in that work by itself. A record made before the two kinds of work were told apart covers
+both. **Forget** removes a record that no longer applies and lets Relay decide afresh.
 
 ## The upkeep of memory: notes are set aside, never deleted
 
@@ -109,8 +112,7 @@ repeat it.
   the time, not the difficulty, and a capped model can answer sooner and wrongly. That is why the runs after a
   change are watched, and why every number here is a choice rather than a test of significance.
 - A run is counted for the model it started on, also when a handoff inside it moved the work to another bot's model.
-- A change is per model and connection, not per role: a model that thinks too long as a teammate and usefully as an
-  owner gets one level for both.
+- Delegated work is one kind: a coding worker, a teammate that writes files and one that only reads share a level.
 - Runs from before guards were counted, and the runs kept of deleted chats, have outcomes only and are not read.
 - Nothing here touches a limit, an approval, a permission or a security module, and no change adds power.
 

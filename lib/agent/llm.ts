@@ -139,7 +139,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // Reasoning is chosen once per run: the model's own choice, else its connection's (lib/models/modelReasoning.ts).
   const modelReasoning = options.modelReasoning ?? modelReasoningSnapshot();
   const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens,
-    ...runReasoning(initialEndpoint, initialModel, modelReasoning) };
+    ...runReasoning(initialEndpoint, initialModel, modelReasoning, isWorker() ? "delegated" : "own") };
   const progress = new RunProgress();
   const progressInstruction = () => {
     const instruction = progress.instruction();

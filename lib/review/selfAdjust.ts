@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { experienceRows, type ExperienceRow } from "./jevOutcomeEvaluation";
 import { OBSERVE_FROM, OBSERVE_SHARE } from "./experienceBook";
 import { harnessSettings, saveSelfAdjustments, selfAdjustments } from "../storage/harnessSettings";
-import { adjustmentFor, adjustmentTitle, appliesNow, levelWords, type AdjustmentCounts, type SelfAdjustment } from "../storage/selfAdjustments";
+import { adjustmentFor, adjustmentTitle, appliesNow, levelWords, type AdjustmentCounts, type AdjustmentRole, type SelfAdjustment }
+  from "../storage/selfAdjustments";
 import { choiceName, laidOver, modelReasoningSnapshot, ownReasoning, type RunReasoning } from "../models/modelReasoning";
 import { readConfig, resolveEndpoint } from "../models/provider";
 import { effectiveChoice, reasoningFamily } from "../models/reasoning";
@@ -15,7 +16,9 @@ import { log } from "../platform/log";
  * at once, with a way back): the depth a model thinks at.
  *
  * What it reads: of a model's newest runs whose guards were counted, those in which a response spent its whole limit
- * on thinking (the guard output-recovery, case reasoning). The run recovers by asking again without thinking, but the
+ * on thinking (the guard output-recovery, case reasoning). A model's own tasks and the tasks it does as a teammate are
+ * counted apart, and a change is made for the one the counts are about: thinking that is wasted on a teammate's small
+ * task may be what an owner's planning needs. The run recovers by asking again without thinking, but the
  * response it lost is paid in full, and the next run starts at the same depth and loses one again.
  *
  * What it does: new runs of that model think one step lower, Medium where the user's choice thinks without a cap
@@ -42,7 +45,7 @@ const WINDOW_DAYS = 30, WINDOW_TASKS = 500;
  * level sends this kind of server. null: the connection is gone. */
 export type Subject = { own: RunReasoning; effective: string; adjustable: boolean };
 export type Decision =
-  | { act: "make"; endpoint: string; model: string; from: string; source: "model" | "connection"; to: string; evidence: AdjustmentCounts }
+  | { act: "make"; endpoint: string; model: string; role: AdjustmentRole; from: string; source: "model" | "connection"; to: string; evidence: AdjustmentCounts }
   | { act: "step"; id: string; to: string; evidence: AdjustmentCounts }
   | { act: "return"; id: string; since: AdjustmentCounts; reason: string }
   | { act: "end"; id: string; reason: string }
@@ -53,6 +56,8 @@ export type Decision =
 export const lowerStep = (level: string): "medium" | "low" | null =>
   ["auto", "on", "high", "max"].includes(level) ? "medium" : level === "medium" ? "low" : null;
 const spent = (row: ExperienceRow) => (row.difficulties?.guards?.[THINKING_SPENT] ?? 0) > 0;
+/** The task's own run is the model's own work; every run below it is delegated work. */
+const roleOf = (row: ExperienceRow): AdjustmentRole => row.role === "owner" ? "own" : "delegated";
 /** A run that ended badly: failed, out of budget or needing attention, with a concern of Jev, or with saved checks
  * that failed. A run the user stopped or the app's end interrupted is not one, and neither is a run without checks. */
 const bad = (row: ExperienceRow) => ["failed", "needs_review", "budget_exhausted"].includes(row.status) || row.semantic === "concern"
@@ -71,16 +76,19 @@ export function decideAdjustments(rows: readonly ExperienceRow[], records: reado
   const decisions: Decision[] = [], byModel = new Map<string, ExperienceRow[]>();
   for (const row of rows) {
     if (!row.difficulties?.guards) continue;
-    const key = `${row.endpoint}\0${row.model}`;
+    const key = `${row.endpoint}\0${row.model}\0${roleOf(row)}`;
     byModel.set(key, [...byModel.get(key) ?? [], row]);
   }
+  // A record without a role is from before roles were told apart and is judged on all of the model's runs.
+  const runsOf = (item: SelfAdjustment) => (item.role ? [item.role] : ["own", "delegated"] as const)
+    .flatMap(role => byModel.get(`${item.endpoint}\0${item.model}\0${role}`) ?? []);
   for (const item of records) {
     if (item.kind !== "reasoning" || !appliesNow(item)) continue;
     const facts = subject(item.endpoint, item.model);
     if (!facts) continue;
     if (!laidOver(item, facts.own)) { decisions.push({ act: "end", id: item.id, reason: "You chose another level." }); continue; }
     if (item.state !== "active") continue;
-    const since = count((byModel.get(`${item.endpoint}\0${item.model}`) ?? []).filter(row => row.started >= item.made));
+    const since = count(runsOf(item).filter(row => row.started >= item.made));
     const before = `${item.evidence.bad} of ${item.evidence.runs} before`;
     if (since.bad >= WORSE_FROM && share(since, "bad") - share(item.evidence, "bad") >= WORSE_BY) {
       decisions.push({ act: "return", id: item.id, since, reason: `Runs since ended worse: ${since.bad} of ${since.runs}, against ${before}.` });
@@ -94,14 +102,14 @@ export function decideAdjustments(rows: readonly ExperienceRow[], records: reado
   }
   if (options.paused) return decisions;
   for (const [key, group] of byModel) {
-    const [endpoint, model] = key.split("\0");
-    if (adjustmentFor(records, "reasoning", endpoint, model)) continue;
+    const [endpoint, model, role] = key.split("\0") as [string, string, AdjustmentRole];
+    if (adjustmentFor(records, "reasoning", endpoint, model, role)) continue;
     const newest = [...group].sort((a, b) => b.started - a.started).slice(0, ADJUST_WINDOW), evidence = count(newest);
     if (evidence.runs < ADJUST_FROM || evidence.hits < ADJUST_HITS || share(evidence, "hits") < OBSERVE_SHARE) continue;
     const facts = subject(endpoint, model), to = facts?.adjustable ? lowerStep(facts.effective) : null;
     if (!facts || !to) continue;
     const source = facts.own.reasoningSource === "model" ? "model" : "connection";
-    decisions.push({ act: "make", endpoint, model, from: choiceName(facts.own), source, to, evidence });
+    decisions.push({ act: "make", endpoint, model, role, from: choiceName(facts.own), source, to, evidence });
   }
   return decisions;
 }

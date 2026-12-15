@@ -17,7 +17,10 @@ import { reasoningFor, thinkingLimitFor } from "../lib/models/reasoning.ts";
 import { diagnosticsReport } from "../lib/agent/diagnostics.ts";
 import { POST } from "../app/api/tasks/route.ts";
 import { stopScheduler } from "../lib/team/scheduledTasks.ts";
-import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { runChat } from "../lib/agent/llm.ts";
+import { executeTool } from "../lib/tools/tools.ts";
+import { getBot } from "../lib/team/bots.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(() => {
@@ -31,9 +34,9 @@ afterEach(() => {
 // Rows as experienceRows returns them. `at` is when the run started; a row without it is older than every dated one.
 let serial = 0;
 function row({ model = "model-a", endpoint = "conn", status = "completed", spent = false, guards, semantic = null, verification = "unverified", at,
-  kept = false } = {}) {
+  kept = false, role = "owner" } = {}) {
   const id = ++serial;
-  return { runId: `run-${id}`, taskId: `task-${id}`, parentRunId: null, botId: "spark", botName: "Spark", endpoint, model, role: "owner", kind: "answer", scheduled: false,
+  return { runId: `run-${id}`, taskId: `task-${id}`, parentRunId: null, botId: "spark", botName: "Spark", endpoint, model, role, kind: "answer", scheduled: false,
     status, started: at ?? id, ended: (at ?? id) + 1000, elapsedMs: 1000, verification, verified: false, batchVerified: null, filesWritten: 0,
     usage: { requests: 2, inputTokens: 10, outputTokens: 5, completeUsage: 2, reportedUsage: 2, failedRequests: 0 }, semantic,
     difficulties: kept ? null : { guards: guards === undefined ? (spent ? { "output-recovery:reasoning": 1 } : {}) : guards, toolFailures: [], unknownTools: {},
@@ -52,8 +55,8 @@ test("one step lower, never Off: Medium from a level without a cap, Low from Med
 
 test("a change is made when a response spent its whole limit on thinking in three of a model's ten newest counted runs", () => {
   const rows = [...many(7), ...many(3, { spent: true })];
-  assert.deepEqual(decideAdjustments(rows, [], subject()), [{ act: "make", endpoint: "conn", model: "model-a", from: "auto", source: "connection", to: "medium",
-    evidence: { runs: 10, hits: 3, bad: 0 } }]);
+  assert.deepEqual(decideAdjustments(rows, [], subject()), [{ act: "make", endpoint: "conn", model: "model-a", role: "own", from: "auto", source: "connection",
+    to: "medium", evidence: { runs: 10, hits: 3, bad: 0 } }]);
   assert.deepEqual([ADJUST_WINDOW, ADJUST_HITS, ADJUST_FROM, ADJUST_SETTLED], [10, 3, 5, 20], "the numbers the sentences in the app and the documents state");
   // The model's own choice from the model menu is what the change is laid over, and Medium goes to Low.
   assert.deepEqual(decideAdjustments(rows, [], subject({ choice: "medium", source: "model" })).map(item => [item.from, item.source, item.to]),
@@ -76,6 +79,31 @@ test("nothing is changed where the app has no step, does not know the server's p
   for (const choice of ["low", "off"]) assert.deepEqual(decideAdjustments(rows, [], subject({ choice })), [], choice);
   assert.deepEqual(decideAdjustments(rows, [], subject({ adjustable: false })), [], "a hosted API that gets no reasoning parameter by default, or Anthropic");
   assert.deepEqual(decideAdjustments(rows, [], () => null), [], "the connection is no longer configured");
+});
+
+test("a model's own tasks and its work as a teammate are counted apart, and each has a record of its own", () => {
+  const teammate = role => [...many(7, { role }), ...many(3, { role, spent: true })];
+  // Thinking is wasted on the small tasks it gets as a teammate, and not on its own tasks: only the first is changed.
+  const rows = [...many(10), ...teammate("consultation")];
+  assert.deepEqual(decideAdjustments(rows, [], subject()).map(item => [item.act, item.role, item.to, item.evidence]),
+    [["make", "delegated", "medium", { runs: 10, hits: 3, bad: 0 }]]);
+  // Every kind of delegated run is delegated work; three of the ten newest of them is the same count.
+  const mixed = [...many(4, { role: "specialist" }), ...many(3, { role: "implementation" }), ...many(3, { role: "worker", spent: true })];
+  assert.deepEqual(decideAdjustments(mixed, [], subject()).map(item => item.role), ["delegated"]);
+  // Two of the owner's and two of the teammate's runs are four in all, and still not three of either.
+  assert.deepEqual(decideAdjustments([...many(8), ...many(2, { spent: true }), ...many(8, { role: "consultation" }), ...many(2, { role: "consultation", spent: true })],
+    [], subject()), []);
+  // A record for one says nothing about the other, and its runs since are that role's runs.
+  const both = [...many(7), ...many(3, { spent: true }), ...teammate("consultation")];
+  assert.deepEqual(decideAdjustments(both, [record({ role: "delegated", state: "undone" })], subject()).map(item => [item.act, item.role]), [["make", "own"]]);
+  const since = [...many(5, { at: 2000, status: "failed" }), ...many(2, { at: 2000, role: "consultation" })];
+  assert.deepEqual(decideAdjustments(since, [record({ role: "delegated" })], subject()), [{ act: "count", id: "a1", since: { runs: 2, hits: 0, bad: 0 } }],
+    "the owner's failed runs are not held against a change made for the teammate");
+  // A record from before roles were told apart covers both: nothing new for either, and it is judged on all the runs.
+  assert.deepEqual(decideAdjustments(both, [record({ state: "undone" })], subject()), []);
+  assert.deepEqual(decideAdjustments(since, [record()], subject()).map(item => item.act), ["return"]);
+  assert.equal(adjustmentTitle(record({ role: "delegated" })), "Thinking of model-a as a teammate: Medium instead of Auto");
+  assert.equal(adjustmentTitle(record({ role: "own" })), "Thinking of model-a on its own tasks: Medium instead of Auto");
 });
 
 test("one record a model: a change the user undid, or the app took back, is not made again while its record is there", () => {
@@ -182,15 +210,17 @@ test("from recorded runs to the next run: the change is made, announced, used by
   const now = Date.now() + 1000;
   assert.deepEqual(reviewSelfAdjustments(db(), now).map(item => item.act), ["make"]);
   const [item] = selfAdjustments();
-  assert.deepEqual({ ...item, id: "" }, { id: "", kind: "reasoning", endpoint: "test", model: "model-a", from: "auto", source: "connection", to: "medium", made: now,
-    evidence: { runs: 7, hits: 3, bad: 0 }, state: "active" });
+  assert.deepEqual({ ...item, id: "" }, { id: "", kind: "reasoning", endpoint: "test", model: "model-a", role: "own", from: "auto", source: "connection", to: "medium",
+    made: now, evidence: { runs: 7, hits: 3, bad: 0 }, state: "active" });
   assert.deepEqual(used("model-a"), { reasoningChoice: "medium", reasoningSource: "experience" });
+  assert.deepEqual(runReasoning(resolveEndpoint("test"), "model-a", modelReasoningSnapshot(), "delegated"), { reasoningChoice: undefined, reasoningSource: "connection" },
+    "the change is for the model's own tasks: as a teammate it thinks as before");
   assert.deepEqual(used("model-b"), { reasoningChoice: undefined, reasoningSource: "connection" }, "another model of the connection is not touched");
   // What Medium is on a llama.cpp-style server that takes no thinking budget: the app ends the thinking at 2,048 tokens.
   const cfg = model => ({ endpoint: resolveEndpoint("test"), model, enableThinking: true, temperature: .3, maxTokens: 512, ...used(model) });
   assert.equal(reasoningFor(cfg("model-a")).level, "medium"); assert.equal(thinkingLimitFor(cfg("model-a")), 2048);
   assert.equal(reasoningFor(cfg("model-b")).level, "default"); assert.equal(thinkingLimitFor(cfg("model-b")), undefined);
-  assert.deepEqual(notices, [{ kind: "self_adjusted", title: "Thinking of model-a: Medium instead of Auto",
+  assert.deepEqual(notices, [{ kind: "self_adjusted", title: "Thinking of model-a on its own tasks: Medium instead of Auto",
     reason: "A response spent its whole limit on thinking in 3 of its last 7 runs. Undo in Settings > Diagnostics." }]);
   assert.ok(!JSON.stringify([selfAdjustments(), notices]).includes("PRIVATE"));
   // The second reading has nothing to add, and the report lists the change.
@@ -279,4 +309,23 @@ test("the scheduler's tick reads the book a minute after the app's start and the
   reviewSelfAdjustmentsIfDue(db(), start + REVIEW_FIRST_MS + REVIEW_EVERY_MS);
   assert.equal(selfAdjustments().length, 1);
   assert.doesNotThrow(() => reviewSelfAdjustmentsIfDue({ prepare() { throw new Error("closed"); } }, start + REVIEW_FIRST_MS + 2 * REVIEW_EVERY_MS));
+});
+
+test("through a run: a change made for a model's work as a teammate reaches the teammate's requests and not the owner's", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const provider = await fakeProvider((_body, response) => reply(response, { content: "Done." })); cleanups.push(() => provider.close());
+  useProvider(provider.url, { SPARK_CHAT_DB: join(temp.path, "history.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), AGENT_WORKSPACE: temp.path,
+    SPARK_AGENT_HOME: join(temp.path, "agent"), LLM_MAX_ROUNDS: "0", SPARK_TASK_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "0", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  saveSelfAdjustments([record({ endpoint: "test", model: "test-model", role: "delegated" })]);
+  const conversation = createConversation("Owner"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
+  cleanups.push(() => entry.dispose());
+  addMessage(conversation.id, "user", "Coordinate the team.", { runId: entry.run.id });
+  const delegated = await executeTool("delegate_tasks", { tasks: [{ bot_id: "spark", title: "One", prompt: "Task one: report." }] },
+    { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, bot: getBot("spark") });
+  assert.equal(delegated.result.workers[0].status, "completed", delegated.result.workers[0].error);
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: temp.path, runId: entry.run.id, signal: entry.controller.signal });
+  assert.equal(outcome.status, "completed");
+  const isTeammate = body => body.messages.some(message => message.role === "user" && typeof message.content === "string" && message.content.includes("Task one: report."));
+  const efforts = wanted => provider.requests.filter(body => isTeammate(body) === wanted).map(body => body.reasoning_effort);
+  assert.deepEqual([efforts(true), efforts(false)], [["medium"], [undefined]], "Medium for the teammate, the connection's Auto for the owner");
 });
