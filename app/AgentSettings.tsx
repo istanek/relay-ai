@@ -15,6 +15,7 @@ import { useUiPreferences } from "./UiPreferences";
 import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
+import JevServiceFields from "./JevServiceFields";
 import TailscaleConnections from "./TailscaleConnections";
 import PortableConnectionExport from "./PortableConnectionExport";
 import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionForm, nextRemoteConnectionId, remoteConnectionFromForm, type RemoteConnectionDraft } from "@/lib/client/remoteModelConnection";
@@ -424,8 +425,8 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             ["jevAssistance", "Suggestions and content checks", "During the work: an enabled skill or tool group to use, suspicious instructions in pages and documents, and the order of search results."],
             ["jevAnswerReview", "Final answer review", "After the work: the answer is judged against its evidence, and a concern marks the task for your review."]] as const).map(([key, label, note]) =>
             <label className="sp-check-field" key={key}><input type="checkbox" checked={settings[key]} disabled={!settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, [key]: event.target.checked })} /><span>{label}<small>{note}</small></span></label>)}
-          <KeyField label="TypeSafe API key" configured={keyConfigured} value={typeSafeKey} removed={removeTypeSafeKey} onChange={(key, removed) => { setTypeSafeKey(key); setRemoveTypeSafeKey(removed); if (removed) setSettings({ ...settings, typeSafeEnabled: false }); }} />
-          <label className="sp-agent-field"><span>Jev model version</span><input value={settings.typeSafeModel} onChange={event => setSettings({ ...settings, typeSafeModel: event.target.value })} /></label>
+          <JevServiceFields settings={settings} onChange={setSettings} typeSafe={<><KeyField label="TypeSafe API key" configured={keyConfigured} value={typeSafeKey} removed={removeTypeSafeKey} onChange={(key, removed) => { setTypeSafeKey(key); setRemoveTypeSafeKey(removed); if (removed) setSettings({ ...settings, typeSafeEnabled: false }); }} />
+            <label className="sp-agent-field"><span>Jev model version</span><input value={settings.typeSafeModel} onChange={event => setSettings({ ...settings, typeSafeModel: event.target.value })} /></label></>} />
           <p className="sp-modal-note">Jev checks answers against recorded results and task criteria. A specific finding can prompt the agent to check a source or correct its answer; the original answer stays in history. Uncertainty alone does not start a correction. Unresolved concerns are marked for your review. The default jev-1.13.0 is the version these checks were written for; jev-latest follows new releases, whose judgments can shift.</p>
           <details className="sp-help-details"><summary>What Jev reviews</summary><p>Jev receives the request, recent conversation context, draft answer and bounded tool evidence. Known application secrets are redacted. It does not search the web itself or independently confirm that a news report is true. It cannot inspect images, so an answer that rests on the shared screen or a Chrome tab alone is not sent to it and is marked "Jev: Not checked". Builds and file checks are verified by the tools that run them.</p><p>A supported judgment applies only to the supplied criteria and evidence. An inconclusive judgment is neither a pass nor a confirmed error. The current probability thresholds are conservative defaults, not a measured accuracy guarantee.</p></details>
           <h3>X.com research</h3>
