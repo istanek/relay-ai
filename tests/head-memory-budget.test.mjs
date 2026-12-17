@@ -34,7 +34,7 @@ afterEach(async () => {
 /** A window where the populated head memory cannot fit beside the 8 KiB request, so it is deferred. With the
  * visible-text count and a 2k reserve that is no longer 16k, where all of it now fits. */
 const WINDOW = 14336;
-/** shift: identity lines beyond the fewest that make the inline memory overflow (negative: fewer). */
+/** shift: identity lines beyond the fewest identity characters that make the inline memory overflow (negative: fewer). */
 function fixture({ shift = 2 } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
   useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"),
@@ -64,13 +64,27 @@ function fixture({ shift = 2 } = {}) {
   const user = addMessage(chat.id, "user", request, { runId: run.run.id });
   writeFileSync(join(temp.path, "release-evidence.txt"), "Internal test product: Night Coffee. Launch date: 12 November 2026. Stock: 24 bags. All three statements belong to this authored test document, not a real product announcement.\n");
   // A filled-in SOUL.md (then USER.md): the identity stays whole, so only the historical memory beside it can make way.
-  // The padding is measured, not pinned to today's catalog and prompt sizes: the fewest identity lines with which the
-  // head and its memory no longer fit beside the request, plus `shift`.
+  // The padding is measured, not pinned to today's catalog and prompt sizes: the fewest identity characters with which
+  // the head and its memory no longer fit beside the request, plus `shift` lines.
+  //
+  // Measured to the character since 2026-12-18. Until then the edge was the first even number of lines that overflowed,
+  // which lies up to two lines (nearly 60 tokens) past the first character that does, by an amount that moves with
+  // every token of the head. The workspace is a folder below this checkout's tests/.tmp and its path is in the head
+  // ("Workspace: ..."), so that amount moved with the length of the checkout's path as well, and each token of it was
+  // a token less for the answer of the run in the last test. That run passed in C:\Code\Relay and had 373 tokens with
+  // a workspace path of 154 characters and 360 with 196, both under its 384, and 410 again with 216. Measured to the
+  // character it has 413 with every one of those up to 206.
+  //
+  // What the step did not decide is as it was. Once the head leaves no identity to take away (Math.max(0, ...) below),
+  // every token the head grows by is a token less for that answer, and so is every third character of the workspace
+  // path: 410 with 216 characters, 404 with 236.
   mkdirSync(join(temp.path, "agent"), { recursive: true });
   const line = "Fixture identity: answer briefly, cite the files you read and check results before reporting.\n";
-  const build = lines => {
-    writeFileSync(join(temp.path, "agent", "SOUL.md"), "# Spark\n\n" + line.repeat(Math.min(60, lines)));
-    writeFileSync(join(temp.path, "agent", "USER.md"), "# About the user\n\n" + line.repeat(Math.max(0, lines - 60)));
+  const SOUL = 60 * line.length, MOST = 120 * line.length;
+  const build = chars => {
+    const identity = line.repeat(120).slice(0, chars);
+    writeFileSync(join(temp.path, "agent", "SOUL.md"), "# Spark\n\n" + identity.slice(0, SOUL));
+    writeFileSync(join(temp.path, "agent", "USER.md"), "# About the user\n\n" + identity.slice(SOUL));
     const head = conversationHead(chat.id, temp.path, bot.id, undefined, run.run.id);
     const cfg = { endpoint: resolveEndpoint("test"), model: "unused", contextTokens: WINDOW, maxTokens: 4096, outputReserve: 4096,
       temperature: 0, enableThinking: false, responseLanguage: { code: "en", name: "English" }, restoreHistory: true,
@@ -81,9 +95,15 @@ function fixture({ shift = 2 } = {}) {
   };
   const inlineOverflows = ({ cfg }) => requiredInputReserve(chat.id, 1, { ...cfg, agentIdentity: cfg.agentIdentity + cfg.agentMemory, agentMemory: "",
     maxTokens: 128 }, temp.path, 1, bot) + 128 > WINDOW;
+  // The first even number of lines that overflows, then the first character within those two lines that does.
   let lines = 0;
-  while (lines < 120 && !inlineOverflows(build(lines))) lines += 2;
-  const { head, cfg } = build(Math.max(0, Math.min(120, lines + shift)));
+  while (lines < 120 && !inlineOverflows(build(lines * line.length))) lines += 2;
+  let fits = Math.max(0, lines - 2) * line.length, edge = lines * line.length;
+  while (edge - fits > 1) {
+    const middle = (fits + edge) >> 1;
+    if (inlineOverflows(build(middle))) edge = middle; else fits = middle;
+  }
+  const { head, cfg } = build(Math.max(0, Math.min(MOST, edge + shift * line.length)));
   assert.match(head.memory, /HISTORY-0/); assert.match(head.memory, /HISTORY-1/);
   return { root: temp.path, bot, roster, chat, run, user, earlier, note, head, cfg };
 }
