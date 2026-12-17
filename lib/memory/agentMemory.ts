@@ -183,17 +183,25 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
   const handle = db();
   handle.exec("BEGIN IMMEDIATE");
   try {
-    const note = handle.prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
-      AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
+    const note = movableNote(id);
     if (!note || (expectedUpdated !== undefined && note.updated !== expectedUpdated)) { handle.exec("COMMIT"); return false; }
-    handle.prepare(`INSERT OR REPLACE INTO agent_memory_archive
-      (id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated,archived,reason,kept_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, note.source_conversation_id, note.source_message_id, note.created, note.updated,
-        now, reason, keptId);
-    handle.prepare("DELETE FROM agent_memories WHERE id=?").run(id);
+    setAside(note, reason, keptId, now);
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   return true;
+}
+/** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
+function movableNote(id: string): AgentMemoryEntry | undefined {
+  return db().prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
+    AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
+}
+/** Moves the note, as it is, from memory to the archive. Inside the caller's transaction. */
+function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], keptId: string, now: number) {
+  db().prepare(`INSERT OR REPLACE INTO agent_memory_archive
+    (id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated,archived,reason,kept_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, note.source_conversation_id, note.source_message_id, note.created, note.updated,
+      now, reason, keptId);
+  db().prepare("DELETE FROM agent_memories WHERE id=?").run(note.id);
 }
 /** The notes set aside for a bot in this workspace and for all chats, newest first. */
 export function listArchivedMemories(workspace: string, botId = "spark"): ArchivedMemory[] {
