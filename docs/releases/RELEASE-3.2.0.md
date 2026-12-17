@@ -3,7 +3,8 @@
 Relay AI 3.2.0 is a small release on top of 3.1.0. Jev, the optional reviewer, can be answered by a decision model
 on this computer instead of TypeSafe. A scheduled task can tell each run what its last run reported, a run that
 stopped because nobody answered its approval says so in its chat, and what a run met on its way is kept with its
-outcome when its chat is deleted. A failed scan of the model folder is always reported.
+outcome when its chat is deleted. A failed scan of the model folder is always reported, and a reading can be
+stopped from its first request.
 
 ## Jev
 
@@ -57,6 +58,14 @@ outcome when its chat is deleted. A failed scan of the model folder is always re
   page asked meanwhile, and the next refresh that works clears it. The fault is older than this release: its
   desktop checks met it twice in a row and now start that status check on purpose.
 
+## Reading aloud
+
+- **Stop is there from the first request.** With automatic reading on, the Stop control of an answer could stay
+  away until the first audio began: when the reading started in the moment the answer was first drawn, the control
+  had not yet begun to listen. The reading could then not be stopped while its first piece was being made. The
+  control now shows whenever a reading of its answer is under way. This fault is older than the release too, and
+  its desktop checks met it in about half of their runs.
+
 ## For developers
 
 - **Jev's service.** `lib/review/jevService.ts` is the one place that decides who answers Jev: TypeSafe or the
@@ -79,6 +88,8 @@ outcome when its chat is deleted. A failed scan of the model folder is always re
 - **The scan error.** `refreshLocal` in `app/page.tsx` sets the scan error whatever read began meanwhile and
   clears it when a scan works; only the server's status still yields to a newer read. `scripts/ui-smoke.mjs` holds
   a failing scan's answer back and starts the status poll in between.
+- **The Stop control.** `app/SpeechPlayback.tsx` reads the player's present state when it starts to listen and
+  when the parts it covers change, as it already did for a voice error; `tests/speak-player.test.mjs` pins that.
 - [ARCHITECTURE.md](../ARCHITECTURE.md) has the module map, and the
   [component diagram](../images/relay-ai-architecture-2026-12.md) shows this release.
   [JEV-EVIDENCE-WORKFLOW.md](../JEV-EVIDENCE-WORKFLOW.md) describes Jev's two services;
