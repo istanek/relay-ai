@@ -553,8 +553,8 @@ export default function Home() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not refresh local models. Try again.");
       applyLocalSnapshot(revision === localReadRevision.current ? data : { ...data, server: localServerRef.current ?? data.server });
-      return data;
-    } catch (error) { if (revision === localReadRevision.current) setLocalScanError((error as Error).message); return null; }
+      setLocalScanError(null); return data;
+    } catch (error) { setLocalScanError((error as Error).message); return null; } // A status poll that began meanwhile must not hide it.
     finally { setLocalRefreshing(false); setLocalScanned(true); }
   }, [applyLocalSnapshot]);
 
