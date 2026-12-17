@@ -28,7 +28,13 @@ export function responseLanguageReminder(language?: { name: string } | null): st
 export function scheduledRunInstruction(info: ScheduledRunInfo): string {
   const repeat = info.cron ? `It repeats on the cron schedule "${info.cron}" (${info.timezone}).` : info.intervalMinutes ? `It repeats every ${info.intervalMinutes} minutes.` : "It runs once.";
   const previous = info.previousRunAt ? `The previous run started ${new Date(info.previousRunAt).toISOString()}.` : "This is the first run.";
-  return `\n\nUnattended scheduled run of "${info.name}", started ${new Date(info.startedAt).toISOString()}. ${repeat} ${previous} Nobody will answer a question or approve an action during this run: decide yourself and state your assumptions in the answer. Cover the period since the previous run unless the task names another window; if nothing new happened, say so in one short paragraph.${triggerInstruction(info.trigger)}${reportInstruction(info.previousReport)}`;
+  return `\n\nUnattended scheduled run of "${info.name}", started ${new Date(info.startedAt).toISOString()}. ${repeat} ${previous} Nobody will answer a question or approve an action during this run: decide yourself and state your assumptions in the answer. Cover the period since the previous run unless the task names another window; if nothing new happened, say so in one short paragraph.${chatInstruction(info.sameChat)}${triggerInstruction(info.trigger)}${reportInstruction(info.previousReport)}`;
+}
+/** What a run that works in a chat with a history is told about it (taskChat in lib/team/scheduledTasks.ts). A run in a
+ * chat of its own reads the same text as before. */
+function chatInstruction(sameChat: ScheduledRunInfo["sameChat"]): string {
+  return sameChat ? " This run continues in an existing chat: what was said and done here before is above. Build on it, and do not"
+    + " report again what an earlier answer here already reported unless that has changed." : "";
 }
 /** What a run is told of its task's last delivered answer, where the user turned that on (lib/team/lastReport.ts). The
  * text is an earlier run's own answer and can repeat what that run read: it is stated as data, without control
@@ -122,7 +128,9 @@ related topics; inspect its sources and synthesize promptly. ${researchBudgetIns
     { when: has("schedule_task"), text: `Recurring or later work is a scheduled task: call schedule_task, which the user confirms in the
 app. Every bot owns its own schedules; never hand the request to another bot for that, and never record a schedule in a
 file, plan or memory instead. A new chat the user asks for is a one-time task with start_at "now": its chat opens at once
-and the work starts there by itself, so its prompt must say everything that chat needs.` },
+and the work starts there by itself, so its prompt must say everything that chat needs. To come back to this
+conversation later (check tomorrow whether the reply came), set in_this_chat: the run then starts here, with this chat
+before it.` },
     { when: has("generate_image"), text: imageGenerationInstruction() },
     { when: true, text: `Use the task's exact picture or artifact reference. Listings are navigation, not permission to redesign
 or survey images; inspect others only for missing details or requested comparisons.` },

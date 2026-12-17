@@ -716,6 +716,25 @@ is a scheduled run like any other, so nobody is watching it, the rules of work w
 and the task is listed in the Tasks panel. A bot schedules a task for later or on a repeating
 schedule the same way. An empty chat is not made this way: use **New chat**.
 
+**A task can continue in one chat.** A repeating task has **Continue in one chat** in its editor,
+off unless you turn it on. With it every run works in the task's one chat, with its earlier runs
+and their answers above it, instead of opening a chat of its own: the task can go on with a goal
+over days and build on what it did. Each run is still a task of its own with its own limits, and
+the task's instructions open each of them as a message. A run waits while something else is
+working in that chat. If you delete the chat or give it to another bot, the next run opens a new
+one and the task continues there. The task's card says **Continues in one chat**.
+
+**A bot can come back to its own chat.** Ask a bot to look again later, for example "check
+tomorrow whether they replied". It schedules a task for this chat: the card you confirm says **in
+this chat**, and at that time the run starts here by itself, with the conversation above it. Only
+the bot's own task can run in its chat, not a teammate's. It is a scheduled run like any other:
+nobody is watching it and an approval waits 15 minutes.
+
+In a chat that continues, a run has everything above it before it. If an earlier run in that chat
+read a web page, search results or an MCP result, the run counts as having read them too, so its
+commands and installs wait for your approval unless **Run commands without waiting for me** is on
+for the task.
+
 **A task can run only when a folder changed.** A repeating task has **Run only when a folder
 changed** in its editor, with a folder of its workspace, for example `inbox`. At each scheduled
 time the app looks at the folder's files: their names, sizes and times of change, never their
@@ -763,10 +782,11 @@ stopped, failed or ran out of its limits, and not while work without you is paus
 full. The continuation draws on the same request allowance as the run it continues, and the Tasks
 panel says **Waiting to continue** while it waits for a local model that is still loading.
 
-Every run opens a chat of its own, and the chat list shows one of them for a task: the chat of its
-last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
+Unless a task continues in one chat, every run opens a chat of its own, and the chat list shows one
+of them for a task: the chat of its last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
 chats** finds any of them. An earlier run's chat is in the list again while something is running in
-it, and all of a task's chats are when you delete the task.
+it, and all of a task's chats are when you delete the task. A chat you started yourself is always
+in the list, also when a task has run in it.
 
 ---
 

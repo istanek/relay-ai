@@ -319,6 +319,9 @@ export function db(): DatabaseSync {
   addColumn(handle, "scheduled_tasks", "unattended_commands", "INTEGER NOT NULL DEFAULT 0");
   // The user's switch in the task editor: each run is told what the task's last run reported (lib/team/lastReport.ts).
   addColumn(handle, "scheduled_tasks", "last_report", "INTEGER NOT NULL DEFAULT 0");
+  // A task that keeps to one chat, and the chat it continues in: '' until it has one (taskChat in lib/team/scheduledTasks.ts).
+  addColumn(handle, "scheduled_tasks", "same_chat", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(handle, "scheduled_tasks", "chat_id", "TEXT NOT NULL DEFAULT ''");
   // A condition on each occurrence, its settings and what its last check saw (lib/team/taskTrigger.ts).
   addColumn(handle, "scheduled_tasks", "trigger_kind", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "trigger_config", "TEXT NOT NULL DEFAULT ''");

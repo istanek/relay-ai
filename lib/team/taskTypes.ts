@@ -12,6 +12,11 @@ export type ScheduledTask = {
   /** 1: each run of a repeating task is told how the task's last delivered answer began (lib/team/lastReport.ts). Set only
    * by the user, in the task editor; 0 for a task a bot scheduled and for an imported one. */
   last_report: number;
+  /** 1: every run of the task works in one chat, with what was said there before it, instead of a chat of its own
+   * (taskChat in lib/team/scheduledTasks.ts). Set by the user in the editor of a repeating task, or by the bot that
+   * schedules a task for its own chat with the user's confirmation; 0 for an imported one. chat_id: that chat, ''
+   * until the task has one. */
+  same_chat: number; chat_id: string;
   /** A condition on each occurrence (lib/team/taskTrigger.ts): '' for none, "folder" or "page". trigger_config: its settings as
    * JSON. trigger_state: what the last check saw, as JSON; the tasks route does not send it to the page. */
   trigger_kind: string; trigger_config: string; trigger_state: string;
@@ -23,7 +28,9 @@ export type ScheduledRunInfo = { name: string; recurring: boolean; intervalMinut
    * switch is on and there is one to tell (lib/team/lastReport.ts). */
   previousReport?: { at: number; text: string; total: number };
   /** The task's condition and what changed since it was last checked; absent for a task without one. */
-  trigger?: TriggerChange };
+  trigger?: TriggerChange;
+  /** The run works in a chat that existed before it: the task's own from its earlier runs, or the one it was scheduled from. */
+  sameChat?: true };
 /** What changed in the folder a task watches, as its run is told: names below the folder, at most TRIGGER_NAMES of
  * each, and how many more there are. All three empty: nothing changed, and the user started the run by hand. For a
  * page (lib/team/pageTrigger.ts) the run is told the address and whether a change started it; nothing the page says. */
