@@ -5,7 +5,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
@@ -63,7 +63,7 @@ test("a write reserves its one file: two teammates' files do not exclude each ot
   const scope = acquireWorkspaceWriter(first, s.temp.path, file("first.md"));
   assert.equal(acquireWorkspaceWriter(second, s.temp.path, file("second.md")), scope, "both operations are recorded under the workspace");
   assert.throws(() => acquireWorkspaceWriter(second, s.temp.path, file("first.md")), WorkspaceBusyError, "one file has one writer at a time");
-  assert.throws(() => acquireWorkspaceWriter(second, s.temp.path, file("FIRST.md")), process.platform === "win32" ? WorkspaceBusyError : /^$/, "by any spelling");
+  assert.throws(() => acquireWorkspaceWriter(second, s.temp.path, file("FIRST.md")), WorkspaceBusyError, "by any spelling");
   assert.throws(() => acquireWorkspaceWriter(other, s.temp.path), WorkspaceBusyError, "a run that wants the whole folder waits for both");
   assert.equal(releaseWorkspaceWriter(first), true);
   assert.throws(() => acquireWorkspaceWriter(other, s.temp.path), WorkspaceBusyError, "and still for the second");
@@ -74,6 +74,34 @@ test("a write reserves its one file: two teammates' files do not exclude each ot
   assert.throws(() => acquireWorkspaceWriter(first, s.temp.path, join(s.temp.path, "..", "outside.md")), /not inside the workspace/);
   assert.equal(acquireWorkspaceWriter(first, s.temp.path, file("first.md")), scope, "the refused reservation left nothing behind");
   releaseWorkspaceWriter(first);
+});
+
+// One file is one reservation by any spelling of its name, on every system (2026-12-18). Until then the name was
+// lower-cased on Windows only, and the case above asked the other systems for an error with an empty message, which a
+// reservation that succeeds cannot give: it failed on every system but Windows. A Mac's usual file system does not tell
+// "first.md" from "FIRST.md" either, nor a composed "é" from a decomposed one, so there two teammates of two chats
+// could hold one file. The other systems' rule runs here by saying which platform this is.
+test("one file is one reservation by any spelling of its name, whatever the platform", async () => {
+  const s = await setup();
+  const first = s.run("First teammate").entry.run.id, second = s.run("Second teammate").entry.run.id;
+  const actual = Object.getOwnPropertyDescriptor(process, "platform");
+  cleanups.push(() => Object.defineProperty(process, "platform", actual));
+  const same = [["reviews/first.md", "reviews/FIRST.md"], ["reviews/first.md", "Reviews/First.md"], ["reviews/first.md", "./reviews/first.md"],
+    ["reviews/first.md", "reviews/../reviews/first.md"], ["résumé.md", "résumé.md"], ["Straße.md", "STRASSE.md"],
+    // Either separator is one on Windows; elsewhere a backslash is a character of the name.
+    ...(sep === "\\" ? [["reviews/first.md", "reviews\\first.md"]] : [])];
+  for (const platform of ["win32", "darwin", "linux"]) {
+    Object.defineProperty(process, "platform", { ...actual, value: platform });
+    for (const [held, asked] of same) {
+      acquireWorkspaceWriter(first, s.temp.path, join(s.temp.path, held));
+      assert.throws(() => acquireWorkspaceWriter(second, s.temp.path, join(s.temp.path, asked)), WorkspaceBusyError, `${platform}: ${asked} is ${held}`);
+      assert.equal(releaseWorkspaceWriter(first), true);
+    }
+    // Another name is another file, and a refused reservation left nothing behind.
+    acquireWorkspaceWriter(first, s.temp.path, join(s.temp.path, "reviews/first.md"));
+    acquireWorkspaceWriter(second, s.temp.path, join(s.temp.path, "reviews/first.txt"));
+    assert.deepEqual([releaseWorkspaceWriter(first), releaseWorkspaceWriter(second)], [true, true]);
+  }
 });
 
 /** A model for teammates: each writes the file its task names, the one whose task says "slow" after a pause. */

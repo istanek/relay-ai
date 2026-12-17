@@ -106,15 +106,26 @@ export class WorkspaceBusyError extends Error {
  * nothing else (assertSpecialistWrite in tools.ts) and no two teammates of a batch are assigned the same file
  * (delegation.ts), so several of them work in one workspace at the same time. The file's scope lies under the
  * workspace's, so a run that reserves the whole workspace and a teammate's write still exclude each other.
+ *
+ * One file is one reservation by any spelling of its name (2026-12-18). Until then the name was taken as written and
+ * lower-cased on Windows only. A Mac's usual file system keeps a name's case and Unicode form and tells neither
+ * apart, so there "Notes.md" and "notes.md", or a composed and a decomposed "é", were one file and two reservations:
+ * teammates of two chats could write it at the same time. The part of the path below the workspace is now folded on
+ * every system (fileSpelling). Where the file system does tell such names apart (Linux, and Windows for the Unicode
+ * form), two files that differ only so take turns: a wait, and nothing lost. A "./" before the name, ".." and either
+ * separator were already one (resolve and relative). The workspace's own path is compared as before (canonical).
  */
 function fileScope(root: string, file: string): string {
   const inside = relative(resolve(root), resolve(root, file));
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) {
     throw new ActionNotStarted("The file to reserve is not inside the workspace; nothing was written.");
   }
-  const scope = join(canonical(root), inside);
+  const scope = join(canonical(root), fileSpelling(inside));
   return process.platform === "win32" ? scope.toLowerCase() : scope;
 }
+/** A name without what a file system may ignore: its Unicode form, then its case (upper first, so that "ß" and "SS",
+ * or a final and a medial sigma, are one), then the form again, which a change of case can alter. */
+const fileSpelling = (inside: string) => inside.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD");
 
 /**
  * `file`: reserve that one file instead of the workspace (fileScope). The scope returned is the workspace's, which the
