@@ -75,10 +75,20 @@ database (`archiveTeamOutcomes` in `lib/storage/db.ts`, called by `deleteConvers
 - **What a kept row is.** One run: its bot (ID and name), connection and model, the role and kind of task, how it
   ended and when, whether an owner's saved checks passed or a coding batch was verified, how many files a
   specialist wrote, and its requests and tokens. The same fields as a row of the report, computed by the same
-  function (`teamRunRows` with `conversations`, then `archivableOutcomes`, in
+  function (`experienceRows` with `conversations`, then `archivableOutcomes`, in
   `lib/review/jevOutcomeEvaluation.ts`).
+- **What the run met.** Since 2026-12-15 (the owner's decision of that day) a kept row also says what its run met
+  on the way, for the experience book ([EXPERIENCE-BOOK.md](EXPERIENCE-BOOK.md)): the guards of the run loop that
+  acted and how often, the tool calls that failed by tool and failure class, how many calls went to tools the run
+  was not given, and its counts of retried requests, cut-off responses and compaction steps (`keptDifficulties`,
+  the column `met`). Until then that left with the chat, and a profile whose chats are deleted had nothing but
+  outcomes to learn from. A row kept before has its outcome only.
 - **What it is not.** No ID of the chat, the task or the run, no title, request, answer, file path, error or other
-  text. Each kept task gets a number of the archive's own, so a row cannot be led back to what was said.
+  text. Each kept task gets a number of the archive's own, so a row cannot be led back to what was said. Of what
+  a run met only names that the app's code defines are kept: a guard, a failure class, a tool of the app's own.
+  A tool of a server the user installed is kept as "other", and a name a model called for a tool the run was not
+  given is not kept at all, only how many such calls there were. Jev's verdict on the answer is not kept. What
+  a row says is checked again when it is read, so a row holds no more than the reading accepts.
 - **When nothing is kept.** A chat deleted together with what the bots learned from it (the choice in the delete
   dialog) leaves no counts either. Nor does any deletion while **Keep outcome counts of deleted chats** is off in
   Settings (`keepTeamOutcomes`); it is on unless turned off, and turning it off deletes the counts kept so far
@@ -97,12 +107,14 @@ delegated tasks ended"). The card counts the same runs as delegated that the rep
 ## What the report holds
 
 Bot IDs and names, connection IDs, model names, counts and times. It holds no prompt, answer, title, objective,
-file path or error text, and no run or task ID. The archive of deleted chats holds the same and no more.
+file path or error text, and no run or task ID. The archive of deleted chats holds the same and, for the experience
+book, what its runs met as names and counts (above).
 
 ## Tests
 
 `tests/team-outcomes.test.mjs` builds a profile database with owners, consultations, a specialist and a coding
 worker, reads it through a read-only connection and checks the groups, the staffing table, that nothing private is in
 the report and that reading creates no table. It also deletes chats and checks that the report keeps its numbers, that
-nothing kept names the chat, and when nothing is kept at all. `tests/team-benchmark.test.mjs` reads the same rows from runs the
+nothing kept names the chat, and when nothing is kept at all; `tests/experience-book.test.mjs` checks what is kept of
+what a run met, through the app's own deletion too. `tests/team-benchmark.test.mjs` reads the same rows from runs the
 application really made ([AGENT-BENCHMARK.md](AGENT-BENCHMARK.md), the team suite).

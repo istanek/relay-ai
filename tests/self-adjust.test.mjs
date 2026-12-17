@@ -4,7 +4,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, db, finishRun, guardFired, saveReceipt } from "../lib/storage/db.ts";
+import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, guardFired, saveReceipt } from "../lib/storage/db.ts";
+import { archivableOutcomes, experienceRows, teamRunRows } from "../lib/review/jevOutcomeEvaluation.ts";
+import { toolNames } from "../lib/tools/toolRegistry.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { ADJUST_FROM, ADJUST_HITS, ADJUST_SETTLED, ADJUST_WINDOW, REVIEW_EVERY_MS, REVIEW_FIRST_MS, decideAdjustments, forgetSelfAdjustment, lowerStep,
   reviewSelfAdjustments, reviewSelfAdjustmentsIfDue, undoSelfAdjustment } from "../lib/review/selfAdjust.ts";
@@ -226,6 +228,34 @@ test("from recorded runs to the next run: the change is made, announced, used by
   // The second reading has nothing to add, and the report lists the change.
   assert.deepEqual(reviewSelfAdjustments(db(), now + 1), []);
   assert.deepEqual(diagnosticsReport().adjustments, { enabled: true, items: selfAdjustments() });
+});
+
+// The owner's decision of 2026-12-15: what a run met is kept with its outcome when its chat is deleted. In the owner's own
+// profile 95 of the last 101 runs were of deleted chats and not one guard was left, so this rule had nothing to count.
+test("the runs of deleted chats still count: the change is made from what was kept of them, and not from an outcome alone", () => {
+  const { temp } = setup(), ownTools = new Set(toolNames(() => true));
+  const finished = (model, spent) => {
+    const conversation = createConversation("PRIVATE title", "spark"), entry = beginRun(conversation.id, temp.path, "test", model);
+    cleanups.push(() => entry.dispose());
+    addMessage(conversation.id, "user", "PRIVATE request", { runId: entry.run.id });
+    if (spent) guardFired(entry.run.id, "output-recovery", { kind: "reasoning" }, "info", "reasoning");
+    finishRun(entry.run.id, "completed");
+    saveReceipt(entry.run.id, { status: "completed", changes: [], failures: [], operations: [] });
+    return conversation.id;
+  };
+  const withMet = family => archivableOutcomes(experienceRows(db(), { conversations: family }).rows, name => ownTools.has(name));
+  const outcomeOnly = family => archivableOutcomes(teamRunRows(db(), { conversations: family }).rows);
+  // The same seven runs on two models; one model's chats are deleted as the app deletes them now, the other's as before.
+  for (const [model, outcomes] of [["model-a", withMet], ["model-b", outcomeOnly]]) {
+    const chats = [...Array.from({ length: 4 }, () => finished(model, false)), ...Array.from({ length: 3 }, () => finished(model, true))];
+    for (const id of chats) deleteConversation(id, { outcomes });
+  }
+  assert.equal(db().prepare("SELECT count(*) AS n FROM runs").get().n, 0, "no chat is left, and no run of one");
+  assert.equal(db().prepare("SELECT count(*) AS n FROM run_guards").get().n, 0, "the guards' own rows went with the runs");
+  const decisions = reviewSelfAdjustments(db(), Date.now() + 1000);
+  assert.deepEqual(decisions.map(item => [item.act, item.model, item.evidence]), [["make", "model-a", { runs: 7, hits: 3, bad: 0 }]]);
+  assert.deepEqual(used("model-a"), { reasoningChoice: "medium", reasoningSource: "experience" });
+  assert.deepEqual(used("model-b"), { reasoningChoice: undefined, reasoningSource: "connection" }, "an outcome alone is not a counted run");
 });
 
 test("Undo brings the user's setting back and the change is not made again; Forget lets the app decide afresh", async () => {

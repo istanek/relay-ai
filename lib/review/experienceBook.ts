@@ -75,7 +75,8 @@ export type UnknownToolCount = { tool: string; calls: number; runs: number; bots
 export type Observation = { about: "model" | "bot" | "tool"; subject: string; part: number; of: number; text: string };
 export type ExperienceBook = {
   schema: "experience-book-v1"; since: number; guardsSince: number | null;
-  /** keptRuns: runs of deleted chats, which have outcomes only. guardedRuns: runs whose guards were counted. */
+  /** keptRuns: runs of deleted chats that have their outcome only, kept before what a run met was. guardedRuns: runs whose
+   * guards were counted. */
   runs: number; tasks: number; keptRuns: number; guardedRuns: number;
   groups: ExperienceGroup[]; guards: GuardCount[]; tools: ToolCount[]; unknownTools: UnknownToolCount[];
   observations: Observation[]; limits: string[];
@@ -84,7 +85,8 @@ export type ExperienceBook = {
 export const EXPERIENCE_LIMITS = [
   "Counts of what was recorded, not causes: tasks are not handed out at random, and a bot that gets the hard ones looks worse.",
   "A guard that acted is the app correcting course. It says where runs needed help, not that the model was at fault.",
-  "Guards are counted for runs that started after counting began. Older runs, and the runs kept of deleted chats, have outcomes only.",
+  "Guards are counted for runs that started after counting began. Older runs, and runs of chats deleted before what a run met was kept, have outcomes only.",
+  "Of a deleted chat's run the app keeps which of its own tools failed and how many calls went to tools the run was not given, without their names.",
   "A failed tool call that was not made good is one that no later call of the same run repeated with success. A call the user stopped is not counted.",
   `An observation needs ${OBSERVE_FROM} runs and a share of ${Math.round(OBSERVE_SHARE * 100)} %. Both numbers are choices, not tests of significance.`,
 ];
@@ -189,8 +191,10 @@ function observe(groups: ExperienceGroup[], guards: GuardCount[], tools: ToolCou
     }
   }
   for (const tool of unknownTools) for (const bot of tool.bots) {
+    // "other": a name that is not shaped like a tool's, or one of a deleted chat, whose names are not kept.
+    const what = tool.tool === "other" ? "called tools it is not given" : `called ${tool.tool}, a tool it is not given,`;
     if (bot.calls >= OBSERVE_UNKNOWN_CALLS) found.push({ about: "bot", subject: named(bot), part: bot.calls, of: bot.calls,
-      text: `${named(bot)} called ${tool.tool}, a tool it is not given, ${times(bot.calls, "time")} in ${times(bot.runs, "run")}.` });
+      text: `${named(bot)} ${what} ${times(bot.calls, "time")} in ${times(bot.runs, "run")}.` });
   }
   for (const tool of tools) {
     if (!notable(tool.unrecovered, tool.failed)) continue;

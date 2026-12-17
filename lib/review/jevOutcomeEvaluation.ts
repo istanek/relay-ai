@@ -215,8 +215,11 @@ export function teamRunRows(handle: DatabaseSync, options: { since?: number; lim
 /**
  * The rows of a chat that is being deleted, as the app keeps them (team_outcome_archive in lib/storage/db.ts): the counts
  * the report needs and nothing that names the chat, its tasks or its runs. task numbers the tasks from 0.
+ * A row that carries what its run met (experienceRows) keeps that too, as keptDifficulties writes it. ownTool says
+ * which tool names are the app's own; without it no tool is named.
  */
-export function archivableOutcomes(rows: readonly TeamRunRow[]) {
+export function archivableOutcomes(rows: readonly (TeamRunRow & { difficulties?: RunDifficulties | null })[],
+  ownTool: (name: string) => boolean = () => false) {
   const tasks = new Map<string, number>();
   return rows.map(row => {
     if (!tasks.has(row.taskId)) tasks.set(row.taskId, tasks.size);
@@ -224,25 +227,31 @@ export function archivableOutcomes(rows: readonly TeamRunRow[]) {
       status: row.status, started: row.started, ended: row.ended, verification: row.verification, verified: row.verified, batchVerified: row.batchVerified,
       filesWritten: row.filesWritten, scheduled: row.scheduled, requests: row.usage.requests, inputTokens: row.usage.inputTokens,
       outputTokens: row.usage.outputTokens, completeUsage: row.usage.completeUsage, reportedUsage: row.usage.reportedUsage,
-      failedRequests: row.usage.failedRequests };
+      failedRequests: row.usage.failedRequests, met: row.difficulties ? JSON.stringify(keptDifficulties(row.difficulties, ownTool)) : null };
   });
 }
 
-/** The kept runs of deleted chats, started at or after `since`, as rows of the report. Their IDs are the archive's own. */
-export function archivedTeamRows(handle: DatabaseSync, options: { since?: number } = {}): TeamRunRow[] {
+/** The kept runs of deleted chats, started at or after `since`: each as a row of the report, whose IDs are the archive's
+ * own, with what was kept of what it met (null in a row kept before that was, and in a database without the column). */
+function keptRows(handle: DatabaseSync, since = 0): { row: TeamRunRow; met: string | null }[] {
   if (!table(handle, "team_outcome_archive")) return [];
   type Kept = { id: number; task: number; role: TeamRunRow["role"]; kind: TeamRunRow["kind"]; bot_id: string; bot_name: string; endpoint: string; model: string;
     status: string; started: number; ended: number | null; verification: TeamRunRow["verification"]; verified: number | null; batch_verified: number | null;
     files_written: number; scheduled: number; requests: number; input_tokens: number | null; output_tokens: number | null; complete_usage: number;
-    reported_usage: number; failed_requests: number };
+    reported_usage: number; failed_requests: number; met?: string | null };
   const flag = (value: number | null) => value === null ? null : value === 1;
-  return (handle.prepare("SELECT * FROM team_outcome_archive WHERE started>=? ORDER BY started,id").all(options.since ?? 0) as Kept[]).map(row => ({
+  const rows = handle.prepare("SELECT * FROM team_outcome_archive WHERE started>=? ORDER BY started,id").all(since) as Kept[];
+  return rows.map(row => ({ met: row.met ?? null, row: {
     runId: `archived-run-${row.id}`, taskId: `archived-task-${row.task}`, parentRunId: row.role === "owner" ? null : `archived-task-${row.task}`,
     botId: row.bot_id, botName: row.bot_name, endpoint: row.endpoint, model: row.model, role: row.role, kind: row.kind, scheduled: row.scheduled === 1,
     status: row.status, started: row.started, ended: row.ended, elapsedMs: row.ended === null ? null : Math.max(0, row.ended - row.started),
     verification: row.verification, verified: flag(row.verified), batchVerified: flag(row.batch_verified), filesWritten: row.files_written,
     usage: { requests: row.requests, inputTokens: row.input_tokens, outputTokens: row.output_tokens, completeUsage: row.complete_usage,
-      reportedUsage: row.reported_usage, failedRequests: row.failed_requests } }));
+      reportedUsage: row.reported_usage, failedRequests: row.failed_requests } } }));
+}
+/** The kept runs of deleted chats, started at or after `since`, as rows of the report. */
+export function archivedTeamRows(handle: DatabaseSync, options: { since?: number } = {}): TeamRunRow[] {
+  return keptRows(handle, options.since).map(kept => kept.row);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -268,8 +277,49 @@ export type RunDifficulties = {
    * recoveries), responses cut off at the output limit, and compaction steps. */
   retries: number | null; cutoffs: number | null; compactions: number | null;
 };
-/** semantic: Jev's verdict on the run's answer where it gave one. difficulties: null for a kept run of a deleted chat. */
+/** semantic: Jev's verdict on the run's answer where it gave one; null for a kept run of a deleted chat. difficulties:
+ * null for a run of a deleted chat that was kept before what a run met was (2026-12-15), which has its outcome only. */
 export type ExperienceRow = TeamRunRow & { semantic: string | null; difficulties: RunDifficulties | null };
+
+/**
+ * What is kept of what a run met once its chat is deleted (owner's decision of 2026-12-15; until then a kept run had its
+ * outcome only, and in a profile whose chats are deleted the experience book had nothing else to count). Names that the
+ * app's code defines and counts, nothing a model or a user wrote:
+ * - guards as the run loop names them, with how often each acted (g; null where they were not counted);
+ * - failed tool calls as [tool, class, failed, not made good] (f), a tool that is not the app's own as "other";
+ * - how many calls went to tools the run was not given (u), without the names the model called;
+ * - the three counts of the speed record (r retries, c cut-offs, k compaction steps; null where there is no record).
+ */
+type KeptDifficulties = { g: Record<string, number> | null; f: [string, string, number, number][]; u: number;
+  r: number | null; c: number | null; k: number | null };
+const GUARD_NAME = /^[a-z][a-z0-9-]{0,47}(:[a-z][a-z0-9_-]{0,31})?$/;
+const whole = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+export function keptDifficulties(met: RunDifficulties, ownTool: (name: string) => boolean): KeptDifficulties {
+  const failures = new Map<string, [string, string, number, number]>();
+  for (const failure of met.toolFailures) {
+    const tool = ownTool(failure.tool) ? failure.tool : "other", key = `${tool}\0${failure.class}`, entry = failures.get(key) ?? [tool, failure.class, 0, 0];
+    entry[2] += failure.failed; entry[3] += failure.unrecovered;
+    failures.set(key, entry);
+  }
+  return { g: met.guards && Object.fromEntries(Object.entries(met.guards).filter(([guard, hits]) => GUARD_NAME.test(guard) && whole(hits))),
+    f: [...failures.values()], u: Object.values(met.unknownTools).reduce((sum, calls) => sum + calls, 0),
+    r: met.retries, c: met.cutoffs, k: met.compactions };
+}
+/** What a kept row says its run met, or null where it says nothing that can be read. Every name is checked again on the
+ * way out: a row holds what this function accepts, whatever wrote it. */
+function difficultiesKept(stored: string | null): RunDifficulties | null {
+  if (!stored) return null;
+  const kept = parse(stored);
+  if (kept.g !== null && (typeof kept.g !== "object" || Array.isArray(kept.g)) || !Array.isArray(kept.f) || !whole(kept.u)) return null;
+  const counts = (value: unknown) => Object.fromEntries(Object.entries(object(value)).filter(([guard, hits]) => GUARD_NAME.test(guard) && whole(hits)));
+  const toolFailures = array(kept.f).flatMap(item => {
+    const [tool, kind, failed, unrecovered] = array(item);
+    return toolName(tool) === tool && includes(FAILURE_CLASSES, kind) && whole(failed) && whole(unrecovered)
+      ? [{ tool: tool as string, class: kind as string, failed, unrecovered }] : [];
+  });
+  return { guards: kept.g === null ? null : counts(kept.g) as Record<string, number>, toolFailures, unknownTools: kept.u ? { other: kept.u } : {},
+    retries: counted(kept.r), cutoffs: counted(kept.c), compactions: counted(kept.k) };
+}
 
 function receiptDifficulties(failures: unknown): Pick<RunDifficulties, "toolFailures" | "unknownTools"> {
   const byTool = new Map<string, RunDifficulties["toolFailures"][number]>(), unknownTools: Record<string, number> = {};
@@ -288,8 +338,10 @@ function receiptDifficulties(failures: unknown): Pick<RunDifficulties, "toolFail
 /**
  * The rows of teamRunRows and, of deleted chats, the kept ones, each with what the run met: the one reading behind the
  * experience book. `since` and `limit` as there. A database from before guards were counted reads them as unknown.
+ * conversations: the runs of these chats alone, as teamRunRows reads them, without the kept ones: what a deletion is
+ * about to keep.
  */
-export function experienceRows(handle: DatabaseSync, options: { since?: number; limit?: number } = {}):
+export function experienceRows(handle: DatabaseSync, options: { since?: number; limit?: number; conversations?: readonly string[] } = {}):
   { available: boolean; truncated: boolean; guardsSince: number | null; rows: ExperienceRow[] } {
   const live = teamRunRows(handle, options);
   if (!live.available) return { available: false, truncated: false, guardsSince: null, rows: [] };
@@ -313,6 +365,7 @@ export function experienceRows(handle: DatabaseSync, options: { since?: number; 
       difficulties: { guards: acted, ...receiptDifficulties(failures), retries: counted(speed.retries), cutoffs: counted(speed.cutoffs),
         compactions: counted(speed.compactions) } };
   });
-  const archived = archivedTeamRows(handle, { since: options.since }).map((row): ExperienceRow => ({ ...row, semantic: null, difficulties: null }));
+  if (options.conversations) return { available: true, truncated: live.truncated, guardsSince, rows };
+  const archived = keptRows(handle, options.since).map(({ row, met }): ExperienceRow => ({ ...row, semantic: null, difficulties: difficultiesKept(met) }));
   return { available: true, truncated: live.truncated, guardsSince, rows: [...archived, ...rows] };
 }

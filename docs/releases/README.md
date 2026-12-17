@@ -9,7 +9,17 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.1.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.1.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **What a run met stays when its chat is deleted.** Of a deleted chat the app kept how each run ended, as
+  numbers. It now also keeps what the run met on the way: which of the app's safeguards acted, which of its own
+  tools failed with which kind of failure, how many calls went to tools the run was not given, and how many
+  requests were retried or cut off. Names the app defines and counts: no text of the task, no file name, no
+  argument, and not the name of a tool of a server you installed. Until now the experience book of a profile whose
+  chats are deleted had outcomes only, and the change of a model's thinking, which counts one of those
+  safeguards, had nothing to go on there: in the owner's profile 95 of the last 101 runs were of deleted chats.
+  **Keep outcome counts of deleted chats** in Settings > Agent still turns all of it off, and a chat deleted
+  together with what the bots learned from it leaves nothing.
 
 ## Published releases
 

@@ -5,7 +5,7 @@ each role, and what the runs met on the way (a response that had to be recovered
 the bot does not have). It is the place where the experience of the agents with Relay itself is added up. Until it
 existed that was done by hand, from the log, after something had already gone wrong.
 
-It counts and compares. It never says why, it recommends nothing, and nothing in the app decides by it yet.
+It counts and compares. It never says why and it recommends nothing. What the app decides by it is said at the end.
 
 ## Where to read it
 
@@ -47,8 +47,12 @@ kind and how it ended) and adds to each what its run met:
 - **A call the user stopped** is not a failed call here. A failure whose class is not one of the known ones counts
   as `tool_error`, and a tool name that is not shaped like one counts as `other`.
 - **Deleted chats.** The runs the app keeps of a deleted chat (`team_outcome_archive`) are in the book with their
-  outcome and `difficulties: null`: what is kept of a deleted chat was decided on 2026-12-06 and is not widened
-  here. `keptRuns` says how many they are.
+  outcome and, since 2026-12-15, with what they met (the owner's decision of that day; until then that left with
+  the chat, and in the owner's own profile 95 of the last 101 runs were of deleted chats, with not one guard left
+  to count). Kept are the guards, the failed calls by tool and class with a tool that is not the app's own as
+  "other", the number of calls to tools the run was not given without their names, and the three counts of the
+  speed record; Jev's verdict is not ([TEAM-OUTCOMES.md](TEAM-OUTCOMES.md), "Runs of deleted chats"). A run kept
+  before that has `difficulties: null`, and `keptRuns` says how many those are.
 
 ## What the book says
 
@@ -102,5 +106,6 @@ runs, by a change Relay makes itself, announces, lists with Undo and takes back 
 `tests/run-guards.test.mjs`: a guard that acts is counted with its run, by guard and case, the count holds none of
 the guard's facts, the log line is as before, a guard without a run ends nothing, and a run through the loop with a
 scripted model keeps its recovery. `tests/experience-book.test.mjs`: a run's row from a real database, unknown
-against zero, the kept runs of a deleted chat, the groups, every kind of observation at and under its threshold,
-that nothing private is in the rows, the book or the page, and the report script on a database it is given.
+against zero, what is kept of a deleted chat's runs and what is not, the groups, every kind of observation at and
+under its threshold, that nothing private is in the rows, the book or the page, and the report script on a
+database it is given.
