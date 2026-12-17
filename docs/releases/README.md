@@ -9,42 +9,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-The source is ahead of 3.1.0 by the changes below. A change made after a release is listed here until the next one.
-
-- **What a run met stays when its chat is deleted.** Of a deleted chat the app kept how each run ended, as
-  numbers. It now also keeps what the run met on the way: which of the app's safeguards acted, which of its own
-  tools failed with which kind of failure, how many calls went to tools the run was not given, and how many
-  requests were retried or cut off. Names the app defines and counts: no text of the task, no file name, no
-  argument, and not the name of a tool of a server you installed. Until now the experience book of a profile whose
-  chats are deleted had outcomes only, and the change of a model's thinking, which counts one of those
-  safeguards, had nothing to go on there: in the owner's profile 95 of the last 101 runs were of deleted chats.
-  **Keep outcome counts of deleted chats** in Settings > Agent still turns all of it off, and a chat deleted
-  together with what the bots learned from it leaves nothing.
-- **Relay acts only on what its present version met.** The change of a model's thinking counts the runs since
-  Relay was last updated, within its thirty days: what a run met under an earlier version may be what the update
-  fixed. In the owner's profile eight unfinished runs of one evening, of a fault fixed the next day, still stood
-  against a bot a week later. A preview build that carries its release's number counts as the same version, and
-  the experience book itself still shows all thirty days.
-- **A run nobody answered says so.** A scheduled run that waits for your approval stops after 15 minutes without
-  the action, and a run you started after 24 hours. Its chat said only **Stopped**, as for a run you stopped
-  yourself; what had happened was in the Tasks panel and in a notification. The chat now says that nobody answered
-  its approval and what **Continue task** does: it starts the run again from the saved progress as a run you
-  started, so the action asks again in Ask mode and goes ahead in Auto mode unless it is one that always asks.
-  Nothing about approvals themselves changed.
-- **A task can be told what it reported last time.** Every run of a scheduled task starts in a chat of its own, so
-  a daily summary did not know what it had said the day before. A repeating task has **Tell each run what the last
-  one reported** in its editor, off unless you turn it on: a run is then given the beginning of the last answer the
-  task delivered (2,000 characters at most) as information, with the request to report what is new. Protection
-  against outside content is tightened with it: when the earlier run had read a web page, search results or an MCP
-  result, the run that is told its report counts as having read them too, so its commands and installs wait for
-  approval unless the task's own switch lets them run. An answer from a chat with Gmail, Drive or Calendar content
-  is never passed on.
-- **Jev can run on this computer.** Settings → Jev, X & search has **Jev service**: TypeSafe, as before, or
-  **This computer**, a decision model that llama-server serves at `/v1/systemone`, such as NVIDIA Nemotron 3.5
-  Decision 8B. Jev's questions, thresholds and routing stay the same, and the local service gets no key. With a
-  TypeSafe key set, a review goes to TypeSafe whenever the local server does not answer, and the review says so; to
-  keep everything on this computer, remove the TypeSafe key. On Jev's labelled set it agreed on 28 of 30 scored tasks
-  (TypeSafe 30 of 30), with no needless concern.
+Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
 
 ## Published releases
 
@@ -53,6 +18,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 3.2.0 | 2026-12-17 | A small release on top of 3.1.0. Jev can be answered by a decision model on this computer instead of TypeSafe, with TypeSafe answering when that server does not and a key is set. A repeating scheduled task can tell each run what its last run reported, with the rule after outside content carried along; a run that stopped because nobody answered its approval says so in its chat. What a run met on its way is kept with its outcome when its chat is deleted, and the change of a model's thinking counts only the runs of the present version. | [notes](RELEASE-3.2.0.md), [tester guide](TESTING-3.2.0.md) |
 | 3.1.0 | 2026-12-15 | Work that goes on by itself and an app that counts its own runs: a teammate can split its task among readers of its own, you can write to a bot while its teammates work, and one teammate can be stopped. A scheduled task can run only when a folder or a web page changed, a scheduled run that stopped can continue once, and a chat goes before scheduled work in a model's queue. The experience book counts what the runs came to; the app lowers a model's thinking by itself when that model keeps spending whole answers on it and looks after the bots' notes, each change reported and reversible. Jev's undecided answers hold no task, and a model in a subfolder of its download loads. | [notes](RELEASE-3.1.0.md), [tester guide](TESTING-3.1.0.md) |
 | 3.0.0 | 2026-12-11 | A team that works together where you can see it: teammates with files of their own work at the same time, a teammate can run commands for one task, and the team view and a Session panel show who does what on which model. A run is told its model, window and time, the bot that delegates is told its teammates' models and how their tasks ended, and teammates read each other's notes on the team board. Work without you has a pause, Stop everything and an hourly limit, and every change of a bot is kept and can be taken back. Low and Medium bound thinking on a server that cannot, and a project's scripts run only where a task changed files. | [notes](RELEASE-3.0.0.md), [tester guide](TESTING-3.0.0.md) |
 | 2.9.0 | 2026-12-02 | Scheduled tasks that run without you: calls to an MCP server and, by the user's switch on the task, commands no longer wait for an answer, and a task has one entry in the chat list. Model connections that say what they offer: a model its connection does not serve is refused before anything is sent, Continue offers one that is served, a router with several ports is one connection, the models of a llama.cpp router answer at the same time, and a model that is waking up is waited for. A coding request asks who leads it in the coder's own chat too. | [notes](RELEASE-2.9.0.md), [tester guide](TESTING-2.9.0.md) |
