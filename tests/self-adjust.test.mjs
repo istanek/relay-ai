@@ -11,7 +11,7 @@ import { beginRun } from "../lib/agent/runs.ts";
 import { ADJUST_FROM, ADJUST_HITS, ADJUST_SETTLED, ADJUST_WINDOW, REVIEW_EVERY_MS, REVIEW_FIRST_MS, decideAdjustments, forgetSelfAdjustment, lowerStep,
   reviewSelfAdjustments, reviewSelfAdjustmentsIfDue, undoSelfAdjustment } from "../lib/review/selfAdjust.ts";
 import { ADJUSTMENT_LIMIT, adjustmentEvidence, adjustmentTitle, parseAdjustments, serializeAdjustments } from "../lib/storage/selfAdjustments.ts";
-import { harnessSettings, saveHarnessSettings, saveSelfAdjustments, selfAdjustments } from "../lib/storage/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings, saveSelfAdjustments, selfAdjustments, versionSince } from "../lib/storage/harnessSettings.ts";
 import { saveUiPreferences } from "../lib/storage/uiPreferences.ts";
 import { modelReasoningSnapshot, runReasoning } from "../lib/models/modelReasoning.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
@@ -256,6 +256,38 @@ test("the runs of deleted chats still count: the change is made from what was ke
   assert.deepEqual(decisions.map(item => [item.act, item.model, item.evidence]), [["make", "model-a", { runs: 7, hits: 3, bad: 0 }]]);
   assert.deepEqual(used("model-a"), { reasoningChoice: "medium", reasoningSource: "experience" });
   assert.deepEqual(used("model-b"), { reasoningChoice: undefined, reasoningSource: "connection" }, "an outcome alone is not a counted run");
+});
+
+// Experience has an age. In the owner's own profile (2026-12-15) eight unfinished runs of one evening, of a fault of Relay
+// that was fixed the next day, still stood against a bot a week later. A rule reads the runs since the app became the
+// version it is now (versionSince in lib/storage/harnessSettings.ts).
+test("after an update of Relay only the runs since are read: what an earlier version met does not stand against a model", () => {
+  const { temp } = setup(), ownTools = new Set(toolNames(() => true)), base = Date.now(), minute = 60_000;
+  process.env.SPARK_APP_VERSION = "1.0.0";
+  assert.deepEqual([versionSince(base - 30 * minute), versionSince(base - 20 * minute)], [0, 0], "the first version a profile sees leaves nothing out");
+  // Seven runs, three of them with a response spent on thinking, kept of their deleted chats: their time can be set.
+  for (const spent of [false, false, false, false, true, true, true]) {
+    const conversation = createConversation("PRIVATE title", "spark"), entry = beginRun(conversation.id, temp.path, "test", "model-a");
+    addMessage(conversation.id, "user", "PRIVATE request", { runId: entry.run.id });
+    if (spent) guardFired(entry.run.id, "output-recovery", { kind: "reasoning" }, "info", "reasoning");
+    finishRun(entry.run.id, "completed");
+    saveReceipt(entry.run.id, { status: "completed", changes: [], failures: [], operations: [] });
+    entry.dispose();
+    deleteConversation(conversation.id, { outcomes: family => archivableOutcomes(experienceRows(db(), { conversations: family }).rows, name => ownTools.has(name)) });
+  }
+  const made = time => db().prepare("UPDATE team_outcome_archive SET started=?, ended=?").run(time, time + 1000);
+  made(base - 10 * minute);
+  process.env.SPARK_APP_VERSION = "1.1.0";
+  assert.deepEqual(reviewSelfAdjustments(db(), base), [], "the three were met by the earlier version");
+  assert.deepEqual([versionSince(base + minute), versionSince(base + 5 * minute)], [base, base], "noted once, at the first reading after the update");
+  // The same seven runs, had the new version made them.
+  made(base + minute);
+  assert.deepEqual(reviewSelfAdjustments(db(), base + 2 * minute).map(item => [item.act, item.evidence]), [["make", { runs: 7, hits: 3, bad: 0 }]]);
+  // Going back to the earlier version is a change of version too, and a note that cannot be read is no note.
+  process.env.SPARK_APP_VERSION = "1.0.0";
+  assert.equal(versionSince(base + 10 * minute), base + 10 * minute);
+  db().prepare("UPDATE settings SET value='not JSON' WHERE key='app.version_seen'").run();
+  assert.equal(versionSince(base + 20 * minute), 0);
 });
 
 test("Undo brings the user's setting back and the change is not made again; Forget lets the app decide afresh", async () => {

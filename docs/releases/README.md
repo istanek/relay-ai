@@ -20,6 +20,11 @@ The source is ahead of 3.1.0 by the changes below. A change made after a release
   safeguards, had nothing to go on there: in the owner's profile 95 of the last 101 runs were of deleted chats.
   **Keep outcome counts of deleted chats** in Settings > Agent still turns all of it off, and a chat deleted
   together with what the bots learned from it leaves nothing.
+- **Relay acts only on what its present version met.** The change of a model's thinking counts the runs since
+  Relay was last updated, within its thirty days: what a run met under an earlier version may be what the update
+  fixed. In the owner's profile eight unfinished runs of one evening, of a fault fixed the next day, still stood
+  against a bot a week later. A preview build that carries its release's number counts as the same version, and
+  the experience book itself still shows all thirty days.
 
 ## Published releases
 

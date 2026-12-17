@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { experienceRows, type ExperienceRow } from "./jevOutcomeEvaluation";
 import { OBSERVE_FROM, OBSERVE_SHARE } from "./experienceBook";
-import { harnessSettings, saveSelfAdjustments, selfAdjustments } from "../storage/harnessSettings";
+import { harnessSettings, saveSelfAdjustments, selfAdjustments, versionSince } from "../storage/harnessSettings";
 import { adjustmentFor, adjustmentTitle, appliesNow, levelWords, type AdjustmentCounts, type AdjustmentRole, type SelfAdjustment }
   from "../storage/selfAdjustments";
 import { choiceName, laidOver, modelReasoningSnapshot, ownReasoning, type RunReasoning } from "../models/modelReasoning";
@@ -171,11 +171,12 @@ function carryOut(decisions: readonly Decision[], now: number) {
 /**
  * Reads the experience book of the last 30 days and does what it calls for. Nothing while the user has the switch off
  * (adjustFromExperience): then no record applies either (lib/models/modelReasoning.ts). A profile the book cannot be
- * read from changes nothing.
+ * read from changes nothing. Of those 30 days only the runs since the app became the version it is now are read
+ * (versionSince): what an earlier version met may be what the update fixed.
  */
 export function reviewSelfAdjustments(handle: DatabaseSync, now = Date.now(), options: { paused?: boolean } = {}): Decision[] {
   if (!harnessSettings().adjustFromExperience) return [];
-  const read = experienceRows(handle, { since: now - WINDOW_DAYS * 86_400_000, limit: WINDOW_TASKS });
+  const read = experienceRows(handle, { since: Math.max(now - WINDOW_DAYS * 86_400_000, versionSince(now)), limit: WINDOW_TASKS });
   if (!read.available) return [];
   const decisions = decideAdjustments(read.rows, selfAdjustments(), subjectNow(), options);
   carryOut(decisions, now);
