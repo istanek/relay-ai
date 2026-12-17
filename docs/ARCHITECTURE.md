@@ -155,7 +155,8 @@ Known debt: some evidence rules still name the tools whose results they read (se
 
   Both can read the **team board** (`team_board`, `lib/team/teamBoard.ts`): what the other delegated runs of the task
   noted, read and answered, read from the rows the app already keeps. [AUTONOMY.md](AUTONOMY.md), section 3, says what
-  it shows and what it withholds.
+  it shows and what it withholds. A teammate that gives no sign of life is stopped and its task handed back to the
+  owner as stalled (`lib/team/stalledTeammate.ts`; [AUTONOMY.md](AUTONOMY.md), section 3).
 - **Coding orchestration.** With coding enabled, a coordinator bot plans, defines the contract and reviews, and a
   coding worker implements (`dispatch_coding_worker`, `lib/team/codingOrchestration.ts`, child runs under
   `asCodingWorker`). Ownership:

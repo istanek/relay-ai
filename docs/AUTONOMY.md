@@ -116,6 +116,33 @@ go on (`lib/team/detachedBatch.ts`):
 - On a connection that serves one request at a time the owner's reply waits its turn at the model like any other
   request; on one that serves several it does not wait.
 
+**A teammate that stands still.** A teammate that gave no sign of life held its batch until the user stopped it in
+the Team view, or the owner did after the user had written. Now the app stops it by itself and hands its task back
+as stalled (`lib/team/stalledTeammate.ts`, `stopStalledTeammates` in `lib/team/delegation.ts`; owner's word of
+18 December 2026). While a batch works, its teammates are looked at every 30 seconds:
+
+- What counts is the run's last sign of life as the app records it (`run_activity.last_signal`: a model request
+  starting, output arriving, a step starting or ending) and the user's last answer to an approval of the run.
+  Nothing is inferred from how long a task takes. A teammate that works for an hour and keeps giving signs is not
+  stalled, and one that repeats itself is ended by the run's own progress guard, as before.
+- Outside a step, 15 minutes of silence. The model stream's own limits act first: a request that is silent for
+  five minutes, or for a longer first-byte allowance the user set, is cut and asked again once, so fifteen minutes
+  mean that those did not act either. With a longer allowance the limit is that allowance and five minutes.
+- Inside a step, 45 minutes of silence. Every step bounds itself well below that: a command ten minutes, a model
+  that reads a long prompt thirty.
+- Never: a teammate that has not started because it waits for its turn in the working folder, one that waits for
+  an approval, one that waits for a place in its model's queue, one whose own teammates still work, one that is
+  finishing and one that is already being stopped.
+- The teammate ends as stopped with "Stopped by the app: no sign of life for N minutes" in its run, the others go
+  on, and the owner reads in that task's result that the task is not done and is its own again: to do itself, or to
+  give to another teammate in a later batch. The app picks nobody.
+- The guard `stalled-teammate` is counted with the teammate's own run (`guardFired`), so the experience book has it
+  by bot and model.
+
+Both times are the app's choice and are not measured. They stand above every wait the app already bounds, so the
+rule acts only where nothing else does: a request, a step or the app's own code that hangs. A teammate that is slow
+but alive is not stopped, and neither is a coding worker (`dispatch_coding_worker`), which this does not watch.
+
 **Stopping one teammate yourself.** In the Team view a working teammate's details have **Stop** *name*
 (`app/StopTeammate.tsx`; the run's Stop route). It ends that teammate and the teammates below it; the others go on,
 whether or not the owner is waiting for them, and the owner reads in the result that the user stopped it. The
