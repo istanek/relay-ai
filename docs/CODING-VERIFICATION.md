@@ -39,6 +39,13 @@ scripts named `typecheck`, `test` and `build`. A script is left out, with a note
 - a command check in the contract already runs the same script;
 - Node.js with npm is not available, or the project declares dependencies and has no `node_modules`.
 
+A check that had no runtime says what prepares it (`runtimeNotSetUp` in `lib/tools/missingRuntime.ts`): on Windows
+`Node.js with npm is not set up for this app (the ensure_runtime tool prepares it); nothing was installed`, and where
+the app installs no runtime (macOS, Linux) that it is not installed on the computer's PATH. The same holds for a
+syntax check without Node.js or Python. Both are looked up in the app's own installation, which `ensure_runtime`
+records, and on PATH (`findDevelopmentExecutable` in `lib/tools/runtimePaths.ts`). The Node the app itself runs on
+is not used for a project's code: it is the app's, of the app's version, and has no npm.
+
 **Which projects.** A project's scripts are run for what the task changed (`projectCheckScope` in
 `lib/review/artifactVerification.ts`). A file counts as changed when one of the task's tools recorded writing it (a
 file writer, a command or connector with declared outputs, a specialist, a coding worker), or when it was modified

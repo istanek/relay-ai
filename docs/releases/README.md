@@ -64,6 +64,12 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   and the task ended for your review. It is now told why: the project has no test script, or its dependencies are
   not installed, or Node.js is not set up, and that the test can be used once that is fixed, which it can ask its
   coding teammate to do. A project without a `package.json`, such as a Python project, still has no such test.
+- **A missing Node.js or Python says what to do.** On a computer without Node.js or Python, a command that needed
+  one failed with the shell's own "not recognized", and a verification said only that it was unavailable. The
+  command's result and the verification's notes now say how to get it: an agent that can prepare it does so with
+  your approval, and one that cannot, such as a coding teammate, tells you that it has to be prepared first. The
+  app still looks only in its own installation and on PATH, and does not lend commands the Node it runs on.
+  **Settings → Diagnostics → Experience** counts the runs in which this happened.
 
 ## Published releases
 

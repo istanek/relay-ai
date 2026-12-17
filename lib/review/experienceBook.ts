@@ -36,6 +36,8 @@ const GUARD_WORDS: Record<string, string> = {
   "stated-limit": "the prompt stated a larger response limit than the request had",
   "repeated-write": "one file was written whole for the third time or more",
   "stalled-teammate": "the run was stopped as a teammate that gave no sign of life",
+  "missing-runtime:node": "a command needed Node.js, which is not set up",
+  "missing-runtime:python": "a command needed Python, which is not set up",
   "worker-scheduling-checkpoint": "a coding worker handed its batch back at its turn limit",
   "worker-verification-boundary": "a coding worker handed back after its verification",
 };

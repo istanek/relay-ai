@@ -365,6 +365,11 @@ differ.
   run with your account permissions and are not an operating-system sandbox.
 - Commands run under a Windows Job Object, so stopping a run stops its whole process tree.
   Destructive commands pause for approval even in Auto mode.
+- A command that needs Node.js or Python on a computer that has neither is told what to do. The
+  app looks for them in its own installation and on your PATH, and does not lend commands the
+  Node it runs on itself. An agent that can prepare one does so, after your approval where you
+  are asked; one that cannot, such as a coding teammate, says in its answer that it has to be
+  prepared first. On macOS and Linux the app installs none: you install it yourself.
 
 **Workspace browser**, opened with **Show files** in the folder's menu under the message box, shows what is there. Clicking a code file the agent changed
 opens **Changes** beside the chat, showing recorded before/after text and individual edits.

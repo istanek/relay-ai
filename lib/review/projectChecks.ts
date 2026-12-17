@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { resolveInside, startWorkspaceCommand } from "../tools/workspace";
 import { findDevelopmentExecutable, findNpmCli } from "../tools/runtimePaths";
+import { runtimeNotSetUp } from "../tools/missingRuntime";
 import { excerpt } from "../platform/limits";
 import type { AcceptanceCheck, CheckResult, Emit } from "../types";
 
@@ -140,7 +141,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       if (contractCommands.some(command => command.trim() === script.trim() || new RegExp(`\\b(?:npm(?:\\.cmd)?|pnpm|yarn|bun)\\s+(?:run\\s+)?${name}\\b`).test(command) && (cwd === "." || command.includes(cwd)))) {
         plan.notes.push(`${cwd} / ${name}: covered by the task's explicit command checks.`); continue;
       }
-      if (!node || !npm || !existsSync(npm)) { plan.notes.push(`${cwd} / ${name}: not run — a configured Node.js installation with npm is required; nothing was installed.`); continue; }
+      if (!node || !npm || !existsSync(npm)) { plan.notes.push(`${cwd} / ${name}: not run — ${runtimeNotSetUp("Node.js with npm")}`); continue; }
       if (project.hasDependencies && !existsSync(join(directory, "node_modules"))) { plan.notes.push(`${cwd} / ${name}: not run — project dependencies are missing; nothing was installed.`); continue; }
       if (plan.checks.length >= MAX_CHECKS) { plan.notes.push(`${cwd} / ${name}: not run — automatic check count limit reached.`); continue; }
       // Pin directly named script entries, in addition to the manifest. This is not a recursive dependency scanner.
@@ -163,7 +164,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
     if (![".js", ".mjs", ".cjs", ".py", ".pyw"].includes(ext)) continue;
     if (!inspectable.has(path)) { plan.notes.push(`${path}: syntax check not run — the source could not be pinned within the inspection limits.`); continue; }
     if (plan.checks.length >= MAX_CHECKS) { plan.notes.push(`${path}: syntax check not run — automatic check count limit reached.`); continue; }
-    if (!exe) { plan.notes.push(`${path}: syntax check not run — ${ext.startsWith(".py") ? "Python" : "Node.js"} is unavailable; nothing was installed.`); continue; }
+    if (!exe) { plan.notes.push(`${path}: syntax check not run — ${runtimeNotSetUp(ext.startsWith(".py") ? "Python" : "Node.js")}`); continue; }
     const file = resolveInside(path, root);
     const args = ext.startsWith(".py") ? ["-I", "-c", "import ast,sys,tokenize; p=sys.argv[1]; f=tokenize.open(p); s=f.read(); f.close(); ast.parse(s,filename=p)", file] : ["--check", file];
     plan.checks.push({ check: { kind: "command", target: invoke(exe, args), description: `Syntax only: ${path}` }, cwd: ".", timeoutMs: 10_000, kind: "syntax" });
