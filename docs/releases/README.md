@@ -9,7 +9,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A bot that runs a command writes its answer once.** A command a bot ran without saying which files it delivers
+  left that open, and the app found out only when the bot answered: the answer was withdrawn, the bot declared the
+  files and wrote the same answer again. The command's result now tells the bot at once, so it declares them before
+  it answers. The check that holds an answer is unchanged: a bot that does not follow the note is stopped as before.
 
 ## Published releases
 
