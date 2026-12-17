@@ -319,6 +319,10 @@ not ask, and typing a password or payment detail on an external site is refused 
 - A delegated run's request appears in the chat of the run that delegated it (`pendingApprovals`).
 - The run's time limit rests while it waits, and so does the delegating run's. An unanswered card expires after 24
   hours, in a scheduled run after 15 minutes (`UNATTENDED_APPROVAL_MS`); the run then stops without the action.
+  Its chat says that nobody answered its approval, not just "Stopped", and what **Continue task** does there
+  (`unansweredApproval` in `lib/review/reviewPresentation.ts`): it starts a run the user started, which is not held
+  as a scheduled run is, so the action follows the approval mode. It asks again in Ask and goes ahead in Auto,
+  unless it is one that always asks. No approval is carried over: an approval is for the run that asked.
 - A card does not survive a restart, because its run does not (section 9).
 
 ## 5. After untrusted content

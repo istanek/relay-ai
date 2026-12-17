@@ -500,6 +500,26 @@ const GATE_NOTICE: Partial<Record<CodingPhase, string>> = {
   worker: "The main bot has not delegated the coding task to its worker yet.",
 };
 
+/**
+ * What the chat says of a run that stopped because nobody answered its approval card, or null for any other stop. The
+ * two reasons are the ones stopUnanswered in lib/tools/toolApprovals.ts ends such a run with: a scheduled run waits
+ * minutes, so that it does not hold every other schedule, and a run a person started waits a day. Until 2026-12-15 the
+ * chat said "Stopped", as for a run the user stopped, and that Continue would go on; what had happened was in the Tasks
+ * panel and in a notification only. Continue starts a run the user started, which is not held as a scheduled run is:
+ * the action follows the approval mode, and the sentence says so before the button is pressed.
+ */
+function unansweredApproval(reason: string): string | null {
+  const next = "Continue starts it again from the saved progress as a run you started: the action then follows your approval mode,"
+    + " so it asks again in Ask and goes ahead in Auto unless it is one that always asks.";
+  const scheduled = /^Nobody answered the approval within (\d+) minutes/.exec(reason);
+  if (scheduled) {
+    return `This scheduled run asked for your approval and stopped after ${scheduled[1]} minutes without that action,`
+      + ` so that other scheduled tasks could run. ${next}`;
+  }
+  return /^The unanswered approval expired after 24 hours/.test(reason)
+    ? `This run asked for your approval and stopped after 24 hours without that action. ${next}` : null;
+}
+
 /** Presentation only: keep inconclusive review distinct from an execution failure. canContinue false: Continue would meet the same failure. */
 /** `connections`: where this app keeps its model connections - Fixer has its own dialog (app/portable/page.tsx). */
 export function runNotice(run?: AgentRun, error?: string | null, connections?: string): { tone: "error" | "warning" | "neutral"; title: string; message: string; canContinue?: boolean } | null {
@@ -538,7 +558,11 @@ export function runNotice(run?: AgentRun, error?: string | null, connections?: s
     if (review?.status === "uncertain" || review?.status === "unavailable") return null;
     return { tone: "warning", title: "Review needed", message: "This result could not be fully verified." };
   }
-  if (run?.status === "stopped") return { tone: "neutral", title: "Stopped", message: "You can continue from the saved progress." };
+  if (run?.status === "stopped") {
+    const unanswered = unansweredApproval(run.error);
+    if (unanswered) return { tone: "warning", title: "Nobody answered its approval", message: unanswered };
+    return { tone: "neutral", title: "Stopped", message: "You can continue from the saved progress." };
+  }
   if (run?.status === "interrupted") return { tone: "neutral", title: "Interrupted", message: "The last run ended before it finished." };
   if (run?.status === "budget_exhausted") {
     if (/shared limit of \d+ model requests/i.test(run.error)) return { tone: "neutral", title: "Shared task limit reached", message: "The shared request allowance is exhausted. Continue does not reset it." };

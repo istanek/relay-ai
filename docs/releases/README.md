@@ -25,6 +25,12 @@ The source is ahead of 3.1.0 by the changes below. A change made after a release
   fixed. In the owner's profile eight unfinished runs of one evening, of a fault fixed the next day, still stood
   against a bot a week later. A preview build that carries its release's number counts as the same version, and
   the experience book itself still shows all thirty days.
+- **A run nobody answered says so.** A scheduled run that waits for your approval stops after 15 minutes without
+  the action, and a run you started after 24 hours. Its chat said only **Stopped**, as for a run you stopped
+  yourself; what had happened was in the Tasks panel and in a notification. The chat now says that nobody answered
+  its approval and what **Continue task** does: it starts the run again from the saved progress as a run you
+  started, so the action asks again in Ask mode and goes ahead in Auto mode unless it is one that always asks.
+  Nothing about approvals themselves changed.
 
 ## Published releases
 

@@ -569,7 +569,9 @@ installs, including a check command run after a file change and the task's accep
 scheduled task that has read the web, itself or through a teammate it delegated to, asks before
 commands and installs too. The card says why it paused. A scheduled task waits 15 minutes for an
 answer to any approval card; unanswered, it stops without the action, so your other scheduled tasks
-are not held up.
+are not held up. Its chat then says that nobody answered its approval, and **Continue task** starts it
+again from the saved progress as a run you started: the action asks again in Ask mode and goes ahead
+in Auto mode, unless it is one that always asks.
 
 A task whose job is to run commands after it has read something, such as rebuilding a site and
 pushing it, would stop there every time. For such a task turn on **Run commands without waiting for
