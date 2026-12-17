@@ -9,7 +9,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A question no longer starts a coding run.** In a chat with a coding team, a message with a word such as "fix",
+  "change", "make" or "opravit" anywhere in it started a coding run, with its contract and verification, so "Does
+  this make sense?" and "Could you tell me why the fix failed?" did. A sentence now has to ask for the work: "Add a
+  dark mode", "Can you fix the header?", "Můžeš to opravit?". A question that is not such a request, and a word that
+  only names a thing or is denied ("the fix failed", "don't change anything"), leave the message an ordinary one.
 
 ## Published releases
 

@@ -83,7 +83,9 @@ and stored for measurement ([JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT
   worker's whole profile, its connection and model, and a hash of that connection, stored in `coding_tasks`.
 - In a chat with a team, a later message that does not set `codingTask` itself starts a coding run only when it
   asks for a change (`codingFollowUpAction` in `lib/team/codingRequest.ts`, a local pattern without a model call).
-  A question or a request to explain is an ordinary request to the coordinator. `keepCurrentBot: true` opts out.
+  A sentence has to ask for the work: "Add a dark mode", "Can you fix the header?". A question that is not such a
+  request, a request to explain, and a word that only names a thing or is denied ("the fix failed", "don't change
+  anything") leave the message an ordinary request to the coordinator. `keepCurrentBot: true` opts out.
 - Continue resumes the task in the mode it has: a coding task keeps its pinned team, repair policy and used budget,
   and an ordinary task does not become a coding task. One exception: when the previous run stopped because the bot
   kept inspecting without progress, has an unfinished plan and has edited a real software project,
