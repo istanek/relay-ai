@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { onSpeechError, speakingState, speechError, speakText, startStreamingSpeech, stopSpeaking, updateStreamingSpeech } from "../app/speakPlayer.ts";
+import { onSpeaking, onSpeechError, speakingState, speechError, speakText, startStreamingSpeech, stopSpeaking, updateStreamingSpeech } from "../app/speakPlayer.ts";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture(t) {
@@ -168,4 +168,29 @@ test("a preamble folded away when the turn finishes is read to the end, and the 
   updateStreamingSpeech("answer", "Hotovo. Soubor je opravený.", { done: true });
   assert.equal(f.requests[1].text, "Hotovo.");
   stopSpeaking(); assert.equal(await answer, "cancelled");
+});
+
+test("the Stop control reads the reading when it starts to listen, not only what is announced after that", async t => {
+  // Automatic reading can start between the render that draws a response and the effect in which that response's Stop
+  // control starts to listen: the answer about the speech settings arrives just then and useStreamingReadAloud starts
+  // the voice. The control had heard nothing and stayed away until the next announcement, which is the first audio, so
+  // a reading could not be stopped while its first piece was being made. ui-read-aloud met it in about half of its
+  // runs on the stages of 3.2.0 (2026-12-17). There is no component harness here, so the wiring is pinned at the
+  // source, and the player's part is checked directly: the state is there to be read before anyone listens.
+  const playback = readFileSync(new URL("../app/SpeechPlayback.tsx", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+  assert.match(playback, /useEffect\(\(\) => \{\s*const show = [^;]+;\s*show\(speakingState\(\)\);\s*return onSpeaking\(show\);\s*\}, \[coverKey\]\);/,
+    "the control shows the present reading when it subscribes, and again when the parts it covers change");
+
+  const f = fixture(t);
+  const reading = startStreamingSpeech("early");
+  updateStreamingSpeech("early", "The first piece is being made. ");
+  await tick();
+  assert.equal(f.requests.length, 1, "the first piece is at the voice");
+  const heard = [];
+  const off = onSpeaking(now => heard.push(now));
+  await tick();
+  assert.deepEqual(heard, [], "a listener that starts now is told nothing while the piece is being made");
+  assert.deepEqual(speakingState(), { id: "early", playing: false, phase: "synthesizing" }, "what it can read at once");
+  off(); stopSpeaking();
+  assert.equal(await reading, "cancelled");
 });
