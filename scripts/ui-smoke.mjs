@@ -113,6 +113,25 @@ smoke: try {
   scanFails = false;
   await dialog.getByRole("button", { name: "Refresh local models", exact: true }).click();
   await dialog.getByRole("alert").waitFor({ state: "hidden" });
+  // A status poll that starts while a scan is failing must not hide the scan's error. The page asks the local server
+  // for its status every ten seconds, and on the stage of 3.2.0 that poll met the failing Refresh above in both runs of
+  // the whole suite: no alert, 62 of 63 (2026-12-17). Here the poll is started on purpose while the scan's answer is
+  // held back, so the order is the same on every computer.
+  let releaseScan; const scanHeld = new Promise(resolve => { releaseScan = resolve; });
+  const holdScan = async route => { await scanHeld; await route.fallback(); };
+  await page.route("**/api/local-models", holdScan);
+  scanFails = true;
+  const scanAsked = page.waitForRequest(request => new URL(request.url()).pathname === "/api/local-models" && !new URL(request.url()).search);
+  await dialog.getByRole("button", { name: "Refresh local models", exact: true }).click(); await scanAsked;
+  const statusAsked = page.waitForRequest(request => request.url().endsWith("/api/local-models?status=1"));
+  await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); }); await statusAsked;
+  releaseScan();
+  await dialog.getByRole("alert").filter({ hasText: "Could not scan the model folder." }).waitFor();
+  assert.equal(await dialog.getByText("new-download.gguf", { exact: true }).isVisible(), true);
+  await page.unroute("**/api/local-models", holdScan);
+  scanFails = false;
+  await dialog.getByRole("button", { name: "Refresh local models", exact: true }).click();
+  await dialog.getByRole("alert").waitFor({ state: "hidden" });
   await page.unroute("**/api/local-models");
   if (process.env.SPARK_UI_LOCAL_ONLY === "1") {
     assert.deepEqual(errors, []);
