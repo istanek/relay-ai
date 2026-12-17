@@ -167,6 +167,19 @@ project input is verified again. A coding worker is not sent back: its failed re
 Continue reruns the saved checks first, under the usual approvals (`runResumeVerification`), and the model repairs
 from that result.
 
+**Outputs a call did not declare.** `run_command` and `mcp_call` take `outputs`: the files the call delivers, `[]`
+for none. A call without it leaves the run's output scope unknown (`noteArtifactScope`,
+`lib/review/artifactRegistry.ts`), which is not proof that no file was produced. The verification a final answer
+starts then fails its `Declared output scope` check, the answer is not accepted, and the model has to call
+`verify_task` with `outputs` and answer again. So that it need not answer twice, the result of such a call says so
+at once, in the field `undeclaredOutputs` (`UNDECLARED_OUTPUTS_HINT`; `undeclaredOutputsDue` in
+`lib/agent/runLoopDispatch.ts`): declare the outputs with `verify_task` before answering, do not repeat the call,
+and give `outputs` with later calls. It is said only where an answer would be held: the role verifies its files (the
+task owner, a coding worker), the scope is open, and `verify_task` is among the bot's tools. Every such call is
+told, since each one opens the scope again. The check is unchanged, so a model that does not follow the hint is
+stopped as before. The log line `output_scope.hint` names the run and the tool, never the command, and counts how
+often outputs are left out.
+
 **A check that is wrong.** The requirements are fixed once work has started; the checks are not. The task owner
 replaces a wrong check with `revise_checks` and a reason. The old check stays in the contract, marked superseded,
 and a replacement made after work started is listed with the result (`Checks replaced during the task: ...`). The
