@@ -57,6 +57,7 @@ import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type Revi
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { collectTeamResults, dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { abandonDetachedBatch, detachedBatch } from "../team/detachedBatch";
+import { MODEL_SLOT_WAIT } from "../team/stalledTeammate";
 import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "../models/turnTelemetry";
@@ -570,7 +571,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         },
         onThinking: (text: string) => { reasoning += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
         onQueueWait: (waiting: boolean) => emit({ type: "stage", id: `inference_queue_${stored.id}`,
-          label: waiting ? "Waiting for model slot" : step.signal?.aborted ? "Model wait cancelled" : "Model request started",
+          label: waiting ? MODEL_SLOT_WAIT : step.signal?.aborted ? "Model wait cancelled" : "Model request started",
           icon: "chart", state: waiting ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: waiting ? "Another request is using this model server. This task will continue automatically; Stop cancels the wait."
             : step.signal?.aborted ? "Stopped before this request was sent to the model." : "The queued request has started." }),

@@ -1,4 +1,5 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages, saveVerification } from "../storage/db";
+import { guardFired } from "../storage/db";
 import { beginRun, ownRunSignal, stopRun } from "../agent/runs";
 import { detachBatch, detachedBatch, STOPPED_BY_OWNER, takeDetachedBatch, watchForUser } from "./detachedBatch";
 import { hasQueuedMessages } from "../agent/steering";
@@ -27,6 +28,8 @@ import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } fro
 import { BYTES_PER_TOKEN } from "../harness/tokenBudget";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { endReadingAllowance, grantReadingAllowance, readingNote } from "./readingAllowance";
+import { endedStalled, STALL_LOOK_MS, STALLED_TASK, stalledFor, stalledReason, type TeammateSigns } from "./stalledTeammate";
+import { firstByteMs, MODEL_SEMANTIC_IDLE_MS } from "../models/modelStreamWatchdog";
 
 /**
  * outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises.
@@ -119,6 +122,8 @@ function consultationResult(task: { title: string }, worker: BotProfile, run: Ag
     title: task.title, answer: answer.slice(0, allowance), truncated: answer.length > allowance,
     ...(answer.length > allowance ? { answerChars: answer.length } : {}),
     status: run.status, error: run.error,
+    // Stopped by the app for giving no sign of life: the owner is told that the task is its own again.
+    ...(endedStalled(run.error) ? { stalled: STALLED_TASK } : {}),
     ...(uncertain ? {
       review: route === "not_verified" ? "Jev's review reached no conclusion about this answer; judge it by its evidence."
         : `The consultation completed and returned findings. Jev's uncertainty is advisory; assess the findings and recorded evidence against the owner's requirements. ${reviewReason(review)}`,
@@ -293,6 +298,41 @@ export function stopTeammate(title: unknown, context: ToolContext) {
   return { stopped: found[0].title, teammates: teammateStates(context.runId) };
 }
 /**
+ * Stops the teammates of a run that stand still (lib/team/stalledTeammate.ts), and returns the titles of their tasks.
+ * Each ends as stopped with the reason in its run, the batch goes on with the rest, and the guard is counted with the
+ * teammate's own run, so the experience book has it by bot and model.
+ */
+export function stopStalledTeammates(parentRunId: string, now = Date.now()): string[] {
+  const working = db().prepare(`SELECT r.id, d.title, r.cancel_requested AS stopping, a.phase, a.step_label AS step, a.last_signal AS signal,
+      (SELECT max(p.decided) FROM task_approvals p WHERE p.run_id=r.id) AS decided,
+      EXISTS (SELECT 1 FROM task_approvals p WHERE p.run_id=r.id AND p.state='pending' AND p.expires>?) AS asking,
+      EXISTS (SELECT 1 FROM delegated_runs c JOIN runs w ON w.id=c.run_id WHERE c.parent_run_id=r.id AND w.status='running') AS waitsForTeam
+    FROM delegated_runs d JOIN runs r ON r.id=d.run_id LEFT JOIN run_activity a ON a.run_id=r.id
+    WHERE d.parent_run_id=? AND r.status='running' ORDER BY d.rowid`).all(now, parentRunId) as (TeammateSigns & { id: string; title: string })[];
+  // How long the model stream itself lets a request stay silent before it cuts it.
+  const modelSilence = Math.max(MODEL_SEMANTIC_IDLE_MS, firstByteMs());
+  const stopped: string[] = [];
+  for (const mate of working) {
+    const quiet = stalledFor(mate, now, modelSilence);
+    if (quiet === null) continue;
+    // A run of another app process cannot be stopped from here: nothing is counted, and it is looked at again.
+    try { stopRun(mate.id, stalledReason(quiet)); } catch { continue; }
+    guardFired(mate.id, "stalled-teammate", { parent: parentRunId, phase: mate.phase, quietMinutes: Math.floor(quiet / 60_000) }, "warn",
+      mate.phase === "step" ? "step" : "request");
+    stopped.push(mate.title);
+  }
+  return stopped;
+}
+/** The batch, looked at for teammates that stand still for as long as any of them works. */
+function watched<Result>(parentRunId: string, batch: Promise<Result>): Promise<Result> {
+  const look = setInterval(() => { try { stopStalledTeammates(parentRunId); } catch { /* The next look tries again. */ } }, STALL_LOOK_MS);
+  look.unref?.();
+  const done = () => clearInterval(look);
+  batch.then(done, done);
+  return batch;
+}
+
+/**
  * The owner is wanted though its teammates still work: the user wrote a message while it waits for them, or just
  * before, or interrupted its step ("Send now"). Never for a run that is being stopped. `done` ends the watch.
  */
@@ -432,7 +472,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     } finally { finish(); runSignal.removeEventListener("abort", cancel); }
   })).then(results => withRequestedReviews(parent.id, results));
   const stopAll = (reason: unknown) => { for (const { entry } of entries) entry.controller.abort(reason); };
-  return batchOrStillWorking(parent, entries.map(({ task }) => task.title), batch, stopAll, stepSignal, runSignal);
+  return batchOrStillWorking(parent, entries.map(({ task }) => task.title), watched(parent.id, batch), stopAll, stepSignal, runSignal);
 }
 
 /**

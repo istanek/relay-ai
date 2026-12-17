@@ -629,6 +629,13 @@ the task reads that you stopped it and can give the task to somebody else. While
 work beside it, the bot can also stop one of them itself when you ask it to, and it is told how
 each of them stands: what it is doing, for how long, and when it last gave a sign of life.
 
+**A teammate that stands still is stopped.** A teammate whose run gives no sign of life at all, for
+15 minutes between steps or for 45 minutes inside one step, is stopped by the app, and the bot
+that gave it the task reads that the task is not done and can do it itself or give it to somebody
+else. The others go on. A teammate that waits for your approval, for its turn in the folder, for a
+busy model or for teammates of its own is never stopped this way, and neither is one that is slow
+but still working.
+
 **Stop** ends a run at any point, and what it already did is kept. A run that stops for your review
 says why in its banner, such as the same unfinished state coming back. A run that hit its output
 limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer

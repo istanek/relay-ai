@@ -47,6 +47,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   left that open, and the app found out only when the bot answered: the answer was withdrawn, the bot declared the
   files and wrote the same answer again. The command's result now tells the bot at once, so it declares them before
   it answers. The check that holds an answer is unchanged: a bot that does not follow the note is stopped as before.
+- **A teammate that stands still is stopped.** A delegated teammate whose run gave no sign of life held its whole
+  batch until you stopped it by hand. The app now stops it by itself, after 15 minutes of silence between steps or 45
+  minutes inside one step, and the bot that gave it the task reads that the task is not done and can do it itself or
+  give it to another teammate. A teammate that waits for your approval, for its turn in the folder, for a busy model
+  or for teammates of its own is not stopped, and neither is one that is slow but still working.
 
 ## Published releases
 
