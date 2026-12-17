@@ -1,7 +1,7 @@
 # Relay AI architecture diagram
 
-Snapshot: **15 December 2026**, release 3.1.0. The labels were checked against `main` at commit `fdc092e`, the
-last commit before the version was set; the commits after it change the version and the documents only.
+Snapshot: **17 December 2026**, release 3.2.0. The labels were checked against `main` at commit `3466fe2`, the
+last commit before the release's documents; the commits after it change the documents and the version only.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
@@ -10,8 +10,8 @@ last commit before the version was set; the commits after it change the version 
 - Boxes inside the dashed desktop boundary are logical components of the app. The Electron main process hosts the
   backend; this is not a separate-backend design. The boundary reaches around **Experience** at the lower right,
   which is part of the app.
-- **Green boxes** mark what was added since the diagram of 11 December 2026 (`main` at `8749152`, before release
-  3.0.0). They are the larger additions, not a complete list of changes.
+- **Green boxes** mark what was added since release 3.1.0 (the diagram of 15 December 2026, `main` at `fdc092e`).
+  They are the larger additions, not a complete list of changes.
 - **Inference admission** is a harness mechanism. Connections to one server on this computer share one active
   model request unless the connection is set to serve more, and each model of a llama.cpp router has a lane of its
   own. Cloud connections are not limited by this default. A chat's request goes before a waiting request of
@@ -40,7 +40,10 @@ last commit before the version was set; the commits after it change the version 
   user turned that on.
 - **Scheduled tasks** run without the user. Calls to an MCP server do not wait for an answer in Auto mode;
   commands do not wait either where the user turned that on for the task. A task can have one condition: it runs
-  only when a folder of its workspace changed, or only when the text of a public web page changed.
+  only when a folder of its workspace changed, or only when the text of a public web page changed. Every run starts
+  in a chat of its own. A repeating task can tell each run the beginning of what its last run reported, as data
+  and not as instructions; a run told the report of a run that had read outside content is held before commands
+  like a run that read it itself.
 - **Reasoning control** bounds thinking at Low and Medium on a server that cannot cap it itself. It bounds time,
   not difficulty. The app lowers a model's depth by one step when that model keeps spending whole answers on
   thinking (see Experience).
@@ -49,9 +52,11 @@ last commit before the version was set; the commits after it change the version 
   thinking depth, apart for its own tasks and for its work as a teammate, and the agent's notes, of which those
   that repeat another or that no run was given are set aside. Every such change is reported, can be undone, and
   one switch in Settings turns all of them off. A note that a run's evidence retires is set aside too, and a task
-  with a team may leave one lesson about staffing. Nothing here changes permissions, approvals or limits.
+  with a team may leave one lesson about staffing. The change of thinking counts only the runs since the app
+  became its present version. Nothing here changes permissions, approvals or limits.
 - **State** includes persisted task evidence and bot memory. Exact input has a bounded share of the context; long
-  history stays available through recall. Of a deleted chat only counts of how its runs went are kept. Every
+  history stays available through recall. Of a deleted chat only counts are kept: how its runs went and what
+  they met on the way, in names the app defines. Every
   change of a bot's settings leaves a version that can be brought back, and a note set aside can be restored.
 - **Model layer.** The app sets up llama.cpp by itself on Windows; on macOS it runs a `llama-server` the user
   installed, and on Linux it manages a vLLM server. A model its connection does not list is refused before
@@ -61,14 +66,17 @@ last commit before the version was set; the commits after it change the version 
   observer, not failed tasks. A diagnosis does not prove progress, and a warning cannot be shown while the desktop
   is frozen.
 - **Jev** supplies optional assessments; it does not own tasks or grant permissions. An answer Jev could not
-  decide on holds no run, and an answer that rests on pictures alone is not sent to the text-only reviewer.
+  decide on holds no run, and an answer that rests on pictures alone is not sent to the text-only reviewer. Its
+  questions are answered by TypeSafe or, where the user chose that, by a decision model a llama-server serves on
+  this computer; with a TypeSafe key set, TypeSafe answers when that server does not.
 - **Measurement** is scripts outside the app: the agent benchmark with its team suite and with thinking switched
   on, a comparison of two benchmark reports, cases made from the owner's own runs, requests recorded between the
   app and its server and replayed, the report of how each bot and model did, and the experience report.
 
 Not shown, although the release has them: the count of how a teammate's delegated tasks ended, which the bot that
 delegates reads with its team card; the team view's cards for subagents and for the second level; a project's own
-checks after a coding task; and the bound on what a web search result hands on.
+checks after a coding task; the bound on what a web search result hands on; and the notice in the chat of a run
+that stopped because nobody answered its approval.
 
 Details: [ARCHITECTURE.md](../ARCHITECTURE.md), [HARNESS.md](../HARNESS.md), [AUTONOMY.md](../AUTONOMY.md),
 [the experience book](../EXPERIENCE-BOOK.md), [self-adjustment](../SELF-ADJUSTMENT.md),
@@ -79,17 +87,16 @@ and [macOS](../MACOS-PREVIEW.md).
 ## Source and checks
 
 The SVG is the source: text that is edited by hand, with no image generation. This version replaced the diagram
-of 11 December 2026 in the same file; that one is in the history:
+of release 3.1.0 (15 December 2026) in the same file; that one is in the history:
+`git show d33a3c1:docs/images/relay-ai-architecture-2026-12.svg`, and the one of 11 December 2026 before it:
 `git show aaac822:docs/images/relay-ai-architecture-2026-12.svg`. What changed with this version:
 
-- The green boxes of the earlier diagram became ordinary ones, and the new green boxes are the additions named in
-  the reading guide.
-- The harness grew by the second level of delegation and by two rows of additions, so the picture is taller
-  (1600 by 1514). Experience stands at the lower right inside the app's boundary, Measurement moved to the lower
-  left, and Spectre moved down beside the state it observes.
-- The text in green boxes is now light green as intended. The earlier file set that colour, and several font
-  sizes, as attributes, which a style sheet overrides, so they never took effect; the sizes stay as they were
-  rendered.
+- The green boxes of the 3.1.0 diagram became ordinary ones, and the new green boxes are the four additions named
+  in the reading guide: who answers Jev, a run told its task's last report, what is kept of a deleted chat, and
+  the version the app's own changes go by.
+- Jev's panel is taller and Spectre begins a little lower; the size of the picture is unchanged (1600 by 1514).
+- The scheduled tasks box says that each run has a chat of its own. The 3.1.0 diagram said "one chat per task",
+  which was wrong then too.
 - Every label was checked against the code and the documents of the commit above. The picture was rendered in
   Chromium on Windows (Arial) and read there; a script measured every label: none overlaps another and none runs
   out of its box. The only overlap it reports is the title's bounding box with its subtitle, as before.
