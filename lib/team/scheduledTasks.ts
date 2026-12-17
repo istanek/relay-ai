@@ -1,6 +1,6 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
-import { addMessage, createConversation, db, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
+import { addMessage, createConversation, db, getConversation, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
 import { continueCarriedReport, lastDeliveredTaskRun, listMessages, saveCarriedReport } from "../storage/db";
 import { harnessSettings } from "../storage/harnessSettings";
 import { appendTaskEvent } from "../storage/taskSchema";
@@ -43,11 +43,17 @@ export function taskHistory(id: string) {
  * Only the list changes. An earlier run's chat is stored and opens like any chat: from the task's Recent runs
  * (taskHistory, the last twenty), from chat search (any of them), and it is listed again while a run is working in it,
  * so that nothing runs out of sight. A deleted task has no rows here, so its chats are ordinary chats again.
+ *
+ * Only a chat that a task opened is left out: one whose first run was a task's. A task can also run in a chat the
+ * user started (a bot's follow-up in its own chat, taskChat below), and that chat stays in the list whatever the
+ * task does afterwards.
  */
 export function unlistedTaskChats(): Set<string> {
   const rows = db().prepare(`SELECT DISTINCT r.conversation_id FROM scheduled_task_runs s JOIN scheduled_tasks t ON t.id=s.task_id
     JOIN runs r ON r.id=s.run_id LEFT JOIN runs last ON last.id=t.last_run
     WHERE (last.conversation_id IS NULL OR r.conversation_id<>last.conversation_id)
+      AND EXISTS (SELECT 1 FROM scheduled_task_runs opened
+        WHERE opened.run_id=(SELECT first.id FROM runs first WHERE first.conversation_id=r.conversation_id ORDER BY first.rowid LIMIT 1))
       AND NOT EXISTS (SELECT 1 FROM runs working WHERE working.conversation_id=r.conversation_id AND working.status='running')`).all();
   return new Set((rows as { conversation_id: string }[]).map(row => row.conversation_id));
 }
@@ -73,7 +79,33 @@ function taskInput(input: Record<string, unknown>, workspace: string) {
   const trigger = triggerInput({ folder: input.trigger_folder, page: input.trigger_page }, workspace, Boolean(cron || interval));
   // The editor's switch too, and for a repeating task only: a task that runs once has no earlier run (lib/team/lastReport.ts).
   const report = input.last_report === true && Boolean(cron || interval) ? 1 : 0;
-  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger, report };
+  // The editor's switch as well, for a repeating task: one that runs once has a chat only when a bot scheduled it from
+  // one (createTask's second argument), which no field of this input can say.
+  const sameChat = input.same_chat === true && Boolean(cron || interval) ? 1 : 0;
+  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger, report, sameChat };
+}
+/**
+ * The chat the next occurrence of a task that keeps to one chat works in, or null when it opens one (N6 and N9 of the
+ * owner's plan for persistent agents; his "ano" of 2026-12-17). Until then every occurrence had a chat of its own, so
+ * a standing goal started from its instructions each time, and a bot could not come back to its own conversation.
+ *
+ * - The chat the task was scheduled from or last worked in (chat_id); otherwise the chat of its last run, so a task
+ *   that is switched over continues where the chat list shows it.
+ * - Not a chat that is gone, and not one that belongs to another bot than the task's: the occurrence then opens a
+ *   chat as any task does, and the task continues there.
+ * - Each occurrence is a new task in that chat and not a Continue: Continue shares one task's budget, which a goal
+ *   would use up within days. The chat's history, with its compaction, is what carries the work on.
+ * - A run nobody watches now has a whole chat before it. What follows for commands is in lib/tools/untrustedContent.ts
+ *   (EARLIER_IN_CHAT); the rules for Google content go with the chat as they always did.
+ */
+function taskChat(task: ScheduledTask): string | null {
+  if (!task.same_chat) return null;
+  const last = task.last_run ? getRun(task.last_run)?.conversation_id : undefined, owner = getBot(task.bot_id).id;
+  for (const id of [task.chat_id, last]) {
+    const chat = id ? getConversation(id) : null;
+    if (chat && chat.bot_id === owner) return chat.id;
+  }
+  return null;
 }
 /** What a new condition starts from: the folder as it is now, so that files already there start nothing. A page has
  * no reading yet; its first check records it (lib/team/pageTrigger.ts). */
@@ -81,16 +113,17 @@ function baseline(workspace: string, trigger: { kind: string; config: string }):
   const path = triggerFolder({ trigger_kind: trigger.kind, trigger_config: trigger.config });
   return path === null ? "" : JSON.stringify(folderState(workspace, path));
 }
-export function createTask(input: Record<string, unknown>) {
+/** `chat`: the chat a bot scheduled the task from, to run in (lib/team/agentScheduling.ts). The Tasks panel passes none. */
+export function createTask(input: Record<string, unknown>, chat?: string) {
   if (scheduledTasks().length >= 100) throw new Error("The task library is full. Remove a task first.");
   // Capture the selected workspace now; later settings changes must not redirect a task.
   const workspace = ensureWorkspace(workspaceRoot());
   const value = taskInput(input, workspace);
   const id = newId();
   db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id,unattended_commands,
-    trigger_kind,trigger_config,trigger_state,last_report) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    trigger_kind,trigger_config,trigger_state,last_report,same_chat,chat_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId, value.unattended,
-      value.trigger.kind, value.trigger.config, baseline(workspace, value.trigger), value.report);
+      value.trigger.kind, value.trigger.config, baseline(workspace, value.trigger), value.report, chat ? 1 : value.sameChat, chat ?? "");
   pinGoogleTaskAccounts(id, value.botId);
   return scheduledTasks().find(task => task.id === id)!;
 }
@@ -105,10 +138,13 @@ export function updateTask(id: string, input: Record<string, unknown>) {
     // A condition that stays as it was keeps what its last check saw; a new one starts from what is there now.
     const sameTrigger = value.trigger.kind === task.trigger_kind && value.trigger.config === task.trigger_config;
     const sameTiming = value.cron === task.cron && value.timezone === task.timezone && value.interval === task.interval_minutes && (value.cron || input.next_run === task.next_run);
+    // The editor offers the switch for a repeating task. One that runs once keeps the chat it was scheduled from.
+    const sameChat = value.cron || value.interval ? value.sameChat : task.same_chat;
     db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=?,unattended_commands=?,
-      trigger_kind=?,trigger_config=?,trigger_state=?,last_report=? WHERE id=?`)
+      trigger_kind=?,trigger_config=?,trigger_state=?,last_report=?,same_chat=?,chat_id=? WHERE id=?`)
       .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, value.unattended,
-        value.trigger.kind, value.trigger.config, sameTrigger ? task.trigger_state : baseline(task.workspace, value.trigger), value.report, id);
+        value.trigger.kind, value.trigger.config, sameTrigger ? task.trigger_state : baseline(task.workspace, value.trigger), value.report,
+        sameChat, sameChat ? task.chat_id : "", id);
     pinGoogleTaskAccounts(id, value.botId);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
@@ -151,8 +187,12 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
     if (db().prepare("SELECT 1 FROM scheduled_tasks t JOIN runs r ON r.id=t.active_run WHERE r.status='running'").get()) { db().exec("COMMIT"); return null; }
     const endpoint = resolveEndpoint(task.endpoint);
     if (localModelChanging(endpoint.baseUrl)) { db().exec("COMMIT"); return null; }
-    const conversation = createConversation(`Task: ${task.name}`, getBot(task.bot_id).id);
-    bindGoogleTaskConversation(task.id, conversation.id);
+    const home = taskChat(task);
+    // A chat holds one run at a time: an occurrence whose chat is working waits for it and is not consumed.
+    if (home && db().prepare("SELECT 1 FROM runs WHERE conversation_id=? AND status='running'").get(home)) { db().exec("COMMIT"); return null; }
+    const conversation = home ? { id: home } : createConversation(`Task: ${task.name}`, getBot(task.bot_id).id);
+    // A chat that exists keeps the Google accounts it has; one the task opens gets the task's, as before.
+    if (!home) bindGoogleTaskConversation(task.id, conversation.id);
     // The run is told when the previous occurrence started, so it can cover the period since then.
     const previous = db().prepare("SELECT r.started FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 1").get(task.id) as { started: number } | undefined;
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
@@ -160,19 +200,22 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
     const recurring = Boolean(task.cron || task.interval_minutes);
     // What the task last reported, where the user asked for each run to be told (lib/team/lastReport.ts). Read before this
     // run is one of the task's runs, and recorded with it: the outside-content rule reads that record.
-    const report = task.last_report && recurring ? lastReport(lastDeliveredTaskRun(task.id), listMessages) : null;
+    // A run in the task's own chat has the answer above it and is told none.
+    const report = task.last_report && recurring && !home ? lastReport(lastDeliveredTaskRun(task.id), listMessages) : null;
     if (report) saveCarriedReport(entry.run.id, report.runId, report.outside);
     const next = recurring && task.enabled && task.next_run <= now ? task.cron ? nextCron(task.cron, task.timezone, now) : now + task.interval_minutes * 60000 : task.next_run;
     db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
     // The condition's state moves with the claim: what this run is told about is not told again.
-    db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0,trigger_state=? WHERE id=?")
-      .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, trigger ? trigger.state : task.trigger_state, task.id);
+    db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0,trigger_state=?,chat_id=? WHERE id=?")
+      .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, trigger ? trigger.state : task.trigger_state,
+        task.same_chat ? conversation.id : "", task.id);
     db().exec("COMMIT");
     log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
     const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started,
       previousRunAt: previous?.started ?? null,
       ...(trigger ? { trigger: trigger.change ?? trigger.unchanged } : {}),
-      ...(report ? { previousReport: { at: report.at, text: report.text, total: report.total } } : {}) };
+      ...(report ? { previousReport: { at: report.at, text: report.text, total: report.total } } : {}),
+      ...(home ? { sameChat: true as const } : {}) };
     return { entry, info };
   } catch (error) {
     db().exec("ROLLBACK"); entry?.dispose();

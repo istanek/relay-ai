@@ -182,7 +182,9 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
 /** Why Auto mode paused for a command anyway; see lib/security/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command" | "host-persistence" | "untrusted-content"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
-export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
+export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string;
+  /** The task runs in the chat it is scheduled from, with that chat's history, and not in a chat of its own. */
+  sameChat?: true };
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
   /** A bot policy requiring individual consent even in Auto mode, independently of command risk. */
   requiredReason?: string;

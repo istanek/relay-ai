@@ -52,8 +52,9 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     <header role="alert"><strong>{title}</strong><span>{subtitle}</span></header>
     {request.parentRunId && <p className="sp-modal-note">{request.teammate ? "A teammate working on this task" : "The coding worker"} is requesting this action. Your decision applies to its exact command and files.</p>}
     {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
-    : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}</p></div></div>
-      <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. Each run opens a fresh chat with {schedule.bot.name}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>
+    : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}{schedule.sameChat && " · in this chat"}</p></div></div>
+      <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. {schedule.sameChat ? "It runs in this chat, with what was said here before it"
+        : `Each run opens a fresh chat with ${schedule.bot.name}`}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>
       <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details></>
     : browser ? <><p>{browser.bot.name} {browserDone(browser)}. The page now wants to send {browserSends(browser)} to <strong>{site}</strong> (external site).</p>
       <p role="note"><strong>Why this pauses:</strong> {browser.reason}</p>
