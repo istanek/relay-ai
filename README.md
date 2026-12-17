@@ -10,11 +10,11 @@ pass on the current files.
 
 ## Status and platforms
 
-The current version is **3.1.0**: see the [release notes](docs/releases/RELEASE-3.1.0.md) and the
-[tester guide](docs/releases/TESTING-3.1.0.md). The [release index](docs/releases/README.md) lists every earlier
+The current version is **3.2.0**: see the [release notes](docs/releases/RELEASE-3.2.0.md) and the
+[tester guide](docs/releases/TESTING-3.2.0.md). The [release index](docs/releases/README.md) lists every earlier
 release.
 
-| Platform | 3.1.0 package | Notes |
+| Platform | 3.2.0 package | Notes |
 | --- | --- | --- |
 | Windows ARM64 | Installer | Unsigned. Built on Windows ARM64; desktop checks ran on this platform. |
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Cross-built on Windows ARM64 and checked for its target architecture; native validation of this package is outstanding. |
@@ -23,7 +23,7 @@ release.
 | Linux x64 | None | Not built or tested. |
 
 Packages, checksums and package manifests are published on the project's GitLab releases and on the
-[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.1.0) of tag `v3.1.0`.
+[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.2.0) of tag `v3.2.0`.
 
 ## Install and first start
 

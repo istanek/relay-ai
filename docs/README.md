@@ -22,8 +22,8 @@ reports open with an English abstract.
 - [../tests/README.md](../tests/README.md) and [../scripts/README.md](../scripts/README.md): how the test suite is
   organized and what each development script is for.
 
-The current release is **3.1.0**: [release notes](releases/RELEASE-3.1.0.md) and
-[tester guide](releases/TESTING-3.1.0.md). [releases/README.md](releases/README.md) lists every release.
+The current release is **3.2.0**: [release notes](releases/RELEASE-3.2.0.md) and
+[tester guide](releases/TESTING-3.2.0.md). [releases/README.md](releases/README.md) lists every release.
 
 ## Living documents
 
