@@ -355,8 +355,7 @@ read outside content: by its own tools, or by a report passed to it in turn, so 
 and a page's request would otherwise reach the next run's commands through it. The card names "the previous run's
 report" as what was read. A report from a run that read nothing outside holds nothing.
 
-A scheduled run also counts what earlier runs in its chat read (`EARLIER_IN_CHAT`; proposed 2026-12-18 and waiting
-for the owner's sign-off). A task can keep to one chat, and a bot can schedule a follow-up for its own chat (section
+A scheduled run also counts what earlier runs in its chat read (`EARLIER_IN_CHAT`; owner's sign-off, 2026-12-18). A task can keep to one chat, and a bot can schedule a follow-up for its own chat (section
 6, **A task that keeps to one chat**): such a run has the chat's earlier answers and tool results before it, which
 can repeat a page as a passed-on report can. It therefore counts as having received an outside result from its first
 step when a run that worked in its chat before it had: by its own tools, by a worker below it, or by a report passed

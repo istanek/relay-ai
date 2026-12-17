@@ -1,5 +1,5 @@
-// A scheduled run counts what earlier runs in its chat read (lib/tools/untrustedContent.ts EARLIER_IN_CHAT, proposed
-// 2026-12-18 for the owner's sign-off). Until a task could keep to one chat, the only scheduled run that shared a chat
+// A scheduled run counts what earlier runs in its chat read (lib/tools/untrustedContent.ts EARLIER_IN_CHAT, the owner's
+// sign-off of 2026-12-18). Until a task could keep to one chat, the only scheduled run that shared a chat
 // with another was the continuation of an interrupted occurrence, and it did not count what that occurrence had read.
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
