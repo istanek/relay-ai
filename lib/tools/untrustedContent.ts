@@ -56,6 +56,14 @@ import { toolNames, toolSpec } from "./toolRegistry";
  * (unattended_commands) exempts it as it exempts any outside content, and an answer from a chat that holds Google
  * content is never passed on at all.
  *
+ * Proposed 2026-12-18, waiting for the owner's sign-off: a scheduled run counts what earlier runs in its chat read.
+ * Until now every occurrence had a chat of its own, and the one run that shared a chat with another, the continuation
+ * of an interrupted occurrence (continueTask in lib/team/scheduledTasks.ts), did not count what the run it continues
+ * had read: the rows are the same chat's, under another run. A task that keeps to one chat, and a reminder a bot sets
+ * for its own chat (scheduled_tasks.same_chat), put a whole chat before a run nobody watches: its earlier answers
+ * and tool results can repeat a page, as a passed-on report can. The rule only tightens, and the task's own switch
+ * exempts it as it exempts any outside content.
+ *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
  * after reading the web, where the existing destructive-command checks (lib/security/commandSafety.ts) still apply.
@@ -64,6 +72,8 @@ import { toolNames, toolSpec } from "./toolRegistry";
 /** What a run is said to have read when its task's previous answer was put before it and the run that wrote that
  * answer had read outside content (carried_reports, written when the run was claimed, as lib/team/lastReport.ts decided). */
 export const CARRIED_REPORT = "the previous run's report";
+/** What a scheduled run is said to have read when a run that worked in its chat before it had read outside content. */
+export const EARLIER_IN_CHAT = "an earlier run in this chat";
 /** Tools whose results are text from outside the conversation. Google tools count through their recorded provenance. */
 export const UNTRUSTED_RESULT_TOOLS: readonly string[] = toolNames(spec => spec.outsideText === "always");
 const runsCode = (tool: string) => toolSpec(tool).runsCode;
@@ -105,7 +115,8 @@ export function unattendedRun(runId?: string): boolean {
  * own chat, and its answer carries what it read up to the parent, as the parent's brief carries it down to a worker
  * (2026-10-21; until then only the asking run's own rows counted). A call that ended in an error counts too: an MCP
  * server's or a page's error text is theirs. Where no tool of the task read outside text, CARRIED_REPORT when the
- * task's previous answer was put before the run and came from a run that had (2026-12-16).
+ * task's previous answer was put before the run and came from a run that had (2026-12-16), and then EARLIER_IN_CHAT
+ * when the run was started by a schedule and a run that worked in its chat before it had (2026-12-18).
  */
 export function untrustedResultInRun(runId?: string): string | null {
   if (!runId) return null;
@@ -121,7 +132,23 @@ export function untrustedResultInRun(runId?: string): string | null {
     .get(root, ...UNTRUSTED_RESULT_TOOLS) as { name: string } | undefined;
   if (row) return row.name;
   const carried = db().prepare("SELECT outside FROM carried_reports WHERE run_id=?").get(root) as { outside: number } | undefined;
-  return carried?.outside === 1 ? CARRIED_REPORT : null;
+  if (carried?.outside === 1) return CARRIED_REPORT;
+  return startingSchedule(root) && earlierRunReadOutside(root) ? EARLIER_IN_CHAT : null;
+}
+
+/**
+ * Whether a run that worked in this run's chat before it read outside text: by its own tools, by a worker below it, or
+ * by a report that was passed to it. The chat's history is before this run as that report would be.
+ */
+function earlierRunReadOutside(runId: string): boolean {
+  return Boolean(db().prepare(`WITH RECURSIVE task(id, depth) AS (
+      SELECT earlier.id, 0 FROM runs mine JOIN runs earlier ON earlier.conversation_id=mine.conversation_id
+        WHERE mine.id=? AND earlier.rowid<mine.rowid
+      UNION SELECT d.run_id, task.depth + 1 FROM delegated_runs d JOIN task ON d.parent_run_id=task.id WHERE task.depth < 8)
+    SELECT 1 FROM task JOIN runs r ON r.id=task.id
+    WHERE EXISTS (SELECT 1 FROM carried_reports c WHERE c.run_id=r.id AND c.outside=1)
+      OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=r.conversation_id AND m.run_id=r.id AND m.role='tool' AND m.state IN ('done','error')
+        AND m.name IN (${UNTRUSTED_RESULT_TOOLS.map(() => "?").join(",")})) LIMIT 1`).get(runId, ...UNTRUSTED_RESULT_TOOLS));
 }
 
 /**
@@ -148,6 +175,10 @@ export function untrustedContentRisk(tool: string, args: Record<string, unknown>
   if (source === CARRIED_REPORT) {
     return { kind: "untrusted-content", match: source, reason: "This scheduled run was told what the task's previous run reported, and that run"
       + " had read outside content, which can contain instructions written by someone else. Nobody is watching it." };
+  }
+  if (source === EARLIER_IN_CHAT) {
+    return { kind: "untrusted-content", match: source, reason: "This scheduled run works in a chat where an earlier run read outside content, which can"
+      + " contain instructions written by someone else. Nobody is watching it." };
   }
   return source ? { kind: "untrusted-content", match: `${source} result`, reason: "This scheduled run has read outside content that can contain instructions written by someone else, and nobody is watching it." } : null;
 }
