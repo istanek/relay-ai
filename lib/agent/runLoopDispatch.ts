@@ -7,6 +7,8 @@ import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "../platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "../integrations/browserGuidance";
+import { UNDECLARED_OUTPUTS_HINT, unresolvedArtifactScope } from "../review/artifactRegistry";
+import { requiresArtifactVerification } from "../team/workerPolicy";
 import type { ToolCall } from "../models/provider";
 import type { Attachment, RunTaskPhase } from "../types";
 import { inspectExternalContent } from "../review/jevAssistance";
@@ -148,9 +150,12 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
       : ctx.signal;
     const result = await withReviewRecoveryScope(Boolean(currentReviewRecovery(ctx)), () => executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
       progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx), verificationIntent: deps.verificationIntent, sourcePageBytes: ctx.sourcePageBytes }));
-    payload = JSON.stringify(result.result);
+    // What the model reads of the result: the tool's own fields, and what a call without outputs has left open.
+    const told = undeclaredOutputsDue(ctx, speaker, name, args, result.result)
+      ? { ...result.result as object, undeclaredOutputs: UNDECLARED_OUTPUTS_HINT } : result.result;
+    payload = JSON.stringify(told);
     detail = result.detail;
-    if (name === "run_command" && browserHintDue(ctx, speaker, args, result.result)) payload = JSON.stringify({ ...result.result as object, hint: BROWSER_COMMAND_HINT });
+    if (name === "run_command" && browserHintDue(ctx, speaker, args, result.result)) payload = JSON.stringify({ ...told as object, hint: BROWSER_COMMAND_HINT });
     // A background command that still runs has no exit code yet; it started as asked.
     const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null; running?: boolean } | null;
     if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0 && !outcome?.running)) state = "error";
@@ -160,7 +165,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
         const advice = await inspectExternalContent(name, args, result.result, ctx.progress,
           { conversationId: ctx.conversationId, runId: ctx.runId, signal: ctx.signal, waitUntil: waitDeadline(ctx) });
         if (advice) {
-          payload = JSON.stringify({ ...result.result as object, relay_content_review: advice });
+          payload = JSON.stringify({ ...told as object, relay_content_review: advice });
           detail += `; Jev content check: ${advice.status.replaceAll("_", " ")}`;
         }
       } catch { ctx.signal?.throwIfAborted(); /* A failed optional check must not discard a successful tool result. */ }
@@ -223,6 +228,22 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
 export function collectTeamResults(deps: Omit<DispatchDeps, "handoff">): Promise<RecordedToolOutcome> {
   const call = recordRunCall(deps.ctx, deps.speaker, "team", "delegate_tasks");
   return dispatchToolCall(call, { ...deps, handoff: async () => { throw new Error("Collecting teammates' results hands nothing off."); } });
+}
+
+/**
+ * A command or MCP call that gave no outputs has left its run's output scope unknown (noteArtifactScope in
+ * lib/review/artifactRegistry.ts), and its result says so with what to do before answering (UNDECLARED_OUTPUTS_HINT).
+ * Only where a final answer would be held for it: the speaker's role verifies its files, the scope is open as the
+ * verification reads it, and verify_task is among the speaker's tools. Every such call is told, since each one opens
+ * the scope again. The call has already run: this never blocks it.
+ */
+function undeclaredOutputsDue(ctx: RunContext, speaker: Speaker, name: string, args: Record<string, unknown>, result: unknown): boolean {
+  if (!["run_command", "mcp_call"].includes(name) || args.outputs !== undefined || !result || typeof result !== "object" || Array.isArray(result)) return false;
+  if (!requiresArtifactVerification(speaker.bot) || !unresolvedArtifactScope(ctx.runId)) return false;
+  if (!availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "verify_task")) return false;
+  // How often a model leaves the outputs out; never the command, which can carry credentials.
+  log("info", "output_scope.hint", { runId: ctx.runId, tool: name });
+  return true;
 }
 
 /** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */
