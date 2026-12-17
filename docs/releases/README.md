@@ -20,6 +20,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   this make sense?" and "Could you tell me why the fix failed?" did. A sentence now has to ask for the work: "Add a
   dark mode", "Can you fix the header?", "Můžeš to opravit?". A question that is not such a request, and a word that
   only names a thing or is denied ("the fix failed", "don't change anything"), leave the message an ordinary one.
+- **Answers are written for a person.** A bot's report of what it found could read like a row of identifiers and
+  file references. The app now asks every bot to answer in whole sentences, with the outcome and what it means
+  first and the cause after it, to explain an uncommon term, and to give file paths, line numbers and names after
+  the explanation, not in place of it. It is one sentence of the text every model reads, so a bot's own instructions
+  and your profile still apply. How well a given model keeps to it has not been measured.
 
 ## Published releases
 

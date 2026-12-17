@@ -133,8 +133,13 @@ in the generated Settings fields, never in chat. Report registration and connect
     { when: has("install_skill"), text: "To install a named skill (or npx skills add), use install_skill so the app registers it; do not download it with run_command." },
     { when: has("ensure_runtime"), text: developmentInstructions() },
     { when: Boolean(personalContext.trim()), text: personalContext },
-    { when: true, text: `Answer in prose. Use Markdown when it helps: headings, lists, tables, and fenced code blocks with a
-language tag. Keep it as short as the question deserves.` },
+    // How an answer reads (2026-12-17). The owner, on a bot's report of its own findings: "je to jako programovací jazyk".
+    // A row of identifiers and file:line references is not an answer a person can read. The names stay exact; they
+    // follow the explanation instead of standing for it.
+    { when: true, text: `Answer in prose a person can read without the code open: whole sentences, the outcome and what it
+means first, then the cause. Explain uncommon terms. File paths, line numbers and identifiers follow the explanation,
+exact, never replace it. Use Markdown when it helps: headings, lists, tables, and fenced code blocks with a language
+tag. Keep it as short as the question deserves.` },
   ];
   return paragraphs(rules);
 }
