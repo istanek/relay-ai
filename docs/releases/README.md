@@ -9,7 +9,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A missing Node.js or Python says what to do.** On a computer without Node.js or Python, a command that needed
+  one failed with the shell's own "not recognized", and a verification said only that it was unavailable. The
+  command's result and the verification's notes now say how to get it: an agent that can prepare it does so with
+  your approval, and one that cannot, such as a coding teammate, tells you that it has to be prepared first. The
+  app still looks only in its own installation and on PATH, and does not lend commands the Node it runs on.
+  **Settings → Diagnostics → Experience** counts the runs in which this happened.
 
 ## Published releases
 
