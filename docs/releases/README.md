@@ -38,6 +38,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   page, search results or an MCP result there, its commands and installs wait for your approval. When the bot of a
   task that continues in one chat finds its goal reached, it tells you with a notification and a line on the task's
   card; the task runs on until you pause it.
+- **A task can run only when new mail arrived.** A repeating task's condition can now be a Gmail search, beside a
+  folder and a web page. At each scheduled time the app asks Gmail which messages match and arrived since the last
+  check, in the accounts the task's bot may read mail of. It reads their identifiers only. When none is new the
+  run is skipped; when some are, the run is told how many and reads the mail itself. It is the first time the app
+  asks Gmail outside a run of a bot, so this entry waits for the owner's sign-off.
 
 ## Published releases
 

@@ -60,6 +60,14 @@ function triggerInstruction(trigger: TriggerChange | undefined): string {
     return trigger.changed ? ` This run started because the web page ${page} changed since it was last checked. Nothing of the page is in this note: read it.`
       : ` This task runs when the web page ${page} changed; this run was started by hand, without checking the page.`;
   }
+  // The search is the user's own text, stated as data like a file name; how many, and nothing a message says.
+  if (trigger.kind === "mail") {
+    const search = JSON.stringify(trigger.query.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 500));
+    const messages = `${trigger.more ? "at least " : ""}${trigger.count} new message${trigger.count === 1 ? "" : "s"}`;
+    return trigger.count ? ` This run started because new mail matches the Gmail search ${search}: ${messages} since it was last checked.`
+      + " Nothing of the mail is in this note: read it with your Gmail tools."
+      : ` This task runs when new mail matches the Gmail search ${search}; this run was started by hand, without asking Gmail.`;
+  }
   const names = (list: string[]) => list.map(name => JSON.stringify(name.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200))).join(", ");
   const parts = [trigger.added.length ? `new: ${names(trigger.added)}` : "", trigger.changed.length ? `changed: ${names(trigger.changed)}` : "",
     trigger.removed.length ? `removed: ${names(trigger.removed)}` : ""].filter(Boolean);

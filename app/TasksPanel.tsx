@@ -8,10 +8,11 @@ import { runReviewSummary } from "@/lib/review/reviewPresentation";
 import AutonomyBar from "./AutonomyBar";
 import BotAvatar from "./BotAvatar";
 import TaskEditor from "./TaskEditor";
-/** trigger_folder, trigger_page: the folder or the web page the task watches ('' for none). trigger_checked: when it was
- * last looked at. trigger_error: why the last look at a page failed (the tasks route). */
+/** trigger_folder, trigger_page, trigger_mail: the folder, the web page or the Gmail search the task watches ('' for
+ * none). trigger_checked: when it was last looked at. trigger_error: why the last look at a page, or the last question
+ * to Gmail, failed (the tasks route). */
 export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean; trigger_folder?: string; trigger_page?: string; trigger_checked?: number;
-  trigger_error?: string };
+  trigger_error?: string; trigger_mail?: string };
 export function taskStatus(task: Task) {
   // An occurrence that ended and may go on by itself keeps the task until its model's server is ready (lib/team/scheduledTasks.ts).
   const ended = task.active_run ? task.history.some(run => run.id === task.active_run && run.status !== "running") : false;
@@ -87,6 +88,10 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, bots, in
           Runs only when the {task.trigger_page ? `page ${task.trigger_page}` : `folder ${task.trigger_folder}`} changed
           {task.trigger_checked ? ` · last checked ${new Date(task.trigger_checked).toLocaleString()}` : ""}
           {task.trigger_error ? ` · the page could not be read: ${task.trigger_error}` : ""}</p>}
+        {task.trigger_mail && <p className="sp-modal-note">
+          Runs only when new mail matches {task.trigger_mail}
+          {task.trigger_checked ? ` · last checked ${new Date(task.trigger_checked).toLocaleString()}` : ""}
+          {task.trigger_error ? ` · Gmail could not be asked: ${task.trigger_error}` : ""}</p>}
         <small className="sp-task-workspace">{task.workspace}</small>{task.last_error && <p role="status" className="sp-modal-warn">{task.last_error}</p>}
         <div className="sp-task-actions">
           {active ? <><button disabled={busy} type="button" onClick={() => onOpenConversation(active.conversation_id)}>{task.waiting ? "Review approval" : "Open running chat"}</button><button disabled={busy} type="button" onClick={() => void action({ action: "stop", id: task.id })}>Stop task</button></> : <button disabled={busy || Boolean(task.run_requested)} type="button" onClick={() => void action({ action: "run", id: task.id })}>Run now</button>}
