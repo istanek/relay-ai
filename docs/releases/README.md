@@ -25,6 +25,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   first and the cause after it, to explain an uncommon term, and to give file paths, line numbers and names after
   the explanation, not in place of it. It is one sentence of the text every model reads, so a bot's own instructions
   and your profile still apply. How well a given model keeps to it has not been measured.
+- **A bot can open a new chat.** A bot asked to make a new chat said it could not: the only tool that opens one,
+  the one that schedules a task, joined a chat only when it spoke of later or recurring work. It now also joins
+  when a chat asks for a new chat, and a task can start "now". You confirm it on the schedule's card, and within
+  seconds a chat named after the task opens and starts its work by itself, as a scheduled run under the rules of
+  work without you.
 
 ## Published releases
 

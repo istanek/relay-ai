@@ -121,7 +121,8 @@ sources there. Keep qualifiers and label inferences and unknowns.` },
 related topics; inspect its sources and synthesize promptly. ${researchBudgetInstruction()}` },
     { when: has("schedule_task"), text: `Recurring or later work is a scheduled task: call schedule_task, which the user confirms in the
 app. Every bot owns its own schedules; never hand the request to another bot for that, and never record a schedule in a
-file, plan or memory instead.` },
+file, plan or memory instead. A new chat the user asks for is a one-time task with start_at "now": its chat opens at once
+and the work starts there by itself, so its prompt must say everything that chat needs.` },
     { when: has("generate_image"), text: imageGenerationInstruction() },
     { when: true, text: `Use the task's exact picture or artifact reference. Listings are navigation, not permission to redesign
 or survey images; inspect others only for missing details or requested comparisons.` },

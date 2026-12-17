@@ -708,6 +708,14 @@ says how many more there are while it is off. A new task belongs to the bot chos
 field of its editor: the selected bot unless you pick another, which also brings that bot's own
 connection and model. Editing a task can move it to another bot.
 
+**A bot can open a new chat.** Ask a bot for a new chat with something to do in it, for example
+"open a new chat and write the release checklist there". The bot creates a task that runs once,
+now: you confirm it on a card that shows the bot, the model and the full instructions, and within
+seconds a chat named **Task:** and the task's name opens in the chat list and starts by itself. It
+is a scheduled run like any other, so nobody is watching it, the rules of work without you apply
+and the task is listed in the Tasks panel. A bot schedules a task for later or on a repeating
+schedule the same way. An empty chat is not made this way: use **New chat**.
+
 **A task can run only when a folder changed.** A repeating task has **Run only when a folder
 changed** in its editor, with a folder of its workspace, for example `inbox`. At each scheduled
 time the app looks at the folder's files: their names, sizes and times of change, never their

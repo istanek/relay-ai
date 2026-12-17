@@ -13,6 +13,9 @@ import { log } from "../platform/log";
  * task outlives the run. The tool result is evidence that the task exists; a
  * declined request is an answer for the model, not a stop. Nothing here widens
  * what the Tasks panel allows: createTask validates the same fields and limits.
+ *
+ * This is also how a bot opens a new chat (2026-12-17): a one-time task whose start_at is "now" is due at once, so the
+ * scheduler opens its chat within seconds and the work starts there by itself, under the rules of every scheduled run.
  */
 const MINUTE = 60_000;
 
@@ -26,8 +29,9 @@ export function describeTiming(interval: number, cron: string, timezone: string)
 
 function startTime(value: unknown): number | undefined {
   if (value === undefined || value === "") return undefined;
+  if (typeof value === "string" && value.trim().toLowerCase() === "now") return Date.now();
   const time = typeof value === "string" ? Date.parse(value) : NaN;
-  if (!Number.isFinite(time)) throw new Error("start_at must be an ISO 8601 date and time, for example 2026-09-24T09:00:00+02:00.");
+  if (!Number.isFinite(time)) throw new Error("start_at must be \"now\" or an ISO 8601 date and time, for example 2026-09-24T09:00:00+02:00.");
   if (time < Date.now() - MINUTE) throw new Error("start_at is in the past. Choose a time from now on.");
   return time;
 }
@@ -55,8 +59,11 @@ export async function scheduleTaskFromAgent(args: Record<string, unknown>, conte
   startScheduler();
   log("info", "task.scheduled_by_agent", { runId: context.runId, taskId: task.id, requester: requester.id, owner: target.id, interval, cron: Boolean(cron) });
   const due = new Date(task.next_run);
+  // Due at once: the scheduler opens the task's chat on one of its next ticks, and the model can say where the work is.
+  const opens = task.next_run <= Date.now() + MINUTE
+    ? { chat: `A new chat named "Task: ${task.name}" opens in the chat list within seconds and starts this work by itself.` } : {};
   return {
-    result: { status: "created", approved: true, task: { id: task.id, name: task.name, bot_id: task.bot_id, bot_name: target.name, model: task.model, endpoint: task.endpoint, timing: preview.timing, first_run: due.toISOString(), interval_minutes: task.interval_minutes, cron: task.cron, timezone: task.timezone } },
+    result: { status: "created", approved: true, ...opens, task: { id: task.id, name: task.name, bot_id: task.bot_id, bot_name: target.name, model: task.model, endpoint: task.endpoint, timing: preview.timing, first_run: due.toISOString(), interval_minutes: task.interval_minutes, cron: task.cron, timezone: task.timezone } },
     detail: `Scheduled "${task.name}" for ${target.name}: ${preview.timing[0].toLowerCase()}${preview.timing.slice(1)}, first run ${due.toLocaleString("en-GB", { timeZone: timezone })}`,
   };
 }
