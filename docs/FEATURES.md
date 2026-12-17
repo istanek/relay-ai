@@ -751,6 +751,16 @@ reads the page. The first reading starts nothing, and neither does a page that c
 task's card then says why. Only public addresses are read. A page whose text differs on every load
 (a clock, a counter) starts a run every time.
 
+**Or only when new mail arrived.** The same field takes a Gmail search instead, for example
+`from:billing@example.com`. At each scheduled time the app asks Gmail which messages match the
+search and arrived since the last check, in the Google accounts the task's bot may read mail of.
+It reads their identifiers only, never a subject, a sender or a word of a message. None is new:
+the run is skipped. Some are: the task runs, is told how many, and reads the mail itself with its
+Gmail tools. The first check starts nothing, and neither does a check that fails; the task's card
+then says why. Leave dates out of the search: the app asks for mail since its last check itself.
+An account you connect later is asked once you save the task again. **Run now** starts a run
+without asking Gmail.
+
 **A task can be told what it reported last time.** Every run of a task starts in a chat of its own
 with the task's instructions, so a daily summary can repeat what it said yesterday. Turn on **Tell
 each run what the last one reported** in the editor of a repeating task: a run is then given the

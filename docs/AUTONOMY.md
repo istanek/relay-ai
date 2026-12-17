@@ -514,11 +514,38 @@ page's words (no scripts, styles, comments or markup), nothing of the page itsel
   tick, so other tasks are not held up. One read an occurrence, twenty seconds at most.
 - **Run now** starts a run without reading the page first, and the run is told so.
 - A page whose text differs on every load (a clock, a counter, rotating teasers) starts a run every time.
-- The address is http or https and has no name and password in it. A task has one condition, a folder or a page.
+- The address is http or https and has no name and password in it. A task has one condition: a folder, a page or
+  new mail.
 
-There is no condition on new mail yet: reading Gmail from the scheduler needs the owner's consent
-(`lib/integrations/googleWorkspacePolicy.ts`). There are no webhooks, and will not be: the HTTP perimeter admits
-the app's own session only.
+**A task that runs only when new mail arrived.** The third condition is a Gmail search (`lib/team/mailTrigger.ts`),
+for example `from:billing@example.com`. At each scheduled time the scheduler asks Gmail itself, without a model and
+without a run, which messages match the search and arrived since the last check. **This is a proposal that waits for
+the owner's sign-off** (2026-12-18): it is the one reading of a Google account outside an agent run, and
+`googleTaskMailAccounts` in `lib/integrations/googleWorkspacePolicy.ts` says which accounts it may ask.
+
+- What is asked: for each such account, the ids of the matching messages, at most 50, through the read-only client
+  every Gmail tool uses (`googleApiRequest`). No subject, sender, snippet or body is asked for, kept or told.
+- Which accounts: those pinned to the task when the user last saved it, and of those only the ones the task's bot
+  may read mail of now. Never more than a run of that task could read. An account connected later is asked once
+  the task is saved again.
+- No message is new: the occurrence is passed over, as for a folder.
+- Some are: the task runs, and its run is told the search, which is the user's own text and stated as data, and
+  how many messages are new ("at least" when Gmail had more than it listed). The run reads the mail itself with
+  its Gmail tools, and from then on its chat holds Gmail content (section 5).
+- The first answer records what is there and starts nothing. A check that fails (no account the bot may read,
+  Gmail not reachable, access taken away) starts nothing either: the occurrence is passed over, what was last seen
+  stays, and the task's card says why, in one of the app's own sentences.
+- The tick does not wait for Gmail, and asks once an occurrence: an occurrence that cannot start yet keeps the
+  answer it has. Twenty seconds at most.
+- Only mail since the last check counts: the search is sent with an `after:` of that time, less fifteen minutes
+  for mail that was on its way, so a deleted message does not make an older one look new. A search with a date
+  operator of its own is refused when the task is saved.
+- What the task keeps: the message ids of its last answers, at most 100 an account, and the time of the check.
+- **Run now** starts a run without asking Gmail, and the run is told so.
+- Only the user sets it, in the task editor. `schedule_task` has no such argument, an export leaves it out and a
+  copy from a file arrives without it and without an account to ask.
+
+There are no webhooks, and will not be: the HTTP perimeter admits the app's own session only.
 
 **Failures.** A run that ends `completed` or `needs_review` delivered an answer. Any other end counts as a failure: a
 one-time task pauses at once, a recurring one after three failures in a row (`SCHEDULE_FAILURE_LIMIT`), and the
@@ -670,7 +697,7 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Handoff, delegation, roles | `lib/agent/runLoopHandoff.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` |
 | Approvals | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts`, `lib/security/commandSafety.ts` |
 | Untrusted content | `lib/tools/untrustedContent.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
-| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts` and `lib/team/pageTrigger.ts` (a task's condition), `lib/team/lastReport.ts` (what a run is told of the last one) |
+| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts`, `lib/team/pageTrigger.ts` and `lib/team/mailTrigger.ts` (a task's condition), `lib/team/lastReport.ts` (what a run is told of the last one) |
 | Budgets, Stop, writer lease | `lib/team/taskCoordinator.ts`, `lib/agent/runBudget.ts`, `lib/agent/runs.ts`, `lib/agent/runLifecycle.ts`, `lib/tools/toolOperations.ts` |
 | Changes the app makes by itself | `lib/review/selfAdjust.ts`, `lib/storage/selfAdjustments.ts` ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 

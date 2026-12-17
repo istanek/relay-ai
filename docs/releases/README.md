@@ -22,6 +22,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   asked to look again later schedules a task for its own chat; you confirm it on a card that says **in this chat**,
   and the run starts there by itself. A scheduled run now counts what earlier runs in its chat read: after a web
   page, search results or an MCP result there, its commands and installs wait for your approval.
+- **A task can run only when new mail arrived.** A repeating task's condition can now be a Gmail search, beside a
+  folder and a web page. At each scheduled time the app asks Gmail which messages match and arrived since the last
+  check, in the accounts the task's bot may read mail of. It reads their identifiers only. When none is new the
+  run is skipped; when some are, the run is told how many and reads the mail itself. It is the first time the app
+  asks Gmail outside a run of a bot, so this entry waits for the owner's sign-off.
 
 ## Published releases
 
