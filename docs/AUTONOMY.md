@@ -609,6 +609,11 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
   file, while a run that holds the folder and a specialist's write still wait for each other, and one file still has
   one writer. The operation is recorded under the folder as before, so the rule against replaying an action with an
   unknown outcome is unchanged.
+- One file is one lease by any spelling of its name, on every system: the path below the folder is compared without
+  its case and its Unicode form (`fileSpelling`). A Mac's usual file system tells neither apart, and until
+  2026-12-18 only Windows compared without case, so on a Mac specialists of two chats could hold `Notes.md` and
+  `notes.md`, one file, at the same time. Where the file system does tell such names apart, two files that differ
+  only so take turns. Two spellings of the folder itself are not joined beyond what resolving links gives.
 
 ## 9. What survives a restart
 
