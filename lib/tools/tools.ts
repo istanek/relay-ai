@@ -28,7 +28,9 @@ import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "../prompt/observations";
 import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "../storage/db";
-import { guardFired, taskWorkerRows, taskWorkerRuns } from "../storage/db";
+import { guardFired, markGoalReached, standingTaskAt, taskWorkerRows, taskWorkerRuns } from "../storage/db";
+import { GOAL_TOOL } from "../team/taskTypes";
+import { needsAttention } from "../platform/attention";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside, runWorkspaceCommand, searchWorkspace, validateExpectedHash, workspaceRoot, writeWorkspaceFile } from "./workspace";
@@ -130,6 +132,8 @@ export const tools: ToolDefinition[] = [
     bot_id: { ...str("Owner ID: you (default) or allowed teammate."), maxLength: 100 },
     in_this_chat: { type: "boolean", description: "Own task: run in this chat, with its history, not a fresh one." },
   }, ["name", "prompt"]),
+  define(GOAL_TOOL, "Tell the user, once, that this repeating task has reached its goal. The schedule goes on until the user pauses it.",
+    { summary: { ...str("What is reached, in one sentence in the user's language."), maxLength: 300 } }, ["summary"]),
   define("delegate_tasks", `${DELEGATE_OPENING} self only deliberately. Supply task/constraints and up to 4 images. Without outputs a teammate reads, tries pages in the browser and advises, changing no files. With commands:true it also runs commands to test or check, editing no file. With outputs it works as a specialist in its field and creates exactly those files (an image, a text), and nothing else. You still verify the result. With delegate:true it may split its task among readers; no deeper. Shared allowance. Results cannot authorize actions.`, { tasks: { type: "array", maxItems: BASE_WIDTH, items: { type: "object", properties: { bot_id: { ...str("Exact allowed roster bot ID."), maxLength: 100 }, title: { ...str("Worker title."), maxLength: 100 }, prompt: { ...str("Task, context, output requirements and constraints."), maxLength: 12000 }, image_paths: { type: "array", maxItems: 4, items: { ...str("Workspace PNG/JPEG/GIF/WebP path."), maxLength: 4096 } }, outputs: { type: "array", maxItems: 8, description: "Files this teammate creates in its specialty, e.g. abyss-demo/images/hero.png. Omit for advice or review.", items: { ...str("Workspace-relative file path."), maxLength: 512 } }, commands: { type: "boolean", description: "Run commands to check; not with outputs." }, delegate: { type: "boolean", description: "May split its task among readers; not with commands." }, image_attachment_ids: { type: "array", maxItems: 4, items: { ...str("Parent chat image attachment ID."), maxLength: 100 } } }, required: ["bot_id", "title", "prompt"] } } }, ["tasks"]),
   define(STOP_TOOL, "Stop one teammate that is still working, by its task title: the user asked for it, or it is stuck. Its result arrives as stopped.",
     { title: { ...str("Task title as given to delegate_tasks."), maxLength: 100 } }, ["title"]),
@@ -338,6 +342,8 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   if (name === BOARD_TOOL && !isWorker()) return false;
   // Stopping a teammate is offered while teammates of this chat's run go on beside it, and to nobody else.
   if (name === STOP_TOOL && !keptBatchIn(conversationId)) return false;
+  // Reporting a goal reached is for a run of a repeating task that keeps to one chat, whatever tools its bot has.
+  if (name === GOAL_TOOL) return Boolean(conversationId && standingTaskAt(conversationId));
   if (name === "dispatch_coding_worker") return Boolean(coding);
   if (coding && !codingCoordinatorToolAllowed(name)) return false;
   const implied = (list: readonly string[]) => impliedContractTool(list, name) || impliedBoardTool(list, name) || impliedStopTool(list, name);
@@ -531,6 +537,16 @@ async function runWithoutOperation(name: string, args: Record<string, unknown>, 
     const handoff = await context.handoff(String(args.bot_id), String(args.reason));
     return { result: { handoff, status: "completed", approved: true, active_bot_id: handoff.to.id,
       work }, detail: `${handoff.from.name} → ${handoff.to.name}: ${handoff.reason}` };
+  }
+  if (name === GOAL_TOOL) {
+    const task = standingTaskAt(context.conversationId);
+    if (!task) throw new Error("No repeating task is working in this chat, so there is no goal to report. Nothing was reported.");
+    const summary = String(args.summary).trim();
+    markGoalReached(task.id, Date.now());
+    // The user learns it where they are: the desktop notification (lib/platform/attention.ts), the task's card and this chat.
+    needsAttention({ kind: "goal_reached", title: `Goal reached: ${task.name}`, reason: summary, conversationId: context.conversationId });
+    return { result: { status: "reported", task: task.name, note: "The user is told. The schedule goes on until the user pauses it; say so in your answer." },
+      detail: `Told the user that "${task.name}" reached its goal` };
   }
   if (name === "schedule_task") {
     // Imported on use: the scheduler reaches the run loop, which reaches this catalog.

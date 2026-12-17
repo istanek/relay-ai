@@ -119,6 +119,9 @@ const ENTRIES: Record<string, Entry> = {
   // Offered only while a batch of the run goes on beside it (lib/team/detachedBatch.ts): outside that there is nobody to stop.
   stop_teammate: { group: "team", label: "Stopping a teammate", execution: CONTROL, asksFirst: false, coordinator: true,
     outsideText: "never", runsCode: false },
+  // Offered only in a run of a repeating task that keeps to one chat (standingTaskAt in lib/storage/db.ts).
+  report_goal_reached: { group: "team", label: "Reporting the goal reached", execution: CONTROL, asksFirst: false, coordinator: true,
+    outsideText: "never", runsCode: false },
   dispatch_coding_worker: { group: "team", label: "Working with the coding worker", execution: CONTROL, asksFirst: false,
     coordinator: true, outsideText: "never", runsCode: false },
   schedule_task: { group: "team", label: "Scheduling a task", icon: "list", execution: WRITE, asksFirst: false, coordinator: true,

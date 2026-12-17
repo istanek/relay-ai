@@ -476,7 +476,12 @@ the editor of a repeating task (**Continue in one chat**, off by default), or a 
   outside content counts the whole chat (section 5).
 - The chat list leaves out only chats a task opened. A chat the user started stays in the list whatever a task that
   ran in it does later.
-- The bot cannot end or widen its task: pausing, editing and deleting are the user's, in the Tasks panel.
+- The bot cannot end or widen its task: pausing, editing and deleting are the user's, in the Tasks panel. A run of
+  a repeating task that keeps to one chat is offered `report_goal_reached`, whatever tools its bot has
+  (`standingTaskAt`, `lib/storage/db.ts`), and is told so in its context block. Calling it tells the user through
+  the attention channel (`goal_reached`, `lib/platform/attention.ts`), records the time on the task
+  (`scheduled_tasks.goal_reached`) for its card, and leaves the schedule as it is. Saving the task with new
+  instructions clears the record.
 
 **A task that runs only when a folder changed.** A repeating task can have a condition, set in its editor: a
 folder in its workspace (`lib/team/taskTrigger.ts`). At each scheduled time the tick looks at the folder's files,

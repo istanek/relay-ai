@@ -722,7 +722,10 @@ and their answers above it, instead of opening a chat of its own: the task can g
 over days and build on what it did. Each run is still a task of its own with its own limits, and
 the task's instructions open each of them as a message. A run waits while something else is
 working in that chat. If you delete the chat or give it to another bot, the next run opens a new
-one and the task continues there. The task's card says **Continues in one chat**.
+one and the task continues there. The task's card says **Continues in one chat**. When the bot
+finds that what the task works toward is reached, it tells you: a notification, a line on the
+task's card and its answer in the chat. The task still runs on until you pause it; a bot cannot
+pause, end or widen its own task.
 
 **A bot can come back to its own chat.** Ask a bot to look again later, for example "check
 tomorrow whether they replied". It schedules a task for this chat: the card you confirm says **in

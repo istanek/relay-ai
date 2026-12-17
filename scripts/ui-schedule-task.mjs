@@ -8,6 +8,7 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
  * A bot creates its own scheduled task from the chat: the confirmation card
  * shows the owner, timing and prompt; Create task puts it into that bot's Tasks;
  * Don't schedule sends the decline back to the model and the run goes on.
+ * A follow-up the bot sets for its own chat says so on the card, and its run starts in that chat by itself.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-schedule-task.mjs
  */
@@ -16,11 +17,19 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 let app;
 const errors = [], requests = [], output = join(root, "tests/.tmp/ui-schedule-task");
 const call = { name: "schedule_task", args: { name: "Hourly X check", prompt: "Check X.com for NVIDIA news from the last hour and summarize it in Czech with sources.", every_minutes: 60 } };
+// The bot's follow-up in its own chat (in_this_chat): a task that runs once, now, in the chat it is scheduled from.
+const followUp = { name: "schedule_task", args: { name: "Vendor reply", prompt: "Check whether the vendor replied and report.", start_at: "now", in_this_chat: true } };
 const provider = await fakeProvider((body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Schedule fixture" }, finish_reason: "stop" }] }));
   requests.push(body);
   const tools = body.messages.filter(message => message.role === "tool").map(message => message.content).join("\n");
+  const said = body.messages.filter(message => message.role === "user").map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content));
+  // The follow-up's own run: the task's instructions are the chat's latest message.
+  if (said.at(-1)?.includes(followUp.args.prompt)) return reply(response, { content: "The vendor has not replied yet." });
+  if (said.some(text => text.includes("vendor"))) {
+    return /"status":"created"/.test(tools) ? reply(response, { content: "I will look again in this chat." }) : reply(response, { content: "I will come back to this.", calls: [followUp] });
+  }
   if (/"status":"created"/.test(tools)) return reply(response, { content: "Scheduled the hourly check; the first run is due in an hour." });
   if (/declined this schedule/.test(tools)) return reply(response, { content: "Understood, no schedule was created. Tell me what to change." });
   return reply(response, { content: "I will set up the hourly check.", calls: [call] });
@@ -85,8 +94,34 @@ try {
   const conversations = (await get("/api/conversations")).conversations;
   assert.equal(conversations.length, 2); assert.ok(conversations.every(chat => chat.lastRunStatus === "completed"), JSON.stringify(conversations.map(chat => chat.lastRunStatus)));
   assert.equal(requests.length, 4); assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ confirmationCard: true, taskCreatedForOwner: true, declineContinuesRun: true, requests: requests.length, errors }, null, 2));
-  console.log("Schedule UI passed: confirmation card, task in the owner's Tasks, decline continues the run.");
+
+  // A follow-up in the bot's own chat: the card says where it runs, and the run starts in this chat by itself.
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+  await send("Remind me tomorrow to check whether the vendor replied about the invoice.");
+  await create.waitFor();
+  const here = await card.innerText();
+  assert.match(here, /Schedule this task\?/); assert.match(here, /Once · first run .* · in this chat/);
+  assert.match(here, /It runs in this chat, with what was said here before it; pause, edit or delete it there\./);
+  await capture("confirmation-in-this-chat.png");
+  await create.click();
+  await page.getByText("I will look again in this chat.", { exact: true }).waitFor();
+  // The scheduler starts the run on one of its next ticks, once the bot's own run has ended; the open chat shows it.
+  await page.getByText("The vendor has not replied yet.", { exact: true }).waitFor({ timeout: 45000 });
+  let reminder;
+  for (let i = 0; i < 100; i++) {
+    reminder = (await get("/api/tasks")).tasks.find(task => task.name === "Vendor reply");
+    if (reminder?.history[0]?.status === "completed") break;
+    await page.waitForTimeout(200);
+  }
+  const chats = (await get("/api/conversations")).conversations, mine = chats.find(chat => !conversations.some(old => old.id === chat.id));
+  assert.equal(chats.length, 3, "The follow-up opened no chat of its own");
+  assert.deepEqual([reminder.same_chat, reminder.chat_id, reminder.history.length, reminder.history[0].status, reminder.history[0].conversation_id, reminder.enabled],
+    [1, mine.id, 1, "completed", mine.id, 0]);
+  assert.equal(requests.length, 7); assert.deepEqual(errors, []);
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ confirmationCard: true, taskCreatedForOwner: true, declineContinuesRun: true, followUpInSameChat: true,
+    requests: requests.length, errors }, null, 2));
+  console.log("Schedule UI passed: confirmation card, task in the owner's Tasks, decline continues the run, a follow-up runs in its own chat.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close(); temp.cleanup();
