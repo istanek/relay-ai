@@ -70,6 +70,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   your approval, and one that cannot, such as a coding teammate, tells you that it has to be prepared first. The
   app still looks only in its own installation and on PATH, and does not lend commands the Node it runs on.
   **Settings → Diagnostics → Experience** counts the runs in which this happened.
+- **Teammates never write one file at the same time, however its name is spelled.** A teammate that writes files
+  reserves the file it is writing. On Windows `Notes.md` and `notes.md` already counted as one file; on a Mac, where
+  they are one file too, they counted as two, so teammates of two chats working in one folder could write it
+  together. The name's case and accents are now compared the same way on every system. On Linux, where such names
+  are different files, the two take turns.
 
 ## Published releases
 
