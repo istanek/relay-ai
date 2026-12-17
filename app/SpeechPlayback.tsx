@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ICONS } from "@/lib/client/icons";
-import { onSpeaking, onSpeechError, speechError, speakingState, stopSpeaking } from "./speakPlayer";
+import { onSpeaking, onSpeechError, speechError, speakingState, stopSpeaking, type Speaking } from "./speakPlayer";
 
 /**
  * Automatic reading is configured in Settings; only an active playback needs a Stop control.
@@ -23,7 +23,15 @@ export default function SpeechPlayback({ id, covers }: { id: string; covers?: re
   const [error, setError] = useState(firstError);
   const coverKey = ids.current.join(" ");
 
-  useEffect(() => onSpeaking(now => setSpeaking(now && ids.current.includes(now.id) ? now : null)), []);
+  // The present reading is read once when listening starts, not only heard from then on. A reading can be announced
+  // between the render that draws this control and this effect: the speech settings arrive just then and the voice
+  // starts. The control had heard nothing and stayed away until the first audio, so the first piece could not be
+  // stopped while it was being made. The parts it covers can change while one of them speaks, too.
+  useEffect(() => {
+    const show = (now: Speaking | null) => setSpeaking(now && ids.current.includes(now.id) ? now : null);
+    show(speakingState());
+    return onSpeaking(show);
+  }, [coverKey]);
   useEffect(() => {
     setError(firstError());
     return onSpeechError((messageId, message) => { if (ids.current.includes(messageId)) setError(message ?? ""); });
