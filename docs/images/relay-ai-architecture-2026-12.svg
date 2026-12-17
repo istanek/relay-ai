@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1514" width="1600" height="1514" font-family="'Noto Sans', 'Liberation Sans', Arial, Helvetica, sans-serif" role="img" aria-labelledby="diagram-title">
-  <title id="diagram-title">Relay AI agent system architecture, release 3.1.0, 15 December 2026</title>
+  <title id="diagram-title">Relay AI agent system architecture, release 3.2.0, 17 December 2026</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c77dff"/></marker>
     <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22d3ee"/></marker>
@@ -30,10 +30,10 @@
   <text x="36" y="78" class="h1">RELAY <tspan fill="#a855f7">AI</tspan></text>
   <text x="38" y="108" fill="#e9e4f5" font-size="22">Agent system architecture</text>
   <rect x="1150" y="26" width="420" height="70" rx="12" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
-  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.1.0 • 15 DEC 2026</text>
-  <text x="1170" y="80" class="s">labels checked at main (fdc092e)</text>
+  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.2.0 • 17 DEC 2026</text>
+  <text x="1170" y="80" class="s">labels checked at main (3466fe2)</text>
   <rect x="1150" y="106" width="420" height="34" rx="8" class="new"/>
-  <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since the 11 Dec 2026 diagram</text>
+  <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.1.0 (15 Dec 2026)</text>
 
   <!-- Desktop app boundary: the app, and at the lower right its experience loop -->
   <path d="M406 150 H1144 Q1170 150 1170 176 V1014 Q1170 1040 1196 1040 H1560 Q1586 1040 1586 1066 V1392 Q1586 1418 1560 1418 H406 Q380 1418 380 1392 V176 Q380 150 406 150 Z" fill="none" stroke="#e879f9" stroke-width="2" stroke-dasharray="9 7"/>
@@ -43,8 +43,8 @@
   <!-- Desktop UI -->
   <rect x="410" y="185" width="730" height="104" rx="12" class="box"/>
   <text x="430" y="216" class="h2">DESKTOP</text>
-  <rect x="592" y="196" width="236" height="26" rx="6" class="new"/>
-  <text x="600" y="214" class="tag">NEW</text><text x="636" y="214" class="s g">Session panel • Experience</text>
+  <rect x="592" y="196" width="236" height="26" rx="6" class="chip"/>
+  <text x="710" y="214" text-anchor="middle" class="s">Session panel • Experience</text>
   <text x="430" y="242" class="t">Chat • Team • Browser • Code &amp; files • Tasks • Settings</text>
   <text x="430" y="266" class="sub">Electron + React • Next.js on 127.0.0.1</text>
   <rect x="840" y="200" width="282" height="76" rx="10" class="inner"/>
@@ -65,8 +65,8 @@
   <text x="440" y="414" class="s">One request per local server;</text>
   <text x="440" y="430" class="s">more if the connection says so;</text>
   <text x="440" y="446" class="s">own lane per router model</text>
-  <rect x="436" y="456" width="234" height="28" rx="6" class="new"/>
-  <text x="444" y="474" class="tag">NEW</text><text x="480" y="474" class="s g">chat before scheduled work</text>
+  <rect x="436" y="456" width="234" height="28" rx="6" class="chip"/>
+  <text x="553" y="474" text-anchor="middle" class="s">chat before scheduled work</text>
 
   <rect x="700" y="372" width="210" height="80" rx="10" class="inner"/>
   <text x="805" y="404" text-anchor="middle" class="h3">Spark / selected agent</text>
@@ -108,17 +108,16 @@
   <!-- Second level: the readers of a teammate -->
   <path class="flow" d="M701 582 V596" marker-end="url(#a)"/>
   <path class="flow" d="M887 582 V596" marker-end="url(#a)"/>
-  <rect x="614" y="598" width="360" height="58" rx="10" class="new"/>
-  <text x="624" y="615" class="tag">NEW</text><text x="660" y="616" class="h3 g">READERS OF A TEAMMATE</text>
-  <text x="624" y="634" class="s g">up to three, when the teammate's task allows it</text>
-  <text x="624" y="649" class="s g">read-only • ten pages each • two levels at most</text>
+  <rect x="614" y="598" width="360" height="58" rx="10" class="inner"/>
+  <text x="626" y="617" class="h3">READERS OF A TEAMMATE</text>
+  <text x="626" y="634" class="s">up to three, when the teammate's task allows it</text>
+  <text x="626" y="649" class="s">read-only • ten pages each • two levels at most</text>
 
   <rect x="428" y="664" width="696" height="22" rx="6" class="chip"/>
   <text x="438" y="680" class="s">more than three teammates at once when the connection is set to serve them</text>
-  <rect x="428" y="692" width="696" height="40" rx="6" class="new"/>
-  <text x="438" y="708" class="tag">NEW</text>
-  <text x="476" y="708" class="s g">specialists write their files at the same time • a consultation may run commands</text>
-  <text x="476" y="725" class="s g">one teammate can be stopped • the owner answers while they work and is told how each stands</text>
+  <rect x="428" y="692" width="696" height="40" rx="6" class="chip"/>
+  <text x="438" y="708" class="s">specialists write their files at the same time • a consultation may run commands</text>
+  <text x="438" y="725" class="s">one teammate can be stopped • the owner answers while they work and is told how each stands</text>
 
   <!-- Coding loop -->
   <g>
@@ -142,25 +141,25 @@
     <rect x="734" y="838" width="140" height="44" rx="8" class="chip"/><text x="804" y="865" text-anchor="middle" class="t">Stop / Continue</text>
     <rect x="884" y="838" width="240" height="44" rx="8" class="chip"/><text x="1004" y="858" text-anchor="middle" class="t">Contract: fixed requirements,</text><text x="1004" y="874" text-anchor="middle" class="s">checks revised with a reason</text>
   </g>
-  <rect x="428" y="890" width="696" height="40" rx="6" class="new"/>
-  <text x="438" y="906" class="tag">NEW</text>
-  <text x="476" y="906" class="s g">work without the user: a pause, Stop everything and an hourly limit of model requests</text>
-  <text x="476" y="923" class="s g">one channel says what waits for the user • a stopped scheduled run can continue once</text>
+  <rect x="428" y="890" width="696" height="40" rx="6" class="chip"/>
+  <text x="438" y="906" class="s">work without the user: a pause, Stop everything and an hourly limit of model requests</text>
+  <text x="438" y="923" class="s">one channel says what waits for the user • a stopped scheduled run can continue once</text>
 
   <rect x="428" y="942" width="340" height="126" rx="10" class="inner"/>
   <text x="440" y="966" class="h3">SCHEDULED TASKS</text>
-  <text x="440" y="985" class="s">once • interval • cron with time zone</text>
-  <text x="440" y="1002" class="s">no waiting on MCP calls, or on commands by</text>
-  <text x="440" y="1019" class="s">the task's switch • one chat per task</text>
-  <rect x="436" y="1030" width="324" height="28" rx="6" class="new"/>
-  <text x="444" y="1048" class="tag">NEW</text><text x="480" y="1048" class="s g">only when a folder or web page changed</text>
+  <text x="440" y="983" class="s">once • interval • cron with time zone</text>
+  <text x="440" y="998" class="s">only when a folder or web page changed</text>
+  <text x="440" y="1013" class="s">no waiting on MCP calls, or on commands by</text>
+  <text x="440" y="1028" class="s">the task's switch • each run in a chat of its own</text>
+  <rect x="436" y="1036" width="324" height="26" rx="6" class="new"/>
+  <text x="444" y="1053" class="tag">NEW</text><text x="480" y="1053" class="s g">a run can be told the task's last report</text>
   <rect x="784" y="942" width="340" height="126" rx="10" class="inner"/>
   <text x="796" y="966" class="h3">REASONING CONTROL</text>
   <text x="796" y="985" class="s">Low / Medium bound thinking on servers</text>
   <text x="796" y="1002" class="s">that cannot cap it • a cut thought stays</text>
   <text x="796" y="1019" class="s">in the record, not handed back</text>
-  <rect x="792" y="1030" width="324" height="28" rx="6" class="new"/>
-  <text x="800" y="1048" class="tag">NEW</text><text x="836" y="1048" class="s g">lowered by the app from experience</text>
+  <rect x="792" y="1036" width="324" height="26" rx="6" class="chip"/>
+  <text x="954" y="1053" text-anchor="middle" class="s">lowered by the app from experience</text>
 
   <!-- Tools and state -->
   <path class="flow" d="M590 1088 V1128" marker-start="url(#a)" marker-end="url(#a)"/>
@@ -184,27 +183,28 @@
   <rect x="802" y="1256" width="320" height="32" rx="7" class="chip"/><text x="962" y="1277" text-anchor="middle" class="t">Bounded context + exact recall</text>
   <rect x="802" y="1294" width="320" height="32" rx="7" class="chip"/><text x="962" y="1315" text-anchor="middle" class="t">Learned procedures • project knowledge</text>
   <rect x="802" y="1332" width="320" height="28" rx="7" class="chip"/>
-  <text x="962" y="1351" text-anchor="middle" class="s">team outcomes kept after a chat is deleted</text>
+  <text x="962" y="1351" text-anchor="middle" class="s">kept bot versions • set-aside notes</text>
   <rect x="802" y="1366" width="320" height="28" rx="7" class="new"/>
-  <text x="812" y="1385" class="tag">NEW</text><text x="848" y="1385" class="s g">kept bot versions • set-aside notes</text>
+  <text x="812" y="1385" class="tag">NEW</text><text x="848" y="1385" class="s g">deleted chat: outcomes and what runs met</text>
 
   <!-- Experience: inside the app, beside its state -->
-  <rect x="1200" y="1064" width="370" height="338" rx="14" class="new"/>
-  <text x="1220" y="1091" class="tag">NEW</text>
-  <text x="1258" y="1096" class="g" style="font-size:24px;font-weight:800">EXPERIENCE</text>
-  <text x="1220" y="1120" class="s g">the app counts its own runs and acts on them</text>
-  <text x="1220" y="1150" class="s g">Experience book: how runs ended and which</text>
-  <text x="1220" y="1168" class="s g">guards they met, by model, bot and tool</text>
-  <text x="1220" y="1186" class="s g">(Settings → Diagnostics → Experience)</text>
-  <text x="1220" y="1214" class="s g">Changes the app makes by itself, each</text>
-  <text x="1220" y="1232" class="s g">reported and reversible, one switch for all:</text>
-  <text x="1220" y="1250" class="s g">• a model that spends whole answers on</text>
-  <text x="1232" y="1268" class="s g">thinking thinks a step lower, per role</text>
-  <text x="1220" y="1286" class="s g">• notes that repeat another, or that no run</text>
-  <text x="1232" y="1304" class="s g">was given, are set aside, never deleted</text>
-  <text x="1220" y="1332" class="s g">A team task may leave one lesson on</text>
-  <text x="1220" y="1350" class="s g">staffing • a note the run's evidence</text>
-  <text x="1220" y="1368" class="s g">retires is set aside too, with Restore</text>
+  <rect x="1200" y="1064" width="370" height="338" rx="14" class="box"/>
+  <text x="1220" y="1098" class="h2">EXPERIENCE</text>
+  <text x="1220" y="1121" class="sub">the app counts its own runs and acts on them</text>
+  <text x="1220" y="1147" class="s">Experience book: how runs ended and which</text>
+  <text x="1220" y="1164" class="s">guards they met, by model, bot and tool</text>
+  <text x="1220" y="1181" class="s">(Settings → Diagnostics → Experience)</text>
+  <text x="1220" y="1205" class="s">Changes the app makes by itself, each</text>
+  <text x="1220" y="1222" class="s">reported and reversible, one switch for all:</text>
+  <text x="1220" y="1239" class="s">• a model that spends whole answers on</text>
+  <text x="1232" y="1256" class="s">thinking thinks a step lower, per role</text>
+  <text x="1220" y="1273" class="s">• notes that repeat another, or that no run</text>
+  <text x="1232" y="1290" class="s">was given, are set aside, never deleted</text>
+  <text x="1220" y="1314" class="s">A team task may leave one lesson on</text>
+  <text x="1220" y="1331" class="s">staffing • a note the run's evidence</text>
+  <text x="1220" y="1348" class="s">retires is set aside too, with Restore</text>
+  <rect x="1216" y="1362" width="338" height="28" rx="6" class="new"/>
+  <text x="1224" y="1381" class="tag">NEW</text><text x="1260" y="1381" class="s g">acts only on what its present version met</text>
   <path class="flow" d="M1142 1300 H1198" marker-start="url(#a)" marker-end="url(#a)"/>
   <text x="1170" y="1291" text-anchor="middle" class="s">records</text>
 
@@ -221,11 +221,11 @@
   <rect x="42" y="512" width="298" height="152" rx="10" class="inner"/>
   <text x="54" y="542" class="h3">Model library</text>
   <text x="54" y="566" class="s">GGUF and Safetensors • memory fit check</text>
-  <rect x="50" y="578" width="282" height="78" rx="7" class="new"/>
-  <text x="58" y="596" class="tag">NEW</text><text x="94" y="596" class="s g">a model in a subfolder loads •</text>
-  <text x="94" y="613" class="s g">a split model goes by one name •</text>
-  <text x="94" y="630" class="s g">GPU memory beside RAM counts •</text>
-  <text x="94" y="647" class="s g">a drafter is not a second model</text>
+  <rect x="50" y="578" width="282" height="78" rx="7" class="chip"/>
+  <text x="60" y="596" class="s">a model in a subfolder loads •</text>
+  <text x="60" y="613" class="s">a split model goes by one name •</text>
+  <text x="60" y="630" class="s">GPU memory beside RAM counts •</text>
+  <text x="60" y="647" class="s">a drafter is not a second model</text>
   <rect x="42" y="676" width="298" height="70" rx="10" class="inner"/>
   <text x="54" y="704" class="h3">Local model servers</text>
   <text x="54" y="726" class="s">Ollama • any OpenAI-compatible server</text>
@@ -247,10 +247,10 @@
   <path class="flow" d="M340 711 H392 V470 H426" marker-end="url(#a)"/>
   <path class="flow" d="M340 805 H400 V480 H426" marker-end="url(#a)"/>
   <path class="flow" d="M340 896 H408" marker-end="url(#a)"/>
-  <text x="344" y="887" class="s">direct</text>
+  <text x="362" y="887" class="s">direct</text>
 
   <!-- Jev -->
-  <rect x="1200" y="322" width="370" height="338" rx="14" fill="#1c1a0b" stroke="#facc15" stroke-width="2"/>
+  <rect x="1200" y="322" width="370" height="372" rx="14" fill="#1c1a0b" stroke="#facc15" stroke-width="2"/>
   <text x="1222" y="362" fill="#facc15" font-size="30" font-weight="800">JEV</text>
   <text x="1300" y="360" fill="#fde68a" font-size="16">Optional quality checks</text>
   <text x="1222" y="396" class="t">Routing • progress • answer review</text>
@@ -260,25 +260,28 @@
   <text x="1222" y="487" class="s">as verified by its contract digest</text>
   <text x="1222" y="504" class="s">The model reads reviews and learning as</text>
   <text x="1222" y="521" class="s">notes of the app, not as calls it made</text>
-  <rect x="1216" y="538" width="338" height="104" rx="10" class="new"/>
-  <text x="1228" y="557" class="tag">NEW</text>
-  <text x="1228" y="577" class="s g">An undecided answer holds no run: Review</text>
-  <text x="1228" y="594" class="s g">needed is for a problem Jev decided on</text>
-  <text x="1228" y="611" class="s g">An answer that rests on pictures alone is</text>
-  <text x="1228" y="628" class="s g">not sent to the text-only reviewer</text>
+  <text x="1222" y="545" class="s">An undecided answer holds no run: Review</text>
+  <text x="1222" y="562" class="s">needed is for a problem Jev decided on</text>
+  <text x="1222" y="579" class="s">An answer that rests on pictures alone is</text>
+  <text x="1222" y="596" class="s">not sent to the text-only reviewer</text>
+  <rect x="1216" y="608" width="338" height="78" rx="10" class="new"/>
+  <text x="1224" y="626" class="tag">NEW</text><text x="1260" y="626" class="s g">TypeSafe or a decision model on this</text>
+  <text x="1260" y="643" class="s g">computer (llama-server) answers Jev;</text>
+  <text x="1260" y="660" class="s g">with a TypeSafe key set, TypeSafe</text>
+  <text x="1260" y="677" class="s g">steps in when the local one does not</text>
   <path class="adv" d="M1142 420 H1198" marker-start="url(#y)" marker-end="url(#y)"/>
   <rect x="1150" y="433" width="40" height="15" fill="#0d0d14"/><text x="1170" y="444" text-anchor="middle" fill="#facc15" font-size="12">advice</text>
 
   <!-- Spectre -->
-  <rect x="1200" y="700" width="370" height="260" rx="14" fill="#0b1c22" stroke="#22d3ee" stroke-width="2"/>
-  <text x="1222" y="740" fill="#22d3ee" font-size="30" font-weight="800">SPECTRE</text>
-  <text x="1222" y="766" fill="#67e8f9" font-size="15" font-weight="700">INDEPENDENT OBSERVER PROCESS</text>
-  <text x="1222" y="798" class="t">App heartbeat + read-only run snapshots</text>
-  <text x="1222" y="822" class="t">Detects stalls • reports status</text>
-  <text x="1222" y="846" class="t">The app restarts the observer only</text>
-  <text x="1222" y="870" class="t">No automatic task restart</text>
-  <text x="1222" y="918" class="s">Same role as in the earlier diagrams</text>
-  <path class="obs" d="M1570 768 H1588 V250 H1142" marker-end="url(#c)"/>
+  <rect x="1200" y="712" width="370" height="248" rx="14" fill="#0b1c22" stroke="#22d3ee" stroke-width="2"/>
+  <text x="1222" y="752" fill="#22d3ee" font-size="30" font-weight="800">SPECTRE</text>
+  <text x="1222" y="778" fill="#67e8f9" font-size="15" font-weight="700">INDEPENDENT OBSERVER PROCESS</text>
+  <text x="1222" y="810" class="t">App heartbeat + read-only run snapshots</text>
+  <text x="1222" y="834" class="t">Detects stalls • reports status</text>
+  <text x="1222" y="858" class="t">The app restarts the observer only</text>
+  <text x="1222" y="882" class="t">No automatic task restart</text>
+  <text x="1222" y="926" class="s">Same role as in the earlier diagrams</text>
+  <path class="obs" d="M1570 780 H1588 V250 H1142" marker-end="url(#c)"/>
   <text x="1300" y="240" fill="#22d3ee" font-size="14">Diagnostics (to desktop app)</text>
   <path class="obs" d="M1142 1160 H1176 V1004 H1390 V964" marker-end="url(#c)"/>
   <text x="1404" y="996" fill="#22d3ee" font-size="14">Observation (from state)</text>
@@ -291,19 +294,17 @@
   <text x="46" y="1186" class="t">and team suites</text>
   <text x="46" y="1210" class="s">Team outcomes report: how each bot and</text>
   <text x="46" y="1227" class="s">model did, by role and kind of task</text>
-  <rect x="42" y="1242" width="298" height="146" rx="10" class="new"/>
-  <text x="54" y="1261" class="tag">NEW</text>
-  <text x="54" y="1282" class="s g">Thinking can be on in the benchmark</text>
-  <text x="54" y="1300" class="s g">Two reports compared: better or worse</text>
-  <text x="54" y="1318" class="s g">Cases made from the owner's own runs</text>
-  <text x="54" y="1336" class="s g">Requests recorded between the app and</text>
-  <text x="54" y="1354" class="s g">its server, and replayed</text>
-  <text x="54" y="1372" class="s g">Experience report from the book</text>
+  <text x="46" y="1258" class="s">Thinking can be on in the benchmark</text>
+  <text x="46" y="1276" class="s">Two reports compared: better or worse</text>
+  <text x="46" y="1294" class="s">Cases made from the owner's own runs</text>
+  <text x="46" y="1312" class="s">Requests recorded between the app and</text>
+  <text x="46" y="1330" class="s">its server, and replayed</text>
+  <text x="46" y="1348" class="s">Experience report from the book</text>
 
   <!-- Legend -->
   <rect x="26" y="1438" width="1544" height="50" rx="12" fill="none" stroke="#4b4563" stroke-width="1.5"/>
   <path class="flow" d="M60 1463 H130" marker-end="url(#a)"/><text x="144" y="1468" class="lbl">Execution / data</text>
   <path class="obs" d="M420 1463 H490" marker-end="url(#c)"/><text x="504" y="1468" class="lbl">Observation / diagnostics</text>
   <path class="adv" d="M800 1463 H870" marker-start="url(#y)" marker-end="url(#y)"/><text x="884" y="1468" class="lbl">Advisory checks</text>
-  <rect x="1130" y="1450" width="48" height="26" rx="6" class="new"/><text x="1140" y="1468" class="tag">NEW</text><text x="1190" y="1468" class="lbl">Since the 11 Dec 2026 diagram</text>
+  <rect x="1130" y="1450" width="48" height="26" rx="6" class="new"/><text x="1140" y="1468" class="tag">NEW</text><text x="1190" y="1468" class="lbl">Since release 3.1.0</text>
 </svg>
