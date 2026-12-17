@@ -22,6 +22,7 @@ import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVer
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
 import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
 import { testFailureGuidance } from "./testFailureGuidance";
+import { missingRuntime, missingRuntimeGuidance } from "./missingRuntime";
 import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
 import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../review/artifactRegistry";
 import { notStarted } from "./failures";
@@ -433,6 +434,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const guidance = name === "run_command" ? testFailureGuidance(outcome.result as Parameters<typeof testFailureGuidance>[0],
       context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
     if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
+    const runtime = name === "run_command" ? runtimeGuidance(outcome.result, context) : undefined;
+    if (runtime) outcome = { ...outcome, result: { runtimeGuidance: runtime, ...outcome.result as object } };
     const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
     const returned = [...FILE_WRITERS, "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
     if (name === "mcp_call" && Array.isArray(value?.pictures)) for (const picture of value.pictures) if (typeof picture.path === "string") returned.push(picture.path);
@@ -650,6 +653,18 @@ function approvalArguments(name: string, args: Record<string, unknown>, root: st
   return verificationPlan ? { checks: [...(verificationPlan.contract ? activeChecks(verificationPlan.contract) : []).filter(check => check.kind === "command"),
     ...verificationPlan.projectChecks.checks.map(item => ({ ...item.check, cwd: item.cwd, ...(item.script ? { script: item.script } : {}) }))], projectChecks: verificationPlan.projectChecks }
     : name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;
+}
+
+/** What a command that could not find Node.js or Python is told to do about it (lib/tools/missingRuntime.ts). The
+ * command has ended by now, and nothing here may fail its call. */
+function runtimeGuidance(result: unknown, context: ToolContext): string | undefined {
+  try {
+    const runtime = missingRuntime(result as Parameters<typeof missingRuntime>[0]);
+    if (!runtime) return;
+    const offered = availableTools(context.bot, context.conversationId).some(tool => tool.function.name === "ensure_runtime");
+    guardFired(context.runId, "missing-runtime", { runtime, offered }, "info", runtime);
+    return missingRuntimeGuidance(runtime, offered);
+  } catch { return; }
 }
 
 /** The hint for a file its run keeps writing whole (lib/tools/repeatedWrites.ts). The write is done by now, and
