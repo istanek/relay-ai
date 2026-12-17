@@ -11,7 +11,7 @@ import type { ConnectionSettings, HarnessSettings, SettingsBase, SettingsStep } 
  */
 const IMAGE_FIELDS = ["imageEndpoint", "imageModel", "imageAlwaysUse", "imageSize", "imagePath"];
 const CONNECTION_FIELDS = ["endpoints", "ollamaDiscovery", "defaultModel"];
-const JEV_FIELDS = ["typeSafeEnabled", "typeSafeModel", "jevStartChecks", "jevAssistance", "jevAnswerReview"];
+const JEV_FIELDS = ["typeSafeEnabled", "typeSafeModel", "jevStartChecks", "jevAssistance", "jevAnswerReview", "jevService", "jevLocalUrl"];
 
 export function unsavedSections(saved: { settings: HarnessSettings; connections: ConnectionSettings } | null,
   draft: { settings: HarnessSettings | null; connections: ConnectionSettings | null },

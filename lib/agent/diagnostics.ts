@@ -37,7 +37,7 @@ export type DiagnosticsReport = {
   counts: { conversations: number; messages: number; runs: Record<string, number>; notVerified: number; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };
   /** contextCap: the connection's own window limit; null when it follows the Agent setting. */
   connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string; contextCap: number | null }[];
-  settings: { approvalMode: string; typeSafeEnabled: boolean; typeSafeModel: string; contextTokens: number; maxOutputTokens: number; maxRunSeconds: number; defaultModel: string };
+  settings: { approvalMode: string; typeSafeEnabled: boolean; typeSafeModel: string; jevService: string; contextTokens: number; maxOutputTokens: number; maxRunSeconds: number; defaultModel: string };
   /** The local llama-server window: its inputs (lib/models/localWindow.ts), the window the agent uses and what limits it. */
   localServer: (LocalWindowFacts & { window: number; launch: number; limits: WindowLimit[]; memoryFit: number | null; reloadNeeded: boolean }) | null;
   scheduler: { running: boolean };
@@ -265,7 +265,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     // Keys never leave the process: only whether one is configured.
     connections: config.endpoints.map(endpoint => ({ id: endpoint.id, label: endpoint.label, type: endpoint.type, host: host(endpoint.baseUrl), hasKey: Boolean(endpoint.apiKey) && endpoint.apiKey !== "not-needed", reasoning: endpoint.reasoning ?? "auto",
       contextCap: Number(process.env[envKey(endpoint.id, "CONTEXT_TOKENS")]) || null })),
-    settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
+    settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, jevService: settings.jevService, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
     localServer: local && view ? { ...local, window: view.window, launch: view.launch.tokens, limits: view.limits, memoryFit: view.memoryFit, reloadNeeded: view.reloadNeeded } : null,
     scheduler: { running: schedulerRunning() },
     runtimeHealth: runtimeHealthSnapshot(),

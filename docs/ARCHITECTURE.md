@@ -220,7 +220,9 @@ The app side: `lib/review/taskContractTools.ts` connects the tools to the contra
 **Jev** (`lib/review/typesafe.ts` and `lib/review/jev*.ts`) is an optional external reviewer. It routes tasks, checks content and
 reviews the final answer against recorded evidence. It is advisory: on verified work an uncertain Jev is a warning,
 and only a confirmed concern blocks. It does not review coding-orchestration runs; their code is checked by the
-coordinator and tests.
+coordinator and tests. Its questions are answered by TypeSafe or, when the user chooses this computer, by a decision
+model behind a local llama-server's `/v1/systemone`, with TypeSafe answering when that server does not;
+`lib/review/jevService.ts` is the one place that decides which, and everything else about Jev is the same for both.
 
 [HARNESS.md](HARNESS.md) describes the harness end to end: the contract and its check ledger, every check kind,
 the roles, the run loop and its recoveries, completion, verification, the coding review gate and Jev. The design

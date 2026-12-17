@@ -39,6 +39,12 @@ The source is ahead of 3.1.0 by the changes below. A change made after a release
   result, the run that is told its report counts as having read them too, so its commands and installs wait for
   approval unless the task's own switch lets them run. An answer from a chat with Gmail, Drive or Calendar content
   is never passed on.
+- **Jev can run on this computer.** Settings → Jev, X & search has **Jev service**: TypeSafe, as before, or
+  **This computer**, a decision model that llama-server serves at `/v1/systemone`, such as NVIDIA Nemotron 3.5
+  Decision 8B. Jev's questions, thresholds and routing stay the same, and the local service gets no key. With a
+  TypeSafe key set, a review goes to TypeSafe whenever the local server does not answer, and the review says so; to
+  keep everything on this computer, remove the TypeSafe key. On Jev's labelled set it agreed on 28 of 30 scored tasks
+  (TypeSafe 30 of 30), with no needless concern.
 
 ## Published releases
 

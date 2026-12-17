@@ -42,6 +42,9 @@ export function harnessSettings(): HarnessSettings {
     jevStartChecks: saved.jevStartChecks !== false,
     jevAssistance: saved.jevAssistance !== false,
     jevAnswerReview: saved.jevAnswerReview !== false,
+    // TypeSafe unless the user chose a decision model on this computer (lib/review/jevService.ts).
+    jevService: saved.jevService === "local" ? "local" : "typesafe",
+    jevLocalUrl: typeof saved.jevLocalUrl === "string" ? saved.jevLocalUrl : "",
   };
 }
 

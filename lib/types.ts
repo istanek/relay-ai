@@ -173,7 +173,12 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
    * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
    */
-  jevStartChecks: boolean; jevAssistance: boolean; jevAnswerReview: boolean };
+  jevStartChecks: boolean; jevAssistance: boolean; jevAnswerReview: boolean;
+  /**
+   * Which service answers Jev's questions (lib/review/jevService.ts): TypeSafe, or a decision model on this computer, a
+   * llama-server that serves /v1/systemone at jevLocalUrl. Jev's questions, thresholds and routing are the same for both.
+   */
+  jevService: "typesafe" | "local"; jevLocalUrl: string };
 /** Why Auto mode paused for a command anyway; see lib/security/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command" | "host-persistence" | "untrusted-content"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
