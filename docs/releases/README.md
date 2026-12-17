@@ -52,6 +52,12 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   minutes inside one step, and the bot that gave it the task reads that the task is not done and can do it itself or
   give it to another teammate. A teammate that waits for your approval, for its turn in the folder, for a busy model
   or for teammates of its own is not stopped, and neither is one that is slow but still working.
+- **A scheduled run counts what its bot's memory hands it.** Every run is given short excerpts of the bot's two most
+  relevant earlier runs. An excerpt of a run that had read a web page, search results or an MCP result can repeat
+  what was written there, and it reached a scheduled run with nothing marking it. Such a run now counts as having
+  read outside content: its commands and installs wait for your approval, unless **Run commands without waiting for
+  me** is on for the task. A scheduled task that runs commands and reads nothing outside itself can therefore start
+  to wait where it did not before. Chats you start yourself are not affected.
 
 ## Published releases
 

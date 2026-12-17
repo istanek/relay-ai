@@ -269,6 +269,9 @@ export function db(): DatabaseSync {
     CREATE TABLE IF NOT EXISTS carried_reports (
       run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, from_run TEXT NOT NULL, outside INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS memory_excerpts (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, outside INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS agent_state (
       conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
       plan TEXT NOT NULL DEFAULT '[]',
@@ -1112,6 +1115,17 @@ export function markGoalReached(taskId: string, at: number) {
  * the outside-content rule reads (lib/tools/untrustedContent.ts). What is passed on is decided in lib/team/lastReport.ts. */
 export function saveCarriedReport(runId: string, fromRun: string, outside: boolean) {
   db().prepare("INSERT INTO carried_reports (run_id, from_run, outside) VALUES (?,?,?)").run(runId, fromRun, outside ? 1 : 0);
+}
+/**
+ * A run was given a prompt head whose memory holds journal excerpts of earlier runs. outside: one of those runs had
+ * read outside content, so an excerpt can repeat what a page said. The record the outside-content rule reads
+ * (lib/tools/untrustedContent.ts); whose excerpts a head holds, and the mark, are decided in lib/prompt/promptHead.ts.
+ * A run is given its head more than once (again after the memory recall): the mark is never taken back. A run that is
+ * not stored has no record.
+ */
+export function saveMemoryExcerpts(runId: string, outside: boolean) {
+  db().prepare(`INSERT INTO memory_excerpts (run_id, outside) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM runs WHERE id=?)
+    ON CONFLICT(run_id) DO UPDATE SET outside=max(outside, excluded.outside)`).run(runId, outside ? 1 : 0, runId);
 }
 /** A run that continues `fromRun` in its chat has before it what that run was given, and is recorded as that run was. */
 export function continueCarriedReport(fromRun: string, runId: string) {

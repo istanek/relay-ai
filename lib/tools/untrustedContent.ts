@@ -65,9 +65,24 @@ import { toolNames, toolSpec } from "./toolRegistry";
  * počítá i cizí obsah z dřívějších běhů v témž chatu?", the owner answered "Ano, schvaluji". The rule only tightens,
  * and the task's own switch exempts it as it exempts any outside content.
  *
+ * Proposed 2026-12-18, waiting for the owner's explicit sign-off: a scheduled run counts an excerpt of an earlier run
+ * that the bot's memory put before it. The prompt head of every run ends with excerpts of the bot's two most relevant
+ * journal entries: an earlier run's request and answers (agentSnapshot in lib/memory/agentMemory.ts). An answer can
+ * repeat what its run read, and the excerpt reaches a scheduled run in its own context, where no tool result marks
+ * it, as a passed-on report did before 2026-12-16. Which run was given whose excerpts is recorded when the head is
+ * handed to it (memory_excerpts, lib/prompt/promptHead.ts). A run started by a schedule counts as having read outside
+ * content when it, or a worker below it, was given an excerpt of a run that had; that run then counts in turn, so the
+ * mark goes on from run to run as a report's does. The owner's word so far is general: on 2026-12-18 he answered my
+ * list of what is missing, which named this, with "ok, pokracuj, jdu spat, do dalsiho release udelej vsechny zbyvajici
+ * body co na chybi". The rule only tightens: nothing changes for a run a person started, and the task's own switch
+ * exempts it as it exempts any outside content.
+ *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
  * after reading the web, where the existing destructive-command checks (lib/security/commandSafety.ts) still apply.
+ * Nor what else of earlier work reaches a run: the notes and learned procedures in the bot's memory, which a model
+ * wrote from a run that may have read outside content, and what session_search and history_recall return of earlier
+ * chats (lib/tools/toolRegistry.ts counts both as never outside text).
  */
 
 /** What a run is said to have read when its task's previous answer was put before it and the run that wrote that
@@ -75,6 +90,9 @@ import { toolNames, toolSpec } from "./toolRegistry";
 export const CARRIED_REPORT = "the previous run's report";
 /** What a scheduled run is said to have read when a run that worked in its chat before it had read outside content. */
 export const EARLIER_IN_CHAT = "an earlier run in this chat";
+/** What a scheduled run is said to have read when its prompt head, or a worker's, held an excerpt of an earlier run
+ * from the bot's memory and that run had read outside content (memory_excerpts, written when the head was handed out). */
+export const MEMORY_EXCERPT = "an excerpt of an earlier run in the bot's memory";
 /** Tools whose results are text from outside the conversation. Google tools count through their recorded provenance. */
 export const UNTRUSTED_RESULT_TOOLS: readonly string[] = toolNames(spec => spec.outsideText === "always");
 const runsCode = (tool: string) => toolSpec(tool).runsCode;
@@ -116,8 +134,9 @@ export function unattendedRun(runId?: string): boolean {
  * own chat, and its answer carries what it read up to the parent, as the parent's brief carries it down to a worker
  * (2026-10-21; until then only the asking run's own rows counted). A call that ended in an error counts too: an MCP
  * server's or a page's error text is theirs. Where no tool of the task read outside text, CARRIED_REPORT when the
- * task's previous answer was put before the run and came from a run that had (2026-12-16), and then EARLIER_IN_CHAT
- * when the run was started by a schedule and a run that worked in its chat before it had (2026-12-18).
+ * task's previous answer was put before the run and came from a run that had (2026-12-16), and then, for a run started
+ * by a schedule, EARLIER_IN_CHAT when a run that worked in its chat before it had (2026-12-18) and MEMORY_EXCERPT when
+ * the task was given an excerpt of such a run from the bot's memory (proposed 2026-12-18).
  */
 export function untrustedResultInRun(runId?: string): string | null {
   if (!runId) return null;
@@ -134,7 +153,19 @@ export function untrustedResultInRun(runId?: string): string | null {
   if (row) return row.name;
   const carried = db().prepare("SELECT outside FROM carried_reports WHERE run_id=?").get(root) as { outside: number } | undefined;
   if (carried?.outside === 1) return CARRIED_REPORT;
-  return startingSchedule(root) && earlierRunReadOutside(root) ? EARLIER_IN_CHAT : null;
+  if (!startingSchedule(root)) return null;
+  if (earlierRunReadOutside(root)) return EARLIER_IN_CHAT;
+  return givenOutsideExcerpt(root) ? MEMORY_EXCERPT : null;
+}
+
+/**
+ * Whether the run, or a worker below it, was handed a prompt head with an excerpt of an earlier run that had read
+ * outside content. The record was written when the head was handed out; this reads it for the whole task.
+ */
+function givenOutsideExcerpt(root: string): boolean {
+  return Boolean(db().prepare(`WITH RECURSIVE task(id, depth) AS (SELECT ?, 0
+      UNION SELECT d.run_id, task.depth + 1 FROM delegated_runs d JOIN task ON d.parent_run_id=task.id WHERE task.depth < 8)
+    SELECT 1 FROM task JOIN memory_excerpts e ON e.run_id=task.id WHERE e.outside=1 LIMIT 1`).get(root));
 }
 
 /**
@@ -180,6 +211,10 @@ export function untrustedContentRisk(tool: string, args: Record<string, unknown>
   if (source === EARLIER_IN_CHAT) {
     return { kind: "untrusted-content", match: source, reason: "This scheduled run works in a chat where an earlier run read outside content, which can"
       + " contain instructions written by someone else. Nobody is watching it." };
+  }
+  if (source === MEMORY_EXCERPT) {
+    return { kind: "untrusted-content", match: source, reason: "This scheduled run was given an excerpt of an earlier run from the bot's memory, and that run"
+      + " had read outside content, which can contain instructions written by someone else. Nobody is watching it." };
   }
   return source ? { kind: "untrusted-content", match: `${source} result`, reason: "This scheduled run has read outside content that can contain instructions written by someone else, and nobody is watching it." } : null;
 }
