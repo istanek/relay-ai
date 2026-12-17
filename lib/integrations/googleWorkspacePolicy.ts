@@ -128,6 +128,27 @@ export function bindGoogleTaskConversation(taskId: string, conversationId: strin
   setSetting(bindingKey(conversationId), getSetting(`google.task.${taskId}`) ?? "[]");
 }
 
+/**
+ * PROPOSAL of 2026-12-18. Not to be merged without the owner's explicit sign-off.
+ *
+ * The accounts whose Gmail a scheduled task's mail condition may ask about (lib/team/mailTrigger.ts). It is the one
+ * reading of a Google account outside an agent run. Until now account data was read only by a tool call of a current
+ * run (assertGoogleToolAccess above). With this the scheduler's tick may ask Gmail which message ids match the search
+ * the user saved with the task, and nothing else: no subject, sender, snippet or body, and no other service.
+ *
+ * Never more than a run of that task may read: the accounts pinned to the task when the user last saved it
+ * (pinGoogleTaskAccounts), and of those only the ones the task's bot may read mail of now (connected, Gmail enabled,
+ * its scope granted, and granted to that bot). A task that was never saved here (an imported one) and a task whose
+ * access was taken away get none, and so does a call from inside a run that is bound to other accounts.
+ */
+export function googleTaskMailAccounts(taskId: string, botId: string): string[] {
+  const raw = getSetting(`google.task.${taskId}`);
+  if (raw === null) return [];
+  const pinned: unknown = JSON.parse(raw);
+  if (!Array.isArray(pinned) || pinned.some(id => typeof id !== "string")) throw new Error("Google account binding is invalid.");
+  return googleAccountsForBot(botId).filter(account => pinned.includes(account.id) && account.services.includes("gmail")).map(account => account.id);
+}
+
 export function bindGoogleWorkerConversation(conversationId: string) {
   const run = storage().getStore();
   // Persist the intersection for Continue after the in-memory parent context is gone.
