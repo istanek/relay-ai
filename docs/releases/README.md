@@ -21,7 +21,9 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   in its editor: each run works in the task's one chat, with its earlier runs above it, as a task of its own. A bot
   asked to look again later schedules a task for its own chat; you confirm it on a card that says **in this chat**,
   and the run starts there by itself. A scheduled run now counts what earlier runs in its chat read: after a web
-  page, search results or an MCP result there, its commands and installs wait for your approval.
+  page, search results or an MCP result there, its commands and installs wait for your approval. When the bot of a
+  task that continues in one chat finds its goal reached, it tells you with a notification and a line on the task's
+  card; the task runs on until you pause it.
 
 ## Published releases
 
