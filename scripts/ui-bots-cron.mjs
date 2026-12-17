@@ -149,10 +149,17 @@ try {
   assert.equal(await lastReport().isChecked(), false); await lastReport().check();
   await panel().getByRole("note").filter({ hasText: "this run counts as having read them too" }).waitFor();
   await oneChat().check(); await panel().getByRole("note").filter({ hasText: "A run then has the whole chat before it." }).waitFor();
+  // A condition on new mail: the search field and its note, saved with the task. Nothing asks Gmail in this check: the
+  // schedule is paused and the run below is started by hand.
+  await panel().getByLabel("Run condition", { exact: true }).selectOption("mail");
+  await panel().getByLabel("Gmail search", { exact: true }).fill("from:billing@example.com");
+  await panel().getByText("It reads their identifiers only, never a subject, a sender or a word of a message.").waitFor();
   await panel().getByRole("button", { name: "Save changes", exact: true }).click(); await panel().getByRole("heading", { name: "Edit Daily engineering brief", exact: true }).waitFor({ state: "hidden" });
   const changed = (await get("/api/tasks")).tasks[0]; assert.equal(changed.cron, "0 15 * * 1"); assert.equal(changed.enabled, 0); assert.equal(changed.workspace, temp.path);
   assert.equal(changed.last_report, 1); await panel().getByText("Told its last report").waitFor();
   assert.deepEqual([changed.same_chat, changed.chat_id], [1, ""]); await panel().getByText("Continues in one chat").waitFor();
+  assert.deepEqual([changed.trigger_kind, changed.trigger_mail, changed.trigger_state], ["mail", "from:billing@example.com", ""]);
+  await panel().getByText("Runs only when new mail matches from:billing@example.com").waitFor();
   await panel().getByRole("button", { name: "Run now", exact: true }).click();
   await panel().getByText("Recent runs (1)", { exact: true }).waitFor({ timeout: 30000 });
   let finished;

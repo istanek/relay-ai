@@ -18,7 +18,8 @@ const localDate = (time = Date.now() + 10 * 60000) => {
  * read as if only one bot could have tasks.
  */
 export default function TaskEditor({ task, bot, bots, endpoints, choice, workspace, onSave, onCancel }: {
-  task?: ScheduledTask & { trigger_folder?: string; trigger_page?: string }; bot: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[];
+  task?: ScheduledTask & { trigger_folder?: string; trigger_page?: string; trigger_mail?: string };
+  bot: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[];
   choice: { endpoint: string; model: string } | null;
   workspace?: string;
   onSave: (body: Record<string, unknown>) => Promise<boolean>; onCancel: () => void;
@@ -34,8 +35,8 @@ export default function TaskEditor({ task, bot, bots, endpoints, choice, workspa
   const [busy, setBusy] = useState(false), [preview, setPreview] = useState<number[]>([]), [previewError, setPreviewError] = useState("");
   const [unattended, setUnattended] = useState(Boolean(task?.unattended_commands)), [lastReport, setLastReport] = useState(Boolean(task?.last_report));
   const [sameChat, setSameChat] = useState(Boolean(task?.same_chat));
-  const [condition, setCondition] = useState<ConditionKind>(task?.trigger_page ? "page" : task?.trigger_folder ? "folder" : "");
-  const [watched, setWatched] = useState(task?.trigger_page || task?.trigger_folder || "");
+  const [condition, setCondition] = useState<ConditionKind>(task?.trigger_mail ? "mail" : task?.trigger_page ? "page" : task?.trigger_folder ? "folder" : "");
+  const [watched, setWatched] = useState(task?.trigger_mail || task?.trigger_page || task?.trigger_folder || "");
   const watches = (wanted: ConditionKind) => kind !== "once" && condition === wanted ? watched : "";
   const reviewDraft: TaskReviewDraft = { bot_id: owner.id, name, prompt, endpoint, model, workspace: task?.workspace || workspace || "",
     schedule: { kind: kind as TaskReviewDraft["schedule"]["kind"], start: date, interval, cron, timezone } };
@@ -70,7 +71,7 @@ export default function TaskEditor({ task, bot, bots, endpoints, choice, workspa
     try { await onSave({ action: task ? "update" : "create", id: task?.id, bot_id: owner.id, name, prompt, model, endpoint,
       next_run: task && date === localDate(task.next_run) ? task.next_run : new Date(date).getTime(), interval_minutes: kind === "interval" ? interval : 0,
       cron: kind === "cron" ? cron : "", timezone, unattended_commands: unattended, trigger_folder: watches("folder"), trigger_page: watches("page"),
-      last_report: kind !== "once" && lastReport, same_chat: kind !== "once" && sameChat }); }
+      trigger_mail: watches("mail"), last_report: kind !== "once" && lastReport, same_chat: kind !== "once" && sameChat }); }
     finally { setBusy(false); }
   }}>
     <h2>{task ? `Edit ${task.name}` : "New task"}</h2>

@@ -18,7 +18,7 @@ import { writeGoogleCredential } from "../lib/integrations/googleCredentialStore
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 import { withGoogleRun, googleAccountsForBot, googleAccountInstructions, assertGoogleToolAccess,
   recordGoogleSource, hasGoogleSources, setGoogleActiveBot, bindGoogleWorkerConversation,
-  inheritGoogleSources, pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../lib/integrations/googleWorkspacePolicy.ts";
+  inheritGoogleSources, pinGoogleTaskAccounts, bindGoogleTaskConversation, googleTaskMailAccounts } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const originalFetch = globalThis.fetch;
@@ -259,4 +259,32 @@ test("worker parent grants remain attached when its evidence is recalled into an
     assert.deepEqual(found.result.matches, []); assert.equal(found.result.nextOffset, null);
     assert.ok(googleAccountsForBot()[0].services.includes("gmail"), "An independently granted fresh API read remains available");
   });
+});
+
+// The one reading of a Google account outside a run (lib/team/mailTrigger.ts; a proposal of 2026-12-18 that waits for
+// the owner's sign-off): which accounts a scheduled task's mail condition may ask Gmail about.
+test("a task's mail condition may ask only the accounts pinned at its last save whose mail its bot may read now", () => {
+  const { account, save } = setup();
+  assert.deepEqual(googleTaskMailAccounts("never-saved", "spark"), [], "a task that was never saved here, as an imported one, has no pin");
+  pinGoogleTaskAccounts("bills", "spark");
+  assert.deepEqual(googleTaskMailAccounts("bills", "spark"), [account.id]);
+  assert.deepEqual(googleTaskMailAccounts("bills", "researcher"), [], "the researcher may read Drive, not mail");
+  // Access taken away after the save: the bot's grant, the service, the scope, the connection.
+  const without = change => { const kept = structuredClone(account); change(account); save(); const ids = googleTaskMailAccounts("bills", "spark"); Object.assign(account, kept); save(); return ids; };
+  assert.deepEqual(without(item => { item.grants = [{ botId: "spark", services: ["calendar"] }]; }), []);
+  assert.deepEqual(without(item => { item.enabledServices = ["drive", "calendar"]; }), []);
+  assert.deepEqual(without(item => { item.grantedScopes = GOOGLE_SERVICE_SCOPES.drive.slice(); }), []);
+  assert.deepEqual(without(item => { item.status = "needs_reauth"; }), []);
+  assert.deepEqual(googleTaskMailAccounts("bills", "spark"), [account.id], "and back once it is restored");
+  // An account connected after the save is not asked until the user saves the task again.
+  const second = { ...structuredClone(account), id: "google_second", subject: "second-subject", email: "second@example.test" };
+  setSetting("google_workspace.v1", JSON.stringify({ clientId: "fixture.apps.googleusercontent.com", accounts: [account, second] }));
+  assert.deepEqual(googleTaskMailAccounts("bills", "spark"), [account.id]);
+  pinGoogleTaskAccounts("bills", "spark");
+  assert.deepEqual(googleTaskMailAccounts("bills", "spark"), [account.id, second.id]);
+  // Asked from inside a run that is bound to no account, it gives none: it never reaches past a run's own binding.
+  const bound = createConversation("Bound", "spark"); setSetting(`google.binding.${bound.id}`, "[]");
+  assert.deepEqual(withGoogleRun(bound.id, "spark", () => googleTaskMailAccounts("bills", "spark")), []);
+  setSetting("google.task.broken", '{"not":"a list"}');
+  assert.throws(() => googleTaskMailAccounts("broken", "spark"), /Google account binding is invalid/);
 });

@@ -76,7 +76,7 @@ function taskInput(input: Record<string, unknown>, workspace: string) {
   // passes named fields and never this one.
   const unattended = input.unattended_commands === true ? 1 : 0;
   // The editor's field, like the switch above: a task a bot schedules has no condition (lib/team/taskTrigger.ts).
-  const trigger = triggerInput({ folder: input.trigger_folder, page: input.trigger_page }, workspace, Boolean(cron || interval));
+  const trigger = triggerInput({ folder: input.trigger_folder, page: input.trigger_page, mail: input.trigger_mail }, workspace, Boolean(cron || interval));
   // The editor's switch too, and for a repeating task only: a task that runs once has no earlier run (lib/team/lastReport.ts).
   const report = input.last_report === true && Boolean(cron || interval) ? 1 : 0;
   // The editor's switch as well, for a repeating task: one that runs once has a chat only when a bot scheduled it from

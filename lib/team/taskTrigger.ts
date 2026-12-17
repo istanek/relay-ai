@@ -3,13 +3,15 @@ import { join } from "node:path";
 import { resolveInside } from "../tools/workspace";
 import type { ScheduledTask, TriggerChange } from "./taskTypes";
 import { checkPageTrigger, pageInput, triggerPage, type PageConfig } from "./pageTrigger";
+import { checkMailTrigger, mailInput, triggerMail, type MailConfig } from "./mailTrigger";
 
 /**
  * A condition on a scheduled task's occurrence: the task runs only when something changed, and its run is told what.
  * The scheduler's tick checks it without a model and without running any code (lib/team/scheduledTasks.ts tickTasks);
  * an occurrence where nothing changed is passed over, with no chat and no model request.
  *
- * Two kinds. **page**: a web page's text (lib/team/pageTrigger.ts). **folder**: the files of a folder in the task's
+ * Three kinds. **page**: a web page's text (lib/team/pageTrigger.ts). **mail**: new mail that matches a Gmail search
+ * (lib/team/mailTrigger.ts). **folder**: the files of a folder in the task's
  * workspace, by size and time of change. It reads
  * names, sizes and times, never a file's content. The folder is inside the workspace or the task is refused
  * (resolveInside), links are not followed, and at most TRIGGER_FILES files to a depth of TRIGGER_DEPTH are looked at.
@@ -19,7 +21,6 @@ import { checkPageTrigger, pageInput, triggerPage, type PageConfig } from "./pag
  * change seen while the task could not start (the model not loaded, another scheduled run working) is still a change
  * at the next tick.
  *
- * Not here: new mail (reading Gmail from the scheduler needs the owner's consent, lib/integrations/googleWorkspacePolicy.ts).
  * Webhooks never: the HTTP perimeter admits the app's own session only.
  */
 export const TRIGGER_FILES = 500, TRIGGER_DEPTH = 4;
@@ -36,9 +37,14 @@ export type TriggerConfig = { path: string };
  * workspace and must lie inside it; a task that runs once cannot have a condition, since passing its one occurrence
  * over would leave nothing.
  */
-export function triggerInput(input: { folder?: unknown; page?: unknown }, workspace: string, recurring: boolean):
-  { kind: "" | "folder" | "page"; config: string } {
+export function triggerInput(input: { folder?: unknown; page?: unknown; mail?: unknown }, workspace: string, recurring: boolean):
+  { kind: "" | "folder" | "page" | "mail"; config: string } {
   const { folder } = input, blank = (value: unknown) => value === undefined || value === null || value === "";
+  if (!blank(input.mail)) {
+    if (!blank(folder) || !blank(input.page)) throw new Error("A task has one condition: a folder, a page or new mail, not two of them.");
+    if (!recurring) throw new Error("A task that runs only when new mail arrived needs a repeating schedule.");
+    return { kind: "mail", config: JSON.stringify({ query: mailInput(input.mail) } satisfies MailConfig) };
+  }
   if (!blank(input.page)) {
     if (!blank(folder)) throw new Error("A task has one condition: a folder or a page, not both.");
     if (!recurring) throw new Error("A task that runs only when a page changed needs a repeating schedule.");
@@ -108,8 +114,8 @@ export function folderChange(before: FolderState, after: FolderState): { added: 
 }
 
 /**
- * The tick's check of a task's condition. null: the task has none. "wait": a page is being read; ask again on a later
- * tick. `change` is what the run would be told, absent when nothing changed; `unchanged` is what a run the user
+ * The tick's check of a task's condition. null: the task has none. "wait": a page is being read or Gmail is being
+ * asked; ask again on a later tick. `change` is what the run would be told, absent when nothing changed; `unchanged` is what a run the user
  * starts by hand is told instead; `state` is what the task stores when the occurrence is passed over or claimed. A
  * task without a stored state (imported, or unreadable) takes this check as its baseline and starts nothing.
  * byHand: the user asked for a run, which does not wait for a page to be read.
@@ -122,6 +128,13 @@ export function checkTrigger(task: ScheduledTask, now = Date.now(), byHand = fal
     if (byHand) return { state: task.trigger_state, unchanged };
     const page = checkPageTrigger(task, url, now);
     return page === "wait" ? "wait" : { ...page, unchanged };
+  }
+  const query = triggerMail(task);
+  if (query !== null) {
+    const unchanged: TriggerChange = { kind: "mail", query, count: 0, more: false };
+    if (byHand) return { state: task.trigger_state, unchanged };
+    const mail = checkMailTrigger(task, query, now);
+    return mail === "wait" ? "wait" : { ...mail, unchanged };
   }
   const path = triggerFolder(task);
   if (path === null) return null;
