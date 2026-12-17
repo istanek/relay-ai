@@ -47,6 +47,16 @@ test("a rule about a tool is in the head only when the tool is offered", () => {
   for (const removed of [/correct_check/, /extend_verification/, /\boperation\b/, /finalReviews/]) assert.doesNotMatch(legacy, removed);
 });
 
+// The owner's word of 2026-12-17: a bot's report of its findings read like a programming language.
+test("every head says once how an answer reads: for a person, with the references after the explanation", () => {
+  for (const head of [systemPrompt("/w"), systemPrompt("/w", "", new Set(["read_file", "list_files"])), systemPrompt("/w", "About the user.", new Set(["run_command"]))]) {
+    assert.equal(head.split("Answer in prose a person can read without the code open").length - 1, 1);
+    assert.match(head, /the outcome and what it\nmeans first, then the cause\. Explain uncommon terms\./);
+    assert.match(head, /File paths, line numbers and identifiers follow the explanation,\nexact, never replace it\./);
+    assert.ok(head.trimEnd().endsWith("Keep it as short as the question deserves."), "The rule closes the head, after the user's own profile.");
+  }
+});
+
 test("the response language is stated once per request, at its end", async () => {
   const root = setup();
   const conversation = createConversation("Language once");
