@@ -408,8 +408,10 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
         }
         activateReviewRecovery(ctx, recovery, content, storedId);
         deps.counters.semanticRepairs += 1;
+        // Told by the next request's note (tellInNote in lib/agent/llm.ts), which writes it on the row the model reads, keeps
+        // to the room the window has and tells it again after a compaction. Until 2026-12-17 it was also written on the
+        // withdrawn answer here, so the model read the whole instruction twice.
         verdict.repairNote = reviewRecoveryInstruction(recovery);
-        appendRuntimeNote(storedId, verdict.repairNote);
         round.markCorrected(`${recovery.reason} The original answer is retained; a complete revised answer is requested.`, { source: "jev", action: recovery.action });
         ctx.emit({ type: "stage", id: `review_recovery_${storedId}`, label: recovery.action === "gather_evidence" ? "Missing evidence identified" : "Review recovery requested", icon: "chart", state: "warning", detail: recovery.reason });
         return "continue";
