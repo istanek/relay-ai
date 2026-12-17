@@ -56,13 +56,14 @@ import { toolNames, toolSpec } from "./toolRegistry";
  * (unattended_commands) exempts it as it exempts any outside content, and an answer from a chat that holds Google
  * content is never passed on at all.
  *
- * Proposed 2026-12-18, waiting for the owner's sign-off: a scheduled run counts what earlier runs in its chat read.
+ * Owner's decision of 2026-12-18: a scheduled run counts what earlier runs in its chat read.
  * Until now every occurrence had a chat of its own, and the one run that shared a chat with another, the continuation
  * of an interrupted occurrence (continueTask in lib/team/scheduledTasks.ts), did not count what the run it continues
  * had read: the rows are the same chat's, under another run. A task that keeps to one chat, and a reminder a bot sets
  * for its own chat (scheduled_tasks.same_chat), put a whole chat before a run nobody watches: its earlier answers
- * and tool results can repeat a page, as a passed-on report can. The rule only tightens, and the task's own switch
- * exempts it as it exempts any outside content.
+ * and tool results can repeat a page, as a passed-on report can. Asked "Schvalujete zpřísnění ochrany: naplánovaný běh
+ * počítá i cizí obsah z dřívějších běhů v témž chatu?", the owner answered "Ano, schvaluji". The rule only tightens,
+ * and the task's own switch exempts it as it exempts any outside content.
  *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
