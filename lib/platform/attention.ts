@@ -18,8 +18,10 @@ import { log } from "./log";
  *   (lib/team/taskCoordinator.ts reserveTaskRound).
  * - self_adjusted: the app changed a setting by itself from the experience book, or took such a change back
  *   (lib/review/selfAdjust.ts). Nothing waits here; the user is told what changed and where to undo it.
+ * - goal_reached: the bot of a repeating task that keeps to one chat says the task's goal is reached (report_goal_reached
+ *   in lib/tools/tools.ts). The schedule goes on: pausing it is the user's, and this is how they learn it is time.
  */
-export type Attention = { kind: "schedule_paused" | "unattended_approval" | "autonomy_cap" | "self_adjusted"; title: string; reason: string;
+export type Attention = { kind: "schedule_paused" | "unattended_approval" | "autonomy_cap" | "self_adjusted" | "goal_reached"; title: string; reason: string;
   conversationId?: string };
 
 export function needsAttention(item: Attention) {

@@ -322,6 +322,8 @@ export function db(): DatabaseSync {
   // A task that keeps to one chat, and the chat it continues in: '' until it has one (taskChat in lib/team/scheduledTasks.ts).
   addColumn(handle, "scheduled_tasks", "same_chat", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "scheduled_tasks", "chat_id", "TEXT NOT NULL DEFAULT ''");
+  // When the task's bot last told the user that its goal is reached (standingTaskAt below); 0 for never.
+  addColumn(handle, "scheduled_tasks", "goal_reached", "INTEGER NOT NULL DEFAULT 0");
   // A condition on each occurrence, its settings and what its last check saw (lib/team/taskTrigger.ts).
   addColumn(handle, "scheduled_tasks", "trigger_kind", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "trigger_config", "TEXT NOT NULL DEFAULT ''");
@@ -1092,6 +1094,19 @@ export function lastDeliveredTaskRun(taskId: string): DeliveredTaskRun | undefin
   return db().prepare(`SELECT r.id, r.conversation_id, r.started, r.ended FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id
     WHERE t.task_id=? AND r.status IN ('completed','needs_review') ORDER BY r.started DESC, r.rowid DESC LIMIT 1`)
     .get(taskId) as DeliveredTaskRun | undefined;
+}
+/**
+ * The repeating task that keeps to this chat and has a run working in it now: the one whose bot may tell the user that
+ * its goal is reached (report_goal_reached in lib/tools/tools.ts). Undefined for every other chat and between runs.
+ */
+export function standingTaskAt(conversationId: string): { id: string; name: string } | undefined {
+  return db().prepare(`SELECT t.id, t.name FROM scheduled_tasks t JOIN runs r ON r.id=t.active_run
+    WHERE t.same_chat=1 AND t.chat_id=? AND r.conversation_id=t.chat_id AND r.status='running' AND (t.cron<>'' OR t.interval_minutes>0) LIMIT 1`)
+    .get(conversationId) as { id: string; name: string } | undefined;
+}
+/** The task's bot said its goal is reached. The schedule is not touched: pausing is the user's. */
+export function markGoalReached(taskId: string, at: number) {
+  db().prepare("UPDATE scheduled_tasks SET goal_reached=? WHERE id=?").run(at, taskId);
 }
 /** Which run was told whose report, and whether that report came from a run that had read outside content: the record
  * the outside-content rule reads (lib/tools/untrustedContent.ts). What is passed on is decided in lib/team/lastReport.ts. */

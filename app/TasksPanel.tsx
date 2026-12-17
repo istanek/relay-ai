@@ -81,7 +81,8 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, bots, in
         <header><h2>{task.name}</h2><span role="status">{owner && `${owner} · `}{taskStatus(task)}</span></header>
         <p className="sp-task-prompt">{task.prompt}</p>
         <p className="sp-modal-note">{task.cron ? `${task.cron} · ${task.timezone}` : task.interval_minutes ? `Every ${task.interval_minutes} minutes` : "One time"}{Boolean(task.enabled) && ` · Next: ${new Date(task.next_run).toLocaleString(undefined, task.cron ? { timeZone: task.timezone, timeZoneName: "short" } : undefined)}`} · {task.model}{Boolean(task.unattended_commands) && " · Runs commands without waiting"}{Boolean(task.last_report) && " · Told its last report"}
-          {Boolean(task.same_chat) && " · Continues in one chat"}</p>
+          {Boolean(task.same_chat) && " · Continues in one chat"}
+          {Boolean(task.goal_reached) && ` · Its bot reported the goal reached on ${new Date(task.goal_reached).toLocaleString()}`}</p>
         {(task.trigger_folder || task.trigger_page) && <p className="sp-modal-note">
           Runs only when the {task.trigger_page ? `page ${task.trigger_page}` : `folder ${task.trigger_folder}`} changed
           {task.trigger_checked ? ` · last checked ${new Date(task.trigger_checked).toLocaleString()}` : ""}

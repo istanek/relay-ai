@@ -17,6 +17,9 @@ export type ScheduledTask = {
    * schedules a task for its own chat with the user's confirmation; 0 for an imported one. chat_id: that chat, ''
    * until the task has one. */
   same_chat: number; chat_id: string;
+  /** When the bot of a repeating task that keeps to one chat last told the user that its goal is reached (GOAL_TOOL);
+   * 0 for never, and again once the user changes the task's instructions. The schedule goes on either way. */
+  goal_reached: number;
   /** A condition on each occurrence (lib/team/taskTrigger.ts): '' for none, "folder" or "page". trigger_config: its settings as
    * JSON. trigger_state: what the last check saw, as JSON; the tasks route does not send it to the page. */
   trigger_kind: string; trigger_config: string; trigger_state: string;
@@ -30,7 +33,11 @@ export type ScheduledRunInfo = { name: string; recurring: boolean; intervalMinut
   /** The task's condition and what changed since it was last checked; absent for a task without one. */
   trigger?: TriggerChange;
   /** The run works in a chat that existed before it: the task's own from its earlier runs, or the one it was scheduled from. */
-  sameChat?: true };
+  sameChat?: true;
+  /** The run is one of a repeating task that keeps to one chat: it works toward a goal over days and may report it reached. */
+  standing?: true };
+/** The tool with which the bot of a repeating task that keeps to one chat tells the user that the task's goal is reached. */
+export const GOAL_TOOL = "report_goal_reached";
 /** What changed in the folder a task watches, as its run is told: names below the folder, at most TRIGGER_NAMES of
  * each, and how many more there are. All three empty: nothing changed, and the user started the run by hand. For a
  * page (lib/team/pageTrigger.ts) the run is told the address and whether a change started it; nothing the page says. */

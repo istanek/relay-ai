@@ -145,6 +145,8 @@ export function updateTask(id: string, input: Record<string, unknown>) {
       .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, value.unattended,
         value.trigger.kind, value.trigger.config, sameTrigger ? task.trigger_state : baseline(task.workspace, value.trigger), value.report,
         sameChat, sameChat ? task.chat_id : "", id);
+    // New instructions are a new goal: what the bot reported of the old one no longer stands on the task's card.
+    if (value.prompt !== task.prompt) db().prepare("UPDATE scheduled_tasks SET goal_reached=0 WHERE id=?").run(id);
     pinGoogleTaskAccounts(id, value.botId);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
@@ -215,7 +217,8 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
       previousRunAt: previous?.started ?? null,
       ...(trigger ? { trigger: trigger.change ?? trigger.unchanged } : {}),
       ...(report ? { previousReport: { at: report.at, text: report.text, total: report.total } } : {}),
-      ...(home ? { sameChat: true as const } : {}) };
+      ...(home ? { sameChat: true as const } : {}),
+      ...(task.same_chat && recurring ? { standing: true as const } : {}) };
     return { entry, info };
   } catch (error) {
     db().exec("ROLLBACK"); entry?.dispose();
