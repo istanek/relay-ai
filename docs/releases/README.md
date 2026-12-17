@@ -9,7 +9,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **Answers are written for a person.** A bot's report of what it found could read like a row of identifiers and
+  file references. The app now asks every bot to answer in whole sentences, with the outcome and what it means
+  first and the cause after it, to explain an uncommon term, and to give file paths, line numbers and names after
+  the explanation, not in place of it. It is one sentence of the text every model reads, so a bot's own instructions
+  and your profile still apply. How well a given model keeps to it has not been measured.
 
 ## Published releases
 
