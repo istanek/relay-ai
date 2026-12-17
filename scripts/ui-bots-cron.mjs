@@ -102,7 +102,11 @@ try {
   await selectBot(page, "Forge"); await page.getByRole("button", { name: "Tasks", exact: true }).click(); await panel().getByRole("button", { name: "New task", exact: true }).click();
   await panel().getByLabel("Task name", { exact: true }).fill("Daily engineering brief"); await panel().getByLabel("Instructions", { exact: true }).fill("Prepare a fixture engineering brief.");
   assert.equal(await panel().getByLabel("Model", { exact: true }).inputValue(), "code-model");
+  // Telling a run what the last one reported is offered for a repeating task only, and is off until the user turns it on.
+  const lastReport = () => panel().getByLabel("Tell each run what the last one reported", { exact: true });
+  assert.equal(await lastReport().count(), 0, "A task that runs once has no earlier run to be told about.");
   await panel().getByLabel("Schedule", { exact: true }).selectOption("cron"); await panel().getByLabel("Time zone", { exact: true }).fill("Europe/Prague");
+  assert.equal(await lastReport().isChecked(), false);
   await panel().getByLabel("Next scheduled times").waitFor(); await capture("cron-editor.png");
   const instructions = panel().getByLabel("Instructions", { exact: true }), reviewButton = panel().getByRole("button", { name: "Review with Forge", exact: true });
   const proposed = panel().getByLabel("Suggested instructions", { exact: true }), originalInstructions = await instructions.inputValue();
@@ -130,6 +134,7 @@ try {
   await inspect(); await panel().getByRole("button", { name: "Keep original", exact: true }).click();
   await panel().getByRole("button", { name: "Create task", exact: true }).click(); await panel().getByRole("heading", { name: "Daily engineering brief", exact: true }).waitFor();
   const task = (await get("/api/tasks")).tasks[0]; assert.equal(task.bot_id, "coder"); assert.equal(task.model, "code-model"); assert.equal(task.cron, "0 9 * * 1-5");
+  assert.equal(task.last_report, 0);
   await panel().getByRole("button", { name: "Pause schedule", exact: true }).click(); await panel().getByRole("button", { name: "Resume schedule", exact: true }).waitFor();
   await panel().getByRole("button", { name: "Back to chat", exact: true }).click();
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
@@ -138,8 +143,11 @@ try {
   const savedBeforeReview = (await get("/api/tasks")).tasks[0]; await inspect(); await panel().getByRole("button", { name: "Use suggestion", exact: true }).click();
   assert.deepEqual((await get("/api/tasks")).tasks[0], savedBeforeReview, "Accepting only edits the draft of an existing task.");
   await panel().getByLabel("Cron expression", { exact: true }).fill("0 15 * * 1"); await panel().getByLabel("Instructions", { exact: true }).fill("Prepare a weekly fixture engineering brief.");
+  assert.equal(await lastReport().isChecked(), false); await lastReport().check();
+  await panel().getByRole("note").filter({ hasText: "this run counts as having read them too" }).waitFor();
   await panel().getByRole("button", { name: "Save changes", exact: true }).click(); await panel().getByRole("heading", { name: "Edit Daily engineering brief", exact: true }).waitFor({ state: "hidden" });
   const changed = (await get("/api/tasks")).tasks[0]; assert.equal(changed.cron, "0 15 * * 1"); assert.equal(changed.enabled, 0); assert.equal(changed.workspace, temp.path);
+  assert.equal(changed.last_report, 1); await panel().getByText("Told its last report").waitFor();
   await panel().getByRole("button", { name: "Run now", exact: true }).click();
   await panel().getByText("Recent runs (1)", { exact: true }).waitFor({ timeout: 30000 });
   let finished;

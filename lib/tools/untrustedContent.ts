@@ -46,11 +46,24 @@ import { toolNames, toolSpec } from "./toolRegistry";
  * that count as outside content. What a teammate noted or answered can repeat a page it read, and the board also shows
  * workers of the task's earlier attempts, whose rows the query below does not reach.
  *
+ * Owner's decision of 2026-12-16: a scheduled run that is given its task's previous answer counts as having read
+ * outside content when the run that wrote that answer had. A task can be set to tell each run what the last one
+ * reported (lib/team/lastReport.ts), so that a daily summary does not repeat itself. That answer can repeat what its
+ * run read, and it reaches the next run in the run's own context, where no tool result marks it: without this rule
+ * a page read on Monday could have Tuesday's run execute a command, with nothing held. Asked "Smím N10 postavit jako
+ * volbu u úlohy, včetně zpřísnění ochrany před cizím obsahem?", the owner answered "Ano, postav". The rule only
+ * tightens: the mark passes from run to run for as long as answers are passed on, the task's own switch
+ * (unattended_commands) exempts it as it exempts any outside content, and an answer from a chat that holds Google
+ * content is never passed on at all.
+ *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
  * after reading the web, where the existing destructive-command checks (lib/security/commandSafety.ts) still apply.
  */
 
+/** What a run is said to have read when its task's previous answer was put before it and the run that wrote that
+ * answer had read outside content (carried_reports, written when the run was claimed, as lib/team/lastReport.ts decided). */
+export const CARRIED_REPORT = "the previous run's report";
 /** Tools whose results are text from outside the conversation. Google tools count through their recorded provenance. */
 export const UNTRUSTED_RESULT_TOOLS: readonly string[] = toolNames(spec => spec.outsideText === "always");
 const runsCode = (tool: string) => toolSpec(tool).runsCode;
@@ -91,7 +104,8 @@ export function unattendedRun(runId?: string): boolean {
  * every worker below (delegate_tasks, dispatch_coding_worker), whichever of them is asking: a worker's rows are in its
  * own chat, and its answer carries what it read up to the parent, as the parent's brief carries it down to a worker
  * (2026-10-21; until then only the asking run's own rows counted). A call that ended in an error counts too: an MCP
- * server's or a page's error text is theirs.
+ * server's or a page's error text is theirs. Where no tool of the task read outside text, CARRIED_REPORT when the
+ * task's previous answer was put before the run and came from a run that had (2026-12-16).
  */
 export function untrustedResultInRun(runId?: string): string | null {
   if (!runId) return null;
@@ -105,7 +119,9 @@ export function untrustedResultInRun(runId?: string): string | null {
     SELECT m.name FROM task JOIN runs r ON r.id=task.id JOIN messages m ON m.conversation_id=r.conversation_id AND m.run_id=r.id
     WHERE m.role='tool' AND m.state IN ('done','error') AND m.name IN (${UNTRUSTED_RESULT_TOOLS.map(() => "?").join(",")}) ORDER BY m.rowid LIMIT 1`)
     .get(root, ...UNTRUSTED_RESULT_TOOLS) as { name: string } | undefined;
-  return row?.name ?? null;
+  if (row) return row.name;
+  const carried = db().prepare("SELECT outside FROM carried_reports WHERE run_id=?").get(root) as { outside: number } | undefined;
+  return carried?.outside === 1 ? CARRIED_REPORT : null;
 }
 
 /**
@@ -129,5 +145,9 @@ export function untrustedContentRisk(tool: string, args: Record<string, unknown>
   const schedule = startingSchedule(context.runId);
   // The user's switch on the task: its runs are not held after outside content, like a run the user started.
   const source = schedule && !schedule.exempt ? untrustedResultInRun(context.runId) : null;
+  if (source === CARRIED_REPORT) {
+    return { kind: "untrusted-content", match: source, reason: "This scheduled run was told what the task's previous run reported, and that run"
+      + " had read outside content, which can contain instructions written by someone else. Nobody is watching it." };
+  }
   return source ? { kind: "untrusted-content", match: `${source} result`, reason: "This scheduled run has read outside content that can contain instructions written by someone else, and nobody is watching it." } : null;
 }

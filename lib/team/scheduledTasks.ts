@@ -1,6 +1,7 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
 import { addMessage, createConversation, db, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
+import { continueCarriedReport, lastDeliveredTaskRun, listMessages, saveCarriedReport } from "../storage/db";
 import { harnessSettings } from "../storage/harnessSettings";
 import { appendTaskEvent } from "../storage/taskSchema";
 import { operationsForRun } from "../tools/toolOperations";
@@ -25,6 +26,7 @@ import { reviewSelfAdjustmentsIfDue } from "../review/selfAdjust";
 import { memoryUpkeepIfDue } from "../memory/memoryUpkeep";
 import { expirePendingApprovals } from "../tools/toolApprovals";
 import { checkTrigger, folderState, triggerFolder, triggerInput, type TriggerCheck } from "./taskTrigger";
+import { lastReport } from "./lastReport";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
@@ -69,7 +71,9 @@ function taskInput(input: Record<string, unknown>, workspace: string) {
   const unattended = input.unattended_commands === true ? 1 : 0;
   // The editor's field, like the switch above: a task a bot schedules has no condition (lib/team/taskTrigger.ts).
   const trigger = triggerInput({ folder: input.trigger_folder, page: input.trigger_page }, workspace, Boolean(cron || interval));
-  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger };
+  // The editor's switch too, and for a repeating task only: a task that runs once has no earlier run (lib/team/lastReport.ts).
+  const report = input.last_report === true && Boolean(cron || interval) ? 1 : 0;
+  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger, report };
 }
 /** What a new condition starts from: the folder as it is now, so that files already there start nothing. A page has
  * no reading yet; its first check records it (lib/team/pageTrigger.ts). */
@@ -84,9 +88,9 @@ export function createTask(input: Record<string, unknown>) {
   const value = taskInput(input, workspace);
   const id = newId();
   db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id,unattended_commands,
-    trigger_kind,trigger_config,trigger_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    trigger_kind,trigger_config,trigger_state,last_report) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId, value.unattended,
-      value.trigger.kind, value.trigger.config, baseline(workspace, value.trigger));
+      value.trigger.kind, value.trigger.config, baseline(workspace, value.trigger), value.report);
   pinGoogleTaskAccounts(id, value.botId);
   return scheduledTasks().find(task => task.id === id)!;
 }
@@ -102,9 +106,9 @@ export function updateTask(id: string, input: Record<string, unknown>) {
     const sameTrigger = value.trigger.kind === task.trigger_kind && value.trigger.config === task.trigger_config;
     const sameTiming = value.cron === task.cron && value.timezone === task.timezone && value.interval === task.interval_minutes && (value.cron || input.next_run === task.next_run);
     db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=?,unattended_commands=?,
-      trigger_kind=?,trigger_config=?,trigger_state=? WHERE id=?`)
+      trigger_kind=?,trigger_config=?,trigger_state=?,last_report=? WHERE id=?`)
       .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, value.unattended,
-        value.trigger.kind, value.trigger.config, sameTrigger ? task.trigger_state : baseline(task.workspace, value.trigger), id);
+        value.trigger.kind, value.trigger.config, sameTrigger ? task.trigger_state : baseline(task.workspace, value.trigger), value.report, id);
     pinGoogleTaskAccounts(id, value.botId);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
@@ -154,6 +158,10 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
     addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
     const recurring = Boolean(task.cron || task.interval_minutes);
+    // What the task last reported, where the user asked for each run to be told (lib/team/lastReport.ts). Read before this
+    // run is one of the task's runs, and recorded with it: the outside-content rule reads that record.
+    const report = task.last_report && recurring ? lastReport(lastDeliveredTaskRun(task.id), listMessages) : null;
+    if (report) saveCarriedReport(entry.run.id, report.runId, report.outside);
     const next = recurring && task.enabled && task.next_run <= now ? task.cron ? nextCron(task.cron, task.timezone, now) : now + task.interval_minutes * 60000 : task.next_run;
     db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
     // The condition's state moves with the claim: what this run is told about is not told again.
@@ -163,7 +171,8 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
     log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
     const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started,
       previousRunAt: previous?.started ?? null,
-      ...(trigger ? { trigger: trigger.change ?? trigger.unchanged } : {}) };
+      ...(trigger ? { trigger: trigger.change ?? trigger.unchanged } : {}),
+      ...(report ? { previousReport: { at: report.at, text: report.text, total: report.total } } : {}) };
     return { entry, info };
   } catch (error) {
     db().exec("ROLLBACK"); entry?.dispose();
@@ -314,6 +323,8 @@ function continueTask(task: ScheduledTask, run: AgentRun): boolean {
     saveVerification(run.conversation_id, null);
     addMessage(run.conversation_id, "user", brief ?? CONTINUE_PROMPT, { runId: entry.run.id });
     db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
+    // The chat holds what the first run answered from the report it was given: the continuation is marked as that run was.
+    continueCarriedReport(run.id, entry.run.id);
     const moved = db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='' WHERE id=? AND active_run=?")
       .run(entry.run.id, entry.run.id, task.id, run.id);
     if (!moved.changes) throw new Error("The task is no longer on this run.");

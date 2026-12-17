@@ -266,6 +266,9 @@ export function db(): DatabaseSync {
       run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
       PRIMARY KEY (task_id, run_id)
     );
+    CREATE TABLE IF NOT EXISTS carried_reports (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, from_run TEXT NOT NULL, outside INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS agent_state (
       conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
       plan TEXT NOT NULL DEFAULT '[]',
@@ -314,6 +317,8 @@ export function db(): DatabaseSync {
   addColumn(handle, "scheduled_tasks", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
   // The user's switch in the task editor: this task's runs are not held after outside content (lib/tools/untrustedContent.ts).
   addColumn(handle, "scheduled_tasks", "unattended_commands", "INTEGER NOT NULL DEFAULT 0");
+  // The user's switch in the task editor: each run is told what the task's last run reported (lib/team/lastReport.ts).
+  addColumn(handle, "scheduled_tasks", "last_report", "INTEGER NOT NULL DEFAULT 0");
   // A condition on each occurrence, its settings and what its last check saw (lib/team/taskTrigger.ts).
   addColumn(handle, "scheduled_tasks", "trigger_kind", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "trigger_config", "TEXT NOT NULL DEFAULT ''");
@@ -1076,6 +1081,24 @@ export function guardFired(runId: string | undefined, guard: string, fields: Rec
 export type RunGuardCount = { guard: string; variant: string; hits: number };
 export function runGuards(runId: string): RunGuardCount[] {
   return db().prepare("SELECT guard,variant,hits FROM run_guards WHERE run_id=? ORDER BY guard,variant").all(runId) as RunGuardCount[];
+}
+
+/** The newest run of a scheduled task that delivered an answer: one that completed or ended for review. */
+export type DeliveredTaskRun = { id: string; conversation_id: string; started: number; ended: number | null };
+export function lastDeliveredTaskRun(taskId: string): DeliveredTaskRun | undefined {
+  return db().prepare(`SELECT r.id, r.conversation_id, r.started, r.ended FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id
+    WHERE t.task_id=? AND r.status IN ('completed','needs_review') ORDER BY r.started DESC, r.rowid DESC LIMIT 1`)
+    .get(taskId) as DeliveredTaskRun | undefined;
+}
+/** Which run was told whose report, and whether that report came from a run that had read outside content: the record
+ * the outside-content rule reads (lib/tools/untrustedContent.ts). What is passed on is decided in lib/team/lastReport.ts. */
+export function saveCarriedReport(runId: string, fromRun: string, outside: boolean) {
+  db().prepare("INSERT INTO carried_reports (run_id, from_run, outside) VALUES (?,?,?)").run(runId, fromRun, outside ? 1 : 0);
+}
+/** A run that continues `fromRun` in its chat has before it what that run was given, and is recorded as that run was. */
+export function continueCarriedReport(fromRun: string, runId: string) {
+  db().prepare("INSERT INTO carried_reports (run_id, from_run, outside) SELECT ?, from_run, outside FROM carried_reports WHERE run_id=?")
+    .run(runId, fromRun);
 }
 
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
