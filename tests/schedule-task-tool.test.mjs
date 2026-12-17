@@ -107,6 +107,36 @@ test("invalid schedules are refused before the user is asked, and the owner's co
   assert.equal(pendingApprovals(conv.id).length, 0);
 });
 
+// The owner's report of 2026-12-17: a bot asked to make a new chat said it could not. A one-time task that is due at
+// once is that chat: the scheduler opens it on a tick and the work starts there under the rules of a scheduled run.
+test("start_at \"now\" is a one-time task due at once, which is how a bot opens a new chat; the user still confirms it", async () => {
+  const { entry, conv, context } = setup();
+  const brief = { name: "Release checklist", prompt: "Write the release checklist into checklist.md and report what is still open." };
+  const before = Date.now();
+  const action = executeTool("schedule_task", { ...brief, start_at: " NOW " }, context);
+  const approval = await pending(conv.id);
+  assert.equal(approval.tool, "schedule_task"); assert.equal(approval.schedule.timing, "Once"); assert.equal(approval.schedule.prompt, brief.prompt);
+  assert.ok(approval.schedule.firstRun >= before && approval.schedule.firstRun <= Date.now(), "The card shows a first run of now.");
+  assert.equal(scheduledTasks().length, 0, "Nothing is created before the decision.");
+  decideApproval(approval.id, entry.run.id, true);
+  const outcome = await action;
+  stopScheduler(); // Before a tick claims the task: this test is about what is created, not about the run.
+  const [task] = scheduledTasks();
+  assert.equal(task.interval_minutes, 0); assert.equal(task.cron, ""); assert.equal(task.enabled, 1); assert.equal(task.unattended_commands, 0);
+  assert.ok(task.next_run <= Date.now(), "The task is due at once.");
+  assert.equal(outcome.result.status, "created");
+  assert.equal(outcome.result.chat, 'A new chat named "Task: Release checklist" opens in the chat list within seconds and starts this work by itself.');
+  // A task for later says nothing about a chat, and the catalog tells the model how to ask for one now.
+  const later = executeTool("schedule_task", { ...brief, name: "Later", start_at: new Date(Date.now() + 3_600_000).toISOString() }, context);
+  decideApproval((await pending(conv.id)).id, entry.run.id, true);
+  assert.equal((await later).result.chat, undefined);
+  const asked = createConversation("A new chat");
+  addMessage(asked.id, "user", "Udělej nový chat a připrav v něm kontrolní seznam vydání.");
+  const tool = availableTools(undefined, asked.id).find(item => item.function.name === "schedule_task");
+  assert.match(tool.function.description, /New chat for work now: start_at "now"\./);
+  assert.match(tool.function.parameters.properties.start_at.description, /or "now"\.$/);
+});
+
 test("delegated workers cannot schedule, and the catalog, label and timing texts are pinned", async () => {
   const { context } = setup();
   await assert.rejects(asWorker(() => executeTool("schedule_task", hourly, context)), /Delegated workers may only read/);

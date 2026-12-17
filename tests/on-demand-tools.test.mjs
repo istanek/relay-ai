@@ -54,6 +54,12 @@ test("asking brings the tool, in either language", () => {
   assert.deepEqual([...onDemandToolsFor(chat("pripoj mi Obsidian"))].sort(), ["install_mcp_server", "install_skill", "mcp_list_servers"]);
   assert.deepEqual([...onDemandToolsFor(chat("kazdy den mi to pripomen"))], ["schedule_task"]);
   assert.deepEqual([...onDemandToolsFor(chat("Remind me tomorrow at 9am to check the build."))], ["schedule_task"]);
+  // A new chat is a task that starts now, so asking for one brings the tool that opens it (2026-12-17: a bot asked to
+  // make a new chat had no tool that could, and said so).
+  assert.deepEqual([...onDemandToolsFor(chat("Udělej nový chat a shrň v něm dnešní zprávy."))], ["schedule_task"]);
+  assert.deepEqual([...onDemandToolsFor(chat("zaloz novou konverzaci na ten plan"))], ["schedule_task"]);
+  assert.deepEqual([...onDemandToolsFor(chat("Open a new chat for the release checklist."))], ["schedule_task"]);
+  assert.deepEqual([...onDemandToolsFor(chat("Do that in a separate conversation, please."))], ["schedule_task"]);
 });
 
 test("talking about one without asking for it does not bring it", () => {
@@ -61,6 +67,8 @@ test("talking about one without asking for it does not bring it", () => {
   // too eagerly is the tax this exists to avoid, paid by every chat that mentions the subject in passing.
   assert.deepEqual([...onDemandToolsFor(chat("Which bots are working right now?"))], []);
   assert.deepEqual([...onDemandToolsFor(chat("The server crashed again."))], []);
+  assert.deepEqual([...onDemandToolsFor(chat("What is new in chat models this year?"))], []);
+  assert.deepEqual([...onDemandToolsFor(chat("Jaké jsou nové funkce chatu?"))], []);
 });
 
 test("a tool stays for the rest of the conversation once it has appeared", () => {

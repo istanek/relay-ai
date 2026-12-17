@@ -16,7 +16,8 @@ import { wantsBotBuilding } from "../team/botBuilding";
  *
  * The words are generous on purpose. Nobody asks to "install an MCP server"; they ask to "connect ComfyUI" or "add
  * Obsidian as a plugin", so connecting, installing and integrating all count. A server that crashed does not.
- * Scheduling comes with any word about later or recurring work ("every morning", "remind me", "každý den").
+ * Scheduling comes with any word about later or recurring work ("every morning", "remind me", "každý den"), and with
+ * a request for a new chat ("open a new chat", "udělej nový chat"): a task that starts now is how a bot opens one.
  *
  * Three things this inherits from lib/team/botBuilding.ts and does not get to change:
  *
@@ -42,12 +43,21 @@ const LATER = new RegExp([
   /\bat\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\bat\s+\d{1,2}:\d\d\b/.source,
   /\b(?:naplanuj\w*|naplanov\w*|pripomen\w*|pripomin\w*|pravidelne|denne|tydne|mesicne|zitra|vecer|kazd(?:y|ou|e|eho|em)\s+[a-z]+)\b/.source,
 ].join("|"));
+/**
+ * A new chat, in English and Czech. Until 2026-12-17 a bot asked to make a new chat had no tool that could and said
+ * so (the owner's report): schedule_task opens a chat, and it was offered only for later or recurring work.
+ */
+const NEW_CHAT = new RegExp([
+  /\b(?:new|another|fresh|separate)\s+(?:chat|conversation|thread)s?\b/.source,
+  /\b(?:nov\w*|dalsi\w*|jin\w*|samostatn\w*|zvlast\w*)\s+(?:chat\w*|konverzac\w*|vlakn\w*)/.source,
+].join("|"));
 
 export const ON_DEMAND_TOOLS: readonly OnDemandTool[] = [
   { names: ["create_bot", "update_bot"], asked: wantsBotBuilding, why: "a conversation has asked for or about a bot" },
   { names: ["install_mcp_server", "mcp_list_servers"], asked: text => INSTALLING.test(plain(text)), why: "a conversation has asked to connect or install something" },
   { names: ["install_skill"], asked: text => SKILLS.test(plain(text)) || INSTALLING.test(plain(text)), why: "a conversation has asked about skills or installing" },
-  { names: ["schedule_task"], asked: text => LATER.test(plain(text)), why: "a conversation has asked for later or recurring work" },
+  { names: ["schedule_task"], asked: text => LATER.test(plain(text)) || NEW_CHAT.test(plain(text)),
+    why: "a conversation has asked for later or recurring work, or for a new chat" },
 ];
 
 /** Every name that is held back until asked for, which is also what the window floor must not count. */
