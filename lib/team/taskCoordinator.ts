@@ -184,10 +184,50 @@ const UNATTENDED = "(a.run_id IN (SELECT run_id FROM scheduled_task_runs) OR a.p
 export function runsUnattended(runId: string): boolean {
   return Boolean(db().prepare(`SELECT 1 FROM task_attempts a WHERE a.run_id = ? AND ${UNATTENDED}`).get(runId));
 }
-/** Model requests made since `since` by work that runs without the user. */
+/** Model requests made since `since` by work that runs without the user: its runs' requests, and the app's own outside a run. */
 export function unattendedRequestsSince(since: number): number {
-  return (db().prepare(`SELECT count(*) AS n FROM task_usage u JOIN task_attempts a ON a.run_id = u.run_id WHERE u.created >= ? AND ${UNATTENDED}`)
+  const runs = (db().prepare(`SELECT count(*) AS n FROM task_usage u JOIN task_attempts a ON a.run_id = u.run_id WHERE u.created >= ? AND ${UNATTENDED}`)
     .get(since) as { n: number }).n;
+  return runs + (upkeepStore().prepare("SELECT count(*) AS n FROM upkeep_requests WHERE created >= ?").get(since) as { n: number }).n;
+}
+
+/**
+ * Model requests the app makes by itself outside any run: the memory upkeep's merge of notes (lib/memory/memoryMerge.ts)
+ * is the first. No run, so no task to charge: each is a row here with what it was for, whose bot, the connection and
+ * model, the tokens the server reported and how it failed. No prompt and no answer. The rows count toward the hour of
+ * work without the user (unattendedRequestsSince), and nothing of a run's own accounting reads or writes them.
+ * The table is made on first use, as routing_model_requests is (lib/team/routingModelUsage.ts).
+ */
+export type UpkeepRequest = { purpose: string; botId: string; endpoint: string; model: string };
+const upkeepTables = new WeakSet<object>();
+function upkeepStore() {
+  const handle = db();
+  if (upkeepTables.has(handle)) return handle;
+  handle.exec(`CREATE TABLE IF NOT EXISTS upkeep_requests (
+    id TEXT PRIMARY KEY, purpose TEXT NOT NULL, bot_id TEXT NOT NULL, endpoint TEXT NOT NULL, model TEXT NOT NULL,
+    prompt_tokens INTEGER, completion_tokens INTEGER, error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`);
+  upkeepTables.add(handle);
+  return handle;
+}
+/** Before the request is sent. Rows older than thirty days go: the hour's count needs one hour of them. */
+export function reserveUpkeepRequest(request: UpkeepRequest, now = Date.now()): string {
+  const handle = upkeepStore(), id = newId();
+  handle.prepare("DELETE FROM upkeep_requests WHERE created < ?").run(now - 30 * 24 * HOUR_MS);
+  handle.prepare("INSERT INTO upkeep_requests(id,purpose,bot_id,endpoint,model,created) VALUES (?,?,?,?,?,?)")
+    .run(id, request.purpose, request.botId, request.endpoint, request.model, now);
+  return id;
+}
+/** What the server reported for it, or how it failed; absent usage is never zero. */
+export function settleUpkeepRequest(id: string, usage: Pick<TaskUsage, "promptTokens" | "completionTokens" | "error">) {
+  upkeepStore().prepare(`UPDATE upkeep_requests SET prompt_tokens=coalesce(?,prompt_tokens),completion_tokens=coalesce(?,completion_tokens),
+    error=coalesce(?,error) WHERE id=?`).run(tokenCount(usage.promptTokens), tokenCount(usage.completionTokens), usage.error ?? null, id);
+}
+export type UpkeepRequestRow = UpkeepRequest & { promptTokens: number | null; completionTokens: number | null; error: string; created: number };
+/** The requests the app made by itself since `since`, newest first. */
+export function upkeepRequestsSince(since: number): UpkeepRequestRow[] {
+  return upkeepStore().prepare(`SELECT purpose, bot_id AS botId, endpoint, model, prompt_tokens AS promptTokens,
+    completion_tokens AS completionTokens, error, created FROM upkeep_requests WHERE created >= ? ORDER BY created DESC, rowid DESC`)
+    .all(since) as UpkeepRequestRow[];
 }
 /** Ends the run as any exhausted budget does (isTaskBudgetError), with the reason a user can act on. */
 export class UnattendedCapError extends TaskBudgetError {
