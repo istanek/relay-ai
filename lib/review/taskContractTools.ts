@@ -16,7 +16,7 @@ import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contrac
 import { pathDigest } from "./pathDigest";
 import { codingChildren, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
-import { planProjectChecks } from "./projectChecks";
+import { planProjectChecks, projectCheckHelp } from "./projectChecks";
 import { recordTaskContract, savedTaskContract, taskContext } from "../team/taskCoordinator";
 import { toolExecutionPolicy } from "../tools/toolRegistry";
 import { assertGoogleConversationAccess } from "../integrations/googleWorkspacePolicy";
@@ -141,13 +141,13 @@ export type ContractToolContext = { conversationId: string; runId?: string; bot?
 export async function runContractTool(name: string, args: Record<string, unknown>, context: ContractToolContext) {
   const coding = Boolean(codingTask(context.runId));
   const previous = currentContract(context);
-  const projectNames = referencesProjectChecks(args) ? knownProjectChecks(context, coding, [...(previous?.checks ?? []), ...contractInputChecks(name, args)]) : undefined;
+  const discovered = referencesProjectChecks(args) ? discoveredProjectChecks(context, coding, [...(previous?.checks ?? []), ...contractInputChecks(name, args)]) : undefined;
   const ctx = {
     runId: context.runId ?? "",
     policy: { allowCommands: contractTakesCommands(context.runId), isFolder: (target: string) => isFolder(target, context.root),
       insideWorkspace: (target: string) => { try { resolveInside(target, context.root); return true; } catch { return false; } } },
     frozen: workStarted(context),
-    ...(projectNames ? { knownProjectChecks: projectNames } : {}),
+    ...(discovered ? { knownProjectChecks: discovered.names, projectCheckHelp: projectCheckHelp(discovered.plan, coding) } : {}),
     digest: (target: string) => pathDigest(target, context.root),
   };
   let update: ContractUpdate;
@@ -219,13 +219,14 @@ function referencesProjectChecks(args: Record<string, unknown>): boolean {
 }
 
 /** Project checks the harness discovered for this workspace, around the files the saved and the new checks name
- * (a coding coordinator uses those pinned at the worker's handback). */
-function knownProjectChecks(context: ContractToolContext, coding: boolean, checks: CheckSpec[]): string[] {
+ * (a coding coordinator uses those pinned at the worker's handback), with the plan they come from: its notes say
+ * why a script was left out. */
+function discoveredProjectChecks(context: ContractToolContext, coding: boolean, checks: CheckSpec[]) {
   const plan = coding && context.runId && codingChildren(context.runId).length
     ? coordinatorProjectChecks(context.runId)
     : planProjectChecks(checks.filter(check => ["file_exists", "file_contains", "file_not_contains", "browser"].includes(check.kind))
       .map(check => check.target), context.root);
-  return plan.checks.filter(item => item.kind === "project").map(item => item.check.description);
+  return { plan, names: plan.checks.filter(item => item.kind === "project").map(item => item.check.description) };
 }
 
 /** A reviewer must be a teammate of the task owner, and its files must stay inside the workspace. */

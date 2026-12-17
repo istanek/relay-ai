@@ -68,6 +68,20 @@ script checks by these names (`projectChecks`); an unknown name is refused with 
 requirement, because a build or a type check shows that the code compiles, not that it works. A syntax check
 proves no requirement.
 
+The refusal of an unknown name also says why the project has no such check and what one is (`projectCheckHelp` in
+`lib/review/projectChecks.ts`). It lists up to four of the plan's notes about scripts that were left out, for
+example `. / test: not run — project dependencies are missing; nothing was installed` or `.: no existing test,
+typecheck or build script was found; no tests were invented`, and then says that a project check is the
+`typecheck`, `test` or `build` script of the nearest `package.json`, that only a test proves a behavior, and that
+it can be linked once the script exists, Node.js with npm is set up and the dependencies are installed. A coding
+coordinator is also told that the scripts are looked for again at each worker handback. Until 2026-12-18 the
+refusal ended `available: none in this workspace yet`. For a behavior that is not a page's, a project test is the
+only proof a coding coordinator has, and nothing said what would make one, so such a task ended for review.
+
+What this does not give: a project that has no `package.json` (a Python project, for example) still has no project
+test, and in a coding task its behavior requirements cannot be proven. A test script that needs longer than the
+automatic limit (below) proves nothing either.
+
 **Limits.** At most `MAX_CHECKS` (8) commands per verification. A syntax check has 10 seconds, `typecheck` and
 `test` 45 seconds, `build` 60 seconds, and all of them together `MAX_TOTAL_MS` (two minutes); Stop cancels them.
 When a command's process cannot be confirmed to have ended, no further check starts.

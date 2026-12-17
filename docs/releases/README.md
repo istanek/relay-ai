@@ -58,6 +58,12 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   read outside content: its commands and installs wait for your approval, unless **Run commands without waiting for
   me** is on for the task. A scheduled task that runs commands and reads nothing outside itself can therefore start
   to wait where it did not before. Chats you start yourself are not affected.
+- **A coding task is told what a project test needs.** In a task for a coding team, a requirement about how a
+  program behaves (not a web page) can only be proven by the project's own test script. When the bot named that
+  test and the project had none it could run, it was told only that none was available, could do nothing about it,
+  and the task ended for your review. It is now told why: the project has no test script, or its dependencies are
+  not installed, or Node.js is not set up, and that the test can be used once that is fixed, which it can ask its
+  coding teammate to do. A project without a `package.json`, such as a Python project, still has no such test.
 
 ## Published releases
 
