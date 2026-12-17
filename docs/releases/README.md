@@ -9,7 +9,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A bot can open a new chat.** A bot asked to make a new chat said it could not: the only tool that opens one,
+  the one that schedules a task, joined a chat only when it spoke of later or recurring work. It now also joins
+  when a chat asks for a new chat, and a task can start "now". You confirm it on the schedule's card, and within
+  seconds a chat named after the task opens and starts its work by itself, as a scheduled run under the rules of
+  work without you.
 
 ## Published releases
 
