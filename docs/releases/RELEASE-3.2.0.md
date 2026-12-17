@@ -3,7 +3,7 @@
 Relay AI 3.2.0 is a small release on top of 3.1.0. Jev, the optional reviewer, can be answered by a decision model
 on this computer instead of TypeSafe. A scheduled task can tell each run what its last run reported, a run that
 stopped because nobody answered its approval says so in its chat, and what a run met on its way is kept with its
-outcome when its chat is deleted.
+outcome when its chat is deleted. A failed scan of the model folder is always reported.
 
 ## Jev
 
@@ -49,6 +49,14 @@ outcome when its chat is deleted.
   against a bot a week later. A preview build that carries its release's number counts as the same version, and
   the experience book itself still shows all thirty days. After this update the count therefore starts again.
 
+## Local models
+
+- **A failed scan of the model folder is always reported.** Settings → Local models asks the local server for its
+  status every ten seconds. When that check began in the moment a **Refresh** of the list was failing, the page
+  showed no message and kept the old list, as if the refresh had worked. The message now stays whatever else the
+  page asked meanwhile, and the next refresh that works clears it. The fault is older than this release: its
+  desktop checks met it twice in a row and now start that status check on purpose.
+
 ## For developers
 
 - **Jev's service.** `lib/review/jevService.ts` is the one place that decides who answers Jev: TypeSafe or the
@@ -68,6 +76,9 @@ outcome when its chat is deleted.
   `lib/review/jevOutcomeEvaluation.ts` writes for a run of a deleted chat, and `lib/review/experienceBook.ts`
   reads it. `versionSince` in `lib/storage/harnessSettings.ts` is when the app became its present version;
   `lib/review/selfAdjust.ts` reads no run older than that.
+- **The scan error.** `refreshLocal` in `app/page.tsx` sets the scan error whatever read began meanwhile and
+  clears it when a scan works; only the server's status still yields to a newer read. `scripts/ui-smoke.mjs` holds
+  a failing scan's answer back and starts the status poll in between.
 - [ARCHITECTURE.md](../ARCHITECTURE.md) has the module map, and the
   [component diagram](../images/relay-ai-architecture-2026-12.md) shows this release.
   [JEV-EVIDENCE-WORKFLOW.md](../JEV-EVIDENCE-WORKFLOW.md) describes Jev's two services;
