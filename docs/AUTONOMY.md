@@ -363,6 +363,26 @@ to it. The card names "an earlier run in this chat". The same holds for the cont
 (section 6), which is a new run in the first run's chat and until now did not count what that run had read. A run a
 person started is not concerned.
 
+A scheduled run also counts an excerpt of an earlier run that the bot's memory put before it (`MEMORY_EXCERPT`;
+proposed 2026-12-18 and waiting for the owner's explicit sign-off). The prompt head of every run ends with excerpts
+of the bot's two most relevant journal entries: an earlier run's request and answers, 1,000 characters each
+(`agentSnapshot`, `lib/memory/agentMemory.ts`). An answer can repeat what its run read, and the excerpt stands in
+the run's own context, where no tool result marks it.
+
+- The head that is frozen for a chat and a bot keeps whose excerpts its memory holds and whether one of those runs
+  had read outside content, decided when the snapshot is taken (`lib/prompt/promptHead.ts`). A head stored before
+  that gets its excerpts' runs from its own text and keeps its bytes; one that cannot be read is taken again, once.
+- Every run that is handed the head is recorded with that mark (table `memory_excerpts`). The mark is never taken
+  back, and a head without excerpts records nothing.
+- A run started by a schedule counts as having received an outside result from its first step when it, or a worker
+  below it, was given an excerpt of a run that had read outside content. That run then counts in turn, so the mark
+  goes on from run to run: a repeating task is usually given its last run's excerpt, so once marked it tends to stay
+  marked. The card names "an excerpt of an earlier run in the bot's memory".
+- A run a person started is not concerned, and the task's switch for commands exempts the task as after a page.
+- Not covered: the notes and learned procedures in the bot's memory, which a model wrote from a run that may have
+  read outside content, and what `session_search` and `history_recall` return of earlier chats (both count as
+  never outside text in `lib/tools/toolRegistry.ts`).
+
 An `mcp_call` is not held in a scheduled run (owner's decision, 2026-11-29). It goes to a server the user added and
 enabled, and it follows the approval mode as in an interactive run: Auto sends it, Ask shows a card. Until then the
 rule held it too, so a task that works through an MCP server stopped at its second call on every occurrence. What

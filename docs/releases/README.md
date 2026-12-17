@@ -24,6 +24,12 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   page, search results or an MCP result there, its commands and installs wait for your approval. When the bot of a
   task that continues in one chat finds its goal reached, it tells you with a notification and a line on the task's
   card; the task runs on until you pause it.
+- **A scheduled run counts what its bot's memory hands it.** Every run is given short excerpts of the bot's two most
+  relevant earlier runs. An excerpt of a run that had read a web page, search results or an MCP result can repeat
+  what was written there, and it reached a scheduled run with nothing marking it. Such a run now counts as having
+  read outside content: its commands and installs wait for your approval, unless **Run commands without waiting for
+  me** is on for the task. A scheduled task that runs commands and reads nothing outside itself can therefore start
+  to wait where it did not before. Chats you start yourself are not affected.
 
 ## Published releases
 
