@@ -355,6 +355,15 @@ read outside content: by its own tools, or by a report passed to it in turn, so 
 and a page's request would otherwise reach the next run's commands through it. The card names "the previous run's
 report" as what was read. A report from a run that read nothing outside holds nothing.
 
+A scheduled run also counts what earlier runs in its chat read (`EARLIER_IN_CHAT`; proposed 2026-12-18 and waiting
+for the owner's sign-off). A task can keep to one chat, and a bot can schedule a follow-up for its own chat (section
+6, **A task that keeps to one chat**): such a run has the chat's earlier answers and tool results before it, which
+can repeat a page as a passed-on report can. It therefore counts as having received an outside result from its first
+step when a run that worked in its chat before it had: by its own tools, by a worker below it, or by a report passed
+to it. The card names "an earlier run in this chat". The same holds for the continuation of an interrupted occurrence
+(section 6), which is a new run in the first run's chat and until now did not count what that run had read. A run a
+person started is not concerned.
+
 An `mcp_call` is not held in a scheduled run (owner's decision, 2026-11-29). It goes to a server the user added and
 enabled, and it follows the approval mode as in an interactive run: Auto sends it, Ask shows a card. Until then the
 rule held it too, so a task that works through an MCP server stopped at its second call on every occurrence. What
@@ -386,9 +395,10 @@ A scheduled task is a saved prompt with a bot, a connection and model, a working
 **Creating one.** In the **Tasks** panel, or by a bot with `schedule_task` (`lib/team/agentScheduling.ts`). The tool
 joins a chat's catalog once the conversation mentions later or recurring work, or asks for a new chat
 (`lib/tools/onDemandTools.ts`). A `start_at` of `"now"` makes a one-time task that is due at once: this is how a bot
-opens a new chat, and that chat's run is a scheduled run in every respect. It
+opens a new chat, and that chat's run is a scheduled run in every respect. With `in_this_chat` the task runs in the
+chat it is scheduled from (below, **A task that keeps to one chat**); only the bot's own task can. It
 always waits for the user's confirmation; the card shows the owner, the timing, the first run, the model and the full
-prompt. The owner is the requesting bot or an allowed teammate, which then runs the task with its own model, or with
+prompt, and says when the task runs in this chat. The owner is the requesting bot or an allowed teammate, which then runs the task with its own model, or with
 the requesting run's when it has none. A delegated worker cannot schedule. The same limits apply as in the panel.
 
 **Timing.** Once at a given time, every 5 to 525,600 minutes, or by a cron expression of five numeric fields (lists,
@@ -405,7 +415,7 @@ model's time that every short completion has (`completeText`; [ARCHITECTURE.md](
 - The server owns the schedule: a timer checks every five seconds (`tickTasks`). The app must be running and the
   computer awake; nothing wakes the computer.
 - An occurrence is claimed in one database transaction before any model is contacted, so two app processes cannot
-  start it twice. Each occurrence opens a fresh chat with the task's bot.
+  start it twice. Each occurrence opens a fresh chat with the task's bot, unless the task keeps to one chat (below).
 - The chat list has one entry for a task: the chat of its last run. The chats of its earlier runs are left out of
   the list (`unlistedTaskChats`, `lib/team/scheduledTasks.ts`) and nothing else about them changes: they are stored,
   the task's **Recent runs** open the last twenty, and chat search finds any of them. One is listed again while a run
@@ -445,6 +455,29 @@ not bring it. With it on (`lastReport`, `lib/team/lastReport.ts`):
   had read outside content; section 5 says what follows from it. A run that continues another in the same chat is
   recorded as the run it continues.
 - `history_recall` reads the run's own chat, so what the run is given is all it has of the earlier answer.
+
+**A task that keeps to one chat.** A standing goal that starts from its instructions every time cannot build on what
+it did, and a bot could not come back to its own conversation. A task can therefore run every occurrence in one chat
+(`scheduled_tasks.same_chat` and `chat_id`; `taskChat`, `lib/team/scheduledTasks.ts`). The user turns it on in
+the editor of a repeating task (**Continue in one chat**, off by default), or a bot schedules its own task with
+`in_this_chat`, which the user confirms on the schedule's card. An import does not bring it.
+
+- Each occurrence is a new run and a new task in that chat, not a Continue: Continue shares one task's budget, which
+  a goal would use up. The chat's history, with its compaction, carries the work on, and the run's context block
+  says that it continues in an existing chat (`scheduledRunInstruction`). The task's instructions are added to the
+  chat as a user message for each occurrence.
+- The chat is the one the task was scheduled from or last worked in; otherwise the chat of its last run, so a task
+  switched over in the editor continues where the chat list shows it. The first occurrence of a task that has none
+  opens one. A chat that is gone, or that belongs to another bot than the task's, is not used: the occurrence opens
+  a chat and the task continues there.
+- A chat holds one run at a time. An occurrence whose chat is working waits for it and is not consumed.
+- Such a run is not also told the last report (above): that answer is in the chat.
+- A chat that exists keeps the Google accounts it has; only a chat the task opens is bound to the task's accounts.
+- It is a scheduled run in every respect: nobody is watching it, a card waits 15 minutes, and what it may run after
+  outside content counts the whole chat (section 5).
+- The chat list leaves out only chats a task opened. A chat the user started stays in the list whatever a task that
+  ran in it does later.
+- The bot cannot end or widen its task: pausing, editing and deleting are the user's, in the Tasks panel.
 
 **A task that runs only when a folder changed.** A repeating task can have a condition, set in its editor: a
 folder in its workspace (`lib/team/taskTrigger.ts`). At each scheduled time the tick looks at the folder's files,

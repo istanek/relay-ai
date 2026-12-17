@@ -16,6 +16,12 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   when a chat asks for a new chat, and a task can start "now". You confirm it on the schedule's card, and within
   seconds a chat named after the task opens and starts its work by itself, as a scheduled run under the rules of
   work without you.
+- **A task can continue in one chat, and a bot can come back to its own.** Every run of a task opened a chat of its
+  own, so a standing goal started from its instructions each time. A repeating task now has **Continue in one chat**
+  in its editor: each run works in the task's one chat, with its earlier runs above it, as a task of its own. A bot
+  asked to look again later schedules a task for its own chat; you confirm it on a card that says **in this chat**,
+  and the run starts there by itself. A scheduled run now counts what earlier runs in its chat read: after a web
+  page, search results or an MCP result there, its commands and installs wait for your approval.
 
 ## Published releases
 
