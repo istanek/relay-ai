@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
 import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
 import BotAvatar from "./BotAvatar";
+import TeamViewPreference from "./TeamViewPreference";
 import { teamActivityPresentation, teamModelLabel, teamWorkLabel } from "@/lib/client/teamActivityPresentation";
 
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`; };
@@ -79,6 +80,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
         <div className="sp-team-phase-heading"><span>Overall task</span><strong role="status">{data.phaseStatus || phases.find(phase => phase.id === data.phase)?.label}</strong></div>
         <ol className={`sp-team-phases${data.phase === "done" ? " is-complete" : ""}`} aria-label="Task stages">{phases.map(phase => <li key={phase.id} aria-current={data.phase === phase.id ? "step" : undefined}><i />{phase.label}</li>)}</ol>
         <div className="sp-team-footnote">Current stage for this run · Select an agent for details</div>
+        <TeamViewPreference />
       </footer>
     </>}
   </div>;

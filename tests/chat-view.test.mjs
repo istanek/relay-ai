@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
+import { teamView } from "../lib/client/taskPanelState.ts";
 import { newTurn } from "../lib/client/chatTurns.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#000" }, mia = { id: "mia", name: "Mia", avatar: "M", color: "#111" };
@@ -246,10 +247,18 @@ test("transport loss preserves task activity until a server snapshot resolves it
   assert.equal(opened.stopping, true, "Reload observes durable cancellation without a renderer-local veto");
 });
 
-test("task panel starts on Team, binds the server id without stealing tabs, and retains independent previews", () => {
+// Owner's decision of 2026-12-18: the panel does not open by itself when a task starts, unless the user turns that on
+// (teamViewOnTask). Until then it opened on Team at every prompt, and the three cases below said so; the case after
+// them keeps that behaviour for the preference.
+test("a new task leaves the panel closed; opened by the user it binds the server id without stealing tabs, and retains independent previews", () => {
   let state = started();
-  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.pending, true);
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.pending, state.panel.dismissed], [false, 'team', true, true]);
+  // An automatic preview is stored for its tab and does not open the panel either.
+  const early = { kind: 'file', root: '/workspace', path: 'early.txt', runId: 'panel-1' };
+  state = reduce(state, { type: 'previewShown', target: early });
+  assert.deepEqual([state.panel.open, state.panel.code], [false, early]);
   state = reduce(state, { type: 'panelTab', tab: 'code' });
+  assert.deepEqual([state.panel.open, state.panel.dismissed], [true, false]);
   state = stream(state, { type: 'run', run: run('panel-1', 'running') });
   assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.runId, 'panel-1');
   const code = { kind: 'snippet', content: 'hello', language: 'text' }, browser = { kind: 'browser', runId: 'child', conversationId: 'child-chat' };
@@ -260,25 +269,41 @@ test("task panel starts on Team, binds the server id without stealing tabs, and 
   assert.equal(reduce(state, { type: 'detach' }), EMPTY_CHAT_VIEW);
 });
 
-test("closing before the run id arrives stays closed through child previews and completion; a new task reopens Team", () => {
-  let state = reduce(started(), { type: 'previewClosed' });
+test("closing before the run id arrives stays closed through child previews, completion and the next task; a panel left open stays open on Team", () => {
+  let state = reduce(started(), { type: 'panelTab', tab: 'team' }, { type: 'previewClosed' });
   state = stream(state, { type: 'run', run: run('panel-2', 'running') });
   state = reduce(state, { type: 'previewShown', target: { kind: 'browser', runId: 'child', conversationId: 'child-chat' } });
   assert.equal(state.panel.open, false);
   state = stream(state, { type: 'run', run: run('panel-2', 'completed') });
   assert.equal(state.panel.open, false);
   state = reduce(state, { type: 'runStarted', resume: true });
-  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.browser, null);
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.browser], [false, 'team', null]);
+  // The user opens it, on another tab, and sends the next request: it stays open and shows Team for the new task.
+  state = reduce(state, { type: 'panelTab', tab: 'browser' }, { type: 'runStarted', resume: false });
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.pending, state.panel.dismissed, state.panel.browser], [true, 'team', true, false, null]);
 });
 
-test("observing a new run opens Team once, but preserves an unsaved editor", () => {
+test("observing a new run does not open the panel, follows it on Team when the panel is open, and preserves an unsaved editor", () => {
   let state = reduce(EMPTY_CHAT_VIEW, { type: 'opened', snapshot: snapshot([run('live', 'running')]), turns: [] });
-  assert.equal(state.panel.open, true); assert.equal(state.panel.runId, 'live');
-  state = reduce(state, { type: 'previewClosed' }, { type: 'polled', snapshot: snapshot([run('live', 'running')]), turns: [] });
+  assert.deepEqual([state.panel.open, state.panel.runId, state.panel.dismissed], [false, 'live', true]);
+  state = reduce(state, { type: 'panelTab', tab: 'team' }, { type: 'polled', snapshot: snapshot([run('next', 'running')]), turns: [] });
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.runId], [true, 'team', 'next'], "an open panel stays open for the run that follows");
+  state = reduce(state, { type: 'previewClosed' }, { type: 'polled', snapshot: snapshot([run('next', 'running')]), turns: [] });
   assert.equal(state.panel.open, false);
   const file = { kind: 'file', root: '/workspace', path: 'test.txt' };
   state = reduce(state, { type: 'reviewOpened', target: file }, { type: 'editorLock', locked: true }, { type: 'polled', snapshot: snapshot([run('new-live', 'running')]), turns: [] });
   assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, file); assert.equal(state.panel.runId, 'new-live');
+});
+
+test("with the preference on, a new task and an observed run open the panel on Team as before", t => {
+  teamView.opensOnTask = true; t.after(() => { teamView.opensOnTask = false; });
+  let state = started();
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.pending, state.panel.dismissed], [true, 'team', true, false]);
+  // The user closes it; the next task opens it again, on Team.
+  state = reduce(state, { type: 'previewClosed' }, { type: 'runStarted', resume: true });
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.browser], [true, 'team', null]);
+  state = reduce(EMPTY_CHAT_VIEW, { type: 'opened', snapshot: snapshot([run('live', 'running')]), turns: [] });
+  assert.deepEqual([state.panel.open, state.panel.runId, state.panel.dismissed], [true, 'live', false]);
 });
 
 test('a closed task panel caches changed files without reopening and resuming it restores live previews', () => {

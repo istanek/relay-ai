@@ -203,7 +203,7 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
     case "routingFinished": return { ...state, routingChecking: false, routingOffer: action.offer };
     case "routingCleared": return { ...state, routingOffer: null };
     // A fresh request clears the previous task's plan and contract; Continue keeps them.
-    case "runStarted": return { ...state, panel: startTaskPanel(), reviewTarget: null, closedPreviewRunId: null, running: true, stopping: false, runId: null, transport: "streaming", ...(action.resume ? {} : { contract: null, plan: [] }) };
+    case "runStarted": return { ...state, panel: startTaskPanel(state.panel), reviewTarget: null, closedPreviewRunId: null, running: true, stopping: false, runId: null, transport: "streaming", ...(action.resume ? {} : { contract: null, plan: [] }) };
     // Switching to the recipient bot mid-send: only the turns and the preview leave; the run and its abort controller stay alive.
     case "botSwitched": return { ...state, turns: [], reviewTarget: null };
     case "turnAdded": return { ...state, turns: [...state.turns, newTurn(action.id, action.question, action.attachments)], running: true };

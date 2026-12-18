@@ -22,6 +22,24 @@ test("theme, pins and sidebar width survive database reopen and independent pref
   saveUiPreferences({ theme: "black" }); assert.equal(uiPreferences().theme, "black", "the black appearance is a saved choice like the others");
   saveUiPreferences({ theme: "system" }); assert.deepEqual(uiPreferences().pinnedModels, [pins[1]]);
 });
+// Owner's decision of 2026-12-18: the Team view does not open by itself when a task starts unless the user turns it on.
+test("the Team view's opening with a task is off, is a saved choice, and the checks' environment only sets what is not chosen", () => {
+  setup();
+  assert.equal("teamViewOnTask" in uiPreferences(), false, "off, and absent while off");
+  assert.deepEqual(saveUiPreferences({ teamViewOnTask: true }), { theme: "light", pinnedModels: [], sidebarWidth: 224, modelReasoning: [], teamViewOnTask: true });
+  saveUiPreferences({ theme: "dark" }); closeDb();
+  assert.equal(uiPreferences().teamViewOnTask, true, "another preference's save keeps it");
+  assert.equal("teamViewOnTask" in saveUiPreferences({ teamViewOnTask: false }), false);
+  for (const value of ["open", 1, null]) assert.throws(() => saveUiPreferences({ teamViewOnTask: value }), /Choose whether the Team view opens/);
+  // The desktop checks run with the earlier behaviour: it holds where nothing is stored, and a stored "off" stands.
+  process.env.SPARK_TEAM_VIEW_ON_TASK = "open";
+  assert.equal(uiPreferences().teamViewOnTask, undefined, "the user's off was stored");
+  setSetting("ui.preferences", JSON.stringify({ theme: "dark" }));
+  assert.equal(uiPreferences().teamViewOnTask, true);
+  setSetting("ui.preferences", "");
+  assert.equal(uiPreferences().teamViewOnTask, true);
+});
+
 test("legacy sidebar widths are clamped while new out-of-range writes are rejected", () => {
   setup();
   for (const [stored, expected] of [[180, 224], [560, 360], [300, 300]]) {
