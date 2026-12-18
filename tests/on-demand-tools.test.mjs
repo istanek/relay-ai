@@ -62,6 +62,20 @@ test("asking brings the tool, in either language", () => {
   assert.deepEqual([...onDemandToolsFor(chat("Do that in a separate conversation, please."))], ["schedule_task"]);
 });
 
+test("a time from now or a named day brings the scheduling tool", () => {
+  // The trial of 2026-12-18 with two real models: asked to come back to the chat in two minutes, the bot was not
+  // offered schedule_task and slept in a command instead. Only a calendar word or a word for repeating had counted.
+  for (const asked of ["Za dvě minuty se vrať do tohoto chatu a napiš mi, kolik je hodin.", "za 10 minut to zkus znovu", "Za hodinu se podívej, jestli už odpověděli.",
+    "za pul hodiny mi dej vedet", "Pozítří mi pošli souhrn.", "V pondělí mi připrav přehled.", "Podívej se na to později.", "Příští týden to zkontroluj znovu.",
+    "v 15:30 mi napiš stav", "Check again in two hours whether the build passed.", "In 15 minutes, tell me the status.", "Look at it again next week.",
+    "Do the rest later today.", "Come back to this on Friday.", "Try again later."])
+    assert.deepEqual([...onDemandToolsFor(chat(asked))], ["schedule_task"], asked);
+  // A length of time that is not a time from now, and going back to something, bring nothing.
+  for (const said of ["The build takes 10 minutes.", "Trvá to dvě minuty.", "Vrať se k původní verzi.", "What changed in later versions?", "Kolik je hodin?",
+    "The file has 15 lines and 30 words."])
+    assert.deepEqual([...onDemandToolsFor(chat(said))], [], said);
+});
+
 test("talking about one without asking for it does not bring it", () => {
   // The cost of missing is that the agent says it cannot, and saying the word again fixes it. The cost of matching
   // too eagerly is the tax this exists to avoid, paid by every chat that mentions the subject in passing.
