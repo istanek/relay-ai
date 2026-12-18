@@ -1166,8 +1166,9 @@ export function scheduledTaskOf(runId: string): TaskOfRun | undefined {
     JOIN scheduled_tasks t ON t.id=s.task_id ORDER BY up.depth LIMIT 1`).get(runId) as (Omit<TaskOfRun, "own"> & { depth: number }) | undefined;
   return row && { id: row.id, name: row.name, bot_id: row.bot_id, workspace: row.workspace, own: row.depth === 0 };
 }
+/** In the order they were allowed. Several can be allowed in one millisecond, from one schedule card: those keep the order they were written in. */
 export function allowedTaskCommands(taskId: string): AllowedTaskCommand[] {
-  return db().prepare("SELECT * FROM task_allowed_commands WHERE task_id=? ORDER BY created, id").all(taskId) as AllowedTaskCommand[];
+  return db().prepare("SELECT * FROM task_allowed_commands WHERE task_id=? ORDER BY created, rowid").all(taskId) as AllowedTaskCommand[];
 }
 /** The user's answer on a card. Allowing a command again takes its fingerprints anew. */
 export function allowTaskCommand(task: Pick<TaskOfRun, "id" | "bot_id">, workspace: string, command: string, files: string, at: number) {
