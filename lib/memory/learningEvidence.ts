@@ -36,6 +36,9 @@ const RECALL_DEPTH = 4;
  *   search of past chats names the chat of each excerpt. A recalled browser result is text from outside here, since
  *   no observation in the app's words binds it.
  * - **A recall of a recall** is followed, through the message or the archive that holds the earlier one.
+ * - **Text the recall does not name** is not established to be the conversation's own, and counts as from outside:
+ *   a page of a history search that begins inside a message, whose line is on the page before. The price is that
+ *   such a page of a command's long output is left out too; asked for by the message's id, every page is known.
  * - **A name without a message**, of an excerpt whose chat is gone, is a tool's and has the registry's word.
  * - **The name of an archive** is a tool's, or that of a record the app made itself and archived under a name of its
  *   own: the model's own call arguments, the marker of an image, the request a coding teammate was given. A name the
@@ -49,6 +52,7 @@ function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversation
   if (!result || typeof result !== "object") return false;
   const here = chats(conversationId);
   return recalled(row.name, result as Record<string, unknown>, id => here.has(id.toLowerCase())).some(item => {
+    if (item.tool === null) return true;
     const chat = item.chat || conversationId, message = item.message ? chats(chat).get(item.message.toLowerCase()) : undefined;
     if (message) return message.role === "tool" && (recalls(message.name) ? recalledOutside(message, chat, chats, depth + 1) : outsideTool(message.name));
     if (recalls(item.tool)) {
@@ -66,10 +70,9 @@ function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversation
  * outside; a review of that code showed a fetched page reaching memory through obs_recall, whose result is not the
  * page's by the registry. So a recall is read by what it returned, and left out and counted like the result it repeats.
  *
- * Only as far as the app's own records name the tool. What stays uncovered:
+ * As far as the app's own records name the tool; where a recall returns text they do not name, the text counts as
+ * from outside (recalledOutside). What stays uncovered:
  *
- * - a page of a history_recall search that begins inside a long message: the line that names the message is on the
- *   page before;
  * - an archived result of a tool the registry does not know, once the chat no longer holds the message it was the
  *   result of: nothing then tells it from a record the app made itself;
  * - a record the app made itself that repeats outside text (the model's own call arguments), and an answer or a

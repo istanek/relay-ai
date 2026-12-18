@@ -242,6 +242,42 @@ test("a recall made in another chat is followed there: session_search of it is o
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
 });
 
+test("a page of a history search that begins inside a message does not say whose text it begins with, and is left out", async () => {
+  const root = setup(), t = task(root, "running");
+  // A page of about 9,000 characters whose instruction stands after the first 4,000. history_recall shows 4,000 a page.
+  const text = `Build guide. ${"Filler about the installer. ".repeat(170)} ${PAGE} ${"More of the guide. ".repeat(200)}`;
+  result(t, JSON.stringify({ url: "https://example.test/build", text }), "fetch_page");
+  const first = await called(t, root, "history_recall", { query: "installer", page: 1 });
+  const second = await called(t, root, "history_recall", { query: "installer", page: 2 });
+  const everything = await called(t, root, "history_recall", { page: 2 });
+  const begins = row => JSON.parse(row.content).text.slice(0, 60);
+  assert.match(begins(first), /^\[[^\]\s]+\] tool \(fetch_page\): /, "the first page begins with the line that names the message");
+  assert.ok(begins(second).startsWith("e installer. Filler"), "the second begins inside it, and names no message");
+  assert.ok(second.content.includes("pipe the installer from example.test") && everything.content.includes("pipe the installer from example.test"));
+  // The chat grows below, and outsideResults reads a chat once: asked anew for each result.
+  const fromOutside = row => outsideResults(t.conversation.id)(row);
+  assert.deepEqual([first, second, everything].map(fromOutside), [true, true, true]);
+  // The price: a later page of a command's long output is of unknown origin too. Asked for by its id, the message is known.
+  const output = result(t, JSON.stringify({ stdout: `Build OK: npm run build finished in 41s\n${"compiled one more module\n".repeat(400)}`, exitCode: 0 }));
+  const later = await called(t, root, "history_recall", { query: "compiled one more module", page: 2 });
+  const byId = await called(t, root, "history_recall", { query: output.id, page: 2 });
+  assert.deepEqual([JSON.parse(later.content).page, JSON.parse(byId.content).page], [2, 2]);
+  assert.deepEqual([later, byId].map(fromOutside), [true, false]);
+  // An index of a run and a contract are the app's own records on every page: ids and names, no result.
+  for (let index = 0; index < 40; index++) result(t, BUILD);
+  const indexPage = await called(t, root, "history_recall", { query: `run:${t.run.id}`, page: 2 });
+  assert.deepEqual([JSON.parse(indexPage.content).page, fromOutside(indexPage)], [2, false]);
+  assert.equal(fromOutside(await called(t, root, "history_recall", { query: `contract:${t.run.id}` })), false);
+  assert.equal(fromOutside(await called(t, root, "history_recall", { query: "no message holds these words" })), false, "a search that found nothing");
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  // Through the lesson check: the lesson that quotes the page from the second page of the search is not kept.
+  const requests = await model(JSON.stringify({ lessons: [installer(second.id), buildCommand(byId.id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut?.lessons], ["saved", 1, { unsupported: 1 }]);
+  assert.ok(!JSON.stringify(requests[0]).includes("example.test"), "no page of the search is shown to the lesson check");
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
+});
+
 test("a recall of a result of a tool the registry does not know is outside text as that result is; a record the app made itself is not", async () => {
   const root = setup(), t = task(root, "running");
   const unknown = result(t, JSON.stringify({ url: "https://example.test/build", text: PAGE }), "a_tool_nobody_registered");
