@@ -72,7 +72,7 @@ test("the observed host-task command waits for individual approval before any co
   assert.equal(approval.risk.kind, "host-persistence");
   assert.match(approval.risk.reason, /background:true/);
   assert.equal(canStopAskingForApproval(approval), false);
-  assert.throws(() => decideApproval(approval.id, entry.run.id, true, true), /individual approval/);
+  assert.throws(() => decideApproval(approval.id, entry.run.id, true, { stopAsking: true }), /individual approval/);
   assert.equal(pendingApprovals(conv.id).length, 1);
   assert.equal(existsSync(join(root, "host-task-created")), false);
   decideApproval(approval.id, entry.run.id, false); await rejection;
@@ -87,7 +87,7 @@ test("Ask mode cannot turn host-task or stdio-service approval into a blanket Au
     const action = approveCodingAction(tool, args, context, root), approval = await pending(conv.id);
     assert.equal(approval.risk.kind, "host-persistence");
     assert.equal(canStopAskingForApproval(approval), false);
-    assert.throws(() => decideApproval(approval.id, entry.run.id, true, true), /individual approval/);
+    assert.throws(() => decideApproval(approval.id, entry.run.id, true, { stopAsking: true }), /individual approval/);
     decideApproval(approval.id, entry.run.id, true); await action;
     assert.equal(harnessSettings().approvalMode, "ask");
   }
