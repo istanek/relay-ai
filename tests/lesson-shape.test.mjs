@@ -312,3 +312,47 @@ test("a way of working that comes back reworded is known at three fifths of its 
   const fact = "Agent-derived workspace lesson (recheck before reuse): " + first.note;
   assert.equal(coveredByMethodNote(reworded.note, fact), false);
 });
+
+test("a quote that is empty or too short once it is read the way it is compared supports neither a lesson nor a retirement", async () => {
+  // A command's result that says nothing of what the answer below claims.
+  const stored = JSON.stringify({ stdout: "Build OK: npm run build finished in 41s\nto keep the cache, pass --keep\nexit code: 0", exitCode: 0 });
+  // Four JSON escapes of a line break: eight characters as they are written, none as they read.
+  const escapes = "\\n\\n\\n\\n", elided = { elision: true };
+  assert.equal(escapes.length, 8);
+  assert.equal(quoteSupported(stored, escapes), false, "escapes that read as nothing");
+  assert.equal(quoteSupported(stored, escapes, elided), false);
+  assert.equal(quoteRun(stored, escapes), null);
+  assert.equal(quoteSupported(stored, "\\n\\n\\nOK"), false, "two characters behind three escapes");
+  assert.equal(quoteSupported(stored, "o        k"), false, "three characters once its spacing is read as one space");
+  assert.equal(quoteSupported(stored, "          "), false); assert.equal(quoteSupported(stored, ""), false);
+  // The same for every part of a quote with an elision, and for the one part that stands for it where its text is kept.
+  assert.equal(quoteSupported(stored, "\\n\\n\\n\\n\\n\\n ... \\n\\n\\n\\n\\n\\n", elided), false, "two parts that read as nothing");
+  assert.equal(quoteSupported(stored, "npm run build finished ... \\n\\n\\n\\n\\n41s", elided), false, "a part of three characters behind its escapes");
+  assert.equal(quoteRun(stored, "nothing of this kind ... \\n\\n\\n\\n\\n41s"), null);
+  assert.equal(quoteRun(stored, "nothing of this kind ... \\n\\nBuild OK"), null, "eight characters are a quote and not a part of one");
+  // What still holds, at the lengths themselves: eight characters as they are compared, and parts of twelve.
+  assert.equal(quoteSupported(stored, "Build OK"), true);
+  assert.equal(quoteSupported(stored, "BUILD     ok"), true, "its case and spacing read as the evidence's, and still eight");
+  assert.equal(quoteSupported(stored, "finished in 41s\nto keep the cache"), true, "a real line break");
+  assert.equal(quoteSupported(stored, "finished in 41s\\nto keep the cache"), true, "the escape of one");
+  assert.equal(quoteSupported(stored, "\\nto keep"), true, "an escape counts where the evidence is written with it");
+  assert.equal(quoteSupported(stored, "npm run build finished ... exit code: 0", elided), true, "an elision between parts of twelve and more");
+  assert.equal(quoteSupported(stored, "finished in 41s\nto keep ... pass --keep\\nexit code: 0", elided), true, "parts with a line break and with its escape");
+  assert.equal(quoteRun(stored, "nothing of this kind ... exit code: 0"), "exit code: 0");
+  // Through the lesson check: the empty quote keeps no lesson and retires no note; a quote with a real line break does both.
+  const root = setup(), t = task(root), source = result(t, stored);
+  const note = (key, value) => putAgentMemory({ scope: "workspace", key, value }, root, { conversationId: t.conversation.id }, "spark");
+  const renderer = note("renderer", "The renderer checks pass on this machine."), slow = note("build time", "The build of this project takes five minutes.");
+  await model(JSON.stringify({ lessons: [
+    { kind: "workspace", topic: "invented", note: "In this workspace every release is signed by hand before it is uploaded.", sourceId: source.id, quote: escapes },
+    { kind: "workspace", topic: "cache", note: "In this workspace the build keeps its cache when it is given --keep.", sourceId: source.id,
+      quote: "finished in 41s\nto keep the cache, pass --keep" },
+  ], retire: [
+    { id: renderer.id, reason: "Nothing in this run's evidence is about the renderer checks.", sourceId: source.id, quote: escapes },
+    { id: slow.id, reason: "The build finished in 41 seconds, not in five minutes.", sourceId: source.id, quote: "npm run build finished in 41s\nto keep" },
+  ] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.saved, outcome.retired, outcome.leftOut], [1, 1, { lessons: { unsupported: 1 } }]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(item => item.key.split(":").slice(0, 2).join(":")).sort(), ["learned:cache", "renderer"]);
+  assert.deepEqual(listArchivedMemories(root, "spark").map(item => item.key), ["build time"]);
+});

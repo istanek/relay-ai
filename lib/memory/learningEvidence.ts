@@ -24,13 +24,40 @@ const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
  */
 const readEscapes = (text: string) => text.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (whole, code: string) =>
   code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : "nrt".includes(code) ? " " : '"\\/'.includes(code) ? code : whole);
-/** The shortest quote that says anything, and the shortest part of a quote with an elision. */
+/**
+ * The shortest quote that says anything, and the shortest part of a quote with an elision. Both are counted on the text
+ * that is compared (held), not on the quote as the model wrote it.
+ */
 export const QUOTE_CHARS = 8, QUOTE_PART = 12;
 const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(part => part.trim()).filter(Boolean);
 /**
+ * Whether an excerpt holds the parts of a quote, one after the other. The excerpt is compared as it is written and as
+ * it reads; a part as the model gave it and, should it have copied the escapes, as it reads: each without case and
+ * spacing. A part counts only in a reading in which it has `least` characters, so a text that is empty or too short
+ * once it is read that way is in no excerpt.
+ *
+ * Until 2026-12-18 the length was counted on the quote as the model wrote it. Four escapes of a line break are eight
+ * characters as written and none as they read, and an empty text is found in every excerpt: such a quote supported a
+ * lesson and retired a note, whatever the run's result said (an independent review of e52151b, finding 4).
+ */
+function held(excerpt: string, parts: readonly string[], least: number): boolean {
+  const written = plain(excerpt), read = plain(readEscapes(excerpt));
+  const inOrder = (text: string, words: readonly string[]) => {
+    let from = 0;
+    return words.length > 0 && words.every(part => {
+      const at = part.length >= least ? text.indexOf(part, from) : -1;
+      from = at + part.length;
+      return at >= 0;
+    });
+  };
+  const given = parts.map(plain);
+  return inOrder(written, given) || inOrder(read, given) || inOrder(read, parts.map(part => plain(readEscapes(part))));
+}
+/**
  * Whether an excerpt holds a quote. The model may not paraphrase evidence: the quote's words have to be the
  * excerpt's, in order. What may differ is how they are written down: letter case, spacing, and a JSON escape against
- * the character it stands for (a line break, a quotation mark or a path's backslash inside a command's output).
+ * the character it stands for (a line break, a quotation mark or a path's backslash inside a command's output). A
+ * quote says something from QUOTE_CHARS characters, as they are compared (held).
  *
  * elision: a quote may also leave something out, "..." or "…" between parts of QUOTE_PART characters or more that are
  * each in the excerpt, one after the other. Only where the quote is the support of a lesson in the model's own words
@@ -43,18 +70,10 @@ const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(pa
  * quoted another result of the run than the one they named (which learning.ts now reads by the quote).
  */
 export function quoteSupported(excerpt: string, quote: unknown, options: { elision?: boolean } = {}): quote is string {
-  if (typeof quote !== "string" || quote.trim().length < QUOTE_CHARS) return false;
-  // The excerpt as it is written and as it reads; the quote as the model gave it and, should it have copied the escapes, as it reads.
-  const written = plain(excerpt), read = plain(readEscapes(excerpt));
-  const inOrder = (text: string, words: readonly string[]) => {
-    let from = 0;
-    return words.every(part => { const at = text.indexOf(part, from); from = at + part.length; return at >= 0; });
-  };
-  const held = (parts: readonly string[]) => inOrder(written, parts.map(plain)) || inOrder(read, parts.map(plain))
-    || inOrder(read, parts.map(part => plain(readEscapes(part))));
-  if (held([quote])) return true;
+  if (typeof quote !== "string") return false;
+  if (held(excerpt, [quote], QUOTE_CHARS)) return true;
   const parts = options.elision ? quoteParts(quote) : [];
-  return parts.length > 1 && parts.every(part => part.length >= QUOTE_PART) && held(parts);
+  return parts.length > 1 && held(excerpt, parts, QUOTE_PART);
 }
 /**
  * The one run of the evidence that stands for a quote where the quote's text is kept: the quote itself, or, of a quote
@@ -62,7 +81,7 @@ export function quoteSupported(excerpt: string, quote: unknown, options: { elisi
  */
 export function quoteRun(excerpt: string, quote: string): string | null {
   if (quoteSupported(excerpt, quote)) return quote.trim();
-  return quoteParts(quote).filter(part => part.length >= QUOTE_PART && quoteSupported(excerpt, part)).sort((a, b) => b.length - a.length)[0] ?? null;
+  return quoteParts(quote).filter(part => held(excerpt, [part], QUOTE_PART)).sort((a, b) => b.length - a.length)[0] ?? null;
 }
 
 /** App-derived provenance, not a classification supplied by the extraction model. */
