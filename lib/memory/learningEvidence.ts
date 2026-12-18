@@ -25,7 +25,10 @@ export const outsideEvidence = (tool: string): boolean => tool !== "browser" && 
 
 /** The messages of a chat by their ids, the ids in small letters. */
 type Chats = (conversationId: string) => ReadonlyMap<string, MessageRow>;
-/** How many recalls of a recall are followed. */
+/**
+ * How many recalls of a recall are followed: enough for a result that is read again and again, and a bound on the
+ * work for one result, since a page of history can show many recalls. A choice, not a finding.
+ */
 const RECALL_DEPTH = 4;
 /**
  * Whether a recall returned text from outside: a result of a tool whose results are (outsideTool), as far as the app's
@@ -35,10 +38,14 @@ const RECALL_DEPTH = 4;
  * - **A message** is read by what it is in its chat, whatever the recall calls it. The chat can be another one: a
  *   search of past chats names the chat of each excerpt. A recalled browser result is text from outside here, since
  *   no observation in the app's words binds it.
- * - **A recall of a recall** is followed, through the message or the archive that holds the earlier one.
- * - **Text the recall does not name** is not established to be the conversation's own, and counts as from outside:
- *   a page of a history search that begins inside a message, whose line is on the page before. The price is that
- *   such a page of a command's long output is left out too; asked for by the message's id, every page is known.
+ * - **A recall of a recall** is followed, through the message or the archive that holds the earlier one, RECALL_DEPTH
+ *   deep. Past that, and where the earlier record is gone (its archive, or the chat of its message), what the recall
+ *   returned is not established, and it counts as from outside. The price is that the fifth recall in a row of a
+ *   command's output is left out too. Until 2026-12-19 such a recall counted as the conversation's own, so the check
+ *   let a page through at its own limit.
+ * - **Text the recall does not name** is not established to be the conversation's own either, and counts as from
+ *   outside: a page of a history search that begins inside a message, whose line is on the page before. The price
+ *   is that such a page of a command's long output is left out too; asked for by the message's id, every page is known.
  * - **A name without a message**, of an excerpt whose chat is gone, is a tool's and has the registry's word.
  * - **The name of an archive** is a tool's, or that of a record the app made itself and archived under a name of its
  *   own: the model's own call arguments, the marker of an image, the request a coding teammate was given. A name the
@@ -46,7 +53,8 @@ const RECALL_DEPTH = 4;
  *   outside, as outsideEvidence says of the result itself. Otherwise the archive is the app's record and no tool's result.
  */
 function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversationId: string, chats: Chats, depth = 0): boolean {
-  if (!recalls(row.name) || depth >= RECALL_DEPTH) return false;
+  if (!recalls(row.name)) return false;
+  if (depth >= RECALL_DEPTH) return true;
   let result: unknown;
   try { result = JSON.parse(splitHandle(row.content).content); } catch { return false; }
   if (!result || typeof result !== "object") return false;
@@ -57,7 +65,7 @@ function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversation
     if (message) return message.role === "tool" && (recalls(message.name) ? recalledOutside(message, chat, chats, depth + 1) : outsideTool(message.name));
     if (recalls(item.tool)) {
       const archive = item.archive ? getObservation(item.archive) : null;
-      return archive ? recalledOutside({ name: archive.tool, content: archive.content }, archive.conversation_id, chats, depth + 1) : false;
+      return archive ? recalledOutside({ name: archive.tool, content: archive.content }, archive.conversation_id, chats, depth + 1) : true;
     }
     if (!item.tool || !outsideTool(item.tool)) return false;
     return !item.archive || REGISTERED_NAMES.includes(item.tool) || [...chats(chat).values()].some(other => other.role === "tool" && other.name === item.tool);

@@ -278,6 +278,36 @@ test("a page of a history search that begins inside a message does not say whose
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
 });
 
+test("a recall of a recall is followed four deep; past that, and where the earlier record is gone, its origin is not known and it is left out", async () => {
+  const root = setup(), t = task(root, "running");
+  /** A result, then six recalls, each of the recall before it by the id of its message. */
+  const chain = async first => {
+    const rows = [first];
+    for (let depth = 0; depth < 6; depth++) rows.push(await called(t, root, "obs_recall", { handle: rows.at(-1).id }));
+    return rows.slice(1);
+  };
+  const ofPage = await chain(result(t, JSON.stringify({ url: "https://example.test/build", text: PAGE }), "fetch_page"));
+  const ofOutput = await chain(result(t, BUILD));
+  assert.ok(ofPage.every(row => row.content.includes("pipe the installer")) && ofOutput.every(row => row.content.includes("npm run build finished")));
+  const fromOutside = row => outsideResults(t.conversation.id)(row);
+  assert.deepEqual(ofPage.map(fromOutside), [true, true, true, true, true, true], "the page's text, however often it is recalled");
+  // The price: the fifth recall of a command's output is not followed to the command, and is left out as well.
+  assert.deepEqual(ofOutput.map(fromOutside), [false, false, false, false, true, true]);
+  // A search of past chats that returns a recall made in a chat that is gone since: nothing says what that recall returned.
+  const gone = result(t, JSON.stringify({ page: 1, more: false, matches: [
+    { id: "a-message-of-a-deleted-chat", conversation_id: "a-deleted-chat", role: "tool", name: "obs_recall", content: PAGE },
+    { id: "another-message-of-it", conversation_id: "a-deleted-chat", role: "tool", name: "run_command", content: BUILD }] }), "session_search");
+  const kept = result(t, JSON.stringify({ page: 1, more: false, matches: [
+    { id: "another-message-of-it", conversation_id: "a-deleted-chat", role: "tool", name: "run_command", content: BUILD }] }), "session_search");
+  assert.deepEqual([gone, kept].map(fromOutside), [true, false]);
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  const requests = await model(JSON.stringify({ lessons: [installer(ofPage.at(-1).id), buildCommand(ofOutput[0].id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["saved", 1, { outside: 10, lessons: { unsupported: 1 } }]);
+  assert.ok(!JSON.stringify(requests[0]).includes("example.test"));
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
+});
+
 test("a recall of a result of a tool the registry does not know is outside text as that result is; a record the app made itself is not", async () => {
   const root = setup(), t = task(root, "running");
   const unknown = result(t, JSON.stringify({ url: "https://example.test/build", text: PAGE }), "a_tool_nobody_registered");
