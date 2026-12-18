@@ -264,12 +264,33 @@ keeping a moment sends no request.
 | What is kept | The request as it went over the wire (messages, persona, tools, model, limits), with the keys Relay knows masked, and which run, chat, bot, connection, model and guard it is of. Never a header, so never a key, and never the response. |
 | Where | One file a moment in the folder `moments` of the agent's home, in the format of `scripts/request-recorder.mjs`. Not in the database. |
 | How many | The newest 40, none older than 30 days, and none of a request over 1.5 million characters. |
-| When it goes | With its chat when the chat is deleted. With its run when an exchange is taken back, at the next daily pass at the latest. All of them within a day of turning the switch off. |
-| When none is kept | While **Let Relay adjust itself from experience** is off, and for a chat with Google sources. |
+| When it goes | With its chat when the chat is deleted. With its run when an exchange is taken back, at the next daily pass at the latest. Those kept until then within a day of turning the switch off, also when it is on again by then. |
+| When none is kept | Of a request sent while **Let Relay adjust itself from experience** is off, and for a chat with Google sources. |
 
 The run loop only marks the request, which is held in memory with the last request of four runs
 (`lib/models/sentRequest.ts`). The scheduler's tick writes the file within seconds, so a moment marked just before
-the app closes is lost. The tests are in `tests/recorded-moments.test.mjs`.
+the app closes is lost.
+
+**The switch is asked when the request is sent.** The provider hands a request over only while the switch is on
+(`lib/models/provider.ts`). A request that went out while it was off is not held in memory, so no later tick can
+write it, whatever the switch says by then. Saving the settings with the switch off lets go at once of everything
+held, the last request of each run and the marked ones, and stores the time (`saveHarnessSettings` in
+`lib/storage/harnessSettings.ts`, the setting `adjust.off_at`). The daily pass, which is also the first tick after
+the app starts, removes the moments of requests sent up to that time: all of them while the switch is off, and those
+from before it once the switch is on again. Turning the switch off and on again between two passes therefore
+removes what was kept all the same, and the app closing before the pass does not lose it. It is the same switch as
+for the changes above, on unless you turn it off.
+
+**A moment is of one model call.** The provider holds a request under the record the run loop keeps of that one call
+(its telemetry, `ModelCall` in `lib/models/sentRequest.ts`), and a guard names the call whose response it acted
+on. It finds the request of that call or nothing. After a handoff from a bot on an OpenAI-compatible connection to a
+bot on Anthropic or native Ollama, whose requests are not held, the run still holds the sender's last request. A
+guard that acts on the recipient's response does not take it, and no file is written: a moment never names one bot
+and holds another's request. The requests the app makes beside a run's turns (a summary for the prompt, a title, a
+lesson) are not held and replace nothing.
+
+The tests are in `tests/recorded-moments.test.mjs`, `tests/recorded-moments-switch.test.mjs` (the switch) and
+`tests/recorded-moments-call.test.mjs` (the call).
 
 ## What it cannot do
 

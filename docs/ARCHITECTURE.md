@@ -262,7 +262,10 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   response, an answer held back as unfinished) is kept as a
   file in the folder `moments` of the agent's home, not in the database: the newest 40, for 30 days, gone with their
   chat (`lib/review/recordedMoments.ts`, written on the scheduler's tick). The provider and the run loop only hand the
-  request over (`lib/models/sentRequest.ts`). [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md), "Recorded moments".
+  request over (`lib/models/sentRequest.ts`): the provider only while **Let Relay adjust itself from experience** is
+  on as the request goes out, under its caller's record of that one call, and a guard by naming the call whose
+  response it acted on. Saving that switch off lets go of what is held (`lib/storage/harnessSettings.ts`).
+  [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md), "Recorded moments".
 
 Known debt: many modules run SQL themselves and some create tables lazily (section 13).
 
