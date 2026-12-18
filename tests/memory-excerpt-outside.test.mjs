@@ -177,7 +177,7 @@ test("a task that runs in a chat a person started reads other excerpts than the 
 });
 
 test("a scheduled run that is recorded with such an excerpt is held as it was, and the task's switch for commands exempts it", async () => {
-  const { root } = await setup();
+  await setup();
   const task = watch(), run = await occurrence(task, true);
   assert.equal(command(run), null);
   // As a run was recorded before the decision, when a scheduled run was still handed the excerpt.
