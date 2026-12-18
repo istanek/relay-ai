@@ -169,16 +169,17 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   is still set aside, because the run contradicted it, and the line in the chat counts both. A note that the check
   retires and proposes again in the same words stays as it was. A real repeat is still left out. An opposite said
   with another word, such as "enabled" and "disabled", is kept only when the check also retires the old note.
-- **A quote that says nothing supports no lesson.** A lesson, and a note the lesson check retires, each rest on an
-  exact quote of at least eight characters from a result of the run. The length was counted on the quote as the model
-  wrote it. A quote made only of the signs for line breaks reads as nothing and was found in any result, so the check
-  could keep a lesson and set a note aside with no evidence at all. The length is now counted on the quote as it
-  reads, for a whole quote and for each part of a quote with "...", also where a result is written with the same
-  signs in a row, as a command's output with blank lines is.
 - **The lesson check counts what it saved when the memory file cannot be written.** A bot's notes are also written
   to the file `MEMORY.md`. When that file could not be written after a lesson was saved, the lesson check's line in
   the chat said that nothing was saved, although the note was in the bot's memory. The line now counts what was
   saved and retired, and the file is written again with the next change of memory.
+- **A quote that says nothing supports no lesson.** A lesson, and a note the lesson check retires, each rest on an
+  exact quote of at least eight characters from a result of the run. The length was counted on the quote as the model
+  wrote it. A quote made only of the signs for line breaks reads as nothing and was found in any result, so the check
+  could keep a lesson and set a note aside with no evidence at all. Such a quote is also refused where a result is
+  written with the same signs in a row, as a command's output with blank lines is: the length is now counted on the
+  quote as it reads, with those signs read as the spacing they stand for, before anything is
+  compared, for a whole quote and for each part of a quote with "...".
 - **A page read again from the chat's records is not learned from either.** What a bot read on the web, in a search
   or from an MCP server is not shown to the lesson check. When the bot read such a result a second time, from the
   record the app keeps of it (`obs_recall`), from the chat's history or from a search of past chats, the same words
