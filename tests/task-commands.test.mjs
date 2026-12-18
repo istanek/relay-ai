@@ -122,6 +122,12 @@ test("the list is stored with its task: allowed again it takes new fingerprints,
   assert.equal(forgetTaskCommands(task.id, rows[0].id), 1);
   assert.deepEqual(allowedTaskCommands(task.id).map(row => row.command), ["node a.mjs"]);
 
+  // Allowed in one moment, as from one schedule card: the order they were written in, not that of their random ids.
+  const many = Array.from({ length: 30 }, (_, index) => `echo ${index}`);
+  for (const command of many) allowTaskCommand(other, root, command, "[]", 5);
+  assert.deepEqual(allowedTaskCommands(other.id).map(row => row.command), many);
+  assert.equal(forgetTaskCommands(other.id), 30);
+
   assert.equal(taskCommandHold(task.id), undefined);
   holdTaskCommands(task.id, "scripts/helper.mjs", "run-1", 10);
   holdTaskCommands(task.id, "scripts/later.mjs", "run-2", 20);
