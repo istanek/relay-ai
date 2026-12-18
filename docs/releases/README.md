@@ -9,7 +9,11 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+Changes made after 3.2.0, until the next release:
+
+- **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
+  A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
+  **This computer**) and what they do are unchanged.
 
 ## Published releases
 

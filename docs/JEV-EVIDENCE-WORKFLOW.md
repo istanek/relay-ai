@@ -24,7 +24,7 @@ and a set of questions. A question is one of two types:
 The app turns these numbers into decisions in its own code. The key is `TYPESAFE_API_KEY`; another address can be
 set with `TYPESAFE_BASE_URL`, which must be HTTPS unless it is localhost.
 
-The service can instead be a decision model on this computer (Settings, Jev service: This computer; `jevService`
+The service can instead be a decision model on this computer (Settings, Decision model: This computer; `jevService`
 and `jevLocalUrl` in the harness settings, `lib/review/jevService.ts`). It is a llama-server that serves the same
 `/v1/systemone` request and answer: llama.cpp's decision models, for example NVIDIA Nemotron 3.5 Decision 8B. Its address must be on this computer. It gets no key and no pinned model: the server
 answers with the model it loaded, and the review records that name. The questions, thresholds and routing are the

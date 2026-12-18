@@ -777,7 +777,7 @@ content checks** during it (including the order of search results), and **Final 
 after it. Turning off the final review keeps the other two. Settings saved before the split keep
 all three on or off, as the single switch had them.
 
-**Jev service** chooses who answers Jev's questions: **TypeSafe** (the default, with its API key and
+**Decision model** chooses who answers Jev's questions: **TypeSafe** (the default, with its API key and
 model version) or **This computer**, a decision model served by llama-server on this computer at
 the **Local service address**, for example NVIDIA Nemotron 3.5 Decision. Jev asks it the same
 questions with the same thresholds and sends it no key. **With a TypeSafe key set, a review goes to
