@@ -4,8 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
  * A model server's process, as the app that started it sees it: whether it still exists, and ending it so that its
  * end is known. The app runs two such servers, the chat model's (lib/models/localModels.ts) and the decision model's
  * (lib/review/jevLocalServer.ts), and each loads a model into the GPU's memory. A server that was told to end and
- * was then taken for gone would leave that memory held while the next one is started beside it. The chat model's
- * server stops through this module; the decision model's asks it whether its process lives.
+ * was then taken for gone would leave that memory held while the next one is started beside it, so both stop through
+ * this module and neither waits in a way of its own.
  *
  * This module imports nothing of the app.
  */

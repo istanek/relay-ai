@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { listLocalModels, type LocalModel } from "../models/localModels";
 import { ensureLlamaRuntime, installedRuntime, llamaExecutable } from "../models/nativeRuntime";
-import { isAlive } from "../models/serverProcess";
+import { endProcess, isAlive } from "../models/serverProcess";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { log } from "../platform/log";
 import { registerManagedJev } from "./jevManaged";
@@ -31,9 +31,17 @@ import { registerManagedJev } from "./jevManaged";
  * - **What is checked.** After the start the server must say it is ready (/health) and list the model under its
  *   name, and where it says what it puts out, that must include decisions: an older llama.cpp loads such a file as a
  *   text model or refuses it.
+ * - **One process, and never one the app has lost.** The state keeps a server's process id until that process is
+ *   known to have ended: by its exit, or by a stop that told it to end and then saw it gone, which is the chat
+ *   model's own confirmation (lib/models/serverProcess.ts). A stop reaches a start wherever it waits, for the engine,
+ *   for a port or for the model to load: the means of stopping is made before the start's first wait and looked at
+ *   once more right before the spawn, and the stop reads the process id only after the start has settled. A process
+ *   that is still alive when the wait is over stays in the state: Stop says so and can be pressed again, and Run
+ *   starts nothing beside it, because two servers would each hold the model in the GPU's memory.
  *
  * Not done here: no memory check before a start (the chat model's Load has none either; the download shows the fit),
- * and nothing remembers across restarts which of several decision models was last run.
+ * nothing remembers across restarts which of several decision models was last run, and a server that does not end
+ * when told to is told again by the next Stop or Run, never ended by other means.
  */
 const FLAGS = ["-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "32768", "-np", "1"];
 /** How long a start may take, and how long the server stays without a question. */
@@ -41,6 +49,11 @@ const loadMs = () => Number(process.env.JEV_LOCAL_LOAD_TIMEOUT_MS ?? 180_000), i
 const NOT_A_DECISION_MODEL = "That file is not a decision model in a configured model folder.";
 const OLD_BUILD = "This engine (llama.cpp) does not serve this decision model. "
   + "Update the engine in Local models > Get models > Advanced, then run the model again.";
+const STOPPED = "The decision model was stopped while it was starting.";
+/** What a stop says when its process is still alive after the wait. */
+const NOT_STOPPED = "The decision model did not stop in time. Press Stop again.";
+/** What a start says that would have put a second server beside one that did not end. */
+const NOT_REPLACED = "The previous decision model server did not stop in time. A second one was not started; run the model again to retry.";
 /**
  * The first official llama.cpp build that knows a decision type, where that is known. The owner's own engine, b12987,
  * answered "unsupported decision model type: nvidia-nemotron-decision" on 2026-12-18; b13335 serves it.
@@ -49,15 +62,24 @@ const NEEDS_BUILD: Record<string, number> = { "nvidia-nemotron-decision": 13335 
 /** The colour codes llama-server writes into its log lines. */
 const COLOUR = /\u001b\[[0-9;]*m/g;
 
+/**
+ * `pid` is the process this module spawned, kept until that process is known to have ended. `port` is set while that
+ * server is meant to serve: a server that failed its start has a process id and no port until it is gone. `stop`
+ * cancels the start under way and exists from before that start's first wait; `stopping` is the stop under way.
+ */
 type DecisionState = { pid: number | null; file: string | null; port: number | null; alias: string; starting: Promise<string> | null; error: string | null;
-  used: number; stop?: AbortController; warmed?: boolean; found?: { at: number; models: LocalModel[] } };
+  used: number; stop?: AbortController; stopping?: Promise<{ stopped: boolean }>; warmed?: boolean; found?: { at: number; models: LocalModel[] } };
 const shared = globalThis as typeof globalThis & { sparkDecisionServer?: DecisionState; __sparkChatStopDecisionModel?: () => Promise<unknown> };
 const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, port: null, alias: "", starting: null, error: null, used: 0 });
 
 export type DecisionServerState = { running: boolean; starting: boolean; file: string | null; model: string; url: string; error: string | null;
   models: { file: string; name: string; bytes: number }[] };
 
-const running = () => { const current = state(); return Boolean(current.port && isAlive(current.pid) && !current.starting); };
+/** A server that is being stopped is not one to send a question to. When the stop fails it counts as running again, which it is. */
+const running = () => {
+  const current = state();
+  return Boolean(current.port && isAlive(current.pid) && !current.starting && !current.stopping);
+};
 const address = () => `http://127.0.0.1:${state().port}/v1`;
 
 /** The decision models among the local files. The folders are read again at most every thirty seconds unless asked. */
@@ -106,36 +128,48 @@ async function listed(port: number, signal: AbortSignal): Promise<{ id: string; 
   } catch { return null; }
 }
 
-async function launch(model: LocalModel): Promise<string> {
-  const current = state(), stop = new AbortController();
+/** Spawns the server for `model` and waits until it serves. `signal` is the start's means of stopping (startDecisionServer). */
+async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
+  const current = state();
+  const stopped = () => { if (signal.aborted) throw new Error(STOPPED); };
   let exe = model.server;
   if (!existsSync(exe)) {
     if (exe !== llamaExecutable()) throw new Error(`The model's runtime is missing at ${exe}. Set up llama.cpp in Local models, then run the model again.`);
-    exe = await ensureLlamaRuntime(stop.signal);
+    // The engine's setup ends its wait at a stop in words of its own; what the row shows is this module's.
+    exe = await ensureLlamaRuntime(signal).catch(error => { stopped(); throw error; });
   }
   // An engine the app installed says which build it is: one too old for this model's type is not started at all.
   const engine = exe === llamaExecutable() ? installedRuntime() : null, build = Number(engine?.release.replace(/^b/, "")) || 0;
   const needs = NEEDS_BUILD[model.decision ?? ""];
   if (needs && build && build < needs) throw new Error(`${OLD_BUILD} The engine in use is ${engine!.release}; this model needs b${needs} or newer.`);
   const port = await freePort();
+  // A stop may have come during either wait above. Nothing is spawned for a start that was stopped: between this
+  // look and the process id reaching the state below there is no wait in which a stop could miss the process.
+  stopped();
   const child = spawn(exe, ["--model", model.file, "--alias", model.name, "--host", "127.0.0.1", "--port", String(port), ...FLAGS],
     { detached: false, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
   let said = "", exited = false;
   child.stderr?.on("data", chunk => { said = (said + String(chunk).replace(COLOUR, "")).slice(-2000); });
   child.once("error", () => { exited = true; });
   child.once("exit", () => { exited = true; if (state().pid === child.pid) Object.assign(state(), { pid: null, port: null }); });
-  Object.assign(current, { pid: child.pid ?? null, file: model.file, port, alias: model.name, stop, error: null });
+  Object.assign(current, { pid: child.pid ?? null, file: model.file, port, alias: model.name, error: null });
   log("info", "jev.local_server", { state: "starting", model: model.name, port });
-  const fail = (message: string): never => { try { if (child.pid) process.kill(child.pid); } catch { /* Already gone. */ } throw new Error(message); };
+  // A server that fails its start is told to end and is not one that serves. Its process id stays in the state until
+  // its end is known, by the exit above or by a stop that sees it gone, so that nothing is started beside it.
+  const fail = (message: string): never => {
+    try { if (child.pid) process.kill(child.pid); } catch { /* Already gone. */ }
+    current.port = null;
+    throw new Error(message);
+  };
   const deadline = Date.now() + loadMs();
   for (;;) {
-    if (stop.signal.aborted) fail("The decision model was stopped while it was starting.");
+    if (signal.aborted) fail(STOPPED);
     if (exited) {
       if (/unsupported decision model type/i.test(said)) fail(OLD_BUILD);
       const last = said.trim().split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 300);
       fail(`llama-server could not start the decision model${last ? ` (${last})` : ""}. It needs llama.cpp b13335 or newer and enough free memory.`);
     }
-    const answer = await listed(port, stop.signal);
+    const answer = await listed(port, signal);
     if (answer?.id === model.name) {
       if (answer.outputs && !answer.outputs.includes("decisions")) fail(OLD_BUILD);
       break;
@@ -148,38 +182,70 @@ async function launch(model: LocalModel): Promise<string> {
   return address();
 }
 
-/** Starts the decision model `file`, or the installed one when none is named. A start under way is joined, not doubled. */
+/**
+ * Starts the decision model `file`, or the installed one when none is named. A start under way is joined, not doubled.
+ * What ran or was starting before is stopped first and its end waited for; when its process does not end, nothing is
+ * started and the start says so.
+ */
 export function startDecisionServer(file?: string): Promise<string> {
   const current = state();
   if (current.starting && (!file || file === current.file)) return current.starting;
   if (running() && (!file || file === current.file)) { current.used = Date.now(); return Promise.resolve(address()); }
+  // The earlier start is told to stop here, before this start's own means of stopping takes its place in the state.
+  const earlier = current.starting || current.stopping || current.pid ? stopDecisionServer() : null;
+  // Made before the first wait of this start, so that a stop reaches it wherever it waits.
+  const stop = new AbortController();
+  current.stop = stop;
   const begin = async () => {
-    if (current.starting || running()) await stopDecisionServer();
+    // How that stop went is read from the state: the process it could not end is still named there.
+    if (earlier) await earlier.catch(() => {});
+    if (stop.signal.aborted) throw new Error(STOPPED);
+    if (isAlive(current.pid)) throw new Error(NOT_REPLACED);
     const models = decisionModels(true), model = file ? models.find(item => item.file === file) : models[0];
     if (!model) throw new Error(file ? NOT_A_DECISION_MODEL : "No decision model is installed. Get one in Local models.");
-    return launch(model);
+    return launch(model, stop.signal);
   };
+  // A start that failed changes neither the process id nor the port here: launch says what became of the server it
+  // spawned, and a start that spawned none leaves what the state says about the server before it.
   const started = begin().catch(error => {
     current.error = error instanceof Error ? error.message : String(error);
-    Object.assign(current, { pid: null, port: null });
     log("warn", "jev.local_server", { state: "failed", reason: current.error.slice(0, 300) });
     throw error;
-  }).finally(() => { if (current.starting === started) current.starting = null; });
+  }).finally(() => {
+    if (current.starting === started) current.starting = null;
+    if (current.stop === stop) current.stop = undefined;
+  });
   current.starting = started;
   // A start nobody waits for must not become an unhandled rejection; its error is kept in the state.
   started.catch(() => {});
   return started;
 }
 
-export async function stopDecisionServer(): Promise<{ stopped: boolean }> {
-  const current = state(), pid = current.pid;
+/**
+ * Stops the server, a start under way included, and sees that its process has ended. `stopped` is true when a process
+ * was ended and false when none was left to end. When the process is still alive after the wait it throws: the
+ * process id stays in the state, the server counts as running again, and a second stop tells it once more. Stops
+ * asked for at the same time are one.
+ */
+export function stopDecisionServer(): Promise<{ stopped: boolean }> {
+  const current = state();
+  // The start under way is told at once, wherever it waits: it spawns nothing after this, or ends what it spawned.
   current.stop?.abort();
+  return current.stopping ??= end().finally(() => { current.stopping = undefined; });
+}
+
+async function end(): Promise<{ stopped: boolean }> {
+  const current = state();
   if (current.starting) await current.starting.catch(() => {});
+  // Read only now: the start that was under way has settled, and the state names the process it spawned, if any.
+  const pid = current.pid;
   if (!isAlive(pid)) { Object.assign(current, { pid: null, port: null }); return { stopped: false }; }
-  try { process.kill(pid!); } catch { /* Already gone. */ }
-  const deadline = Date.now() + Math.min(30_000, Math.max(10, Number(process.env.LLAMA_STOP_TIMEOUT_MS ?? 10_000)));
-  while (isAlive(pid) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-  Object.assign(current, { pid: null, port: null });
+  if (!(await endProcess(pid!))) {
+    log("warn", "jev.local_server", { state: "not_stopped", pid });
+    throw new Error(NOT_STOPPED);
+  }
+  // The child's exit may have cleared the state already; this stop forgets only the process it saw end.
+  if (current.pid === pid) Object.assign(current, { pid: null, port: null });
   log("info", "jev.local_server", { state: "stopped" });
   return { stopped: true };
 }
@@ -218,5 +284,7 @@ export function keepDecisionServer(now = Date.now()) {
   if (running() && now - current.used > idleMs()) void stopDecisionServer().catch(() => {});
 }
 
-shared.__sparkChatStopDecisionModel = stopDecisionServer;
+// The app's quit (electron/main.js) waits for every such hook together, and one that rejected would end its wait for
+// the others. A server that did not end is in the log; the quit goes on.
+shared.__sparkChatStopDecisionModel = () => stopDecisionServer().catch(() => {});
 registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor });
