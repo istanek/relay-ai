@@ -68,7 +68,7 @@ test("a page, a search and an MCP answer are not shown to the lesson check, so n
     { kind: "workspace", topic: "build command", note: "In this workspace the build runs through npm run build.", sourceId: build.id, quote: "npm run build finished" },
   ] }));
   const outcome = await learn(t, root);
-  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["saved", 1, { outside: 3 }]);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["saved", 1, { outside: 3, lessons: { unsupported: 2 } }]);
   const sent = JSON.parse(requests[0].messages.at(-1).content);
   assert.deepEqual(sent.evidence.map(item => [item.id, item.tool]), [[build.id, "run_command"]], "only the command's own output is evidence");
   const everything = JSON.stringify(requests[0]);

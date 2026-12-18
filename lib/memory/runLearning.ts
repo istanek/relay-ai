@@ -1,15 +1,22 @@
 import { addMessage, db, getRun } from "../storage/db";
 import { recordAgentJournal } from "./agentMemory";
 import { backupAgentRun } from "../integrations/obsidian";
-import { learnFromSnapshot, type LearningOutcome, type LearningSnapshot } from "./learning";
+import { learnFromSnapshot, type LearningOutcome, type LearningSnapshot, type LeftOutReason } from "./learning";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { describeError, log } from "../platform/log";
 import { runFamilyIds } from "../agent/runFamily";
 
 type Job = { conversationId: string; controller: AbortController; done: Promise<void> };
-/** What the lesson check was not shown, in the words of its record in the chat. */
-const leftOutDetail = (leftOut: LearningOutcome["leftOut"]): string => leftOut?.outside
-  ? `${leftOut.outside} result${leftOut.outside === 1 ? "" : "s"} from outside the conversation not learned from` : "";
+const WHY_LEFT_OUT: Record<LeftOutReason, string> = { known: "already known", cue: "without a situation", procedure: "said by the procedure",
+  unsupported: "not supported by its quote", kind: "of a kind its evidence does not allow", invalid: "not well-formed" };
+/** What did not become a note, in the words of the lesson check's record in the chat: so that learning cannot get smaller unseen. */
+function leftOutDetail(leftOut: LearningOutcome["leftOut"]): string {
+  const reasons = (Object.keys(WHY_LEFT_OUT) as LeftOutReason[]).filter(why => leftOut?.lessons?.[why]);
+  const lessons = reasons.reduce((sum, why) => sum + (leftOut?.lessons?.[why] ?? 0), 0), outside = leftOut?.outside ?? 0;
+  const why = reasons.map(reason => `${leftOut?.lessons?.[reason]} ${WHY_LEFT_OUT[reason]}`).join(", ");
+  return [lessons ? `${lessons} proposed lesson${lessons === 1 ? "" : "s"} left out (${why})` : "",
+    outside ? `${outside} result${outside === 1 ? "" : "s"} from outside the conversation not learned from` : ""].filter(Boolean).join("; ");
+}
 // One owner across Next server chunks. These jobs never count as active chat runs.
 const shared = globalThis as typeof globalThis & { sparkRunLearning?: Map<string, Job> };
 const jobs = () => shared.sparkRunLearning ??= new Map<string, Job>();
@@ -56,7 +63,9 @@ export function startRunLearning(plans: LearningSnapshot[]) {
         const run = getRun(runId);
         if (!run || !["completed", "failed"].includes(run.status) || run.conversation_id !== conversationId) break;
         const id = `learn_${runId}_${plan.botId}`, detail = learned.status === "unavailable" ? "No lesson saved; memory extraction was unavailable."
-          : [`${learned.saved} source-linked lesson${learned.saved === 1 ? "" : "s"} saved for this bot`, learned.procedures ? `${learned.procedures} procedure proposed` : "", learned.retired ? `${learned.retired} contradicted note${learned.retired === 1 ? "" : "s"} retired` : "",
+          : [`${learned.saved} source-linked lesson${learned.saved === 1 ? "" : "s"} saved for this bot`,
+            learned.procedures ? `${learned.procedures} procedure proposed` : "",
+            learned.retired ? `${learned.retired} contradicted note${learned.retired === 1 ? "" : "s"} retired` : "",
             leftOutDetail(learned.leftOut)].filter(Boolean).join("; ");
         addMessage(conversationId, "assistant", "", { runId, botSnapshot: JSON.stringify({ id: plan.botId }), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) });
         addMessage(conversationId, "tool", JSON.stringify(learned), { runId, botSnapshot: JSON.stringify({ id: plan.botId }), toolCallId: id, name: "learn_run", detail, state: "done" });

@@ -13,16 +13,23 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
 
 - **A lesson says when it applies.** After a run a bot may keep up to three lessons. A lesson about how to work is
   now kept with the situation it applies to, on the line "Applies when:" of the note, and is not kept without one.
-  The note also says how sure the model was, and "high" stands only for a run whose acceptance checks passed. A way
-  of working of several steps is kept as the run's learned procedure, which a later run reads when its situation
-  arises, and a lesson that only repeats such a procedure is no longer kept beside it. Recall reads a note by its
-  situation first. Notes written before this stay as they are. The rules are in
+  A way of working of several steps is kept as the run's learned procedure, which a later run reads when its
+  situation arises, and a lesson that only repeats such a procedure is no longer kept beside it. Recall reads a
+  note by its situation first. Notes written before this stay as they are. The rules are in
   [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
 - **A lesson is not learned from text from outside.** After a run, a lesson could rest on what a fetched page, a web
   search or an MCP server had said, written in the model's own words, and stay in the bot's memory as its own
   finding. Such results are no longer shown to the lesson check at all, so they support no lesson, retire no note
   and are no evidence of a learned procedure. The line of the lesson check in the chat says how many results were
   left out. A result of another tool that repeats such text, such as the output of a command, is not covered.
+- **The lesson check says what it left out.** Its line in the chat counts the lessons the model proposed that did
+  not become a note, by why: already known, without a situation, not supported by its quote and so on. A lesson that
+  a note of the bot already says in nearly the same words is no longer kept a second time, and what a failed call
+  printed is kept as an observed failure whatever the model calls its lesson. A quote is also found in its evidence
+  when it differs only in how it is written or named: a real line break or quotation mark where a command's stored
+  output has an escape, another result of the run than the one named, and, for a lesson in the model's own words,
+  two exact parts joined by "...". All of this comes from a trial of the lesson check on a real model, described in
+  [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
 
 ## Published releases
 

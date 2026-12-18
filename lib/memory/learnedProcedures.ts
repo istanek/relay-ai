@@ -4,7 +4,7 @@ import { db, getRun } from "../storage/db";
 import { memoryBotId, memorySafeText, messagesForMemoryBot } from "./agentMemory";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import type { RunReceipt } from "../types";
-import { outsideEvidence } from "./learningEvidence";
+import { outsideEvidence, quoteSupported } from "./learningEvidence";
 
 export type ProcedureEvidence = { sourceId: string; quote: string };
 export type ProcedureBody = {
@@ -60,7 +60,8 @@ export function saveLearnedProcedure(input: Record<string, unknown>, root: strin
   for (const value of input.evidence) {
     if (!value || typeof value !== "object" || typeof value.sourceId !== "string" || !safe(value.quote, 500) || value.quote.trim().length < 8) return null;
     const row = rows.find(row => row.id === value.sourceId);
-    if (!row || !normalize(memorySafeText(row.content)).includes(normalize(value.quote))) return null;
+    // A procedure is in the model's own words and its quote only supports it, so the quote may have an elision.
+    if (!row || !quoteSupported(memorySafeText(row.content), value.quote, { elision: true })) return null;
     evidence.push({ sourceId: row.id, quote: value.quote.trim() });
   }
   let receipt: RunReceipt | null = null;

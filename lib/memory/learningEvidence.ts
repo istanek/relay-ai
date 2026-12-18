@@ -17,6 +17,54 @@ import { toolSpec } from "../tools/toolRegistry";
  */
 export const outsideEvidence = (tool: string): boolean => tool !== "browser" && toolSpec(tool).outsideText === "always";
 
+const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+/**
+ * JSON escapes read as the characters they stand for, in one pass from the left, so that an escaped backslash is not
+ * read as the start of the next escape. A tool's result is JSON, and a model quotes what it reads in it.
+ */
+const readEscapes = (text: string) => text.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (whole, code: string) =>
+  code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : "nrt".includes(code) ? " " : '"\\/'.includes(code) ? code : whole);
+/** The shortest quote that says anything, and the shortest part of a quote with an elision. */
+export const QUOTE_CHARS = 8, QUOTE_PART = 12;
+const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(part => part.trim()).filter(Boolean);
+/**
+ * Whether an excerpt holds a quote. The model may not paraphrase evidence: the quote's words have to be the
+ * excerpt's, in order. What may differ is how they are written down: letter case, spacing, and a JSON escape against
+ * the character it stands for (a line break, a quotation mark or a path's backslash inside a command's output).
+ *
+ * elision: a quote may also leave something out, "..." or "…" between parts of QUOTE_PART characters or more that are
+ * each in the excerpt, one after the other. Only where the quote is the support of a lesson in the model's own words
+ * or of a procedure, never where it becomes a note's text or retires a note: what an elision leaves out can be the
+ * word that turns the sentence round ("did not"). For those, quoteRun.
+ *
+ * The escapes and the elision are of 2026-12-18. In a trial with a real model the largest loss of proposed lessons was
+ * a quote that was right and written differently. Of 26 lessons proposed on two servers 10 were left out as
+ * unsupported: 5 had an elision, 2 a real line break or quotation mark where the tool's JSON has an escape, and 3
+ * quoted another result of the run than the one they named (which learning.ts now reads by the quote).
+ */
+export function quoteSupported(excerpt: string, quote: unknown, options: { elision?: boolean } = {}): quote is string {
+  if (typeof quote !== "string" || quote.trim().length < QUOTE_CHARS) return false;
+  // The excerpt as it is written and as it reads; the quote as the model gave it and, should it have copied the escapes, as it reads.
+  const written = plain(excerpt), read = plain(readEscapes(excerpt));
+  const inOrder = (text: string, words: readonly string[]) => {
+    let from = 0;
+    return words.every(part => { const at = text.indexOf(part, from); from = at + part.length; return at >= 0; });
+  };
+  const held = (parts: readonly string[]) => inOrder(written, parts.map(plain)) || inOrder(read, parts.map(plain))
+    || inOrder(read, parts.map(part => plain(readEscapes(part))));
+  if (held([quote])) return true;
+  const parts = options.elision ? quoteParts(quote) : [];
+  return parts.length > 1 && parts.every(part => part.length >= QUOTE_PART) && held(parts);
+}
+/**
+ * The one run of the evidence that stands for a quote where the quote's text is kept: the quote itself, or, of a quote
+ * with an elision, its longest part that the excerpt holds. Null when there is none.
+ */
+export function quoteRun(excerpt: string, quote: string): string | null {
+  if (quoteSupported(excerpt, quote)) return quote.trim();
+  return quoteParts(quote).filter(part => part.length >= QUOTE_PART && quoteSupported(excerpt, part)).sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
 /** App-derived provenance, not a classification supplied by the extraction model. */
 export type LearningEvidenceScope = {
   kind: "browser" | "checks" | "workspace_file";
