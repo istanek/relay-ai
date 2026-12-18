@@ -1,7 +1,7 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
 import { addMessage, createConversation, db, getConversation, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
-import { continueCarriedReport, lastDeliveredTaskRun, listMessages, saveCarriedReport } from "../storage/db";
+import { continueCarriedReport, lastDeliveredTaskRun, listMessages, listRuns, saveCarriedReport } from "../storage/db";
 import { allowedTaskCommands, forgetTaskCommands, releaseTaskCommands, taskCommandHold } from "../storage/db";
 import { storedFiles } from "../tools/taskCommands";
 import { allowedForTask } from "../tools/untrustedContent";
@@ -389,6 +389,10 @@ export const CONTINUE_WAIT_MS = 10 * 60_000;
  * or another scheduled run is working; look again at the next tick, for ten minutes at most. null: count the run as it ended.
  *
  * - Only the occurrence's first run. A continuation is never continued, so an occurrence runs twice at most.
+ * - Only while that run is the newest of its chat. A Continue continues the chat's newest run (bindRunToTask in
+ *   lib/team/taskCoordinator.ts), and a run that started there since, by a message of the user's or for another task, began
+ *   a task of its own (beginTaskInChat): the continuation would be an attempt of that task and not of the occurrence's.
+ *   Until 2026-12-19 it started all the same, as the second attempt of the other task.
  * - Never a run that was stopped, failed or ran out of its budget, and never past an action whose outcome is unknown.
  * - Not while work without the user is paused or its hour is full, not a task the user stopped or paused meanwhile, and
  *   not when a recurring task's next occurrence is already due: that one starts in its place.
@@ -401,6 +405,8 @@ function continuation(task: ScheduledTask, run: AgentRun | null, now: number): "
     const attempt = db().prepare("SELECT attempt_no,parent_run_id FROM task_attempts WHERE run_id=?").get(run.id) as
       { attempt_no: number; parent_run_id: string | null } | undefined;
     if (attempt?.attempt_no !== 1 || attempt.parent_run_id) return null;
+    // The chat has gone on to another task: there is nothing of the occurrence's left there to continue.
+    if (listRuns(run.conversation_id).at(-1)?.id !== run.id) return null;
     if (operationsForRun(run.id).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state))) return null;
     const autonomy = autonomyState(now), recurring = Boolean(task.cron || task.interval_minutes);
     if (autonomy.paused || autonomy.limitReached || (recurring && (!task.enabled || task.next_run <= now))) return null;

@@ -13,6 +13,7 @@ import { changeTask, CONTINUE_WAIT_MS, createTask, scheduledTasks, settleTasks, 
 import { setAutonomyPaused } from "../lib/team/autonomy.ts";
 import { operationsForRun } from "../lib/tools/toolOperations.ts";
 import { RUN_CONTEXT_LABEL } from "../lib/prompt/runContext.ts";
+import { POST as postChat } from "../app/api/chat/route.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -48,6 +49,7 @@ const tick = async () => { tickTasks(0); await settleTasks(); };
 const taskNow = task => scheduledTasks().find(item => item.id === task.id);
 const attempts = conversation => listRuns(conversation.id).map(run => ({ status: run.status,
   ...db().prepare("SELECT attempt_no AS attempt, task_id AS task FROM task_attempts WHERE run_id=?").get(run.id) }));
+const QUESTION = "Kolik je 6 × 7?";
 const context = body => body.messages.filter(message => message.role === "user" && message.content.startsWith(RUN_CONTEXT_LABEL)).map(message => message.content).join("\n");
 
 test("off unless the user turns it on: an interrupted occurrence is counted as before and nothing starts", async () => {
@@ -173,4 +175,56 @@ test("a continuation waits for its model's server, at most ten minutes, and a ta
   globalThis.sparkLocalProbe = { at: Date.now(), running: true };
   await tick();
   assert.equal(listRuns(waiting.conversation.id).length, 1);
+});
+
+// Continue continues the newest run of a chat (bindRunToTask in lib/team/taskCoordinator.ts). Once another run has started
+// in the occurrence's chat, the scheduler's continuation would be an attempt of that run's task and not of the occurrence's.
+test("an occurrence does not continue once the user has written into its chat: a Continue there would continue the user's task", async () => {
+  const { temp, bodies } = await setup(), task = hourly({ same_chat: true });
+  const { conversation, runId } = occurrence(temp, task, "interrupted", { error: "The app stopped during this run." });
+  // The user's message arrives before the scheduler looks at the ended occurrence.
+  const response = await postChat(new Request("http://localhost/api/chat", { method: "POST",
+    body: JSON.stringify({ endpoint: "test", model: "test-model", conversationId: conversation.id, message: { content: QUESTION } }) }));
+  assert.equal(response.status, 200); await response.text();
+  assert.equal(bodies.length, 1);
+  await tick();
+  const runs = attempts(conversation);
+  assert.deepEqual(runs.map(run => [run.status, run.attempt]), [["interrupted", 1], ["completed", 1]], "nothing started after the user's run");
+  assert.notEqual(runs[0].task, runs[1].task);
+  assert.equal(bodies.length, 1, "no request was made without the user");
+  assert.equal(listMessages(conversation.id).filter(row => row.role === "user").at(-1).content, QUESTION, "and no Continue was written into the chat");
+  assert.equal(db().prepare("SELECT count(*) AS n FROM task_events WHERE type='continued_unattended'").get().n, 0);
+  assert.equal(db().prepare("SELECT count(*) AS n FROM scheduled_task_runs WHERE task_id=?").get(task.id).n, 1);
+  const now = taskNow(task);
+  assert.deepEqual([now.active_run, now.last_run, now.consecutive_failures, now.enabled], [null, runId, 1, 1], "the occurrence is counted as it ended");
+});
+
+test("an occurrence that waited for its model's server does not continue once another task has run in its chat meanwhile", async () => {
+  const { temp, bodies } = await setup();
+  // A second connection, the local server, where the first task's model is: a fresh probe says that it does not answer.
+  const local = await fakeProvider((_body, response) => reply(response, { content: "The report goes on." }));
+  cleanups.push(() => local.close());
+  Object.assign(process.env, { LLM_ENDPOINTS: "test,local", LLM_LOCAL_URL: local.url, LLM_LOCAL_TYPE: "openai", LLM_LOCAL_LABEL: "Local",
+    LLAMA_PORT: String(new URL(local.url).port) });
+  globalThis.sparkLocalProbe = { at: Date.now(), running: false };
+  const report = hourly({ name: "Report", endpoint: "local", same_chat: true });
+  const { conversation, runId } = occurrence(temp, report, "needs_review", { error: "Failed checks: report.txt holds the totals." });
+  tickTasks(Date.now()); await settleTasks();
+  assert.equal(taskNow(report).active_run, runId, "the first task waits for its server");
+  // A bot's follow-up in the same chat, on a connection that answers, comes due and runs while the first task waits.
+  const followUp = createTask({ name: "Vendor reply", prompt: "Say whether the vendor replied.", endpoint: "test", model: "test-model",
+    next_run: Date.now() - 10, interval_minutes: 0, bot_id: "researcher" }, conversation.id);
+  tickTasks(Date.now()); await settleTasks();
+  assert.equal(taskNow(followUp).last_run, listRuns(conversation.id).at(-1).id);
+  assert.deepEqual(attempts(conversation).map(run => [run.status, run.attempt]), [["needs_review", 1], ["completed", 1]]);
+
+  // The server answers again. The chat holds the follow-up's task now, so nothing of the first task's is continued.
+  globalThis.sparkLocalProbe = { at: Date.now(), running: true };
+  tickTasks(Date.now()); await settleTasks();
+  const runs = attempts(conversation);
+  assert.deepEqual(runs.map(run => [run.status, run.attempt]), [["needs_review", 1], ["completed", 1]], "no second attempt of the follow-up's task");
+  assert.notEqual(runs[0].task, runs[1].task);
+  assert.deepEqual([local.requests.length, bodies.length], [0, 1]);
+  const now = taskNow(report);
+  assert.deepEqual([now.active_run, now.last_run, now.consecutive_failures], [null, runId, 0], "an answer that needs review was delivered, as without a continuation");
 });

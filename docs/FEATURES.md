@@ -867,8 +867,10 @@ settings**; it is off unless you turn it on), a run that the app's end interrupt
 needing attention, goes on in the same chat as if you had pressed Continue, once for each
 occurrence. It never continues after an action whose outcome is unknown, never a run that was
 stopped, failed or ran out of its limits, and not while work without you is paused or its hour is
-full. The continuation draws on the same request allowance as the run it continues, and the Tasks
-panel says **Waiting to continue** while it waits for a local model that is still loading.
+full. It also does not continue once something else has started in that chat, a message of yours
+or another task's run: the chat has then gone on to other work, and the run stays as it ended. The
+continuation draws on the same request allowance as the run it continues, and the Tasks panel says
+**Waiting to continue** while it waits for a local model that is still loading.
 
 Unless a task continues in one chat, every run opens a chat of its own, and the chat list shows one
 of them for a task: the chat of its last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
