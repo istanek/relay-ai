@@ -686,6 +686,15 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   experience** in Settings → Agent → Advanced settings. A note that the lesson check after a run
   retires, because what the run found contradicted it, is set aside in the same list instead of
   deleted.
+- **Merging notes that say nearly the same** — off unless you turn on **Let the memory upkeep
+  merge similar notes with the bot's model** in Settings → Agent → Advanced settings. After the
+  daily upkeep Relay may then send one short request to a bot's own model, by itself: do these
+  pairs of the bot's notes say the same? A pair that does becomes one note made only of sentences
+  of the two, word for word, and both notes go to the same list, where **Restore** puts them
+  back. An answer with a word of the model's own, or one that leaves a fact out, changes
+  nothing. It never touches a note you wrote, asks about at most five pairs a day, counts toward
+  the hourly limit of work without you, waits behind your chats, does not run while that work is
+  paused, and never asks a model that a server on your machines would have to load first.
 
 If historical notes and task journals prevent the current request from fitting,
 the app leaves those excerpts out of the prompt and tells the agent how to retrieve

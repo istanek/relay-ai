@@ -546,7 +546,9 @@ started, and Continue, are never counted or held.
   `budget_exhausted` with a reason that says so, the task records `unattended_cap_reached`, and the user is told once
   an hour through the attention channel. While the hour has no room the scheduler starts nothing; a due task keeps
   its date. The default of 300 is a brake on a run that loops where nobody watches, about eight times the busiest
-  hour seen when it was chosen, not a measured need.
+  hour seen when it was chosen, not a measured need. A request the app makes by itself outside any run is counted
+  in the same hour (`upkeep_requests`): today that is the memory upkeep's one request a day, where the user turned
+  it on ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)). It is not started while the hour is full or that work is paused.
 - **Pause.** `autonomyPaused` in `harnessSettings`. Nothing of that work starts until it is resumed: a due task and a
   requested run wait. A run that is going is not stopped by a pause.
 - **Its requests wait behind the user's.** Where requests to a model server wait for a place (a local server answers
