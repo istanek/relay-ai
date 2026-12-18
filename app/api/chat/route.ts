@@ -1,4 +1,4 @@
-import { addAttachment, addMessage, db, finishRun, getConversation, listMessages, listRuns, renameConversation, saveContract, savePlan, saveVerification, updateAttachmentFile } from "@/lib/storage/db";
+import { addAttachment, addMessage, db, finishRun, getConversation, listMessages, listRuns, renameConversation, saveVerification, updateAttachmentFile } from "@/lib/storage/db";
 import { summariseTitle } from "@/lib/agent/llm";
 import { readConfig, resolveEndpoint, type Endpoint } from "@/lib/models/provider";
 import { activeRun, beginRun } from "@/lib/agent/runs";
@@ -10,7 +10,7 @@ import { ModelNotOfferedError } from "@/lib/models/modelEndpointError";
 import { executeRun } from "@/lib/agent/execution";
 import { getBot } from "@/lib/team/bots";
 import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/team/botRouting";
-import { resumeTaskOwner } from "@/lib/team/taskCoordinator";
+import { beginTaskInChat, resumeTaskOwner } from "@/lib/team/taskCoordinator";
 import { assertGoogleConversationAccess } from "@/lib/integrations/googleWorkspacePolicy";
 import { discardPendingUploads, isUploadId, ORIGINAL_NOT_KEPT, saveUploads, type AttachmentFileResult } from "@/lib/prompt/attachmentFiles";
 import { harnessSettings } from "@/lib/storage/harnessSettings";
@@ -135,8 +135,8 @@ export async function POST(request: Request) {
       if (pinned) pinCodingConfig(accepted.run.id, pinned);
       if (body.keepCurrentBot === true && !coding) keepRunWithCurrentBot(accepted.run);
       priorCount = listMessages(conversationId).length;
-      if (!resume) { saveContract(conversationId, null); savePlan(conversationId, []); }
-      saveVerification(conversationId, null);
+      // A message that is not a continuation starts a new task. Continue keeps the task's plan and contract; its checks run again.
+      if (resume) saveVerification(conversationId, null); else beginTaskInChat(conversationId);
       const message = addMessage(conversationId, "user", content, { runId: accepted.run.id });
       for (const file of attachments) attachmentRows.push({ file, id: addAttachment(message.id, { ...file,
         save_error: saving ? file.upload ? "Original file copy is pending." : ORIGINAL_NOT_KEPT : "" }) });

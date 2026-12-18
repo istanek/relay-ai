@@ -1,4 +1,4 @@
-import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract } from "../storage/db";
+import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract, savePlan, saveVerification } from "../storage/db";
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { harnessSettings } from "../storage/harnessSettings";
 import type { PlanStep, TaskContract } from "../types";
@@ -136,6 +136,22 @@ export function taskRequestAllowance(runId?: string): { remainingRequests: numbe
 }
 /** The requests this run may still spend; Infinity without a task or a limit. */
 export const usableRequests = (runId?: string): number => taskRequestAllowance(runId)?.usableRequests ?? Infinity;
+
+/**
+ * A new task begins in this chat. The chat keeps its messages, which the task's run reads as its history. The plan, the
+ * contract and the saved verification were the task's before it and go: completion reads all three by the chat
+ * (completionSnapshot in lib/agent/runLoopCompletion.ts), so a task that kept them would be held to checks of work it
+ * was never asked for.
+ *
+ * The chat route calls this for a message that is not a continuation, in the transaction that starts the run. A
+ * Continue does not: it is another attempt of the same task and keeps its plan and its contract. Only its saved
+ * verification goes, because its checks run again.
+ */
+export function beginTaskInChat(conversationId: string) {
+  saveContract(conversationId, null);
+  savePlan(conversationId, []);
+  saveVerification(conversationId, null);
+}
 
 /** Continue inherits the approved task owner. A confirmed handoff also moves
  * the active chat to that bot; historical sender views cannot start work. */
