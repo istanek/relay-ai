@@ -719,6 +719,12 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   learned from when it completed and Jev did not find a problem in its answer: a run Jev supported,
   one Jev reached no conclusion about, and one that had no review. A run that ended **Review
   needed** and a repeating scheduled run teach nothing.
+  A lesson about how to work is kept with the situation it applies to (the line **Applies when:**
+  in the note) and is not kept without one. A way of working of several steps is kept as a
+  learned procedure, which a later task reads when its situation arises, not as one more note.
+  What a bot read on the web, in a search or from an MCP server is not learned from: such results
+  are not shown to the lesson check. Its line in the chat says how many results it was not shown
+  and how many lessons the model proposed that did not become a note, and why.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it

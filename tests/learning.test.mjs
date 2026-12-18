@@ -38,13 +38,13 @@ test("a specialist learns from a single tool result, keeps the lesson kind, and 
   const root = setup(), { conversation, run } = completed(root, "coder"); setLearningEnabled(true, "coder");
   const source = addMessage(conversation.id, "tool", '{"stdout":"Build OK:\\n  npm run build finished in 41s","exitCode":0}', { name: "run_command", state: "done", runId: run.id, botSnapshot: JSON.stringify({ id: "coder" }) });
   const { requests } = await model(JSON.stringify({ lessons: [
-    { kind: "method", topic: "build check", note: "Po úpravě build skriptu stačí spustit npm run build; trvá asi 41 sekund a hlásí Build OK.", sourceId: source.id, quote: "NPM RUN BUILD   finished in 41s" },
+    { kind: "method", topic: "build check", note: "Po úpravě build skriptu stačí spustit npm run build; trvá asi 41 sekund a hlásí Build OK.", cue: "Po úpravě build skriptu", sourceId: source.id, quote: "NPM RUN BUILD   finished in 41s" },
     { kind: "workspace", topic: "invented", note: "This lesson has no supporting quote and must not be saved at all.", sourceId: source.id, quote: "something the tool never printed" },
   ], retire: [] }));
   const outcome = await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "coder");
   assert.deepEqual([outcome.status, outcome.saved, outcome.retired], ["saved", 1, 0]);
   const notes = listAgentMemories(root, "", "coder");
-  assert.equal(notes.length, 1); assert.match(notes[0].key, /^learned:build check:/); assert.match(notes[0].value, /^Agent-derived method lesson \(recheck before reuse\): Po úpravě/);
+  assert.equal(notes.length, 1); assert.match(notes[0].key, /^learned:build check:/); assert.match(notes[0].value, /^Agent-derived method lesson \(recheck before reuse\): Po úpravě.*\nApplies when: Po úpravě build skriptu\n/);
   assert.equal(listAgentMemories(root, "", "spark").length, 0, "Lessons belong to the bot that did the work.");
   const sent = JSON.parse(requests[0].messages.at(-1).content);
   assert.equal(sent.bot, "coder"); assert.equal(sent.evidence.length, 1); assert.equal(sent.evidence[0].id, source.id); assert.deepEqual(sent.existing, []);

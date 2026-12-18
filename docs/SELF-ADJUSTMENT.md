@@ -74,6 +74,98 @@ One record a model and kind of work: while a record exists, whatever its state, 
 that model's thinking in that work by itself. A record made before the two kinds of work were told apart covers
 both. **Forget** removes a record that no longer applies and lets Relay decide afresh.
 
+## What a lesson after a run is kept as
+
+After a run, one bounded request to the bot's own model asks what the run taught (`lib/memory/learning.ts`;
+automatic learning, a switch for each bot). A lesson is kept only with an exact quote from a tool result of that
+run. Two more rules shape what is kept (`lib/memory/lessonShape.ts`). They follow the experience library of
+[Harness²](https://github.com/google-research/harness2), which stores each lesson as a cue, the lesson, its evidence
+and a confidence. The confidence was tried here too and taken out again; the trial below says why.
+
+| Rule | What it does |
+|---|---|
+| A cue | A lesson about how to work (kind `method`) names the shape of situation it applies to, as a pattern that can occur in another task. It is the line `Applies when:` of the note. A method lesson without a cue is not kept. A cue does not count when it only repeats the lesson's topic or text, is shorter than 12 or longer than 160 characters, or takes more than 600 characters together with the lesson. Recall reads a note cue first. |
+| A procedure before a note | The request tells the model to keep a way of working of several steps as the run's one procedure. A method lesson of the same answer is not kept when at least 60% of its words are in a procedure that a later run can read, which is one whose source run passed its checks. Beside a procedure that stayed a proposal the lesson is kept, because no run is given a proposal. |
+
+- A workspace fact, a correction of yours and a note about the team need no cue. A cue they have is kept.
+- A note the app writes in its own words has no cue: an observed failure, and what was read in a browser, in a file
+  or in the record of the checks. The model's wording is not kept there.
+- The request also says that an empty answer is expected, that a workspace lesson states the fact itself, and that
+  a lesson too general to change anything or too specific to apply again is left out. The app does not check
+  whether a model keeps to that.
+- Nothing here is tried by running a task again. A lesson stays a hypothesis, and its first words say "recheck
+  before reuse". Trying a change on a recorded task before keeping it belongs to the second tier, which is not
+  built.
+- Notes written before this have no cue and stay as they are.
+
+**Text from outside is no evidence.** A result that is text from outside the conversation is not shown to the lesson
+check at all: a fetched page, a web or X search, an MCP server's answer, another Chrome tab, the team board, and the
+result of any tool the registry does not know (`outsideEvidence` in `lib/memory/learningEvidence.ts`, by the tool's
+own entry in `lib/tools/toolRegistry.ts`). So it supports no lesson, retires no note and is no evidence of a
+procedure, in the model's words or as a quote, and an error of such a tool is its text too. The record of the lesson
+check in the chat says how many results were left out. Until this, a lesson could rest on such a result in the
+model's own words.
+
+- A browser result is kept as an observation in the app's own words, as before, and Jev's review was never evidence.
+- A chat with Google sources is not learned from at all, as before.
+- Not covered: a result of another tool that repeats outside text, such as the output of a command the model ran
+  after it read a page. The app's rule for actions after outside content (`lib/tools/untrustedContent.ts`) is about
+  the whole task; the lesson check looks at each result's own tool.
+
+**What is left out is said.** The record of the lesson check in the chat counts the lessons the model proposed that did
+not become a note, by why: already known, without a situation, said by the procedure, not supported by its quote, of
+a kind its evidence does not allow, not well-formed. A check that keeps less than it did can be seen there.
+
+**A trial with a real model, 18 December 2026.** Twelve finished runs of the owner's were put to the lesson check with
+the request as it was in 3.2.0 and with the request above, by one model on two servers (the trial's files are not in
+the repository). On each server the newer request proposed fewer lessons (13 against 22, and 18 against 25), left
+fewer notes at the end (4 against 10, and 7 against 8) and more often answered with nothing (5 against 2 of 12, and 4
+against 0). The runs it answered with nothing were a reminder, a one-line command and the fourth repeat of one task.
+Every method lesson came with a cue (17 of 17), so none was lost for want of one. Two faults showed, and both are
+changed since:
+
+- A failure that the model called a method lesson was dropped, because a lesson's kind has to go with its evidence,
+  and the observed failure went with it. What a failed call printed is now kept as an observed failure whatever the
+  model calls the lesson; its words and its cue are still not kept.
+- The same lesson came back as another note from a later run of the same kind of task. A lesson is now left out when
+  four fifths of its longer words are in a note the bot already has, a method lesson also when three fifths are in a
+  method note it has, and the request says not to repeat an existing note in any wording or language. The same lesson
+  in another language is still not seen by the app.
+
+The same twelve runs were put to the check again after these two changes. Notes at the end: 5 against 4 on the first
+server, 9 against 7 on the second. The observed failure was kept where the case arose, one lesson was left out as
+known, and one pair of the same method in two languages remained. The record of what was left out then showed the
+largest loss: 6 and 4 proposed lessons, of 11 and 15, whose quote was not found in its evidence. Read against the
+evidence of those runs, the ten were right and written or named differently: five joined two exact parts with "...",
+two had a real line break or quotation mark where the command's stored output has an escape, and three quoted
+another result of the run than the one they named. So the quote check changed (`quoteSupported` and `quoteRun` in
+`lib/memory/learningEvidence.ts`):
+
+| A quote may differ from its evidence by | Where |
+|---|---|
+| Letter case and spacing | Everywhere, as before |
+| A JSON escape against the character it stands for | Everywhere |
+| An elision, "..." or "…", between parts of twelve characters or more that are each in the evidence, in order | Only where the quote supports a lesson in the model's own words, or a procedure |
+| Which result it names | A lesson rests on the result of the run that holds its quote |
+
+Its words still have to be the evidence's own, in order. Where the quote becomes the note's text (an observed
+failure, a file, checks or browser observation) and where it retires a note, it has to be one run of the evidence,
+because what an elision leaves out can be the word that turns the sentence round; of a quote with an elision the
+longest part that is there is kept.
+
+A third pass over the same runs, with the quote check as above: the lessons left out as unsupported fell from 6 and
+4 to 1 and 1, and the notes at the end were 6 and 7. What remained was one method kept three times on the second
+server, twice in English and once in Czech. The two in English shared 0.62 of their longer words, under the four
+fifths; that is where the three fifths for a method lesson against a method note come from, and that rule has not
+met a model.
+
+The trial also showed what did not work. The lesson check at first asked the model how sure each lesson was and wrote
+the word into the note. The model said high in 24 of 31 lessons and nothing in the app read the word, so it was taken
+out again: the request no longer asks for it and a note does not carry it. And no procedure of those runs was a
+checked one, so "a procedure before a note" did not act once.
+
+The tests are in `tests/lesson-shape.test.mjs` and `tests/outside-lessons.test.mjs`.
+
 ## The upkeep of memory: notes are set aside, never deleted
 
 A bot keeps up to a hundred notes for a workspace and a hundred for all chats. Until this existed nobody looked

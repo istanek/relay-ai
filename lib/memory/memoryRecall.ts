@@ -1,6 +1,7 @@
 import { listAgentMemories, memorySafeText } from "./agentMemory";
 import { applicableProcedure, listLearnedProcedures } from "./learnedProcedures";
 import { rankMemory } from "./memoryRanking";
+import { recallText } from "./lessonShape";
 import { db, getRun, getSetting, listMessages } from "../storage/db";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
@@ -15,7 +16,8 @@ export function currentMemoryRequest(conversationId: string) { return listMessag
 
 function candidates(root: string, botId: string) {
   return [
-    ...listAgentMemories(root, "", botId).map(note => ({ id: note.id, text: `${note.key}\n${note.value}` })),
+    // A learned note is read cue first, so that the 300 characters a selecting model is shown say what the note is for.
+    ...listAgentMemories(root, "", botId).map(note => ({ id: note.id, text: recallText(note.key, note.value) })),
     ...listLearnedProcedures(root, botId).filter(applicableProcedure)
       .map(item => ({ id: procedureReference(item.id, item.revision), text: `${item.title}\n${item.when}\n${item.steps.join("\n")}` })),
     ...listProjectKnowledge(root).map(item => ({ id: projectKnowledgeReference(item.id, item.revision), text: `${item.title}\n${item.content}` })),

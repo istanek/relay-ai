@@ -188,7 +188,7 @@ test("malformed extraction is formatted once and still requires original evidenc
   const root = setup(), t = task(root), source = result(t, "Renderer checks run through npm run verify-renderer.");
   let calls = 0;
   const requests = await model(() => ++calls === 1 ? "Invalid JSON without any object" : JSON.stringify({ lessons: [
-    { kind: "method", topic: "checks", note: "Renderer checks run through npm run verify-renderer.", sourceId: source.id, quote: "npm run verify-renderer" },
+    { kind: "method", topic: "checks", note: "Renderer checks run through npm run verify-renderer.", cue: "Before reporting a renderer change", sourceId: source.id, quote: "npm run verify-renderer" },
     { kind: "method", topic: "invented", note: "Invented lesson must not survive a formatting repair.", sourceId: source.id, quote: "Invented supporting evidence" },
   ] }));
   const learned = await learnFromRun(t.conversation.id, t.run.id, root, resolveEndpoint("test"), "test");
