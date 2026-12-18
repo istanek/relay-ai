@@ -129,6 +129,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   stays as you left it: closed until you press **Team** in the header, and open on Team for the next request when you
   had it open. A file or page the agent shows is kept for its tab and does not open the panel either. **Open this
   view when a task starts**, at the foot of the Team view, brings the earlier behaviour back.
+- **A scheduled task can be allowed single commands.** A scheduled run that has read a web page, search results or
+  an MCP result waits for you before every command, and the only way round that was the task's switch **Run commands
+  without waiting for me**, which gives the protection up for the whole task. In Auto mode the card of such a command
+  now has a third answer, **Approve and allow for this task**: the task's later runs then run that exact command
+  without waiting, and nothing else. The command stays bound to the files it names in the task's folder and waits
+  again when one changes. All of a task's allowed commands wait again once a run that had read outside content writes
+  a script, until you lift that hold. They are listed under the task in Tasks, where you remove them. Commands that
+  always ask, a chat with Gmail, Drive or Calendar content and Ask mode ask as before.
 
 ## Published releases
 
