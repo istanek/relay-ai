@@ -672,6 +672,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   the same lesson check, how each of them ended (who, on which part, how it ended, after how
   long), and may keep one note about who suited which kind of part. It makes no extra model
   request, and the note is a single task's observation, to be rechecked like any other.
+  A lesson about how to work is kept with the situation it applies to (the line **Applies when:**
+  in the note) and is not kept without one. The note also says how sure the model was; "high"
+  stands only for a task whose checks passed. A way of working of several steps is kept as a
+  learned procedure, which a later task reads when its situation arises, not as one more note.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it

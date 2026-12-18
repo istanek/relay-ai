@@ -177,6 +177,8 @@ Known debt: some evidence rules still name the tools whose results they read (se
 - **Scheduled tasks** (`lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`) start runs through the same `executeRun`.
 - **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
   `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
+  A lesson about how to work is kept with the situation it applies to and the model's confidence, and gives way to a
+  procedure that says the same (`lib/memory/lessonShape.ts`; [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
 
 ## 6. The harness core
 

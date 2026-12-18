@@ -74,6 +74,33 @@ One record a model and kind of work: while a record exists, whatever its state, 
 that model's thinking in that work by itself. A record made before the two kinds of work were told apart covers
 both. **Forget** removes a record that no longer applies and lets Relay decide afresh.
 
+## What a lesson after a run is kept as
+
+After a run, one bounded request to the bot's own model asks what the run taught (`lib/memory/learning.ts`;
+automatic learning, a switch for each bot). A lesson is kept only with an exact quote from a tool result of that
+run. Three more rules shape what is kept (`lib/memory/lessonShape.ts`). They follow the experience library of
+[Harness²](https://github.com/google-research/harness2), which stores each lesson as a cue, the lesson, its evidence
+and a confidence.
+
+| Rule | What it does |
+|---|---|
+| A cue | A lesson about how to work (kind `method`) names the shape of situation it applies to, as a pattern that can occur in another task. It is the line `Applies when:` of the note. A method lesson without a cue is not kept. A cue does not count when it only repeats the lesson's topic or text, is shorter than 12 or longer than 160 characters, or takes more than 600 characters together with the lesson. Recall reads a note cue first. |
+| A confidence | The model says `high`, `medium` or `low`, and the note's first line says it. The app only lowers it: `high` stands for a run whose acceptance checks all passed and is `medium` for any other. |
+| A procedure before a note | The request tells the model to keep a way of working of several steps as the run's one procedure. A method lesson of the same answer is not kept when at least 60% of its words are in a procedure that a later run can read, which is one whose source run passed its checks. Beside a procedure that stayed a proposal the lesson is kept, because no run is given a proposal. |
+
+- A workspace fact, a correction of yours and a note about the team need no cue. A cue they have is kept.
+- A note the app writes in its own words has neither a cue nor a confidence: an observed failure, and what was read
+  in a browser, in a file or in the record of the checks. The model's wording is not kept there.
+- The request also says that an empty answer is expected, that a workspace lesson states the fact itself, and that
+  a lesson too general to change anything or too specific to apply again is left out. The app does not check
+  whether a model keeps to that.
+- Nothing here is tried by running a task again. A lesson stays a hypothesis, and its first words say "recheck
+  before reuse". Trying a change on a recorded task before keeping it belongs to the second tier, which is not
+  built.
+- Notes written before this have no cue and stay as they are.
+
+The tests are in `tests/lesson-shape.test.mjs`.
+
 ## The upkeep of memory: notes are set aside, never deleted
 
 A bot keeps up to a hundred notes for a workspace and a hundred for all chats. Until this existed nobody looked

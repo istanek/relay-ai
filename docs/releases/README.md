@@ -9,7 +9,15 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the change below. A change made after a release is listed here until the next one.
+
+- **A lesson says when it applies.** After a run a bot may keep up to three lessons. A lesson about how to work is
+  now kept with the situation it applies to, on the line "Applies when:" of the note, and is not kept without one.
+  The note also says how sure the model was, and "high" stands only for a run whose acceptance checks passed. A way
+  of working of several steps is kept as the run's learned procedure, which a later run reads when its situation
+  arises, and a lesson that only repeats such a procedure is no longer kept beside it. Recall reads a note by its
+  situation first. Notes written before this stay as they are. The rules are in
+  [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
 
 ## Published releases
 
