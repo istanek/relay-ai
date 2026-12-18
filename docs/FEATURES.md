@@ -683,7 +683,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   editable in its profile. A bot that gave a task's parts to two or more teammates also reads, in
   the same lesson check, how each of them ended (who, on which part, how it ended, after how
   long), and may keep one note about who suited which kind of part. It makes no extra model
-  request, and the note is a single task's observation, to be rechecked like any other.
+  request, and the note is a single task's observation, to be rechecked like any other. A run is
+  learned from when it completed and Jev did not find a problem in its answer: a run Jev supported,
+  one Jev reached no conclusion about, and one that had no review. A run that ended **Review
+  needed** and a repeating scheduled run teach nothing.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it

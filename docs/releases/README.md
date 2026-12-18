@@ -110,6 +110,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
 - **File names and identifiers stand out in answers.** Inline code in an answer had only a faint grey background
   and was easy to miss in a sentence. It is now tinted orange and outlined, in every theme (a darker orange on the
   light one, for contrast). Code blocks are unchanged.
+- **A bot also learns from a run Jev was undecided about.** With Jev on, a completed run was learned from only
+  when Jev supported its answer. Jev reaches no conclusion about many answers, so in the owner's trial one
+  completed run in four taught anything, and a bot with Jev on learned less than one without it. A run Jev could
+  not decide is now learned from like a run without Jev. A run Jev found a problem in still teaches nothing. A
+  lesson rests on an exact quote of what a tool returned and is marked to be rechecked before it is used.
 
 ## Published releases
 
