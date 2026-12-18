@@ -9,13 +9,15 @@ import { saveLearnedProcedure, type LearnedProcedure } from "./learnedProcedures
 import { coveredByProcedure, lessonConfidence, lessonCue, lessonValue, LESSON_CHARS } from "./lessonShape";
 import { NOTHING_PROMPT, PROCEDURE_FIRST_PROMPT, SHAPE_PROMPT } from "./lessonShape";
 import { log } from "../platform/log";
-import { learningEvidenceScope, learningRequestIndex, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
+import { learningEvidenceScope, learningRequestIndex, outsideEvidence, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
 import { BOOKKEEPING_TOOLS, RUN_RECORDS } from "../tools/toolRegistry";
 
 export function learningEnabled(botId = "spark") { return (getSetting(`memory.automaticLearning.${memoryBotId(botId)}`) ?? getSetting("memory.automaticLearning") ?? process.env.AGENT_AUTO_LEARN ?? "true") === "true"; }
 export function setLearningEnabled(enabled: boolean, botId = "spark") { setSetting(`memory.automaticLearning.${memoryBotId(botId)}`, String(enabled)); }
 
 export type LearningOutcome = { saved: number; retired: number; procedures?: number; procedureNotes?: { id: string; title: string; status: string; steps: string[]; checks: string[] }[]; retiredNotes?: string[];
+  /** What the lesson check was not shown. outside: results that are text from outside the conversation (outsideEvidence). */
+  leftOut?: { outside?: number };
   status: "saved" | "no-new-lessons" | "nothing-to-learn" | "disabled" | "history-only" | "account-history-only" | "unavailable" };
 export const LESSON_KINDS = ["workspace", "method", "correction", "failure", "team"] as const;
 /** Harness bookkeeping rows are not evidence about the task; the memory tools would make the agent learn from its own notes. */
@@ -85,6 +87,8 @@ export type LearningSnapshot = {
   previous: AgentMemoryEntry[];
   /** Whether the run's acceptance checks all passed: what a lesson's "high" confidence needs (lib/memory/lessonShape.ts). */
   verified?: boolean;
+  /** How many of the run's results were text from outside the conversation and are not among the evidence. */
+  outside?: number;
 };
 
 const correction = /\b(?:remember|prefer|instead|actually|always|never|correction|do not|don't)\b|(?:zapamatuj|pamatuj si|uprednost|preferuj|rad[eě]ji|nam[ií]sto|nepou[zž][ií]vej|pou[zž][ií]vej|opravuji|spr[aá]vn[eě] je|p[rř][ií][sš]t[eě])/i;
@@ -110,7 +114,11 @@ export function prepareRunLearning(conversationId: string, runId: string, worksp
   if (!run || !["completed", "failed"].includes(run.status) || run.conversation_id !== conversationId) return { saved: 0, retired: 0, status: "history-only" };
   const rows = messagesForMemoryBot(runId, botId);
   const requests = learningRequestIndex(rows);
-  const evidence: LearningSnapshot["evidence"] = rows.filter(row => row.role === "tool" && ["done", "error"].includes(row.state) && !BOOKKEEPING.has(row.name))
+  const results = rows.filter(row => row.role === "tool" && ["done", "error"].includes(row.state) && !BOOKKEEPING.has(row.name));
+  // Text from outside the conversation supports nothing here: it is not shown to the lesson check (outsideEvidence).
+  const outside = results.filter(row => outsideEvidence(row.name)).length, leftOut = outside ? { leftOut: { outside } } : {};
+  if (outside) log("info", "memory.outside_results_left_out", { runId, botId, results: outside });
+  const evidence: LearningSnapshot["evidence"] = results.filter(row => !outsideEvidence(row.name))
     .filter(row => run.status === "completed" || failedTool(row.content, row.state)).slice(-16)
     .map(row => ({ id: row.id, tool: row.name, excerpt: memorySafeText(row.content).slice(0, 2400), kind: failedTool(row.content, row.state) ? "failure" : "result",
       scope: learningEvidenceScope({ ...row, content: memorySafeText(row.content) }, requests) }));
@@ -125,11 +133,11 @@ export function prepareRunLearning(conversationId: string, runId: string, worksp
   // The owner of a completed task with a team also reads how its teammates ended (teamRecord).
   const team = run.status === "completed" && botId === runMemoryBot(runId) ? teamRecord(runId) : "";
   if (team) evidence.push({ id: `team-record-${runId}`, tool: TEAM_RECORD, excerpt: team, kind: "team" });
-  if (!evidence.length) return { saved: 0, retired: 0, status: run.status === "failed" ? "history-only" : "nothing-to-learn" };
+  if (!evidence.length) return { saved: 0, retired: 0, status: run.status === "failed" ? "history-only" : "nothing-to-learn", ...leftOut };
   const previous = listAgentMemories(workspace, "", botId);
   return { conversationId, runId, workspace, endpoint: { ...endpoint }, model, botId, outcome: run.status,
     request: memorySafeText(rows.filter(row => row.role === "user").at(-1)?.content || "").slice(0, 1500), evidence, previous: structuredClone(previous),
-    verified: checksPassed(run.receipt) };
+    verified: checksPassed(run.receipt), ...(outside ? { outside } : {}) };
 }
 
 export async function learnFromRun(conversationId: string, runId: string, workspace: string, endpoint: Endpoint, model: string, signal?: AbortSignal, botId = runMemoryBot(runId)): Promise<LearningOutcome> {
@@ -228,7 +236,8 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
         exportAgentMemories(botId); retired++; retiredNotes.push(note.key);
       } catch { /* A note that cannot be moved stays where it is. */ }
     }
-    return { saved, retired, procedures: savedProcedures, procedureNotes, retiredNotes, status: saved || retired || savedProcedures ? "saved" : "no-new-lessons" };
+    return { saved, retired, procedures: savedProcedures, procedureNotes, retiredNotes, status: saved || retired || savedProcedures ? "saved" : "no-new-lessons",
+      ...(snapshot.outside ? { leftOut: { outside: snapshot.outside } } : {}) };
   } catch (error) {
     signal?.throwIfAborted();
     // Error messages may contain fragments of rejected JSON. Log the category only, never private note text.

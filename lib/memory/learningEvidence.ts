@@ -1,6 +1,21 @@
 import type { MessageRow } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
+import { toolSpec } from "../tools/toolRegistry";
+
+/**
+ * Whether a tool's result is text from outside the conversation, by the tool's own entry in the registry (outsideText
+ * "always": a fetched page, a web or X search, an MCP server's answer, another Chrome tab, the team board, and any tool
+ * the registry does not know). Such a result supports no lesson, no retirement and no procedure. It is not shown to the
+ * lesson check at all, so nothing a page or a server said reaches a bot's memory through it, in the model's words or
+ * as a quote. An error of such a tool is its text too.
+ *
+ * The browser is not counted here: its result is kept as an observation in the app's own words, as it was
+ * (scopedLearningContent). Google tools need no word here: a chat with Google sources is not learned from at all.
+ * What this does not cover: a result of another tool that repeats outside text, such as the output of a command the
+ * model ran after reading a page.
+ */
+export const outsideEvidence = (tool: string): boolean => tool !== "browser" && toolSpec(tool).outsideText === "always";
 
 /** App-derived provenance, not a classification supplied by the extraction model. */
 export type LearningEvidenceScope = {

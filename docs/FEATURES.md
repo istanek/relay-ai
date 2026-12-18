@@ -676,6 +676,8 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   in the note) and is not kept without one. The note also says how sure the model was; "high"
   stands only for a task whose checks passed. A way of working of several steps is kept as a
   learned procedure, which a later task reads when its situation arises, not as one more note.
+  What a bot read on the web, in a search or from an MCP server is not learned from: such results
+  are not shown to the lesson check, and its line in the chat says how many were left out.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it

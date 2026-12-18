@@ -9,7 +9,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-The source is ahead of 3.2.0 by the change below. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the changes below. A change made after a release is listed here until the next one.
 
 - **A lesson says when it applies.** After a run a bot may keep up to three lessons. A lesson about how to work is
   now kept with the situation it applies to, on the line "Applies when:" of the note, and is not kept without one.
@@ -18,6 +18,11 @@ The source is ahead of 3.2.0 by the change below. A change made after a release 
   arises, and a lesson that only repeats such a procedure is no longer kept beside it. Recall reads a note by its
   situation first. Notes written before this stay as they are. The rules are in
   [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **A lesson is not learned from text from outside.** After a run, a lesson could rest on what a fetched page, a web
+  search or an MCP server had said, written in the model's own words, and stay in the bot's memory as its own
+  finding. Such results are no longer shown to the lesson check at all, so they support no lesson, retire no note
+  and are no evidence of a learned procedure. The line of the lesson check in the chat says how many results were
+  left out. A result of another tool that repeats such text, such as the output of a command, is not covered.
 
 ## Published releases
 

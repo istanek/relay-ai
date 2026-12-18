@@ -99,7 +99,21 @@ and a confidence.
   built.
 - Notes written before this have no cue and stay as they are.
 
-The tests are in `tests/lesson-shape.test.mjs`.
+**Text from outside is no evidence.** A result that is text from outside the conversation is not shown to the lesson
+check at all: a fetched page, a web or X search, an MCP server's answer, another Chrome tab, the team board, and the
+result of any tool the registry does not know (`outsideEvidence` in `lib/memory/learningEvidence.ts`, by the tool's
+own entry in `lib/tools/toolRegistry.ts`). So it supports no lesson, retires no note and is no evidence of a
+procedure, in the model's words or as a quote, and an error of such a tool is its text too. The record of the lesson
+check in the chat says how many results were left out. Until this, a lesson could rest on such a result in the
+model's own words.
+
+- A browser result is kept as an observation in the app's own words, as before, and Jev's review was never evidence.
+- A chat with Google sources is not learned from at all, as before.
+- Not covered: a result of another tool that repeats outside text, such as the output of a command the model ran
+  after it read a page. The app's rule for actions after outside content (`lib/tools/untrustedContent.ts`) is about
+  the whole task; the lesson check looks at each result's own tool.
+
+The tests are in `tests/lesson-shape.test.mjs` and `tests/outside-lessons.test.mjs`.
 
 ## The upkeep of memory: notes are set aside, never deleted
 
