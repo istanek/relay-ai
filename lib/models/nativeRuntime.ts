@@ -54,6 +54,20 @@ export async function cudaVersion(signal: AbortSignal) {
     return null;
   }
 }
+/** 13.05 -> "13.5": a CUDA version as a driver and a build's name write it. */
+const cudaName = (version: number) => `${Math.floor(version)}.${Math.round((version % 1) * 100)}`;
+/**
+ * The CUDA version a build may need on this machine: what the driver reports, or what the engine this app installed
+ * here was built for when that is higher. Such an engine was activated only after it had listed a CUDA device, so a
+ * build for the same CUDA runs here whatever number the driver reports. The owner's driver reported 13.4 beside a
+ * working cuda-13.5 engine (2026-12-18), every newer build needed 13.5, and no update was ever offered. A machine
+ * whose driver reports nothing stays on CPU builds, and install() still checks that the new build lists a CUDA
+ * device before it replaces the one in use.
+ */
+export function usableCuda(driver: number | null, installed: Pick<InstalledRuntime, "managed" | "backend"> | null = installedRuntime()): number | null {
+  const built = installed?.managed ? installed.backend.match(/^cuda-(\d+)\.(\d+)$/) : null;
+  return driver === null || !built ? driver : Math.max(driver, Number(built[1]) + Number(built[2]) / 100);
+}
 export function chooseWindowsAssets(releases: Release[], arch: string, cuda: number | null) {
   if (!["arm64", "x64"].includes(arch)) throw new Error("No native Windows build for this architecture.");
   for (const release of releases) {
@@ -74,7 +88,16 @@ export function chooseWindowsAssets(releases: Release[], arch: string, cuda: num
       return { release: release.tag_name, backend: candidate.backend, assets };
     }
   }
-  throw new Error(cuda === null ? `No verified native Windows ${arch} CPU release is available.` : `No verified native Windows ${arch} CUDA release matches this driver. Update the NVIDIA driver or choose your own compatible llama-server executable.`);
+  if (cuda === null) throw new Error(`No verified native Windows ${arch} CPU release is available.`);
+  // What the newest build needs, so the reason names both numbers: "matches this driver" alone sent the owner to
+  // Check again, which could only say it again.
+  const name = new RegExp(`-bin-win-cuda-(\\d+)\\.(\\d+)-${arch}\\.zip$`);
+  const needed = releases.filter(release => !release.draft && /^b\d+$/.test(release.tag_name) && Array.isArray(release.assets))
+    .map(release => release.assets.flatMap(asset => { const match = asset.name.match(name); return match ? [Number(match[1]) + Number(match[2]) / 100] : []; }))
+    .find(versions => versions.length);
+  const numbers = needed ? `: the newest builds need CUDA ${cudaName(Math.min(...needed))} and this machine supports up to ${cudaName(cuda)}` : "";
+  throw new Error(`No verified native Windows ${arch} CUDA release matches this driver${numbers}.`
+    + " Update the NVIDIA driver or choose your own compatible llama-server executable.");
 }
 /**
  * What to say when GitHub says no. The catalog is read unauthenticated, which is sixty requests an hour from this
@@ -203,7 +226,7 @@ async function install(signal: AbortSignal) {
   try {
     update({phase:"checking",message:`Checking native Windows ${arch} runtime and NVIDIA driver`});
     if (!runtimeSupport("llama").automatic) throw new Error(runtimeSupport("llama").reason);
-    const cuda = await cudaVersion(signal);
+    const cuda = usableCuda(await cudaVersion(signal));
     const response = await officialFetch("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",signal);
     const releases = await response.json(); if (!Array.isArray(releases)) throw new Error("Invalid official runtime catalog.");
     const selected = chooseWindowsAssets(releases,arch,cuda);
@@ -303,7 +326,7 @@ export async function latestRuntime(signal?: AbortSignal, fresh = false): Promis
       return null;
     }
     // The same choice the installer would make, so "newer available" never offers a build this machine cannot use.
-    const chosen = chooseWindowsAssets(releases, nativeArchitecture(), await cudaVersion(controller.signal).catch(() => null));
+    const chosen = chooseWindowsAssets(releases, nativeArchitecture(), usableCuda(await cudaVersion(controller.signal).catch(() => null)));
     // When it was published, not just which number it is: upstream ships several builds a day, so "newer exists" is
     // true within hours of any install and says nothing about whether the gap is worth acting on.
     const published = (releases as { tag_name?: string; published_at?: string }[]).find(item => item.tag_name === chosen.release)?.published_at;
