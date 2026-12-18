@@ -261,8 +261,8 @@ test("worker parent grants remain attached when its evidence is recalled into an
   });
 });
 
-// The one reading of a Google account outside a run (lib/team/mailTrigger.ts; a proposal of 2026-12-18 that waits for
-// the owner's sign-off): which accounts a scheduled task's mail condition may ask Gmail about.
+// The one reading of a Google account outside a run (lib/team/mailTrigger.ts; the owner's sign-off of 2026-12-18):
+// which accounts a scheduled task's mail condition may ask Gmail about.
 test("a task's mail condition may ask only the accounts pinned at its last save whose mail its bot may read now", () => {
   const { account, save } = setup();
   assert.deepEqual(googleTaskMailAccounts("never-saved", "spark"), [], "a task that was never saved here, as an imported one, has no pin");

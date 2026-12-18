@@ -571,9 +571,9 @@ page's words (no scripts, styles, comments or markup), nothing of the page itsel
 
 **A task that runs only when new mail arrived.** The third condition is a Gmail search (`lib/team/mailTrigger.ts`),
 for example `from:billing@example.com`. At each scheduled time the scheduler asks Gmail itself, without a model and
-without a run, which messages match the search and arrived since the last check. **This is a proposal that waits for
-the owner's sign-off** (2026-12-18): it is the one reading of a Google account outside an agent run, and
-`googleTaskMailAccounts` in `lib/integrations/googleWorkspacePolicy.ts` says which accounts it may ask.
+without a run, which messages match the search and arrived since the last check. It is the one reading of a Google account outside
+an agent run (owner's sign-off, 2026-12-18), and `googleTaskMailAccounts` in
+`lib/integrations/googleWorkspacePolicy.ts` says which accounts it may ask.
 
 - What is asked: for each such account, the ids of the matching messages, at most 50, through the read-only client
   every Gmail tool uses (`googleApiRequest`). No subject, sender, snippet or body is asked for, kept or told.
