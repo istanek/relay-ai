@@ -727,8 +727,9 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   retires the old note, the new one takes its place in one step, and the old one is set aside,
   where **Restore** puts it back.
   What a bot read on the web, in a search or from an MCP server is not learned from: such results
-  are not shown to the lesson check. Its line in the chat says how many results it was not shown
-  and how many lessons the model proposed that did not become a note, and why.
+  are not shown to the lesson check, and neither is such a result when the bot reads it again from
+  the chat's records or from a past chat. Its line in the chat says how many results it was not
+  shown and how many lessons the model proposed that did not become a note, and why.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it

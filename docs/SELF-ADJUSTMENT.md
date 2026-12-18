@@ -108,9 +108,24 @@ model's own words.
 
 - A browser result is kept as an observation in the app's own words, as before, and Jev's review was never evidence.
 - A chat with Google sources is not learned from at all, as before.
+- **A recall of such a result is such a result.** A page read again through `obs_recall` is a result of
+  `obs_recall`, which the registry does not mark as outside text, so the page's words still reached the lesson check
+  and a bot's memory. A recall is now read by what it returned, where the app's own records name the tool
+  (`outsideResults` in `lib/memory/learningEvidence.ts`): `obs_recall` names the tool of the archived result;
+  `history_recall`, asked for one message by its id, returns that message, and otherwise shows each tool result under
+  a line with its tool; `session_search` gives each excerpt's tool. A recall of a recall is followed. A recall that
+  returned an outside tool's result is left out and counted like that result. A recall of a command's output or of a
+  file is evidence as before. A recalled browser result is left out too, because nothing keeps it as an observation
+  in the app's words. This tightens the rule above. An independent review of the code on 18 December 2026 raised it
+  as a question of design, not as a defect.
+- Not established by those records, and so not covered: a page of a `history_recall` search that begins inside a
+  long message (the line that names the message is on the page before), an excerpt of a recall made in another chat,
+  a recalled result of a tool the registry no longer knows, and an archive that is no tool's result (the model's own
+  call arguments, the request a coding teammate was given).
 - Not covered: a result of another tool that repeats outside text, such as the output of a command the model ran
-  after it read a page. The app's rule for actions after outside content (`lib/tools/untrustedContent.ts`) is about
-  the whole task; the lesson check looks at each result's own tool.
+  after it read a page, or an answer in recalled history. The app's rule for actions after outside content
+  (`lib/tools/untrustedContent.ts`) is about the whole task; the lesson check looks at each result's own tool and,
+  for a recall, at the tool of what it returned.
 
 **What is left out is said.** The record of the lesson check in the chat counts the lessons the model proposed that did
 not become a note, by why: already known, without a situation, said by the procedure, not supported by its quote, of

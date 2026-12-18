@@ -171,6 +171,13 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   wrote it. A quote made only of the signs for line breaks reads as nothing and was found in any result, so the check
   could keep a lesson and set a note aside with no evidence at all. The length is now counted on the text that is
   compared, for a whole quote and for each part of a quote with "...".
+- **A page read again from the chat's records is not learned from either.** What a bot read on the web, in a search
+  or from an MCP server is not shown to the lesson check. When the bot read such a result a second time, from the
+  record the app keeps of it (`obs_recall`), from the chat's history or from a search of past chats, the same words
+  were shown and could become a note. Such a recall is now left out and counted with the results from outside,
+  wherever the app's record names the tool whose result it returned. A recall of a command's output or of a file is
+  learned from as before. A recall whose record does not name the tool, such as a later page of a history search
+  that begins inside a long message, is not covered.
 - **Relay keeps the request at which a response went wrong.** When a model spends its whole response limit on
   thinking, an answer or a tool call is cut off at the limit, or an answer is held back because the task was not
   finished, the run goes on as before. Relay now also keeps
