@@ -102,8 +102,10 @@ import { resolveInside } from "./workspace";
  * - The rules beside this one are untouched: a chat with Google content, and the commands that ask in every run
  *   (lib/security/commandSafety.ts), ask for a listed command as for any other.
  *
- * Not built, because he has not answered them: a bot proposing commands on the schedule card, and telling a scheduled
- * run which commands it is allowed.
+ * A scheduled run is told the commands of its task's list that would run now (commandsToTell in
+ * lib/team/scheduledTasks.ts; asked "Smí naplánovaný běh dostat ve svém zadání seznam příkazů, které má povolené?", he
+ * answered "Ano, smí"). Telling allows nothing: what runs is decided here, at the call. Not built, because he has not
+ * answered it: a bot proposing commands on the schedule card.
  *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
