@@ -112,8 +112,8 @@ itself from experience**, the switch of the upkeep itself.
 
 - **Which notes.** Notes the agent wrote that have no copy in the project's shared knowledge. Two of one bot and one
   scope are a pair when they share at least half of their words: the words both have, over the words either has.
-  Two lessons kept after a run are a pair only when their first lines name the same kind and the same confidence,
-  and a lesson never pairs with a note that is none.
+  Two lessons kept after a run are a pair only when their first lines name the same kind, and a lesson never pairs
+  with a note that is none.
   The measure and the half are a choice, not a finding. A note is in one pair a pass.
 - **One request a pass.** After the daily pass, for the bot and scope with the most pairs whose model can answer
   now: one bounded request without tools, to that bot's own connection and model, with the two texts of each pair
