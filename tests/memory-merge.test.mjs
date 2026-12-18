@@ -76,17 +76,17 @@ test("the pairs: the agent's own notes of one bot and scope, each in one pair, t
   assert.equal(mergePlans([a, { ...b, updated: b.updated + 1 }], asked).length, 1);
 });
 
-test("two lessons are a pair only when they are of one kind and one confidence; a lesson and a plain note are none", () => {
-  const lesson = (kind, content, confidence = "") => `Agent-derived ${kind} lesson (recheck before reuse${confidence && `; confidence ${confidence}`}): ${content}\nEvidence message: m1`;
+test("two lessons are a pair only when they are of one kind; a lesson and a plain note are none", () => {
+  const lesson = (kind, content) => `Agent-derived ${kind} lesson (recheck before reuse): ${content}\nEvidence message: m1`;
   const SAID = "Tests in this repository run through node scripts/test.mjs and take about seven minutes.";
   const AGAIN = "The tests in this repository run through node scripts/test.mjs, which takes about seven minutes.";
   const pairsOf = (first, second) => mergePlans([note(first, { updated: NOW - DAY }), note(second)], new Set()).flatMap(plan => plan.pairs).length;
   assert.ok(closeness(lesson("workspace", SAID), lesson("method", AGAIN)) >= MERGE_CLOSE, "alike enough to be a pair by their words alone");
   assert.equal(pairsOf(lesson("workspace", SAID), lesson("workspace", AGAIN)), 1, "the same kind");
   assert.equal(pairsOf(lesson("workspace", SAID), lesson("method", AGAIN)), 0, "a fact about the workspace and a way of working");
-  assert.equal(pairsOf(lesson("method", SAID, "high"), lesson("method", AGAIN, "high")), 1, "the same kind and confidence");
-  assert.equal(pairsOf(lesson("method", SAID, "high"), lesson("method", AGAIN, "low")), 0, "confidences that differ");
-  assert.equal(pairsOf(lesson("method", SAID, "medium"), lesson("method", AGAIN)), 0, "one states a confidence, the other none");
+  assert.equal(pairsOf(lesson("method", SAID), lesson("method", AGAIN)), 1, "the same kind, another one");
+  // A cue line, which a lesson about a way of working may carry, does not change what kind it is.
+  assert.equal(pairsOf(`${lesson("method", SAID)}\nApplies when: tests have to run`, lesson("method", AGAIN)), 1);
   assert.equal(pairsOf(lesson("workspace", SAID), `Agent note: ${AGAIN} Evidence message: m1`), 0, "a lesson and a note that is none");
   assert.equal(pairsOf(SAID, AGAIN), 1, "two notes that are no lessons, as before");
 });
