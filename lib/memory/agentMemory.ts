@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { MEMORY_SCOPE_NOTES, archivedNoteReturns, conversationLessons, db, dbPath, getConversation, getRun, getSetting, lessonCount, lessonForgets,
-  listMessages, listRuns, setSetting, type MessageRow } from "../storage/db";
+import { MEMORY_SCOPE_NOTES, archivedNoteReturns, conversationLessons, db, dbPath, forgetNoteSources, getConversation, getRun, getSetting, lessonCount,
+  lessonForgets, listMessages, listRuns, mergedNotes, recordMergedNote, setSetting, type ConversationLessons, type MessageRow } from "../storage/db";
 import type { AgentMemoryEntry } from "../types";
 import { botToolText } from "../team/botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -115,25 +115,36 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
  * `source_conversation_id` is `ON DELETE SET NULL`, which is the right default - a memory that outlives the chat it
  * came from is the whole point of having one - but it means the link is gone the moment the chat is. So the count has
  * to be taken before the delete, and the offer to forget made there. What counts as taught by a chat is said once, in
- * the data layer (conversationLessons in lib/storage/db.ts), for this count and for every way of forgetting.
+ * the data layer (conversationLessons in lib/storage/db.ts), for this count and for every way of forgetting: a note
+ * merged from a note of the chat is the chat's too, whichever chat its own source names.
  */
 export function conversationMemories(conversationIds: readonly string[]): { id: string; botId: string; key: string }[] {
   const found = conversationLessons(db(), conversationIds);
   return [...found.notes, ...found.aside, ...found.procedures, ...found.shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
 }
 
-/** Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one. */
+/**
+ * Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one or got one back: where a merged
+ * note goes, the notes of other chats that were set aside for it return (returningNotes in lib/storage/db.ts).
+ */
 export function forgetConversationMemories(conversationIds: readonly string[]): number {
-  const found = conversationLessons(db(), conversationIds), all = [...found.notes, ...found.aside, ...found.procedures, ...found.shared];
-  if (!all.length) return 0;
-  for (const { sql, params } of lessonForgets(found)) db().prepare(sql).run(...params);
-  for (const botId of new Set(all.map(row => row.bot_id))) exportAgentMemories(botId);
+  const handle = db();
+  let found: ConversationLessons;
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    found = conversationLessons(handle, conversationIds);
+    for (const { sql, params } of lessonForgets(handle, found)) handle.prepare(sql).run(...params);
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+  const all = [...found.notes, ...found.aside, ...found.procedures, ...found.shared];
+  for (const botId of new Set([...all, ...found.back].map(row => row.bot_id))) exportAgentMemories(botId);
   return lessonCount(found);
 }
 
 export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {
   const result = db().prepare("DELETE FROM agent_memories WHERE id = ? AND updated = ? AND bot_id = ? AND (scope = 'global' OR scope = ?)").run(id, expectedUpdated, memoryBotId(botId), scopeFor(workspace));
   if (!result.changes) throw new Error("Memory was not found or changed. Refresh before deleting it.");
+  forgetNoteSources(db(), id);
   exportAgentMemories(botId); return { forgotten: id };
 }
 /**
@@ -207,9 +218,12 @@ function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], kept
  * goes to the archive as it was, with the reason "merged" and the id of the note that stands for it now, so Restore
  * brings it back.
  *
- * - `merged.keep`: one of the two already says everything; it stays as it is and only the other is set aside.
+ * - `merged.keep`: one of the two already says everything; it stays as it is and only the other is set aside. It
+ *   holds no text of the other, so it stays its own chat's.
  * - `merged.key` and `merged.value`: a new note of the agent's replaces both. It has the source of the newer of the
- *   two and the date the older was first written.
+ *   two and the date the older was first written. It holds sentences of both, so every chat either came from is put
+ *   on record as a chat it was merged from (recordMergedNote in lib/storage/db.ts): forgetting what any of them
+ *   taught removes it, and the notes of the other chats that were set aside for it return to memory.
  *
  * Null, and nothing changes, when either note is no longer the agent's own note without a copy in project knowledge,
  * was changed since it was read (`updated`), the two are not of one bot and scope, or a third note has the new name.
@@ -237,6 +251,7 @@ export function mergeAgentMemories(first: Pick<AgentMemoryEntry, "id" | "updated
       handle.prepare(`INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
         VALUES (?,?,?,?,?,'agent',?,?,?,?)`)
         .run(id, a.bot_id, a.scope, text.key, text.value, newer.source_conversation_id, newer.source_message_id, Math.min(a.created, b.created), now);
+      recordMergedNote(handle, id, [a, b]);
     }
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
@@ -276,6 +291,7 @@ export function discardArchivedMemory(id: string, workspace: string, botId = "sp
   const result = db().prepare("DELETE FROM agent_memory_archive WHERE id=? AND bot_id=? AND (scope='global' OR scope=?)")
     .run(id, memoryBotId(botId), scopeFor(workspace));
   if (!result.changes) throw new Error("This note is no longer set aside. Refresh the list.");
+  forgetNoteSources(db(), id);
   return { discarded: id };
 }
 export function exportAgentMemories(updatedBot = "spark") {
@@ -373,12 +389,16 @@ export function agentJournalMetadata(runId: string, botId: string) {
 export function recordAgentJournal(runId: string) {
   const run = getRun(runId); if (!run || run.status === "running") return;
   const restricted = hasGoogleSources(run.conversation_id);
+  // A note the upkeep merged from the notes of several chats has the source message of one of them, and is not that
+  // run's lesson: it holds sentences of the other chats, which this chat's journal would keep when they are forgotten.
+  const merged = mergedNotes(db());
   for (const botId of runMemoryBots(runId)) {
   const messages = messagesForMemoryBot(runId, botId);
   const request = messages.find(row => row.role === "user")?.content || "";
   const answers = messages.filter(row => row.role === "assistant" && row.state !== "rejected").map(row => row.content).filter(Boolean).join("\n\n");
   const evidence = messages.filter(row => row.role === "tool").map(row => ({ id: row.id, tool: row.name, status: row.state, detail: row.detail }));
-  const lessons = listAgentMemories(run.workspace, "", botId).filter(note => note.source_conversation_id === run.conversation_id && messages.some(row => row.id === note.source_message_id));
+  const lessons = listAgentMemories(run.workspace, "", botId).filter(note => note.source_conversation_id === run.conversation_id
+    && messages.some(row => row.id === note.source_message_id) && !merged.has(note.id));
   // "completed" alone would read as verified: the review's badge travels with the status (e.g. "Jev: not verified").
   const review = runReviewSummary(run)?.label;
   const content = restricted ? agentJournalMetadata(runId, botId) : safeText(`# Run ${runId}\n\nBot: ${botId}\nDate: ${new Date(run.started).toISOString()}\nStatus: ${run.status}${review ? ` · ${review}` : ""}\nWorkspace: ${run.workspace}\nConversation: ${run.conversation_id}\nModel: ${run.model}\n\n## Request\n${request.slice(0, 4000)}\n\n## Recorded answer\n${answers.slice(0, 12000)}\n\n## Observed tool outcomes\n${JSON.stringify({ tools: evidence, error: run.error }, null, 2).slice(0, 10000)}\n\n## Source-linked lessons\n${lessons.map(note => `- ${note.value}`).join("\n") || "No new supported lesson saved."}\n\nHistory records outcomes, including failures and stopped work; it is not proof of success. Lessons are source-linked hypotheses to recheck. Excerpts only; full messages and verification remain in the conversation database.\n`);

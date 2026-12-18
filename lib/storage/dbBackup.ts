@@ -307,8 +307,10 @@ function removalPlan(file: string, requests: readonly RemovalRequest[]) {
     // deleted words in the segments VACUUM INTO carries over.
     if (hasTable(handle, "session_fts")) setup.push("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
     // What the chats taught is forgotten first, as deleting a chat does it in the live database (deleteConversationRows
-    // in lib/storage/db.ts): with the chat gone, nothing else would find it.
-    const statements: SqlStatement[] = [...lessonForgets(conversationLessons(handle, forgotten)), ...conversationRowDeletes(handle, family, true)];
+    // in lib/storage/db.ts): with the chat gone, nothing else would find it. It is read from this backup itself. A note
+    // merged from a note of one of the chats is found by the backup's own record, and in a backup made before there
+    // was a record, by what its archive says (conversationLessons).
+    const statements: SqlStatement[] = [...lessonForgets(handle, conversationLessons(handle, forgotten)), ...conversationRowDeletes(handle, family, true)];
     return { family, setup, statements };
   } finally { handle.close(); }
 }

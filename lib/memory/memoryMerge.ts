@@ -31,6 +31,9 @@ import { log } from "../platform/log";
  *   that fails either test changes nothing, and so does an answer for a pair the model was not asked about.
  * - **Nothing is deleted.** The two notes go to the archive with the reason "merged" and the note that stands for them
  *   (mergeAgentMemories in lib/memory/agentMemory.ts); Restore puts each back.
+ * - **A merged note is every chat's it came from.** It holds sentences of both notes, so the chats of both are on
+ *   record for it (agent_memory_sources in lib/storage/db.ts). Deleting any of them with "forget what was learned"
+ *   removes the merged note, and the notes of the other chats that were set aside for it return to memory.
  * - **A pair is asked about once.** A pair the model left alone, or whose answer was refused, is remembered and not put
  *   to a model again until one of its notes changes. A request that failed or an answer that was no JSON is not
  *   remembered: the pair is asked about on a later day.
