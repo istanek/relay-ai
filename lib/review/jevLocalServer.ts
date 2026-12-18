@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { listLocalModels, type LocalModel } from "../models/localModels";
 import { ensureLlamaRuntime, installedRuntime, llamaExecutable } from "../models/nativeRuntime";
+import { isAlive } from "../models/serverProcess";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { log } from "../platform/log";
 import { registerManagedJev } from "./jevManaged";
@@ -56,10 +57,6 @@ const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, por
 export type DecisionServerState = { running: boolean; starting: boolean; file: string | null; model: string; url: string; error: string | null;
   models: { file: string; name: string; bytes: number }[] };
 
-function isAlive(pid: number | null): boolean {
-  if (!pid) return false;
-  try { process.kill(pid, 0); return true; } catch { return false; }
-}
 const running = () => { const current = state(); return Boolean(current.port && isAlive(current.pid) && !current.starting); };
 const address = () => `http://127.0.0.1:${state().port}/v1`;
 

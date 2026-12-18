@@ -329,7 +329,9 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   runs with and a larger one it was trained for, the one it runs with is the limit.
 - **Local models.** `lib/models/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
   context window (the local connection's setting overrides the agent setting), restore at start.
-  `lib/models/nativeRuntime.ts` and `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
+  `lib/models/serverProcess.ts` says whether a server process the app started still exists, and ends one and
+  confirms that it is gone. `lib/models/nativeRuntime.ts` and `lib/models/vllm*.ts` cover other local runtimes;
+  `lib/models/modelFit.ts` estimates memory.
 
 ## 9. The security perimeter
 
