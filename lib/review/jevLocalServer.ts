@@ -38,11 +38,18 @@ import { registerManagedJev } from "./jevManaged";
  *   once more right before the spawn, and the stop reads the process id only after the start has settled. A process
  *   that is still alive when the wait is over stays in the state: Stop says so and can be pressed again, and Run
  *   starts nothing beside it, because two servers would each hold the model in the GPU's memory.
+ * - **The engine's setup.** A start that finds no llama.cpp waits for its setup (lib/models/nativeRuntime.ts). A stop
+ *   ends that wait. When the start itself began the setup, the stop cancels the setup too, as the chat model's Stop
+ *   does for a Load, and whoever else waited for it, Set up llama.cpp or a download, is told that it was cancelled.
+ *   A setup that was under way before the start goes on.
  * - **What the state says.** Whether the server serves is one thing and whether its process is still there is
  *   another. A server that is being stopped is not one to send a question to, and the state says `stopping` for it
  *   and names its file until the process is gone, so that its row shows what is being done whoever asked for it. A
- *   model's file counts as in use while a start is under way or the process spawned for it has not been seen to end
- *   (decisionModelInUse): it is not deleted under a server that may have it open.
+ *   start names its model from its first moment, before the engine is there and before anything is spawned, also
+ *   when no model was named and it chose one: the row shows Starting… and a Run of that model joins the start
+ *   instead of ending it. A model's file counts as in use while a start for it is under way or the process spawned
+ *   for it has not been seen to end (decisionModelInUse): it is not deleted under a server that has it open or is
+ *   about to open it.
  * - **Why a start or a stop failed** is kept in the state, one reason at a time, with the model it is about: the
  *   model that was to run, not the one whose server happened to be there. It ends when the next start or stop
  *   begins, and a reason that is about a server which did not end ("did not stop in time") ends when that server's
@@ -82,22 +89,26 @@ const COLOUR = /\u001b\[[0-9;]*m/g;
 type Reason = { file: string; text: string; server?: number };
 /**
  * `pid` is the process this module spawned, kept until that process is known to have ended. `port` is set while that
- * server is meant to serve: a server that failed its start has a process id and no port until it is gone. `stop`
+ * server is meant to serve: a server that failed its start has a process id and no port until it is gone. `file` and
+ * `alias` are the model that process was spawned for. `starting` is the start under way and `target` the model it
+ * is for, from its first moment, when it may have no process yet or the process of the server before it. `stop`
  * cancels the start under way and exists from before that start's first wait; `stopping` is the stop under way.
  * `closed` is set when the app quits, and stays: nothing is started after it. `reason` is why the last start or
  * stop failed, for as long as that holds (keepReason).
  */
 type DecisionState = { pid: number | null; file: string | null; port: number | null; alias: string; starting: Promise<string> | null;
-  reason: Reason | null; used: number; stop?: AbortController; stopping?: Promise<{ stopped: boolean }>; closed?: boolean; warmed?: boolean;
+  target?: string; reason: Reason | null; used: number; stop?: AbortController; stopping?: Promise<{ stopped: boolean }>; closed?: boolean; warmed?: boolean;
   found?: { at: number; models: LocalModel[] } };
 const shared = globalThis as typeof globalThis & { sparkDecisionServer?: DecisionState; __sparkChatStopDecisionModel?: () => Promise<unknown> };
 const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, port: null, alias: "", starting: null, reason: null, used: 0 });
 
 /**
  * What the row in Local models and the routes read. `running` is a server that serves: questions go to `url`.
- * `stopping` is a stop under way whose process is still there. `file` is the model this is about. `error` is why
- * the last start or stop failed, while that holds, and `errorFile` the model that reason is about: the one that was
- * to run, which is not `file` while another model's server is the one that is there.
+ * `stopping` is a stop under way whose process is still there. `file` is the one model this is about: the server's
+ * while it serves or is being stopped, also when the start of another model already waits for its end; else the model
+ * that is being started; else the one a reason is about. `error` is why the last start or stop failed, while that
+ * holds, and `errorFile` the model that reason is about: the one that was to run, which is not `file` while another
+ * model's server is the one that is there.
  */
 export type DecisionServerState = { running: boolean; starting: boolean; stopping: boolean; file: string | null; model: string; url: string;
   error: string | null; errorFile: string | null; models: { file: string; name: string; bytes: number }[] };
@@ -147,20 +158,21 @@ export function decisionServerState(fresh = false): DecisionServerState {
   const current = state(), on = running(), starting = Boolean(current.starting);
   // A stop that only waits for a start which has spawned nothing yet has no process to show for itself.
   const stopping = Boolean(current.stopping) && isAlive(current.pid);
-  // The file is the server's while it runs, starts or is being stopped. With no server it is the one a reason is about.
-  const active = on || starting || stopping, reason = current.reason;
-  return { running: on, starting, stopping, file: active ? current.file : reason?.file ?? null, model: active ? current.alias : "",
-    url: on ? address() : "", error: reason?.text ?? null, errorFile: reason?.file ?? null,
-    models: decisionModels(fresh).map(({ file, name, bytes }) => ({ file, name, bytes })) };
+  const reason = current.reason, about = on || stopping ? current.file : starting ? current.target ?? null : reason?.file ?? null;
+  // The name the server lists the model under is known once a process was spawned for it.
+  const model = on || stopping || (starting && about === current.file) ? current.alias : "";
+  return { running: on, starting, stopping, file: about, model, url: on ? address() : "", error: reason?.text ?? null,
+    errorFile: reason?.file ?? null, models: decisionModels(fresh).map(({ file, name, bytes }) => ({ file, name, bytes })) };
 }
 
 /**
- * Whether a server of the app's may have the model `file` open: a start is under way, or the process spawned for
- * it has not been seen to end, whether it serves, is being stopped, or failed its start and was told to end.
+ * Whether a server of the app's has the model `file` open or is about to open it: the process spawned for it has
+ * not been seen to end, whether it serves, is being stopped, or failed its start and was told to end; or a start
+ * for it is under way, from that start's first moment.
  */
 export function decisionModelInUse(file: string): boolean {
   const current = state();
-  return current.file === file && (Boolean(current.starting) || isAlive(current.pid));
+  return (current.file === file && isAlive(current.pid)) || (Boolean(current.starting) && current.target === file);
 }
 
 function freePort(): Promise<number> {
@@ -248,15 +260,15 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
 }
 
 /**
- * Starts the decision model `file`, or the installed one when none is named. A start under way is joined, not doubled,
- * unless it has been told to stop: that one is ending, and a new start waits for its end. What ran or was starting
- * before is stopped first and its end waited for; when its process does not end, nothing is started and the start
- * says so. Once the app has begun to quit, every start is refused.
+ * Starts the decision model `file`, or the installed one when none is named. A start of that model that is under way
+ * is joined, not doubled, unless it has been told to stop: that one is ending, and a new start waits for its end.
+ * What ran or was starting before is stopped first and its end waited for; when its process does not end, nothing is
+ * started and the start says so. Once the app has begun to quit, every start is refused.
  */
 export function startDecisionServer(file?: string): Promise<string> {
   const current = state();
   if (current.closed) { keepReason(file, CLOSING); return Promise.reject(new Error(CLOSING)); }
-  if (current.starting && !current.stop?.signal.aborted && (!file || file === current.file)) return current.starting;
+  if (current.starting && !current.stop?.signal.aborted && (!file || file === current.target)) return current.starting;
   if (running() && (!file || file === current.file)) { current.used = Date.now(); return Promise.resolve(address()); }
   // The earlier start is told to stop here, before this start's own means of stopping takes its place in the state.
   const earlier = current.starting || current.stopping || current.pid ? stopDecisionServer() : null;
@@ -264,17 +276,18 @@ export function startDecisionServer(file?: string): Promise<string> {
   const stop = new AbortController();
   current.stop = stop;
   // A start that begins ends the reason of the action before it. Its own reason, should it fail, is about the model
-  // it is for: the one named, or the one it chooses below.
+  // it is for.
   current.reason = null;
-  let about = file;
+  current.target = file;
   const begin = async () => {
+    // The model is chosen before this start's first wait, so that the state names it for as long as the start lasts.
+    const models = decisionModels(true), model = file ? models.find(item => item.file === file) : models[0];
+    current.target = model?.file ?? file;
     // How that stop went is read from the state: the process it could not end is still named there.
     if (earlier) await earlier.catch(() => {});
     if (stop.signal.aborted) throw new Error(STOPPED);
     if (isAlive(current.pid)) throw new NotEnded(NOT_REPLACED, current.pid!);
-    const models = decisionModels(true), model = file ? models.find(item => item.file === file) : models[0];
     if (!model) throw new Error(file ? NOT_A_DECISION_MODEL : "No decision model is installed. Get one in Local models.");
-    about = model.file;
     return launch(model, stop.signal);
   };
   // A start that failed changes neither the process id nor the port here: launch says what became of the server it
@@ -282,11 +295,11 @@ export function startDecisionServer(file?: string): Promise<string> {
   // there before it. A start that another one has replaced keeps no reason: what the rows show is its successor's.
   const started = begin().catch(error => {
     const reason = error instanceof Error ? error.message : String(error);
-    if (current.starting === started) keepReason(about, reason, error instanceof NotEnded ? error.server : undefined);
+    if (current.starting === started) keepReason(current.target, reason, error instanceof NotEnded ? error.server : undefined);
     log("warn", "jev.local_server", { state: "failed", reason: reason.slice(0, 300) });
     throw error;
   }).finally(() => {
-    if (current.starting === started) current.starting = null;
+    if (current.starting === started) Object.assign(current, { starting: null, target: undefined });
     if (current.stop === stop) current.stop = undefined;
   });
   current.starting = started;

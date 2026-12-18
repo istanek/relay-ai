@@ -11,6 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, setSetting } from "../lib/storage/db.ts";
 import * as local from "../lib/models/localModels.ts";
+import { ensureLlamaRuntime, nativeRuntimeStatus } from "../lib/models/nativeRuntime.ts";
 import { ggufMemoryMetadata } from "../lib/models/modelMemoryMetadata.ts";
 import { decisionModels, decisionServerState, keepDecisionServer, startDecisionServer, stopDecisionServer } from "../lib/review/jevLocalServer.ts";
 import { managedJevAddress, managedJevAvailable } from "../lib/review/jevManaged.ts";
@@ -682,6 +683,40 @@ test("a Run that the app's quit refuses says why on its row, and the row keeps o
   assert.equal(actionFailure("decision_start", { ok: true }), "");
 });
 
+// A start before it has a process (defect 5 of the review of this branch): the state names its model from the first
+// moment, and what a stop does to the engine's setup is said and tested.
+test("a start names its model from its first moment: its row shows Starting… before anything is spawned, Run of it joins, and its file is in use", llamaOnly, async () => {
+  const h = setup({ decisions: 2 }), engine = engineBeingSetUp();
+  const [first, second] = h.files;
+  // The warm start after the app starts names no model: it is for the first one found. The engine is still being set up.
+  keepDecisionServer();
+  await pause(20);
+  assert.equal(h.children.length, 0, "the start waits for the engine");
+  const state = decisionServerState();
+  assert.deepEqual([state.running, state.starting, state.file, state.model], [false, true, first, ""]);
+  assert.equal(decisionRow(first, state, "", "").control, "starting", "the row offers Run for a model that is being started");
+  assert.equal(decisionRow(second, state, "", "").control, "idle");
+  assert.equal(await deletionRefused(first), STOP_FIRST, "the file is about to be loaded");
+  assert.match(await deletionRefused(second), /^Only downloaded or imported copies/);
+  // Run on that row joins the start. It used to stop it and begin again, which starts an engine download from zero.
+  const warm = globalThis.sparkDecisionServer.starting;
+  const run = startDecisionServer(first);
+  assert.equal(run, warm, "Run of the model that is being started is that start");
+  engine.ready();
+  assert.equal(await run, `http://127.0.0.1:${h.children[0].port}/v1`);
+  assert.equal(h.children.length, 1); assert.deepEqual(h.kills, []); assert.equal(decisionServerState().model, "decision-1");
+  // A start that fails before it has a process says so on the row of the model it was for, also when no model was
+  // named: here the first server does not end, and a question's start finds it in the way.
+  await stopDecisionServer();
+  h.outputs = ["text"]; h.autoExit = false;
+  await assert.rejects(startDecisionServer(second), /does not serve this decision model/);
+  await assert.rejects(startDecisionServer(), /A second one was not started/);
+  const after = decisionServerState();
+  assert.deepEqual([after.error, after.errorFile], [NOT_REPLACED, first]);
+  h.exit(h.children[1]);
+  assert.equal(decisionServerState().error, null);
+});
+
 test("Run right after a Stop that reached a start begins a new start: a start that is ending is not joined", llamaOnly, async () => {
   const h = setup(), [file] = h.files;
   // While the model loads.
@@ -708,6 +743,31 @@ test("Run right after a Stop that reached a start begins a new start: a start th
   assert.deepEqual(await stopping, { stopped: false });
   assert.equal(h.children.length, 3); assert.deepEqual(alive(h), ["decision-1"]);
 });
+
+test("a Stop cancels the engine's setup when the start itself began it, and whoever else waited for that setup is told",
+  { skip: llamaOnly.skip || (process.platform !== "win32" && "the engine is set up automatically on Windows only") }, async () => {
+    const h = setup();
+    process.env.LLAMA_SERVER_EXE = join(temp.path, "engine-not-installed", "llama-server.exe");
+    // The setup's first step asks the NVIDIA driver for its version. Here that question waits until it is cancelled:
+    // nothing is run and nothing is downloaded.
+    const asked = [];
+    mock.method(childProcess, "execFile", (exe, _args, options, done) => {
+      asked.push(exe);
+      options.signal.addEventListener("abort", () => done(Object.assign(new Error("The operation was aborted"), { name: "AbortError" }), "", ""), { once: true });
+    });
+    syncBuiltinESMExports();
+    const starting = startDecisionServer(h.files[0]); starting.catch(() => {});
+    await until(() => asked.length === 1);
+    assert.deepEqual(asked, ["nvidia-smi"]); assert.equal(nativeRuntimeStatus().install.phase, "checking");
+    assert.equal(decisionRow(h.files[0], decisionServerState(), "", "").control, "starting");
+    // Set up llama.cpp, pressed meanwhile, waits for the same setup.
+    const other = ensureLlamaRuntime(); other.catch(() => {});
+    assert.deepEqual(await stopDecisionServer(), { stopped: false });
+    await assert.rejects(starting, { message: "The decision model was stopped while it was starting." });
+    await assert.rejects(other);
+    assert.deepEqual([nativeRuntimeStatus().install.phase, nativeRuntimeStatus().install.error], ["cancelled", "Runtime setup cancelled."]);
+    assert.equal(asked.length, 1); assert.equal(h.children.length, 0); assert.equal(ownedPid(), null);
+  });
 
 test("the idle stop of a server that does not end keeps it, and a later tick tries again", llamaOnly, async () => {
   const h = setup();
