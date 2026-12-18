@@ -54,12 +54,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   minutes inside one step, and the bot that gave it the task reads that the task is not done and can do it itself or
   give it to another teammate. A teammate that waits for your approval, for its turn in the folder, for a busy model
   or for teammates of its own is not stopped, and neither is one that is slow but still working.
-- **A scheduled run counts what its bot's memory hands it.** Every run is given short excerpts of the bot's two most
-  relevant earlier runs. An excerpt of a run that had read a web page, search results or an MCP result can repeat
-  what was written there, and it reached a scheduled run with nothing marking it. Such a run now counts as having
-  read outside content: its commands and installs wait for your approval, unless **Run commands without waiting for
-  me** is on for the task. A scheduled task that runs commands and reads nothing outside itself can therefore start
-  to wait where it did not before. Chats you start yourself are not affected.
+- **A scheduled run is not handed what a web page could have written into its bot's memory.** Every run is given
+  short excerpts of the bot's two most relevant earlier runs. An excerpt of a run that had read a web page, search
+  results or an MCP result can repeat what was written there, and it reached a scheduled run with nothing marking
+  it. A scheduled run, and a helper working for one, is now given excerpts only of runs that could not repeat
+  outside text, so its memory gives it no reason to wait for you; notes and learned procedures are given as always.
+  One case waits: a task or a follow-up that runs in a chat where an earlier run was given such an excerpt, since
+  that chat already holds what the run answered from it. Its commands and installs wait for your approval, unless
+  **Run commands without waiting for me** is on for the task. Chats you start yourself are not affected.
 - **A coding task is told what a project test needs.** In a task for a coding team, a requirement about how a
   program behaves (not a web page) can only be proven by the project's own test script. When the bot named that
   test and the project had none it could run, it was told only that none was available, could do nothing about it,
@@ -120,14 +122,6 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   sixty requests in an hour, which a shared office address reaches quickly. The line now says what happened (rate
   limited and when it resets, not reached, or no build for this machine) and has **Check again**. A check that just
   failed is not repeated for a minute by itself.
-- **A scheduled run is not handed what a web page could have written into its bot's memory.** Every run is given
-  short excerpts of the bot's two most relevant earlier runs. An excerpt of a run that had read a web page, search
-  results or an MCP result can repeat what was written there, and it reached a scheduled run with nothing marking
-  it. A scheduled run, and a helper working for one, is now given excerpts only of runs that could not repeat
-  outside text, so its memory gives it no reason to wait for you; notes and learned procedures are given as always.
-  One case waits: a task or a follow-up that runs in a chat where an earlier run was given such an excerpt, since
-  that chat already holds what the run answered from it. Its commands and installs wait for your approval, unless
-  **Run commands without waiting for me** is on for the task. Chats you start yourself are not affected.
 
 ## Published releases
 
