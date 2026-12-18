@@ -139,9 +139,16 @@ export const usableRequests = (runId?: string): number => taskRequestAllowance(r
 
 /**
  * A new task begins in this chat. The chat keeps its messages, which the task's run reads as its history. The plan, the
- * contract and the saved verification were the task's before it and go: completion reads all three by the chat
- * (completionSnapshot in lib/agent/runLoopCompletion.ts), so a task that kept them would be held to checks of work it
- * was never asked for.
+ * contract and the saved verification were the task's before it and go, because each is read by the chat and not by
+ * the task:
+ * - Completion and the receipt read the contract and the saved verification (completionSnapshot in
+ *   lib/agent/runLoopCompletion.ts, buildReceipt in lib/storage/receipts.ts), and verification runs the contract's
+ *   checks and saves their result (lib/review/verification.ts). A task that kept them would be held to checks of work
+ *   it was never asked for, and its receipt would show them as its own.
+ * - None of those reads the saved plan: an unfinished step holds no answer back. It is told to the model: the next run
+ *   starts with it in its context block, beside the contract (lib/prompt/runContext.ts), and the summary of a
+ *   compacted history and a handoff's packet carry it. The chat shows it. A task that kept it would be told the earlier
+ *   task's plan as its own.
  *
  * Whoever starts a run that is not a continuation calls this in the transaction that starts the run: the chat route
  * for a message by the user, and the scheduler for an occurrence of a task (claimTask in lib/team/scheduledTasks.ts),

@@ -1,5 +1,7 @@
 // What a chat holds of its task besides the messages: the plan, the contract and the saved verification (agent_state
-// in lib/storage/db.ts), which completion reads by the chat (lib/agent/runLoopCompletion.ts). A new task in a chat that
+// in lib/storage/db.ts), each read by the chat and not by the task. Completion and the receipt read the contract and
+// the saved verification (lib/agent/runLoopCompletion.ts, lib/storage/receipts.ts); the plan they do not read, it is
+// told to the next run in its context block, as the contract is (lib/prompt/runContext.ts). A new task in a chat that
 // exists starts without them, whoever starts it: a new message by the user, or the scheduler for a task that runs in
 // that chat (beginTaskInChat in lib/team/taskCoordinator.ts). A continuation keeps the plan and the contract, and its
 // checks run again: Continue in the chat, and the scheduler's own continuation of an occurrence. In every case the
