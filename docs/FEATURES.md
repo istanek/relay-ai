@@ -793,7 +793,10 @@ pause, end or widen its own task.
 tomorrow whether they replied". It schedules a task for this chat: the card you confirm says **in
 this chat**, and at that time the run starts here by itself, with the conversation above it. Only
 the bot's own task can run in its chat, not a teammate's. It is a scheduled run like any other:
-nobody is watching it and an approval waits 15 minutes.
+nobody is watching it and an approval waits 15 minutes. Like each run of a task that continues in
+one chat, it is a task of its own, as a new message of yours is: a task that was left unfinished
+in the chat is over when the run starts, and **Continue** then continues the scheduled run. To
+take the earlier task up again, ask for it in a new message.
 
 In a chat that continues, a run has everything above it before it. If an earlier run in that chat
 read a web page, search results or an MCP result, the run counts as having read them too, so its

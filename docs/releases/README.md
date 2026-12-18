@@ -173,8 +173,10 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   question was told twice that the task was not finished and ended as **Review needed**, with the earlier task's
   requirements and plan shown as its own. Such a run now starts as a new message of yours does: with the whole
   conversation above it, and without the earlier task's plan, requirements and check results. Continue, pressed by
-  you or made by the scheduler for a run that ended unfinished, still continues the same task and checks it against
-  its original requirements.
+  you or made by the scheduler for a run that ended unfinished, still continues the chat's last run and checks it
+  against that task's original requirements. A task that was left unfinished in the chat is therefore over once a
+  scheduled run starts there: the chat no longer shows its plan and requirements, and Continue then continues the
+  scheduled run. To take the earlier task up again, ask for it in a new message.
 - **A scheduled run does not continue by itself in a chat that has gone on.** With **Let a scheduled run continue
   once by itself** on, a run that ended unfinished went on in its chat even when something else had started there
   since. After a message of yours it ran, with nobody watching, as a continuation of your request, and where another

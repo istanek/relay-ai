@@ -588,7 +588,11 @@ the editor of a repeating task (**Continue in one chat**, off by default), or a 
   about a file, was told that task's contract and plan as its own in its context block, was checked against that
   file and ended `needs_review` after three model requests. A task left unfinished in the chat is over once an
   occurrence starts there: Continue then continues the occurrence, as it continues the newest task after a new
-  message.
+  message, and the chat no longer shows the earlier plan and contract. The earlier contract stays in
+  `task_contracts`, and in its run's receipt where one was saved. That includes a run the app's end interrupted: at
+  the first tick after a restart the run is marked `interrupted`, and an occurrence that is due in its chat is
+  claimed in the same tick, before the user can press Continue. The claim waits only for a run that is working.
+  Whether it should also wait while the chat's newest run is `interrupted` or `needs_review` is an open decision.
 - The chat is the one the task was scheduled from or last worked in; otherwise the chat of its last run, so a task
   switched over in the editor continues where the chat list shows it. The first occurrence of a task that has none
   opens one. A chat that is gone, or that belongs to another bot than the task's, is not used: the occurrence opens

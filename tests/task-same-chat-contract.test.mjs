@@ -333,3 +333,23 @@ test("the scheduler's own continuation of an occurrence runs its checks again in
   assert.equal(taskOf(continued), taskOf(first), "another attempt of the same task");
   assertCheckedAgain(chat, continued, left);
 });
+
+// The other side of a new task in a chat: the chat holds one task's plan, contract and checks, so the task before it
+// cannot be continued any more (HARNESS.md, section 15). FEATURES.md tells the user so.
+test("a task left unfinished in a chat is over once a scheduled run starts there: Continue then continues the scheduled run", async () => {
+  const { provider, temp } = await setup(() => "42");
+  const { chat, run: earlier } = await unfinishedChat(temp);
+  const task = createTask({ name: "Sum", prompt: QUESTION, endpoint: "test", model: "fixture", next_run: Date.now() - 10, interval_minutes: 0,
+    bot_id: "researcher" }, chat.id);
+  const run = await occurrence(task, true), used = provider.requests.length;
+  const response = await post({ conversationId: chat.id, resume: true, message: { content: "Continue" } });
+  assert.equal(response.status, 200); await response.text();
+  const continued = listRuns(chat.id).at(-1);
+  assert.equal(taskOf(continued), taskOf(run), "Continue continues the chat's newest run, the scheduled one");
+  assert.notEqual(taskOf(continued), taskOf(earlier));
+  assert.deepEqual([continued.status, continued.error, provider.requests.length - used], ["completed", "", 1]);
+  assert.deepEqual(checksIn(chat, continued), [], "the earlier task's checks do not run for it");
+  assert.deepEqual(state(chat), NONE);
+  // What the earlier task had to deliver stays recorded with that task.
+  assert.equal(db().prepare("SELECT count(*) AS n FROM task_contracts WHERE task_id=?").get(taskOf(earlier)).n, 1);
+});
