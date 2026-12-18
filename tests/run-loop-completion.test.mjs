@@ -536,6 +536,34 @@ test("an answer that rests on a picture alone, attached to the request or opened
   }
 });
 
+// Owner's report of 2026-12-18: asked to come back to the chat in two minutes, the bot scheduled the follow-up, the owner
+// confirmed it, and Jev read "the run starts in two minutes" as not addressing the request: "Review needed".
+test("the notice of a task the user confirmed is not sent to the final review; a schedule that was declined or failed changes nothing", async () => {
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { addresses_request: "other" }, "jev-test")))); cleanups.push(() => jev.close());
+  const run = (state, result) => {
+    const s = setup();
+    Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+    addMessage(s.conversation.id, "user", "Za dvě minuty se vrať do tohoto chatu a napiš mi, kolik je hodin.", { runId: s.ctx.runId });
+    addMessage(s.conversation.id, "tool", JSON.stringify(result), { runId: s.ctx.runId, name: "schedule_task", state });
+    return s;
+  };
+  const NOTICE = "Hotovo — za dvě minuty se v tomto chatu sám spustí běh, který zjistí aktuální čas a napíše ti ho.";
+  const s = run("done", { status: "created", approved: true, task: { id: "t1", name: "Kolik je hodin" } });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(NOTICE)), "break");
+  assert.equal(jev.requests.length, 0, "the answer is the notice of work that was put off with the user's confirmation");
+  assert.equal(s.verdict.status, "completed"); assert.equal(s.verdict.finalReason, "");
+  const receipt = buildReceipt(s.ctx.runId);
+  assert.deepEqual(receipt.jevReview, { applicability: "not_applicable", reason: "scheduled_task" });
+  assert.equal(receiptReviewSummary(receipt).label, "Jev: Not checked");
+  assert.match(receiptReviewSummary(receipt).detail, /a task was scheduled, which you confirmed.*reviewed when the task runs/);
+  // Nothing was created: the answer is reviewed as any other.
+  for (const [state, result] of [["error", { error: "The user declined this schedule." }], ["done", { status: "refused", error: "Choose a start time within the next year." }]]) {
+    const other = run(state, result), before = jev.requests.length;
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, before + 1, state); assert.equal(buildReceipt(other.ctx.runId).jevReview, undefined);
+  }
+});
+
 test("a picture beside anything Jev can read does not keep the answer from it", async () => {
   const jev = await jevFlagging();
   const reviewed = async (label, prepare, options) => {

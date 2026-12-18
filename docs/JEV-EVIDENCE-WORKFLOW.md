@@ -241,6 +241,15 @@ at 0.82, and the chat was marked "Review needed". Such a run now completes with 
 read: a request that also carries a document, any other tool result, or a failed or stopped action. A picture of an
 earlier turn is not this run's request.
 
+**The notice of a scheduled task is not sent** (`scheduledTaskApplicability`, since 2026-12-18). The owner asked a bot
+to come back to the chat in two minutes; the bot scheduled the follow-up with `schedule_task`, the owner confirmed it
+on its card, and the answer said the run would start in two minutes. Jev read it as not addressing the request (0.86)
+and the chat was marked "Review needed". The request is not answered yet and is not meant to be: the work was put off
+with the user's own confirmation. A run in which `schedule_task` created a task, which happens only after that
+confirmation, completes with "Jev: Not checked" and the reason `scheduled_task` on its receipt, whatever else it
+did; the task's own run is reviewed when it runs. A schedule that was declined or failed creates nothing, and the
+answer is reviewed as any other.
+
 ## What Jev does not judge
 
 Jev judges text and recorded results. Whether a page shows or does something is tested by the contract's `browser`
