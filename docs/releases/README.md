@@ -86,6 +86,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
 - **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
   A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
   **This computer**) and what they do are unchanged.
+- **A model that thinks although asked not to no longer loses the app's own short requests.** Titles, the choice of
+  a bot for a request, summaries and the lessons after a run are asked with thinking switched off. A server that
+  ignores that switch (GLM-5.3-Flash behind vLLM, in the owner's trial) spent the whole answer on thinking: the
+  lesson request after a run came back empty eleven times of twelve, so such a bot learned next to nothing, and a
+  routing answer kept to its format once in five. When an answer to such a request reports thinking, the app now
+  names the lowest effort beside the switch for that model from then on, and asks once more for an answer that was
+  cut with nothing said. On that server thinking fell from 97 to 241 tokens a request to 20 to 75, and eleven of
+  twelve lesson requests were answered. A server that honours the switch is asked as before.
 
 ## Published releases
 
