@@ -1004,7 +1004,10 @@ Point the app at whatever you have:
   **Decision model**. Its row has **Run** and **Stop** instead of **Load**: it runs in a server of
   its own beside the chat model. With **Decision model** set to **This computer** and no address
   given, Relay starts it when Jev is turned on, once after the app starts, and whenever a question
-  comes and it is not running; it stops after ten minutes without a question. A question that comes
+  comes and it is not running; it stops after ten minutes without a question. **Stop** waits until
+  the model's server has really ended, and the row says **Stopping…** meanwhile. If the server has
+  not ended in time, the row says so and still shows the model as running, with **Stop** to press
+  again; Relay starts no second server beside one that has not ended. A question that comes
   while it is still loading waits for it as long as that question may take. When it is not ready
   by then or cannot start (a llama.cpp older than b13335, not enough memory), the review goes to
   TypeSafe if its key is set, and Jev is unavailable without one. Relay does not check memory

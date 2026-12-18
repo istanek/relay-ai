@@ -167,6 +167,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   which a change of the app's own settings can later be tried before it is made, and a developer can send one again
   with `scripts/request-replay.mjs`. Turning off **Let Relay adjust itself from experience** removes them within a
   day. The details are in [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **Relay does not lose a decision model it started.** A decision model stopped in the first moments of its start,
+  while its engine was still being set up or a port found, by **Run** on another one or by closing the app, was
+  started all the same and then ran with nothing in Relay knowing of it. And a **Stop** the model's server did not
+  obey in time was taken as done. Either way the next **Run** started a second server beside the first, and both
+  held the model in memory. A stop now reaches a start wherever it waits, and waits until the server has really
+  ended; the row says **Stopping…** meanwhile. When the server has not ended in time, the row says so and still
+  shows the model as running, with **Stop** to press again, and Relay starts no second one beside it. This was
+  tried with simulated servers only, not with a real model.
 
 ## Published releases
 

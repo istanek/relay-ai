@@ -33,7 +33,11 @@ llama-server, never the chat model's, on a free port of this computer, started w
 with (`-ngl 99 -fa on -c 32768 -b 32768 -ub 32768 -np 1`: the model is not causal and reads a question's whole
 prompt in one batch). It is started by **Run** on the model's row in Local models, once after the app starts when
 Jev is on, and by a question that finds it not running, which waits for it within its own time limit; it is stopped
-after ten minutes without a question, by **Stop** and when the app quits. After a start the server must list the
+after ten minutes without a question, by **Stop** and when the app quits. A stop also ends a start that is under
+way, wherever it waits, and then waits until the server's process is gone, with the code that confirms the end of
+the chat model's server (`lib/models/serverProcess.ts`). The app forgets a process only when it has ended: one that
+is still alive after the wait (`LLAMA_STOP_TIMEOUT_MS`, ten seconds unless set) stays the running server, the stop
+fails with that reason, and no second server is started beside it. After a start the server must list the
 model, and where it says what it puts out, that must include `decisions`. A model that is not ready in time or
 cannot start is a local service that did not answer, with what follows from that below. It gets no key and no pinned model: the server
 answers with the model it loaded, and the review records that name. The questions, thresholds and routing are the
