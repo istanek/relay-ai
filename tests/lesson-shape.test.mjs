@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun, listMessages, saveReceipt, setSetting } from "../lib/storage/db.ts";
@@ -609,6 +609,27 @@ test("a retirement stands on its own quote: a lesson the check does not keep lea
   const next = await learn(later, root);
   assert.deepEqual([next.status, next.saved, next.retired, next.retiredNotes, next.leftOut], ["saved", 0, 1, ["dev server port"], { lessons: { known: 1, unsupported: 1 } }]);
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.id), [says.id]);
+});
+
+test("a change of memory that is made is counted, also when the memory file cannot be written after it", async () => {
+  const root = setup(), t = task(root, "completed", "Start the development server."), home = process.env.SPARK_AGENT_HOME;
+  const old = putAgentMemory({ scope: "workspace", key: "dev server port", value: PORT(3210) }, root, { conversationId: t.conversation.id }, "spark");
+  const source = result(t, SERVER);
+  await model(moved(PORT(3211), old.id, source.id));
+  // From here on the agent's folder lies under a file: the rows are written, and MEMORY.md after them cannot be.
+  const blocked = join(root, "..", "blocked"); writeFileSync(blocked, "x");
+  Object.assign(process.env, { SPARK_AGENT_HOME: join(blocked, "agent"), SPARK_LOG_DIR: join(root, "..", "logs") });
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.leftOut], ["saved", 1, 1, ["dev server port"], undefined]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.value.split("\n")[0]), [`Agent-derived workspace lesson (recheck before reuse): ${PORT(3211)}`]);
+  assert.deepEqual(listArchivedMemories(root, "spark").map(note => [note.id, note.reason]), [[old.id, "contradicted"]]);
+  // The file that was not written is said in the log, and it is written whole by the next change.
+  assert.match(readFileSync(join(root, "..", "logs", "spark-chat.log"), "utf8"), /"event":"memory\.export_failed"/);
+  assert.ok(readFileSync(join(home, "MEMORY.md"), "utf8").includes(PORT(3210)), "the file still says what it said before");
+  process.env.SPARK_AGENT_HOME = home;
+  putAgentMemory({ scope: "workspace", key: "food", value: "Oranges are fruit in this fixture." }, root, undefined, "spark");
+  const file = readFileSync(join(home, "MEMORY.md"), "utf8");
+  assert.ok(file.includes(PORT(3211)) && !file.includes(PORT(3210)));
 });
 
 test("a lesson the check keeps and memory cannot write holds every retirement of its answer; the other lessons are still written", async () => {

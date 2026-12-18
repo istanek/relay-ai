@@ -7,6 +7,7 @@ import { botToolText } from "../team/botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { runReviewSummary } from "../review/reviewPresentation";
 import { replaceFile } from "../platform/replaceFile";
+import { describeError, log } from "../platform/log";
 import { maskKnownSecrets } from "../security/secretValues";
 import { rankMemory } from "./memoryRanking";
 
@@ -224,6 +225,12 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
  * `replaced` names each note as it was read. One that is no longer this bot's own note without a copy in project
  * knowledge, or that was changed since, stays where it is, and the new notes are written beside it. Returns the notes
  * that were written and the ids of the notes that were set aside.
+ *
+ * What it returns is what is in memory. The rows are the memory, and MEMORY.md is written from them, whole, after
+ * every change. A file that cannot be written after the rows are does not undo them, so it is logged and is no failed
+ * write: the caller counts what was made, and the next change writes the file again. Until 2026-12-19 it threw here,
+ * and the lesson check reported that it had saved and retired nothing while memory held the new note and the archive
+ * the old one (the review of the fix of finding 3, defect 6).
  */
 export function putAgentMemoriesInPlaceOf(inputs: readonly NoteInput[], replaced: readonly Pick<AgentMemoryEntry, "id" | "updated">[],
   workspace: string, source: NoteSource, botId: string, now = Date.now()): { notes: AgentMemoryEntry[]; setAside: string[] } {
@@ -240,7 +247,7 @@ export function putAgentMemoriesInPlaceOf(inputs: readonly NoteInput[], replaced
     notes = inputs.map(input => writeNote(input, workspace, source, botId));
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
-  exportAgentMemories(botId);
+  try { exportAgentMemories(botId); } catch (error) { log("warn", "memory.export_failed", { botId, ...describeError(error) }); }
   return { notes, setAside: aside };
 }
 /** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
