@@ -612,6 +612,13 @@ brings something else on every run, and the card says so. A command that names a
 it itself waits each time. Only your answer on a card allows a command: a bot cannot, an imported
 task has none, and a task you give to another bot starts with none.
 
+A bot that schedules a task for you can ask for such commands at once. The card you confirm then
+lists them under **Commands … asks to run without waiting**, each ticked, with the files it stays
+bound to. **Create task** creates the task and allows none of them; **Create task and allow N
+commands** also allows the ones you left ticked. If the chat had read a web page, search results
+or an MCP result before the bot asked, the card says so: allow only commands you recognise. A bot
+cannot ask for a command that always asks.
+
 An ordinary approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 Actions requiring individual consent, including Fixer repair commands, do not offer **Approve and stop asking**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and

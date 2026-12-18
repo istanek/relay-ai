@@ -642,6 +642,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-approval-arguments { max-height: min(32vh, 280px); overflow: auto; margin: 12px 0; }
 .sp-approval-arguments > div { margin-bottom: 12px; }
 .sp-approval-arguments pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, monospace; margin: 4px 0; }
+.sp-approval-commands { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--sp-line); border-radius: 10px; }
+.sp-approval-commands legend { padding: 0 6px; font-weight: 600; }
+.sp-approval-commands label { display: flex; gap: 10px; align-items: baseline; margin: 6px 0; }
+.sp-approval-commands code { overflow-wrap: anywhere; }
 .sp-tool-approval footer { justify-content: flex-end; margin-top: 12px; position: sticky; bottom: -14px; padding: 10px 0 4px; background: var(--sp-surface); }
 .sp-tool-approval button { border: 1px solid var(--sp-line-strong); border-radius: 8px; padding: 8px 12px; background: var(--sp-surface); color: var(--sp-ink); cursor: pointer; }
 .sp-tool-approval .sp-approve-once { background: #7552dd; border-color: #7552dd; color: white; }
