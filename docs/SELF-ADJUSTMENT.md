@@ -142,11 +142,27 @@ trial below). A lesson about the same thing that says something else is kept (`s
 | denies more often or less often than the note: a word of denial in English or Czech, a verb with "n't", or a word that is a word of the other text behind "un", "non" or the Czech "ne" | "does not need" against "needs", "unavailable" against "available", "neběží" against "běží" |
 
 - Which notes an answer validly retires is worked out before its lessons are judged, and a lesson is known only by a
-  note that stays. A lesson that is about a note its own answer retires is written in that note's place, in one
-  change (`putAgentMemoriesInPlaceOf` in `lib/memory/agentMemory.ts`): the note is set aside and the lesson written, or
-  neither. A lesson that cannot be written, because memory does not take its text or its scope is full, leaves the
-  note it would have replaced, and that note is not retired by this answer. A replacement inside a full scope finds
-  room, because the note goes first. A retirement that replaces nothing is made as before.
+  note that stays.
+- **What an answer retires and what it keeps is one change** (`keepAnswer` in `lib/memory/learning.ts`,
+  `putAgentMemoriesInPlaceOf` in `lib/memory/agentMemory.ts`). Every note the answer validly retires is set aside
+  and every lesson the check keeps is written, the notes first, or nothing happens. So a correction stands in the
+  place of the note it corrects whatever its words, and it finds room in a full scope: a retired note of the
+  workspace makes room for one lesson, a retired note for all chats makes none.
+- **A lesson the check keeps that cannot be written holds the retirements.** Memory may not take its text, a note of
+  its name may have been written meanwhile, or the scope may be full even without the retired notes. Then no note
+  is retired by that answer, because that lesson may be the correction of any of them, and a run does not end with
+  neither the old note nor the new. The answer's lessons are judged again against the notes that stay after all,
+  and each is written by itself where memory takes it.
+- **A retirement stands on its own quote.** When the check does not keep a lesson at all, there is no replacement
+  to wait for, and the retirement is made: the run's evidence contradicts the note whatever the model made of its
+  lesson. That is so when the lesson's quote is not in the evidence, when it is a method lesson without a
+  situation, not well-formed or of a kind its evidence does not allow, and when the procedure or a note that stays
+  already says it. The record counts the retired note and the lesson left out, with why, and the note can be
+  restored. An answer may so leave memory without a note on the matter; it does not leave a note the run contradicted.
+- A note that the answer retires and gives again word for word, in a lesson it keeps, is neither contradicted nor
+  new. It stays as it was, and the lesson is left out as known.
+- The record counts what is in memory: the lessons written and the notes set aside. It does so also when
+  `MEMORY.md` cannot be written after the rows are; that is logged, and the next change writes the file again.
 - Not seen: an opposite said with another word ("enabled" and "disabled", "passes" and "fails"), a value written as a
   word or a name ("npm" against "pnpm"), a denial in another language. Such a correction is kept when the answer
   also retires the note it corrects; without that it is still left out as known.
@@ -197,10 +213,17 @@ because what an elision leaves out can be the word that turns the sentence round
 longest part that is there is kept.
 
 A quote says something from eight characters, and each part of a quote with an elision from twelve. Both are counted
-on the text that is compared, without its spacing and with its escapes read, in each reading that is compared. They
-were first counted on the quote as the model wrote it: four escapes of a line break are eight characters as written
-and none as they read, and an empty text is found in every result, so such a quote kept a lesson and retired a note
-whatever the run's results said.
+once, on the quote as it reads, before anything is compared: with its escapes read, and without case, spacing and
+characters that are no text (control and format characters, such as a backspace or a zero-width space).
+
+- They were first counted on the quote as the model wrote it. Four escapes of a line break are eight characters as
+  written and none as they read, and an empty text is found in every result, so such a quote kept a lesson and
+  retired a note whatever the run's results said.
+- A first fix counted them in each reading that was compared. As written the four escapes were still eight
+  characters, and they are found wherever a result is stored with the same escapes in a row: a command's output
+  with three blank lines, or with one blank line on Windows (`\r\n\r\n`).
+- A path whose backslash stands before b, f, n, r or t is counted as holding an escape, so a quote of such a path
+  counts shorter than it is. It is refused sooner, never taken sooner.
 
 A third pass over the same runs, with the quote check as above: the lessons left out as unsupported fell from 6 and
 4 to 1 and 1, and the notes at the end were 6 and 7. What remained was one method kept three times on the second
@@ -237,9 +260,9 @@ makes no model request.
 - Forgetting what a chat taught, when you delete the chat, also forgets the notes of it that were set aside.
 - The lesson check after a run could already retire a note of the agent's that the run's own evidence
   contradicted, and deleted it. It now sets the note aside the same way, with the reason "what a later run found
-  contradicted it", so that this change of memory can be taken back too. A lesson of the same answer that corrects
-  the note is written in its place in the same change ("A correction is not a repeat", above). That check has its
-  own switch (automatic learning, for each bot) and is not part of the daily pass.
+  contradicted it", so that this change of memory can be taken back too. The lessons of the same answer are written
+  in the same change, so one that corrects the note stands in its place ("A correction is not a repeat", above).
+  That check has its own switch (automatic learning, for each bot) and is not part of the daily pass.
 
 What it cannot do: retire a note a newer one contradicts. "Supplied to a run" is read from the runs that are still
 kept: a note last supplied in a chat you deleted looks unused.

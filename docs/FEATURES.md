@@ -724,8 +724,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   learned procedure, which a later task reads when its situation arises, not as one more note.
   A lesson that a note of the bot already says is not kept again. One that corrects a note is:
   it names another number or version, or denies what the note says. When the lesson check also
-  retires the old note, the new one takes its place in one step, and the old one is set aside,
-  where **Restore** puts it back.
+  retires the old note, the new one takes its place in one step, whatever its words, and the old
+  one is set aside, where **Restore** puts it back. If the new one cannot be written, nothing is
+  retired. If the check does not keep the new one at all, the old note is still set aside,
+  because the run contradicted it, and the line in the chat says both.
   What a bot read on the web, in a search or from an MCP server is not learned from: such results
   are not shown to the lesson check, and neither is such a result when the bot reads it again from
   the chat's records or from a past chat. Its line in the chat says how many results it was not
