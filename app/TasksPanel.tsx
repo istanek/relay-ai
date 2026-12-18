@@ -8,11 +8,14 @@ import { runReviewSummary } from "@/lib/review/reviewPresentation";
 import AutonomyBar from "./AutonomyBar";
 import BotAvatar from "./BotAvatar";
 import TaskEditor from "./TaskEditor";
+import TaskAllowedCommands, { type AllowedCommand } from "./TaskAllowedCommands";
 /** trigger_folder, trigger_page, trigger_mail: the folder, the web page or the Gmail search the task watches ('' for
  * none). trigger_checked: when it was last looked at. trigger_error: why the last look at a page, or the last question
  * to Gmail, failed (the tasks route). */
 export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean; trigger_folder?: string; trigger_page?: string; trigger_checked?: number;
-  trigger_error?: string; trigger_mail?: string };
+  trigger_error?: string; trigger_mail?: string;
+  /** The commands the user allowed the task to run without waiting after outside content, and why they are on hold. */
+  allowed_commands?: AllowedCommand[]; commands_hold?: { path: string; at: number } | null };
 export function taskStatus(task: Task) {
   // An occurrence that ended and may go on by itself keeps the task until its model's server is ready (lib/team/scheduledTasks.ts).
   const ended = task.active_run ? task.history.some(run => run.id === task.active_run && run.status !== "running") : false;
@@ -101,6 +104,9 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, bots, in
           {!active && <button disabled={busy} type="button" onClick={() => setDeleting(task.id)}>Delete task</button>}
         </div>
         {deleting === task.id && <p>Delete this schedule? Saved chats remain. <button disabled={busy} type="button" onClick={() => void action({ action: "delete", id: task.id })}>Confirm delete</button> <button type="button" onClick={() => setDeleting(null)}>Cancel</button></p>}
+        <TaskAllowedCommands commands={task.allowed_commands ?? []} hold={task.commands_hold ?? null} busy={busy}
+          onForget={command => void action({ action: "command_forget", id: task.id, command_id: command })}
+          onRelease={() => void action({ action: "commands_release", id: task.id })} />
         {!!task.history.length && <details><summary>Recent runs ({task.history.length})</summary><ul>{task.history.map(run => { const review = runReviewSummary(run); return <li key={run.id}><button type="button" onClick={() => onOpenConversation(run.conversation_id)}>{new Date(run.started).toLocaleString()} · {run.status.replaceAll("_", " ")}{review ? ` · ${review.label}` : ""}</button></li>; })}</ul></details>}
       </article>;
     })}</div>

@@ -440,6 +440,40 @@ the reason for the rule: a page or MCP result the task reads can ask for a comma
 watching. The Google rules above, the commands that ask in Auto mode as well (section 4) and the 15 minutes a card
 waits are unchanged.
 
+Between the rule and that exemption stands a list the user keeps for a task (owner's decision, 2026-12-18: asked
+"Schvalujete, aby úloha po cizím obsahu směla bez čekání spustit příkazy ze svého seznamu?", he answered "Ano,
+schvaluji"). A run that a schedule started, and that waits before a command because of outside content, runs it
+without waiting when the user has allowed that exact command for its task (`task_allowed_commands`). The exemption
+gives the rule up for a whole task; this gives it up for one command at a time, and only as far as this holds:
+
+- **Only the user's answer on a card adds a command.** In Auto mode a card that waits for this reason has a third
+  answer, **Approve and allow for this task** (`canAllowForTask` in `lib/tools/toolApprovalPolicy.ts`).
+  `schedule_task` cannot allow a command, an import brings none and clears those of a task it replaces, and a task
+  that goes to another bot starts with none. The user removes a command under the task in Tasks (**Allowed
+  commands**), also while the task runs.
+- **The text is exact.** There are no patterns, and one more space is another command. It covers `run_command` in
+  the foreground. A background server, a command that another call runs with it (`verify_command`, a contract's
+  command checks), an installation and a worker's command wait as before.
+- **It is bound to the files it names.** The places in the task's folder that the command names are kept as they
+  were when it was allowed, a file with its SHA-256 (`lib/tools/taskCommands.ts`). When one differs the command
+  waits and the card names the file; **Approve and allow for this task** then binds it to the file as it is now. A
+  file that changes while a card waits refuses that answer and stops the run.
+- **A script written after outside content puts the list on hold.** Once a run of the task that had read outside
+  content, or a worker below it, writes a script (what `lib/tools/toolApprovals.ts` judges as one) or a file that
+  steers commands (git's own files, a package manager's settings or lock file, a dotenv file), every allowed command
+  of the task waits again until the user lifts the hold under the task, where the file is named
+  (`task_command_holds`). This covers what a fingerprint cannot: a module that the allowed script loads. A report,
+  a table or notes hold nothing.
+- **The other rules stand.** A chat with Google content asks as above, the commands of section 4 ask for a listed
+  command as for any other, Ask mode asks about every command, and the card offers the answer for none of these.
+
+What it does not cover: an allowed command works with what the run made of outside content, so a script that sends
+a summary sends what the page said; a command that downloads (`git pull`, `npm install`, `curl`) brings something
+else on every run, which the card says before the user allows one; a command that names a file and rewrites it
+itself waits each time; and what an allowed command writes is not seen. Two parts of the proposal are not built,
+because the owner has not answered them: a bot proposing commands on the schedule card, and telling a scheduled run
+which commands it is allowed, so a model that writes its command differently still waits.
+
 A consultation or a specialist is refused instead of asked and told to hand the address back to its parent. A coding
 worker's request is shown in the coordinator's chat. Rejecting stops the run, as for any other action.
 
@@ -769,7 +803,7 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Routing a new request | `lib/team/taskRouting.ts`, `lib/team/botRouting.ts`, `lib/team/currentModelRouting.ts` |
 | Handoff, delegation, roles | `lib/agent/runLoopHandoff.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` |
 | Approvals | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts`, `lib/security/commandSafety.ts` |
-| Untrusted content | `lib/tools/untrustedContent.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
+| Untrusted content | `lib/tools/untrustedContent.ts`, `lib/tools/taskCommands.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
 | Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts`, `lib/team/pageTrigger.ts` and `lib/team/mailTrigger.ts` (a task's condition), `lib/team/lastReport.ts` (what a run is told of the last one) |
 | Budgets, Stop, writer lease | `lib/team/taskCoordinator.ts`, `lib/agent/runBudget.ts`, `lib/agent/runs.ts`, `lib/agent/runLifecycle.ts`, `lib/tools/toolOperations.ts` |
 | Changes the app makes by itself | `lib/review/selfAdjust.ts`, `lib/storage/selfAdjustments.ts` ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |

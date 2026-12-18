@@ -272,6 +272,14 @@ export function db(): DatabaseSync {
     CREATE TABLE IF NOT EXISTS memory_excerpts (
       run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, outside INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS task_allowed_commands (
+      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+      bot_id TEXT NOT NULL, workspace TEXT NOT NULL, command TEXT NOT NULL, files TEXT NOT NULL, created INTEGER NOT NULL,
+      UNIQUE (task_id, command)
+    );
+    CREATE TABLE IF NOT EXISTS task_command_holds (
+      task_id TEXT PRIMARY KEY REFERENCES scheduled_tasks(id) ON DELETE CASCADE, path TEXT NOT NULL, run_id TEXT NOT NULL, at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS agent_state (
       conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
       plan TEXT NOT NULL DEFAULT '[]',
@@ -1132,6 +1140,56 @@ export function saveMemoryExcerpts(runId: string, outside: boolean) {
 export function continueCarriedReport(fromRun: string, runId: string) {
   db().prepare("INSERT INTO carried_reports (run_id, from_run, outside) SELECT ?, from_run, outside FROM carried_reports WHERE run_id=?")
     .run(runId, fromRun);
+}
+
+/**
+ * The commands the user allowed a scheduled task to run without waiting after outside content, and the hold on them
+ * (owner's decision of 2026-12-18; the rule is in lib/tools/untrustedContent.ts, what is stored with a command in
+ * lib/tools/taskCommands.ts). A row is written only by the user's answer on an approval card
+ * (lib/tools/toolApprovals.ts) and removed by the user in Tasks; a task that is deleted takes its rows with it.
+ * files: JSON of the workspace files the command names with their fingerprints, as they were when it was allowed.
+ */
+export type AllowedTaskCommand = { id: string; task_id: string; bot_id: string; workspace: string; command: string; files: string; created: number };
+/** Why a task's allowed commands wait again: the file a run of the task wrote after it had read outside content. */
+export type TaskCommandHold = { path: string; run_id: string; at: number };
+/** How many commands one task can be allowed. */
+export const ALLOWED_TASK_COMMANDS = 40;
+/**
+ * The scheduled task whose run this is, or whose run its delegated or coding worker belongs to. own: the schedule
+ * started this very run. Undefined for a run a person started and for a task that is gone.
+ */
+export type TaskOfRun = { id: string; name: string; bot_id: string; workspace: string; own: boolean };
+export function scheduledTaskOf(runId: string): TaskOfRun | undefined {
+  const row = db().prepare(`WITH RECURSIVE up(id, depth) AS (SELECT ?, 0
+      UNION SELECT d.parent_run_id, up.depth + 1 FROM delegated_runs d JOIN up ON d.run_id=up.id WHERE up.depth < 8)
+    SELECT t.id, t.name, t.bot_id, t.workspace, up.depth FROM up JOIN scheduled_task_runs s ON s.run_id=up.id
+    JOIN scheduled_tasks t ON t.id=s.task_id ORDER BY up.depth LIMIT 1`).get(runId) as (Omit<TaskOfRun, "own"> & { depth: number }) | undefined;
+  return row && { id: row.id, name: row.name, bot_id: row.bot_id, workspace: row.workspace, own: row.depth === 0 };
+}
+export function allowedTaskCommands(taskId: string): AllowedTaskCommand[] {
+  return db().prepare("SELECT * FROM task_allowed_commands WHERE task_id=? ORDER BY created, id").all(taskId) as AllowedTaskCommand[];
+}
+/** The user's answer on a card. Allowing a command again takes its fingerprints anew. */
+export function allowTaskCommand(task: Pick<TaskOfRun, "id" | "bot_id">, workspace: string, command: string, files: string, at: number) {
+  db().prepare(`INSERT INTO task_allowed_commands (id,task_id,bot_id,workspace,command,files,created) VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(task_id, command) DO UPDATE SET bot_id=excluded.bot_id, workspace=excluded.workspace, files=excluded.files, created=excluded.created`)
+    .run(newId(), task.id, task.bot_id, workspace, command, files, at);
+}
+/** Without `id`: every command of the task, as when the task goes to another bot or is imported. */
+export function forgetTaskCommands(taskId: string, id?: string): number {
+  const removed = id === undefined ? db().prepare("DELETE FROM task_allowed_commands WHERE task_id=?").run(taskId)
+    : db().prepare("DELETE FROM task_allowed_commands WHERE task_id=? AND id=?").run(taskId, id);
+  return Number(removed.changes);
+}
+export function taskCommandHold(taskId: string): TaskCommandHold | undefined {
+  return db().prepare("SELECT path, run_id, at FROM task_command_holds WHERE task_id=?").get(taskId) as TaskCommandHold | undefined;
+}
+/** The first write holds; later ones leave the record of it as it is, until the user lifts the hold. */
+export function holdTaskCommands(taskId: string, path: string, runId: string, at: number) {
+  db().prepare("INSERT INTO task_command_holds (task_id, path, run_id, at) VALUES (?,?,?,?) ON CONFLICT(task_id) DO NOTHING").run(taskId, path, runId, at);
+}
+export function releaseTaskCommands(taskId: string): number {
+  return Number(db().prepare("DELETE FROM task_command_holds WHERE task_id=?").run(taskId).changes);
 }
 
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {

@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     if (typeof body.id !== "string" || typeof body.runId !== "string" || typeof body.approved !== "boolean") throw new Error("Invalid approval decision.");
-    decideApproval(body.id, body.runId, body.approved, body.stopAsking === true);
+    decideApproval(body.id, body.runId, body.approved, body.stopAsking === true, body.forTask === true);
     return Response.json({ ok: true, approvalMode: harnessSettings().approvalMode });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409 }); }
 }

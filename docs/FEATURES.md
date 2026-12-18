@@ -588,6 +588,28 @@ says what you give up: what the task reads can contain someone else's instructio
 watching a scheduled run. Commands that always ask, and a chat with Gmail, Drive or Calendar
 content, still wait for you.
 
+Between the two you can allow a task single commands. When a scheduled run waits before a command
+only because it has read outside content, and you use Auto mode, the card has a third answer,
+**Approve and allow for this task**. From then on that task's runs run that exact command without
+waiting after they read outside content. Any other command, and the same command written
+differently, still waits. The task's card in Tasks lists them under **Allowed commands**, where
+**Remove** takes one off, also while the task runs. What keeps an allowed command the one you saw:
+
+- It stays bound to the files it names in the task's folder. If one of them changes, the command
+  waits again and the card names the file.
+- If a run of the task that has read outside content writes a script, or a file that decides what
+  commands run (git's own files, a package manager's settings or lock file, a `.env` file), all
+  the task's allowed commands wait again until you press **Lift the hold** under the task, which
+  names the file to look at first. A report, a table or notes do not do this.
+- Commands that always ask, a chat with Gmail, Drive or Calendar content and Ask mode ask as
+  before, and the card does not offer the answer for them.
+
+An allowed command still works with what the run made of what it read: a script that sends a
+summary sends what the page said. A command that downloads, such as `git pull` or `npm install`,
+brings something else on every run, and the card says so. A command that names a file and rewrites
+it itself waits each time. Only your answer on a card allows a command: a bot cannot, an imported
+task has none, and a task you give to another bot starts with none.
+
 An ordinary approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 Actions requiring individual consent, including Fixer repair commands, do not offer **Approve and stop asking**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and
