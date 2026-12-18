@@ -696,7 +696,62 @@ export function conversationRowDeletes(handle: DatabaseSync, family: readonly st
   return statements;
 }
 
-const hasToolOperations = (handle: DatabaseSync) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get());
+const hasTable = (handle: DatabaseSync, name: string) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+const hasToolOperations = (handle: DatabaseSync) => hasTable(handle, "tool_operations");
+
+/** One thing a chat taught, as the delete dialog names it: whose it is and its key or title. */
+export type ConversationLesson = { id: string; bot_id: string; key: string };
+/** What chats taught: notes in memory, notes the upkeep set aside, learned procedures, and copies in project knowledge. */
+export type ConversationLessons = { notes: ConversationLesson[]; aside: ConversationLesson[]; procedures: ConversationLesson[]; shared: ConversationLesson[] };
+
+/**
+ * What these chats taught, found by the chat each thing came from. The link is `ON DELETE SET NULL` in memory, so it is
+ * gone the moment the chat is: this is read before the chat is deleted, for the count the delete dialog shows
+ * (conversationMemories in lib/memory/agentMemory.ts) and for what "Delete and forget" removes (lessonForgets).
+ *
+ * A note the upkeep set aside is still what the chat taught. A copy in project knowledge is the chat's when it was
+ * made in it or copied from one of its notes. `handle` is the live database, or a backup being cleaned of the chats
+ * (lib/storage/dbBackup.ts), which may be older than a table; a backup from before notes had a bot (1.0.2) holds Spark's.
+ */
+export function conversationLessons(handle: DatabaseSync, conversationIds: readonly string[]): ConversationLessons {
+  const lessons: ConversationLessons = { notes: [], aside: [], procedures: [], shared: [] };
+  if (!conversationIds.length) return lessons;
+  const chats = conversationIds.map(() => "?").join(",");
+  const read = (sql: string, ...params: string[]) => (handle.prepare(sql).all(...params) as ConversationLesson[])
+    .map(row => ({ id: row.id, bot_id: row.bot_id, key: row.key }));
+  if (hasTable(handle, "agent_memories")) {
+    lessons.notes = read(`SELECT * FROM agent_memories WHERE source_conversation_id IN (${chats}) ORDER BY updated DESC`, ...conversationIds)
+      .map(note => ({ ...note, bot_id: note.bot_id ?? "spark" }));
+  }
+  if (hasTable(handle, "agent_memory_archive")) {
+    lessons.aside = read(`SELECT id, bot_id, key FROM agent_memory_archive WHERE source_conversation_id IN (${chats})
+      ORDER BY archived DESC`, ...conversationIds);
+  }
+  if (hasTable(handle, "agent_procedures")) {
+    lessons.procedures = read(`SELECT DISTINCT p.id,p.bot_id,json_extract(v.body,'$.title') AS key FROM agent_procedures p
+      JOIN agent_procedure_versions v ON v.procedure_id=p.id JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${chats})`, ...conversationIds);
+  }
+  if (hasTable(handle, "project_knowledge")) {
+    lessons.shared = read(`SELECT id,source_bot_id AS bot_id,title AS key FROM project_knowledge WHERE source_conversation_id IN (${chats})
+      OR source_note_id IN (SELECT value FROM json_each(?)) ORDER BY updated DESC`, ...conversationIds, JSON.stringify(lessons.notes.map(note => note.id)));
+  }
+  return lessons;
+}
+
+/**
+ * Forgetting exactly those, as plain statements for the caller's transaction: on the live database, or on the copy of
+ * a backup that a worker thread rewrites (lib/storage/dbBackup.ts). One list, so that deleting a chat, the memory
+ * module's own forgetting and the cleaning of a backup cannot drift apart.
+ */
+export function lessonForgets(lessons: ConversationLessons): SqlStatement[] {
+  const remove = (table: string, rows: readonly ConversationLesson[]): SqlStatement[] => rows.length
+    ? [{ sql: `DELETE FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`, params: [JSON.stringify(rows.map(row => row.id))] }] : [];
+  return [...remove("project_knowledge", lessons.shared), ...remove("agent_memories", lessons.notes), ...remove("agent_memory_archive", lessons.aside),
+    ...remove("agent_procedures", lessons.procedures)];
+}
+/** How many things that is. A procedure is one, however many of its versions the chats wrote. */
+export const lessonCount = (lessons: ConversationLessons): number =>
+  lessons.notes.length + lessons.aside.length + new Set(lessons.procedures.map(row => row.id)).size + lessons.shared.length;
 
 /** Deletes a chat family from the live database, inside the caller's transaction, refusing evidence still unresolved. */
 export class ConversationDeletionBlocked extends Error {
@@ -774,17 +829,12 @@ function deleteConversationRows(handle: DatabaseSync, family: readonly string[],
   const forgottenBots = new Set<string>(); let forgotten = 0;
   // Source links become NULL when the chat is deleted. Forget inside this same
   // transaction, after validation, and export memory files only after commit.
-  if (options.forgetMemories) for (const member of family) {
-    const bots = handle.prepare("SELECT DISTINCT bot_id FROM agent_memories WHERE source_conversation_id=?").all(member) as { bot_id: string }[];
-    for (const bot of bots) forgottenBots.add(bot.bot_id);
-    forgotten += Number(handle.prepare("DELETE FROM project_knowledge WHERE source_conversation_id=?").run(member).changes);
-    forgotten += Number((handle.prepare(`SELECT count(*) AS n FROM project_knowledge WHERE source_note_id IN
-      (SELECT id FROM agent_memories WHERE source_conversation_id=?)`).get(member) as { n: number }).n);
-    forgotten += Number(handle.prepare("DELETE FROM agent_memories WHERE source_conversation_id=?").run(member).changes);
-    // A note the upkeep set aside is forgotten with the chat it came from, like one that is still in use.
-    forgotten += Number(handle.prepare("DELETE FROM agent_memory_archive WHERE source_conversation_id=?").run(member).changes);
-    forgotten += Number(handle.prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
-      JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id=?)`).run(member).changes);
+  if (options.forgetMemories) {
+    const lessons = conversationLessons(handle, family);
+    // The bots whose notes in use go: their memory files are written again.
+    for (const note of lessons.notes) forgottenBots.add(note.bot_id);
+    for (const { sql, params } of lessonForgets(lessons)) handle.prepare(sql).run(...params);
+    forgotten = lessonCount(lessons);
   }
   for (const { sql, params } of conversationRowDeletes(handle, family)) handle.prepare(sql).run(...params);
   return { forgotten, forgottenBots: [...forgottenBots] };

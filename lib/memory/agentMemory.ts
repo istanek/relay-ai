@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "../storage/db";
+import { conversationLessons, db, dbPath, getConversation, getRun, getSetting, lessonCount, lessonForgets, listMessages, listRuns, setSetting,
+  type MessageRow } from "../storage/db";
 import type { AgentMemoryEntry } from "../types";
 import { botToolText } from "../team/botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -112,39 +113,21 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
  *
  * `source_conversation_id` is `ON DELETE SET NULL`, which is the right default - a memory that outlives the chat it
  * came from is the whole point of having one - but it means the link is gone the moment the chat is. So the count has
- * to be taken before the delete, and the offer to forget made there.
+ * to be taken before the delete, and the offer to forget made there. What counts as taught by a chat is said once, in
+ * the data layer (conversationLessons in lib/storage/db.ts), for this count and for every way of forgetting.
  */
 export function conversationMemories(conversationIds: readonly string[]): { id: string; botId: string; key: string }[] {
-  if (!conversationIds.length) return [];
-  const marks = conversationIds.map(() => "?").join(",");
-  const notes = db().prepare(`SELECT id, bot_id, key FROM agent_memories WHERE source_conversation_id IN (${marks}) ORDER BY updated DESC`)
-    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
-  const procedures = db().prepare(`SELECT DISTINCT p.id,p.bot_id,json_extract(v.body,'$.title') AS key FROM agent_procedures p
-    JOIN agent_procedure_versions v ON v.procedure_id=p.id JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks})`)
-    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
-  const shared = db().prepare(`SELECT id,source_bot_id AS bot_id,title AS key FROM project_knowledge
-    WHERE source_conversation_id IN (${marks}) OR source_note_id IN
-      (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks})) ORDER BY updated DESC`)
-    .all(...conversationIds, ...conversationIds) as { id: string; bot_id: string; key: string }[];
-  // Notes the upkeep set aside are still what the chat taught: they are counted, and forgotten with the rest.
-  const aside = db().prepare(`SELECT id, bot_id, key FROM agent_memory_archive WHERE source_conversation_id IN (${marks}) ORDER BY archived DESC`)
-    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
-  return [...notes, ...aside, ...procedures, ...shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
+  const found = conversationLessons(db(), conversationIds);
+  return [...found.notes, ...found.aside, ...found.procedures, ...found.shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
 }
 
 /** Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one. */
 export function forgetConversationMemories(conversationIds: readonly string[]): number {
-  const found = conversationMemories(conversationIds);
-  if (!found.length) return 0;
-  const marks = conversationIds.map(() => "?").join(",");
-  const shared = db().prepare(`DELETE FROM project_knowledge WHERE source_conversation_id IN (${marks}) OR source_note_id IN
-    (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks}))`).run(...conversationIds, ...conversationIds);
-  const removed = db().prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
-  const aside = db().prepare(`DELETE FROM agent_memory_archive WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
-  const procedures = db().prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
-    JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks}))`).run(...conversationIds);
-  for (const botId of new Set(found.map(row => row.botId))) exportAgentMemories(botId);
-  return Number(removed.changes) + Number(aside.changes) + Number(procedures.changes) + Number(shared.changes);
+  const found = conversationLessons(db(), conversationIds), all = [...found.notes, ...found.aside, ...found.procedures, ...found.shared];
+  if (!all.length) return 0;
+  for (const { sql, params } of lessonForgets(found)) db().prepare(sql).run(...params);
+  for (const botId of new Set(all.map(row => row.bot_id))) exportAgentMemories(botId);
+  return lessonCount(found);
 }
 
 export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {
