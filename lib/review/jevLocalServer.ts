@@ -27,8 +27,9 @@ import { registerManagedJev } from "./jevManaged";
  *   ready by then, or cannot start at all (no decision model, a llama.cpp that does not know the model, not enough
  *   memory), the question is one the local service did not answer, and lib/review/typesafe.ts does what the owner
  *   decided for that on 2026-12-16: TypeSafe answers when its key is set, and Jev is unavailable without one.
- * - **What is checked.** After the start the server must list the model under its name, and where it says what it
- *   puts out, that must include decisions: an older llama.cpp loads such a file as a text model or refuses it.
+ * - **What is checked.** After the start the server must say it is ready (/health) and list the model under its
+ *   name, and where it says what it puts out, that must include decisions: an older llama.cpp loads such a file as a
+ *   text model or refuses it.
  *
  * Not done here: no memory check before a start (the chat model's Load has none either; the download shows the fit),
  * and nothing remembers across restarts which of several decision models was last run.
@@ -81,10 +82,18 @@ function freePort(): Promise<number> {
   });
 }
 
-/** What the server lists: its model's name, and what that model puts out when the server says so. */
+/**
+ * What the server lists once it is ready: its model's name, and what that model puts out when the server says so.
+ * llama-server answers its model list while the model is still loading and every question with 503 until then, so
+ * the list alone would call it ready too early: /health is asked first and must be 200. A server without that route
+ * (404) is taken by its list, as before.
+ */
 async function listed(port: number, signal: AbortSignal): Promise<{ id: string; outputs?: string[] } | null> {
   try {
-    const answer = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.any([signal, AbortSignal.timeout(2500)]) });
+    const within = () => AbortSignal.any([signal, AbortSignal.timeout(2500)]);
+    const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: within() });
+    if (!health.ok && health.status !== 404) return null;
+    const answer = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: within() });
     if (!answer.ok) return null;
     const first = ((await answer.json()) as { data?: { id?: unknown; architecture?: { output_modalities?: unknown } }[] }).data?.[0];
     const outputs = first?.architecture?.output_modalities;

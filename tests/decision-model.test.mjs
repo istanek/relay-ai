@@ -55,7 +55,7 @@ function setup({ decisions = 1, settings = {} } = {}) {
   const chat = join(folder, "chat-fixture.gguf"), files = Array.from({ length: decisions }, (_item, index) => join(folder, `decision-${index + 1}.gguf`));
   writeFileSync(chat, ggufModel(CHAT));
   for (const file of files) writeFileSync(file, ggufModel(DECISION));
-  const h = { chat, files, children: [], kills: [], asked: [], ready: true, outputs: ["decisions"], listsOutputs: true };
+  const h = { chat, files, children: [], kills: [], asked: [], ready: true, outputs: ["decisions"], listsOutputs: true, health: 200, healthAsked: 0 };
   h.exit = (child, code = 1) => { child.alive = false; child.emit("exit", code, null); };
   mock.method(process, "kill", (pid, signal) => {
     const child = h.children.find(item => item.pid === pid);
@@ -81,8 +81,12 @@ function setup({ decisions = 1, settings = {} } = {}) {
       return Response.json({ model: child.model, answers: { angry: { type: "noul", noul: 0.97 } }, usage: { input_tokens: 90, output_tokens: 0 } });
     }
     if (h.typeSafe && String(url).startsWith("https://typesafe.example/")) { h.asked.push({ url: String(url) }); return h.typeSafe(); }
+    // Ready or not is /health's word: the list below answers while the model is still loading, as llama-server's does.
+    if (child && String(url) === `http://127.0.0.1:${child.port}/health`) {
+      h.healthAsked++;
+      return h.health === 404 ? new Response("Not found", { status: 404 }) : Response.json(h.ready ? { status: "ok" } : { error: { message: "Loading model" } }, { status: h.ready ? 200 : 503 });
+    }
     assert.ok(child && String(url) === `http://127.0.0.1:${child.port}/v1/models`, `Only the decision server's own model list may be asked (${url}).`);
-    if (!h.ready) return Response.json({ error: "loading" }, { status: 503 });
     return Response.json({ data: [{ id: child.model, ...(h.listsOutputs ? { architecture: { output_modalities: h.outputs } } : {}) }] });
   });
   return h;
@@ -215,6 +219,20 @@ test("Settings takes This computer without an address once a decision model is i
   const saved = await save({ ...harnessSettings(), maxOutputTokens: 512, typeSafeEnabled: true, jevService: "local", jevLocalUrl: "" });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.deepEqual([harnessSettings().jevService, harnessSettings().jevLocalUrl, harnessSettings().typeSafeEnabled], ["local", "", true]);
+});
+
+test("a server that lists its model while it still loads is not ready until /health says so; one without that route is taken by its list", llamaOnly, async () => {
+  const h = setup();
+  h.ready = false;
+  const starting = startDecisionServer();
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.ok(h.healthAsked >= 1); assert.equal(decisionServerState().running, false, "the list answered, the model had not loaded");
+  assert.equal(decisionServerState().starting, true);
+  h.ready = true;
+  assert.match(await starting, /^http:\/\/127\.0\.0\.1:\d+\/v1$/); assert.equal(decisionServerState().running, true);
+  await stopDecisionServer();
+  h.health = 404;
+  assert.match(await startDecisionServer(), /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
 });
 
 test("no decision model, no managed service: nothing is started and Jev is as it was", llamaOnly, async () => {
