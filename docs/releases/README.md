@@ -83,6 +83,9 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   of the two, and both go to Settings → Identity & memory, where Restore puts them back. It is the first request
   Relay sends to a model by itself: it counts toward the hourly limit of work without you, waits behind your chats,
   and never asks a model that would have to load first. How well a given model does this has not been measured.
+- **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
+  A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
+  **This computer**) and what they do are unchanged.
 
 ## Published releases
 
