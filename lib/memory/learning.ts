@@ -10,7 +10,7 @@ import { saveLearnedProcedure, type LearnedProcedure } from "./learnedProcedures
 import { coveredByMethodNote, coveredByNote, coveredByProcedure, lessonCue, lessonValue, aboutTheSame, LESSON_CHARS } from "./lessonShape";
 import { EVIDENCE_PROMPT, NOTHING_PROMPT, PROCEDURE_FIRST_PROMPT, SHAPE_PROMPT } from "./lessonShape";
 import { log } from "../platform/log";
-import { learningEvidenceScope, learningRequestIndex, outsideEvidence, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
+import { learningEvidenceScope, learningRequestIndex, outsideResults, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
 import { quoteRun, quoteSupported } from "./learningEvidence";
 import { BOOKKEEPING_TOOLS, RUN_RECORDS } from "../tools/toolRegistry";
 
@@ -19,7 +19,7 @@ export function setLearningEnabled(enabled: boolean, botId = "spark") { setSetti
 
 export type LearningOutcome = { saved: number; retired: number; procedures?: number; procedureNotes?: { id: string; title: string; status: string; steps: string[]; checks: string[] }[]; retiredNotes?: string[];
   /** What did not become a note. outside: results the lesson check was not shown, being text from outside the conversation
-   * (outsideEvidence). lessons: the lessons it proposed that were left out, counted by why (LeftOutReason). */
+   * (outsideResults). lessons: the lessons it proposed that were left out, counted by why (LeftOutReason). */
   leftOut?: { outside?: number; lessons?: Partial<Record<LeftOutReason, number>> };
   status: "saved" | "no-new-lessons" | "nothing-to-learn" | "disabled" | "history-only" | "account-history-only" | "unavailable" };
 export const LESSON_KINDS = ["workspace", "method", "correction", "failure", "team"] as const;
@@ -116,10 +116,12 @@ export function prepareRunLearning(conversationId: string, runId: string, worksp
   const rows = messagesForMemoryBot(runId, botId);
   const requests = learningRequestIndex(rows);
   const results = rows.filter(row => row.role === "tool" && ["done", "error"].includes(row.state) && !BOOKKEEPING.has(row.name));
-  // Text from outside the conversation supports nothing here: it is not shown to the lesson check (outsideEvidence).
-  const outside = results.filter(row => outsideEvidence(row.name)).length, leftOut = outside ? { leftOut: { outside } } : {};
+  // Text from outside the conversation supports nothing here: it is not shown to the lesson check, whether a tool
+  // returned it or a recall returned it again (outsideResults).
+  const fromOutside = outsideResults(conversationId), shown = results.filter(row => !fromOutside(row));
+  const outside = results.length - shown.length, leftOut = outside ? { leftOut: { outside } } : {};
   if (outside) log("info", "memory.outside_results_left_out", { runId, botId, results: outside });
-  const evidence: LearningSnapshot["evidence"] = results.filter(row => !outsideEvidence(row.name))
+  const evidence: LearningSnapshot["evidence"] = shown
     .filter(row => run.status === "completed" || failedTool(row.content, row.state)).slice(-16)
     .map(row => ({ id: row.id, tool: row.name, excerpt: memorySafeText(row.content).slice(0, 2400), kind: failedTool(row.content, row.state) ? "failure" : "result",
       scope: learningEvidenceScope({ ...row, content: memorySafeText(row.content) }, requests) }));

@@ -1,7 +1,7 @@
-import type { MessageRow } from "../storage/db";
+import { getObservation, listMessages, type MessageRow } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
-import { toolSpec } from "../tools/toolRegistry";
+import { toolNames, toolSpec } from "../tools/toolRegistry";
 
 /**
  * Whether a tool's result is text from outside the conversation, by the tool's own entry in the registry (outsideText
@@ -12,10 +12,77 @@ import { toolSpec } from "../tools/toolRegistry";
  *
  * The browser is not counted here: its result is kept as an observation in the app's own words, as it was
  * (scopedLearningContent). Google tools need no word here: a chat with Google sources is not learned from at all.
- * What this does not cover: a result of another tool that repeats outside text, such as the output of a command the
- * model ran after reading a page.
+ * A result that returns such a result again, a recall, is counted by outsideResults. What neither covers: a result of
+ * another tool that repeats outside text, such as the output of a command the model ran after reading a page.
  */
 export const outsideEvidence = (tool: string): boolean => tool !== "browser" && toolSpec(tool).outsideText === "always";
+
+/** The tools the registry names as returning text from outside. A recalled browser result is one: no observation binds it. */
+const OUTSIDE_TOOLS: ReadonlySet<string> = new Set(toolNames(spec => spec.outsideText === "always"));
+/** An earlier result, as the recall that returned it names it: its tool, the message it is, the archive that holds it. */
+type Recalled = { tool: string; message?: string; archive?: string };
+type Chat = (messageId: string) => MessageRow | undefined;
+const word = (value: unknown) => typeof value === "string" ? value : "";
+/** The line history_recall writes above each tool result it shows (lib/tools/tools.ts). */
+const HISTORY_RESULT = /(?:^|\n\n)\[([^\]\s]+)\] tool \(([^)\s]+)\): /g;
+/** How many recalls of a recall are followed. */
+const RECALL_DEPTH = 4;
+/**
+ * What the result of each tool that returns earlier results says about them (lib/tools/tools.ts):
+ *
+ * - obs_recall names the tool of the archived result it returns a page of, and the archive (lib/prompt/observations.ts).
+ *   A recalled image is no text and names nothing here.
+ * - history_recall, asked for one message by its id, returns that message. Otherwise it shows messages of the chat,
+ *   each tool result under a line with its id and tool. An index of a run ("run:") holds ids and names, no result.
+ * - session_search returns excerpts of messages of the bot's chats, each with its role and tool.
+ */
+const RECALLED: Record<string, (result: Record<string, unknown>, chat: Chat) => Recalled[]> = {
+  obs_recall: result => [{ tool: word(result.tool), archive: word(result.handle) }],
+  history_recall: (result, chat) => chat(word(result.query)) ? [{ tool: "", message: word(result.query) }]
+    : [...word(result.text).matchAll(HISTORY_RESULT)].map(shown => ({ tool: shown[2], message: shown[1] })),
+  session_search: result => (Array.isArray(result.matches) ? result.matches as Record<string, unknown>[] : [])
+    .filter(match => match?.role === "tool").map(match => ({ tool: word(match.name), message: word(match.id) })),
+};
+/**
+ * The tools whose results a recall returned, as far as the app's own records name them; none for any other result. A
+ * recall of a recall is followed, through the message or the archive that holds the earlier one.
+ */
+function recalledTools(tool: string, content: string, chat: Chat, depth = 0): string[] {
+  if (!Object.hasOwn(RECALLED, tool) || depth >= RECALL_DEPTH) return [];
+  let result: unknown;
+  try { result = JSON.parse(splitHandle(content).content); } catch { return []; }
+  if (!result || typeof result !== "object") return [];
+  return RECALLED[tool](result as Record<string, unknown>, chat).flatMap(item => {
+    const row = item.message ? chat(item.message) : undefined;
+    if (row) return row.role !== "tool" ? [] : Object.hasOwn(RECALLED, row.name) ? recalledTools(row.name, row.content, chat, depth + 1) : [row.name];
+    if (!Object.hasOwn(RECALLED, item.tool)) return item.tool ? [item.tool] : [];
+    const archive = item.archive ? getObservation(item.archive) : null;
+    return archive ? recalledTools(archive.tool, archive.content, chat, depth + 1) : [];
+  });
+}
+/**
+ * For the results of one chat: whether a result is text from outside the conversation. It is when its own tool
+ * returns such text (outsideEvidence), and when it is a recall that returned a result of such a tool: the same text,
+ * read a second time. The owner decided on 2026-12-18 that a lesson is not learned from text from outside; a review of
+ * that code showed a fetched page reaching memory through obs_recall, whose result is not the page's by the registry.
+ * So a recall is read by what it returned, and left out and counted like the result it repeats.
+ *
+ * Only as far as the app's own records name the tool (RECALLED). What stays uncovered:
+ *
+ * - a page of a history_recall search that begins inside a long message: the line that names the message is on the
+ *   page before;
+ * - an excerpt session_search returns of a recall made in another chat, which is not followed there;
+ * - a recalled result of a tool the registry no longer knows, and an archive that is no tool's result (the model's
+ *   own call arguments, the request a coding teammate was given);
+ * - an answer or a request in recalled history that repeats outside text, like any result that repeats it.
+ *
+ * The chat's messages are read once, when a recall first has to be looked up: ask for the results of a run that has ended.
+ */
+export function outsideResults(conversationId: string): (row: Pick<MessageRow, "name" | "content">) => boolean {
+  let rows: Map<string, MessageRow> | undefined;
+  const chat: Chat = id => id ? (rows ??= new Map(listMessages(conversationId).map(row => [row.id.toLowerCase(), row]))).get(id.toLowerCase()) : undefined;
+  return row => outsideEvidence(row.name) || recalledTools(row.name, row.content, chat).some(tool => OUTSIDE_TOOLS.has(tool));
+}
 
 const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 /**
