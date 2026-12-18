@@ -65,16 +65,17 @@ import { toolNames, toolSpec } from "./toolRegistry";
  * počítá i cizí obsah z dřívějších běhů v témž chatu?", the owner answered "Ano, schvaluji". The rule only tightens,
  * and the task's own switch exempts it as it exempts any outside content.
  *
- * Proposed 2026-12-18, waiting for the owner's explicit sign-off: a scheduled run counts an excerpt of an earlier run
- * that the bot's memory put before it. The prompt head of every run ends with excerpts of the bot's two most relevant
+ * Owner's decision of 2026-12-18: a scheduled run counts an excerpt of an earlier run that the bot's memory put
+ * before it. The prompt head of every run ends with excerpts of the bot's two most relevant
  * journal entries: an earlier run's request and answers (agentSnapshot in lib/memory/agentMemory.ts). An answer can
  * repeat what its run read, and the excerpt reaches a scheduled run in its own context, where no tool result marks
  * it, as a passed-on report did before 2026-12-16. Which run was given whose excerpts is recorded when the head is
  * handed to it (memory_excerpts, lib/prompt/promptHead.ts). A run started by a schedule counts as having read outside
  * content when it, or a worker below it, was given an excerpt of a run that had; that run then counts in turn, so the
- * mark goes on from run to run as a report's does. The owner's word so far is general: on 2026-12-18 he answered my
- * list of what is missing, which named this, with "ok, pokracuj, jdu spat, do dalsiho release udelej vsechny zbyvajici
- * body co na chybi". The rule only tightens: nothing changes for a run a person started, and the task's own switch
+ * mark goes on from run to run as a report's does. It was built as a proposal on the owner's general word of that
+ * night ("ok, pokracuj, jdu spat, do dalsiho release udelej vsechny zbyvajici body co na chybi"). Asked afterwards
+ * "Schvalujete zpřísnění: úryvek paměti z běhu, který četl cizí obsah, se počítá jako cizí obsah?", he answered
+ * "Ano, schvaluji". The rule only tightens: nothing changes for a run a person started, and the task's own switch
  * exempts it as it exempts any outside content.
  *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
@@ -136,7 +137,7 @@ export function unattendedRun(runId?: string): boolean {
  * server's or a page's error text is theirs. Where no tool of the task read outside text, CARRIED_REPORT when the
  * task's previous answer was put before the run and came from a run that had (2026-12-16), and then, for a run started
  * by a schedule, EARLIER_IN_CHAT when a run that worked in its chat before it had (2026-12-18) and MEMORY_EXCERPT when
- * the task was given an excerpt of such a run from the bot's memory (proposed 2026-12-18).
+ * the task was given an excerpt of such a run from the bot's memory (2026-12-18).
  */
 export function untrustedResultInRun(runId?: string): string | null {
   if (!runId) return null;

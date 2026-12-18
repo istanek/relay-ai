@@ -391,7 +391,7 @@ to it. The card names "an earlier run in this chat". The same holds for the cont
 person started is not concerned.
 
 A scheduled run also counts an excerpt of an earlier run that the bot's memory put before it (`MEMORY_EXCERPT`;
-proposed 2026-12-18 and waiting for the owner's explicit sign-off). The prompt head of every run ends with excerpts
+owner's sign-off, 2026-12-18). The prompt head of every run ends with excerpts
 of the bot's two most relevant journal entries: an earlier run's request and answers, 1,000 characters each
 (`agentSnapshot`, `lib/memory/agentMemory.ts`). An answer can repeat what its run read, and the excerpt stands in
 the run's own context, where no tool result marks it.
