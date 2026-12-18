@@ -17,6 +17,7 @@ import { beginRun } from "../lib/agent/runs.ts";
 import { RUN_CONTEXT_LABEL } from "../lib/prompt/runContext.ts";
 import { defineContract } from "../lib/harness/contract.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
+import { verificationWithSourcesIsCurrent } from "../lib/review/artifactVerification.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { recordTaskContract, taskContext } from "../lib/team/taskCoordinator.ts";
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, tickTasks } from "../lib/team/scheduledTasks.ts";
@@ -273,4 +274,60 @@ test("the scheduler's own continuation of an occurrence is the same task and is 
   assert.deepEqual([state(chat).contract, state(chat).plan], [left.contract, PLAN]);
   assert.deepEqual(state(chat).verification.results.map(result => [result.check.target, result.passed]), [["report.txt", true]]);
   assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows, "every earlier message is still in the chat");
+});
+
+/**
+ * The task of these chats with its file written: in a running run its contract is recorded, its plan saved and its checks
+ * run, which pass. The app then ends before the answer. Returns what the chat holds of the task, whose saved checks are
+ * current: nothing has changed since they ran, so they run again only where a continuation clears them.
+ */
+async function interruptedAfterItsChecksPassed(chat, entry, temp, botId) {
+  recordTaskContract(entry.run.id, defineContract(REPORT, null, { runId: entry.run.id, policy: { allowCommands: true }, frozen: false }).contract, {}, botId);
+  savePlan(chat.id, PLAN);
+  writeFileSync(join(temp.path, "report.txt"), "Total: 1200\n");
+  assert.equal((await executeTool("verify_task", {}, context(chat, entry, temp, botId))).result.passed, true);
+  finishRun(entry.run.id, "interrupted", "The app stopped during this run."); entry.dispose();
+  assert.equal(await verificationWithSourcesIsCurrent(chat.id, temp.path), true, "the saved checks passed and are current");
+  return state(chat);
+}
+/** That a continuation ran the task's checks again before its model spoke, and what the chat holds of the task afterwards. */
+function assertCheckedAgain(chat, run, left) {
+  assert.equal(checksIn(chat, run)[0]?.tool_call_id, `resume_verify_${run.id}`, "the checks ran again before the model spoke");
+  const now = state(chat);
+  assert.deepEqual([now.contract, now.plan], [left.contract, PLAN], "the plan and the contract stay");
+  assert.deepEqual(now.verification.results.map(result => [result.check.target, result.passed]), [["report.txt", true]]);
+  assert.ok(now.verification.checkedAt >= run.started && left.verification.checkedAt <= run.started, "the saved result is the continuation's own");
+}
+
+test("Continue in the chat runs the task's checks again although the saved ones passed and nothing has changed since", async () => {
+  const { provider, temp } = await setup(() => "The report is written.");
+  const chat = createConversation("Report", "researcher"), entry = beginRun(chat.id, temp.path, "test", "fixture");
+  addMessage(chat.id, "user", REQUEST, { runId: entry.run.id });
+  const left = await interruptedAfterItsChecksPassed(chat, entry, temp, "researcher");
+  const response = await post({ conversationId: chat.id, resume: true, message: { content: "Continue" } });
+  assert.equal(response.status, 200); await response.text();
+  const run = listRuns(chat.id).at(-1);
+  assert.deepEqual([run.status, run.error, provider.requests.length], ["completed", "", 1]);
+  assert.equal(taskOf(run), taskOf(entry.run));
+  assertCheckedAgain(chat, run, left);
+});
+
+test("the scheduler's own continuation of an occurrence runs its checks again in the same way", async () => {
+  const { provider, temp } = await setup(() => "The report is written.");
+  saveHarnessSettings({ ...harnessSettings(), continueUnattendedRuns: true });
+  const task = createTask({ name: "Report", prompt: REQUEST, endpoint: "test", model: "fixture", next_run: Date.now() + 3_600_000, interval_minutes: 60,
+    bot_id: "researcher" });
+  // An occurrence as the scheduler claims it.
+  const chat = createConversation(`Task: ${task.name}`, "researcher"), entry = beginRun(chat.id, temp.path, "test", "fixture");
+  addMessage(chat.id, "user", task.prompt, { runId: entry.run.id });
+  db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
+  db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=? WHERE id=?").run(entry.run.id, entry.run.id, task.id);
+  const left = await interruptedAfterItsChecksPassed(chat, entry, temp, "researcher");
+
+  tickTasks(0); await settleTasks();
+  const [first, continued] = listRuns(chat.id);
+  assert.equal(first.id, entry.run.id);
+  assert.deepEqual([continued.status, continued.error, provider.requests.length], ["completed", "", 1]);
+  assert.equal(taskOf(continued), taskOf(first), "another attempt of the same task");
+  assertCheckedAgain(chat, continued, left);
 });
