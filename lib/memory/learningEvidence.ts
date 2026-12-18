@@ -95,15 +95,16 @@ export function outsideResults(conversationId: string): (row: Pick<MessageRow, "
   return row => outsideEvidence(row.name) || recalledOutside(row, conversationId, chats);
 }
 
+const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 /**
- * A text as it is compared and counted: without case, and with its spacing and its characters that are no text
- * (control and format characters, such as a backspace or a zero-width space) as one space.
+ * A text as it is compared and counted: without case and spacing (plain), and with its characters that are no text
+ * read as spacing too: control and format characters, such as a backspace or a zero-width space.
  */
-const plain = (text: string) => text.toLowerCase().replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
+const compared = (text: string) => plain(text.replace(/[\p{Cc}\p{Cf}]+/gu, " "));
 /**
  * JSON escapes read as the characters they stand for, in one pass from the left, so that an escaped backslash is not
  * read as the start of the next escape. A tool's result is JSON, and a model quotes what it reads in it. The escapes
- * of spacing and of a backspace read as a space, as plain reads the characters themselves.
+ * of spacing and of a backspace read as a space, as compared reads the characters themselves.
  */
 const readEscapes = (text: string) => text.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (whole, code: string) =>
   code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : "bfnrt".includes(code) ? " " : '"\\/'.includes(code) ? code : whole);
@@ -134,7 +135,7 @@ const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(pa
  *   one blank line of PowerShell output (\r\n\r\n). The cause is a quote without content, not a reading of it.
  */
 function held(excerpt: string, parts: readonly string[], least: number): boolean {
-  const given = parts.map(plain), read = parts.map(part => plain(readEscapes(part)));
+  const given = parts.map(compared), read = parts.map(part => compared(readEscapes(part)));
   if (!parts.length || read.some(part => part.length < least)) return false;
   const inOrder = (text: string, words: readonly string[]) => {
     let from = 0;
@@ -144,7 +145,7 @@ function held(excerpt: string, parts: readonly string[], least: number): boolean
       return at >= 0;
     });
   };
-  const written = plain(excerpt), reads = plain(readEscapes(excerpt));
+  const written = compared(excerpt), reads = compared(readEscapes(excerpt));
   return inOrder(written, given) || inOrder(reads, given) || inOrder(reads, read);
 }
 /**
