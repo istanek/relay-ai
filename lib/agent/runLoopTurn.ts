@@ -2,6 +2,7 @@ import { addMessage, guardFired, updateMessage } from "../storage/db";
 import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT, THINKING_LIMIT_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
+import { markGuardMoment } from "../models/sentRequest";
 import { providerWords } from "../models/modelEndpointError";
 import { reasoningFamily } from "../models/reasoning";
 import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
@@ -170,8 +171,12 @@ export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId:
   counters.outputRecoveries += 1; budget.recoveringOutput = true;
   if (cutoff.thinkingLimit) budget.thoughtLimit = cutoff.thinkingLimit;
   if (round !== undefined) counters.lastOutputRecoveryRound = round;
+  const variant = cutoff.thinkingLimit ? "thinking-limit" : cutoff.kind;
   guardFired(ctx.runId, "output-recovery", { kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
-    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) }, "info", cutoff.thinkingLimit ? "thinking-limit" : cutoff.kind);
+    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) }, "info", variant);
+  // The request that led here is marked; the app's tick keeps it as a recorded moment (lib/review/recordedMoments.ts).
+  markGuardMoment(ctx.runId, { conversationId: ctx.conversationId, botId: speaker.bot.id, endpoint: cfg.endpoint.id, model: cfg.model,
+    guard: "output-recovery", variant });
   const reasoningChange = reduceOutputReasoning(cfg);
   const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
   const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);

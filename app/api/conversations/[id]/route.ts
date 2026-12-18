@@ -22,6 +22,7 @@ import { runWithCurrentOperations } from "@/lib/storage/runOperationView";
 import { codingChildren, codingTask } from "@/lib/team/codingOrchestrationState";
 import { codingRoute } from "@/lib/team/codingRouteContext";
 import { browserViewStatus } from "@/lib/integrations/browserView";
+import { forgetConversationMoments } from "@/lib/review/recordedMoments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -192,6 +193,8 @@ export async function DELETE(request: Request, context: Context) {
     archivableOutcomes(experienceRows(db(), { conversations: family }).rows, name => ownTools.has(name)) : undefined;
   try { deleted = deleteConversation(id, { forgetMemories: forget, removeBackups: choice.get("backups") === "1", outcomes }); }
   catch (error) { if (error instanceof ConversationDeletionBlocked) return refusal(); throw error; }
+  // The requests kept of this chat's runs for a later trial go with it (lib/review/recordedMoments.ts).
+  forgetConversationMoments(deleted.deletedConversationIds);
   // DB deletion, projection intent and the optional backup-removal request committed
   // together. Failure below cannot lose either choice or require repeating deletion.
   const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/storage/deletionOutbox");
