@@ -90,7 +90,9 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   kept only the newer chat as its source. Deleting the other chat with **Also forget what was learned here** removed
   that chat's own note and left its sentences in the merged one: in the bot's memory, in the memory files, in a copy
   in the project's shared knowledge and in the backups. A merged note now has every chat it came from on record,
-  and forgetting any of them removes it, also from the backups when you remove the chat from them. What the other
+  and forgetting any of them removes it, also from the backups when you remove the chat from them. That holds after
+  the note was rewritten too, also by you in Settings → Identity & memory, because nothing says how much of the
+  merged text the new words keep; the delete dialog counts the note before anything is removed. What the other
   chats taught is not lost with it: their own notes return from Settings → Identity & memory to the bot's notes, or
   stay in that list while a note of the same name exists or the memory is full. A note merged before this change is
   found through the notes that were set aside for it; where one of them was restored, deleted from the list or

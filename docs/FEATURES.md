@@ -751,7 +751,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   A note made of two belongs to every chat its sentences came from. Deleting any of those chats
   with **Also forget what was learned here** removes it, also from the backups if you remove the
   chat from them, and what the other chats taught returns from that list to the bot's notes, or
-  stays in the list while a note of the same name exists or the memory is full.
+  stays in the list while a note of the same name exists or the memory is full. This holds also
+  after you rewrote such a note yourself with **Edit**: Relay cannot tell how much of the merged
+  text your words keep, so the note still goes with any of those chats. The delete dialog counts
+  the notes that came from the chat and names the first five before anything is removed.
 
 If historical notes and task journals prevent the current request from fitting,
 the app leaves those excerpts out of the prompt and tells the agent how to retrieve

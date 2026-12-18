@@ -251,6 +251,12 @@ copy in the project's shared knowledge and in the backups (review of 2026-12-18)
   restored, and for as long as the note exists: also after the note is rewritten, because nothing says how much of
   the merged text the new text keeps. A note that was kept as it was, because it already said it all, holds no word
   of the other and stays its own chat's.
+- **Also when you rewrote the note yourself.** **Edit** in Settings → Identity & memory keeps the note and its
+  record and makes it your note, with no source chat. Forgetting any of the chats it was merged from still removes
+  it, with the words you typed: a corrected word leaves the chats' sentences in it, and Relay cannot tell that from
+  a note you wrote anew, so in doubt it forgets. The delete dialog counts the note, and names it when it is among
+  the first five, before anything is removed, and a chat deleted without the tick takes nothing along. A note that
+  was never merged differs: once you rewrote it, it is no chat's, and no chat's deletion removes it (below).
 - **Forgetting any of those chats removes it**: from memory or from the notes set aside, with its copy in the
   project's shared knowledge, from the memory files, and from every backup the chat is also removed from. The
   delete dialog counts it for each of its chats. A chat deleted without forgetting is taken off the record, as a
@@ -274,9 +280,10 @@ copy in the project's shared knowledge and in the backups (review of 2026-12-18)
   - A note that was kept as it was and changed afterwards looks like a merged note that was changed. It is taken
     for a merged one, so forgetting the chat of the note set aside for it removes it.
 
-What this does not reach, as before: a note that was never merged and that a later run rewrote under the same name
-has only that run's chat as its source, and what a run in another chat was given from memory stays in that chat,
-where the model may have repeated it.
+What this does not reach, as before: a note that was never merged has one source, the chat that wrote it last. One
+that a later run rewrote under the same name has only that run's chat, and one that you rewrote in Settings has
+none, so forgetting the chat it first came from leaves it, with whatever the new text kept of the old. And what a
+run in another chat was given from memory stays in that chat, where the model may have repeated it.
 
 ## The switch, and what stops it
 
@@ -374,5 +381,6 @@ chats; what the delete dialog is told; a note kept as it was; the copy in projec
 run's journal written again after the merge; a merged note set aside, and set aside and restored; a note that
 cannot return over a note of its name or into a full scope; nothing forgotten without the tick, in the app and in a
 backup; a chat deleted without forgetting, and the other chat forgotten after it, with a backup that held both; a
-merged note rewritten later; a backup made with the record and one made before it, cleaned and restored; and notes
-merged before the record existed, once and twice, with what cannot be told apart.
+merged note rewritten later, by a run in another chat and by the user in Settings (a word corrected, and words of
+the user's own); a backup made with the record and one made before it, cleaned and restored; and notes merged
+before the record existed, once and twice, with what cannot be told apart.
