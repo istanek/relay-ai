@@ -88,9 +88,11 @@ import { resolveInside } from "./workspace";
  * for a task without the switch, so it is his exception to rule 3 of AGENTS.md, in a commit of its own. What keeps it
  * narrow, as it was proposed to him:
  *
- * - A command reaches the list only by the user's answer on a card that waits for this very reason
- *   (lib/tools/toolApprovals.ts, lib/tools/toolApprovalPolicy.ts) and leaves it by the user's hand in Tasks. No bot,
- *   no import and no setting writes one.
+ * - A command reaches the list only by the user's answer on a card, and leaves it by the user's hand in Tasks: on
+ *   the card of a command that waits for this very reason (lib/tools/toolApprovals.ts,
+ *   lib/tools/toolApprovalPolicy.ts), or on the card that confirms a task a bot schedules, where the bot may ask for
+ *   commands and the user allows all, some or none (asked "Smí bot navrhnout příkazy už na kartě plánu, kterou
+ *   potvrzujete?", the owner answered "udelej oba dva body", 2026-12-18). No bot, no import and no setting writes one.
  * - The text is exact, with no patterns, and the call is run_command in the foreground. A command that another call
  *   runs with it (a write's verify_command, a contract's checks), a background server, an installation and a
  *   worker's command wait as before.
@@ -104,8 +106,7 @@ import { resolveInside } from "./workspace";
  *
  * A scheduled run is told the commands of its task's list that would run now (commandsToTell in
  * lib/team/scheduledTasks.ts; asked "Smí naplánovaný běh dostat ve svém zadání seznam příkazů, které má povolené?", he
- * answered "Ano, smí"). Telling allows nothing: what runs is decided here, at the call. Not built, because he has not
- * answered it: a bot proposing commands on the schedule card.
+ * answered "Ano, smí"). Telling allows nothing: what runs is decided here, at the call.
  *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
@@ -186,6 +187,19 @@ export function untrustedResultInRun(runId?: string): string | null {
   if (!startingSchedule(root)) return null;
   if (earlierRunReadOutside(root)) return EARLIER_IN_CHAT;
   return givenOutsideExcerpt(root) ? MEMORY_EXCERPT : null;
+}
+
+/**
+ * What this chat had read from outside before the run's present call, in words for a card, or null. For the schedule
+ * card, which says so when a bot asks there for commands to be allowed (lib/tools/toolApprovals.ts): the run's own
+ * task as untrustedResultInRun sees it, an earlier run in the chat whoever started this one, and Google content.
+ * It reads only; nothing is held or let through by it.
+ */
+export function outsideContentBefore(context: { conversationId: string; runId?: string }): string | null {
+  if (hasGoogleSources(context.conversationId)) return GOOGLE;
+  const source = untrustedResultInRun(context.runId);
+  if (source) return [CARRIED_REPORT, EARLIER_IN_CHAT, MEMORY_EXCERPT].includes(source) ? source : `a ${source} result`;
+  return context.runId && earlierRunReadOutside(context.runId) ? EARLIER_IN_CHAT : null;
 }
 
 /**
