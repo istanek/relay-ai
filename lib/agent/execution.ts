@@ -127,10 +127,13 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();
     terminal = outcome; stats = outcome.stats;
-    // A recurring digest would fill a bot's memory with research trivia; one-time and interactive runs still learn. An
-    // answer Jev could not verify completes, but lessons never come from unverified claims (as when it ended needs_review).
+    // A recurring digest would fill a bot's memory with research trivia; one-time and interactive runs still learn.
+    // A run Jev found a problem in (needs_review) teaches nothing. One Jev reached no conclusion about (not_verified)
+    // is learned from, as a run without Jev is (owner's decision of 2026-12-18): until then it was not, and with Jev
+    // undecided about most answers his bots learned from one completed run in four. A lesson rests on an exact quote
+    // of what a tool returned, not on the answer's claims, and says "recheck before reuse".
     const review = lastReviewRoute(run.id);
-    learn = outcome.status === "completed" && !options.scheduled?.recurring && review !== "not_verified" && review !== "needs_review";
+    learn = outcome.status === "completed" && !options.scheduled?.recurring && review !== "needs_review";
   } catch (error) {
     const reason = controller.signal.aborted ? controller.signal.reason : error;
     const message = maskKnownSecrets(reason instanceof Error ? reason.message : String(reason));
