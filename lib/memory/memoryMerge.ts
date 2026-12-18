@@ -76,6 +76,17 @@ export const pairKey = (pair: Pick<MergePair, "first" | "second">): string =>
 const byText = (first: string, second: string) => first < second ? -1 : first > second ? 1 : 0;
 
 /**
+ * What a lesson kept after a run says about itself in its first line (lib/memory/learning.ts): its kind (workspace,
+ * method, correction, failure, team) and, where the lesson states one, its confidence. Two lessons are a pair only
+ * when both say the same: a fact about this workspace and a way of working are not one note however alike their
+ * words are, and of two lessons of different confidence neither may stand for the other. A note that is no such
+ * lesson pairs only with another that is none. (Agreed with the session that changes the lessons' first line,
+ * 2026-12-18.)
+ */
+const LESSON = /^Agent-derived (\w+) lesson \(recheck before reuse(?:; confidence (high|medium|low))?\)/;
+const lessonOf = (value: string): string => { const found = LESSON.exec(value); return found ? `${found[1]} ${found[2] ?? ""}` : ""; };
+
+/**
  * The pairs that could be put to a model, for each bot and scope that has any, the scope with the most first. Pure: the
  * notes and the remembered pairs in, the plans out.
  */
@@ -91,8 +102,8 @@ export function mergePlans(notes: readonly UpkeepNote[], offered: ReadonlySet<st
     const all: MergePair[] = [];
     for (let i = 0; i < members.length; i++) for (let j = i + 1; j < members.length; j++) {
       const close = shareOf(members[i].words, members[j].words);
-      if (close < MERGE_CLOSE) continue;
       const [a, b] = [members[i].note, members[j].note];
+      if (close < MERGE_CLOSE || lessonOf(a.value) !== lessonOf(b.value)) continue;
       const newer = a.updated > b.updated || (a.updated === b.updated && a.id < b.id) ? a : b;
       const pair = { first: newer, second: newer === a ? b : a, close };
       if (!offered.has(pairKey(pair))) all.push(pair);
