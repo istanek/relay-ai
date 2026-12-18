@@ -84,7 +84,15 @@ export function listAgentMemories(workspace: string, query = "", botId = "spark"
     .all(memoryBotId(botId), scopeFor(workspace)) as unknown as AgentMemoryEntry[];
   return rows.filter(row => `${row.key} ${row.value}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
 }
-export function putAgentMemory(input: { scope: "global" | "workspace"; key: string; value: string; expectedUpdated?: number }, workspace: string, source?: { conversationId: string; runId?: string }, botId = source?.runId ? runMemoryBot(source.runId) : source ? getConversation(source.conversationId)?.bot_id || "spark" : "spark") {
+type NoteInput = { scope: "global" | "workspace"; key: string; value: string; expectedUpdated?: number };
+type NoteSource = { conversationId: string; runId?: string };
+export function putAgentMemory(input: NoteInput, workspace: string, source?: NoteSource,
+  botId = source?.runId ? runMemoryBot(source.runId) : source ? getConversation(source.conversationId)?.bot_id || "spark" : "spark") {
+  const saved = writeNote(input, workspace, source, botId);
+  exportAgentMemories(botId); return saved;
+}
+/** Writes a note's row and, for a run, the record of what the run wrote. The rows only: the caller exports the files. */
+function writeNote(input: NoteInput, workspace: string, source: NoteSource | undefined, botId: string): AgentMemoryEntry {
   memoryBotId(botId);
   const key = validateNote(input.key, 100).trim(), value = validateNote(input.value, 800).trim();
   if (!key || !value) throw new Error("Memory needs a short key and a fact or preference.");
@@ -105,7 +113,7 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
     db().prepare(`INSERT INTO agent_memory_activity(run_id,bot_id,writes) VALUES(?,?,?)
       ON CONFLICT(run_id,bot_id) DO UPDATE SET writes=excluded.writes`).run(source.runId, botId, JSON.stringify(next));
   }
-  exportAgentMemories(botId); return saved;
+  return saved;
 }
 /**
  * What a conversation taught, counted by the bot that learned it.

@@ -189,6 +189,18 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, content, sourceId: source.id, cue };
 }
 
+/**
+ * The note a proposed retirement names, when this run's evidence supports the retirement: only this bot's own
+ * agent-written note, against a quote from the result of the run it names, with a reason. A user's note is never retired
+ * automatically.
+ */
+function retirable(candidate: Record<string, unknown>, snapshot: LearningSnapshot): AgentMemoryEntry | undefined {
+  const note = snapshot.previous.find(item => item.id === candidate.id && item.author === "agent");
+  const source = snapshot.evidence.find(item => item.id === candidate.sourceId);
+  const reasoned = typeof candidate.reason === "string" && candidate.reason.trim().length >= 10;
+  return note && source && supported(source.excerpt, candidate.quote) && reasoned ? note : undefined;
+}
+
 /** Deleted/rewound history or newly protected account data must never be recreated by a late response. */
 export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: AbortSignal): Promise<LearningOutcome> {
   const { conversationId, runId, workspace, endpoint, model, botId, request, evidence, previous } = snapshot;
@@ -246,10 +258,8 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
       } catch { /* Full memory or a concurrent note does not invalidate task completion. */ }
     }
     for (const candidate of retire.slice(0, 3)) {
-      // Only this bot's own agent-written notes, and only against a quote from this run's evidence; user notes are never retired automatically.
-      const note = previous.find(item => item.id === candidate.id && item.author === "agent");
-      const source = evidence.find(item => item.id === candidate.sourceId);
-      if (!note || !source || !supported(source.excerpt, candidate.quote) || typeof candidate.reason !== "string" || candidate.reason.trim().length < 10) continue;
+      const note = retirable(candidate, snapshot);
+      if (!note) continue;
       signal?.throwIfAborted();
       // Sharing is an explicit user choice. Automatic cleanup must not cascade-delete
       // that project copy (which the user may also have edited). Explicit Forget still can.
