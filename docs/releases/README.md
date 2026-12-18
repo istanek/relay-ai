@@ -135,8 +135,9 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   now has a third answer, **Approve and allow for this task**: the task's later runs then run that exact command
   without waiting, and nothing else, and they are told which commands those are. The command stays bound to the
   files it names in the task's folder and waits again when one changes. All of a task's allowed commands wait again
-  once a run that had read outside content writes a script, until you lift that hold. They are listed under the
-  task in Tasks, where you remove them. Commands that always ask, a chat with Gmail, Drive or Calendar content and
+  once a run that had read outside content writes a script, until you lift that hold. A bot that schedules a task
+  can ask for such commands on the card you confirm: **Create task** allows none, **Create task and allow N
+  commands** allows the ones you left ticked. They are listed under the task in Tasks, where you remove them. Commands that always ask, a chat with Gmail, Drive or Calendar content and
   Ask mode ask as before.
 
 ## Published releases

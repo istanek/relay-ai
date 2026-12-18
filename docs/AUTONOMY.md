@@ -448,8 +448,9 @@ gives the rule up for a whole task; this gives it up for one command at a time, 
 
 - **Only the user's answer on a card adds a command.** In Auto mode a card that waits for this reason has a third
   answer, **Approve and allow for this task** (`canAllowForTask` in `lib/tools/toolApprovalPolicy.ts`).
-  `schedule_task` cannot allow a command, an import brings none and clears those of a task it replaces, and a task
-  that goes to another bot starts with none. The user removes a command under the task in Tasks (**Allowed
+  A bot can ask for commands when it schedules a task, and the card that confirms the task is the other place where
+  the user allows them (below); the tool itself allows none. An import brings none and clears those of a task it
+  replaces, and a task that goes to another bot starts with none. The user removes a command under the task in Tasks (**Allowed
   commands**), also while the task runs.
 - **The text is exact.** There are no patterns, and one more space is another command. It covers `run_command` in
   the foreground. A background server, a command that another call runs with it (`verify_command`, a contract's
@@ -479,8 +480,18 @@ a little differently waited as if nothing were allowed. The run's instruction (`
 runs without waiting. It names only what would run now (`commandsToTell` in `lib/team/scheduledTasks.ts`): not a
 command whose file changed, none under a hold, none in Ask mode and none for an exempted task; at most twelve, and
 not one with a line break or longer than 300 characters. Telling allows nothing, since what runs is decided at the
-call, and a run of a task without such a command reads what it always read. One part of the proposal is not built,
-because the owner has not answered it: a bot proposing commands on the schedule card.
+call, and a run of a task without such a command reads what it always read.
+
+A bot can ask for commands on the schedule card (owner's word, 2026-12-18: asked "Smí bot navrhnout příkazy už na
+kartě plánu, kterou potvrzujete?", he answered "udelej oba dva body"). `schedule_task` takes `allowed_commands`, up
+to five one-line commands of at most 300 characters. The card that confirms the task, in Ask and Auto mode alike,
+lists them with the files each stays bound to, ticked. **Create task** allows none of them; **Create task and allow
+N commands** allows those left ticked, and only then are they written to the new task's list (`offeredCommands` and
+`allowOfferedCommands` in `lib/tools/toolApprovals.ts`). What a bot may ask for is what the other card may offer:
+a command that asks in every run, or one whose files cannot be kept, is refused before the user is asked, with the
+reason for the model. The fingerprints are taken when the card is raised; a file that changes while it waits refuses
+the answer and nothing is scheduled. When the chat had read outside content before the bot asked, the card says so
+and what it was. The tool's result tells the model which commands were allowed and which will wait.
 
 A consultation or a specialist is refused instead of asked and told to hand the address back to its parent. A coding
 worker's request is shown in the coordinator's chat. Rejecting stops the run, as for any other action.
