@@ -219,6 +219,57 @@ function retirable(candidate: Record<string, unknown>, snapshot: LearningSnapsho
   return note && !db().prepare("SELECT 1 FROM project_knowledge WHERE source_note_id=?").get(note.id) ? note : undefined;
 }
 
+/**
+ * What the lesson check's answer changes in the bot's memory: the notes it validly retires and the lessons it keeps.
+ * recallable: the answer's procedure, if a later run can read it. Returns what was made: how many lessons were written,
+ * the names of the notes that were set aside, and how many lessons were left out, by why.
+ */
+function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "retire">, snapshot: LearningSnapshot,
+  recallable: readonly LearnedProcedure[], signal?: AbortSignal): { saved: number; retiredNotes: string[]; left: Partial<Record<LeftOutReason, number>> } {
+  const { conversationId, runId, workspace, botId } = snapshot, retiredNotes: string[] = [];
+  let saved = 0;
+  // Which notes the answer validly retires is settled before its lessons are judged: such a note is no reason to call
+  // a lesson known (judgeLesson). A retirement stands on its own quote, whatever becomes of the answer's lessons.
+  const memory = () => listAgentMemories(workspace, "", botId), now = memory();
+  const retiring = answer.retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot, now) ?? [])
+    .filter((note, index, all) => all.findIndex(item => item.id === note.id) === index);
+  // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept.
+  // Returns how many were left out, by why.
+  const judged = (notes: () => readonly NoteText[], keep: (lesson: KeptLesson) => void) => {
+    const left: Partial<Record<LeftOutReason, number>> = {};
+    for (const candidate of answer.lessons.slice(0, 3)) {
+      const lesson = judgeLesson(candidate, snapshot, recallable, notes());
+      if ("leave" in lesson) left[lesson.leave] = (left[lesson.leave] ?? 0) + 1; else keep(lesson);
+    }
+    return left;
+  };
+  const source = { conversationId, runId }, kept: KeptLesson[] = [];
+  const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
+  const staying = now.filter(note => !retiring.some(item => item.id === note.id));
+  let left = judged(() => [...staying, ...kept.map(asNote)], lesson => kept.push(lesson));
+  signal?.throwIfAborted();
+  try {
+    // What the answer changes is one change (putAgentMemoriesInPlaceOf): the notes it retires are set aside and the
+    // lessons it keeps are written, the notes first. So a lesson that corrects a retired note finds room in a full
+    // scope and stands in that note's place, and the app does not have to tell from its words which lesson that is.
+    // Set aside, not deleted (agent_memory_archive): a retirement the app makes by itself can be taken back in
+    // Settings > Identity & memory, like the notes its daily upkeep sets aside. A concurrent edit keeps the note.
+    const { setAside } = putAgentMemoriesInPlaceOf(kept.map(asNote), retiring, workspace, source, botId);
+    saved = kept.length;
+    for (const note of retiring.filter(item => setAside.includes(item.id))) retiredNotes.push(note.key);
+  } catch {
+    // A lesson the check keeps could not be written: memory does not take its text, a note of its name was written
+    // meanwhile, or its scope is full even without the retired notes. It may be the correction of a retired note, so
+    // no note is retired by this answer: a run never ends with neither the old note nor the new. That does not
+    // invalidate the task. The lessons are judged again, against the notes that stay after all, and each is written
+    // by itself where memory takes it.
+    left = judged(memory, lesson => {
+      try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; } catch { /* Full memory or a concurrent note. */ }
+    });
+  }
+  return { saved, retiredNotes, left };
+}
+
 /** Deleted/rewound history or newly protected account data must never be recreated by a late response. */
 export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: AbortSignal): Promise<LearningOutcome> {
   const { conversationId, runId, workspace, endpoint, model, botId, request, evidence, previous } = snapshot;
@@ -251,12 +302,11 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
       parsed = parseLearning(repaired);
     }
     phase = "validation";
-    const { lessons, retire, procedures } = parsed;
-    let saved = 0, retired = 0, savedProcedures = 0;
-    const procedureNotes: NonNullable<LearningOutcome["procedureNotes"]> = [], retiredNotes: string[] = [];
+    let savedProcedures = 0;
+    const procedureNotes: NonNullable<LearningOutcome["procedureNotes"]> = [];
     // The procedure first: a method lesson that only repeats a procedure a later run can read is not kept beside it.
     const recallable: LearnedProcedure[] = [];
-    if ((snapshot.outcome ?? "completed") === "completed") for (const procedure of procedures.slice(0, 1)) {
+    if ((snapshot.outcome ?? "completed") === "completed") for (const procedure of parsed.procedures.slice(0, 1)) {
       signal?.throwIfAborted();
       try {
         const kept = saveLearnedProcedure(procedure, workspace, botId, runId);
@@ -265,45 +315,7 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
         if (kept.status === "checked") recallable.push(kept);
       } catch { /* An optional proposal cannot fail the original task. */ }
     }
-    // Which notes the answer validly retires is settled before its lessons are judged: such a note is no reason to call
-    // a lesson known (judgeLesson). A retirement stands on its own quote, whatever becomes of the answer's lessons.
-    const memory = () => listAgentMemories(workspace, "", botId), now = memory();
-    const retiring = retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot, now) ?? [])
-      .filter((note, index, all) => all.findIndex(item => item.id === note.id) === index);
-    // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept.
-    // Returns how many were left out, by why.
-    const judged = (notes: () => readonly NoteText[], keep: (lesson: KeptLesson) => void) => {
-      const left: Partial<Record<LeftOutReason, number>> = {};
-      for (const candidate of lessons.slice(0, 3)) {
-        const lesson = judgeLesson(candidate, snapshot, recallable, notes());
-        if ("leave" in lesson) left[lesson.leave] = (left[lesson.leave] ?? 0) + 1; else keep(lesson);
-      }
-      return left;
-    };
-    const source = { conversationId, runId }, kept: KeptLesson[] = [];
-    const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
-    const staying = now.filter(note => !retiring.some(item => item.id === note.id));
-    let left = judged(() => [...staying, ...kept.map(asNote)], lesson => kept.push(lesson));
-    signal?.throwIfAborted();
-    try {
-      // What the answer changes is one change (putAgentMemoriesInPlaceOf): the notes it retires are set aside and the
-      // lessons it keeps are written, the notes first. So a lesson that corrects a retired note finds room in a full
-      // scope and stands in that note's place, and the app does not have to tell from its words which lesson that is.
-      // Set aside, not deleted (agent_memory_archive): a retirement the app makes by itself can be taken back in
-      // Settings > Identity & memory, like the notes its daily upkeep sets aside. A concurrent edit keeps the note.
-      const { setAside } = putAgentMemoriesInPlaceOf(kept.map(asNote), retiring, workspace, source, botId);
-      saved = kept.length;
-      for (const note of retiring.filter(item => setAside.includes(item.id))) { retired++; retiredNotes.push(note.key); }
-    } catch {
-      // A lesson the check keeps could not be written: memory does not take its text, a note of its name was written
-      // meanwhile, or its scope is full even without the retired notes. It may be the correction of a retired note, so
-      // no note is retired by this answer: a run never ends with neither the old note nor the new. That does not
-      // invalidate the task. The lessons are judged again, against the notes that stay after all, and each is written
-      // by itself where memory takes it.
-      left = judged(memory, lesson => {
-        try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; } catch { /* Full memory or a concurrent note. */ }
-      });
-    }
+    const { saved, retiredNotes, left } = keepAnswer(parsed, snapshot, recallable, signal), retired = retiredNotes.length;
     const leftOut = { ...(snapshot.outside ? { outside: snapshot.outside } : {}), ...(Object.keys(left).length ? { lessons: left } : {}) };
     const status = saved || retired || savedProcedures ? "saved" : "no-new-lessons";
     return { saved, retired, procedures: savedProcedures, procedureNotes, retiredNotes, status, ...(Object.keys(leftOut).length ? { leftOut } : {}) };
