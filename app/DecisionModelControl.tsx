@@ -9,7 +9,8 @@ import { actionFailure, decisionRow, type DecisionAction, type DecisionRead } fr
  * what it keeps of an action that failed, is decided in lib/client/decisionModelRow.ts.
  *
  * A Stop waits until the server's process has ended, which can take seconds, and fails when it has not: the row then
- * shows the model as running again, with the reason and Stop to press once more.
+ * shows the model as running again, with the reason and Stop to press once more. That reason, like every reason of a
+ * failed start or stop, is in the state the row reads, and is gone from it when it no longer holds.
  */
 export default function DecisionModelControl({ file, name }: { file: string; name: string }) {
   const [decision, setDecision] = useState<DecisionRead | null>(null), [busy, setBusy] = useState<DecisionAction | "">("");
@@ -17,7 +18,8 @@ export default function DecisionModelControl({ file, name }: { file: string; nam
   const read = useCallback(async (signal?: AbortSignal) => {
     try {
       const data = await (await fetch("/api/local-models?decision=1", { cache: "no-store", signal })).json();
-      if (data.decision) setDecision(data.decision);
+      // A state that was read ends what the row kept of an action that got no answer.
+      if (data.decision) { setDecision(data.decision); setFailure(""); }
     } catch { /* The next read tells. */ }
   }, []);
   useEffect(() => {
@@ -32,7 +34,7 @@ export default function DecisionModelControl({ file, name }: { file: string; nam
         body: JSON.stringify(action === "decision_start" ? { action, file } : { action }) });
       const data = await response.json();
       if (data.decision) setDecision(data.decision);
-      setFailure(actionFailure(action, { ok: response.ok, error: data.error }));
+      setFailure(actionFailure(action, { ok: response.ok, error: data.error, decision: data.decision }));
     } catch { setFailure(actionFailure(action, null)); }
     finally { setBusy(""); }
   };

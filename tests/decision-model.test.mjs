@@ -19,7 +19,7 @@ import { harnessSettings } from "../lib/storage/harnessSettings.ts";
 import { judgeStart } from "../lib/review/typesafe.ts";
 import { GET as readModels, POST as changeModels } from "../app/api/local-models/route.ts";
 import { POST as changeLibrary } from "../app/api/model-library/route.ts";
-import { decisionRow } from "../lib/client/decisionModelRow.ts";
+import { actionFailure, decisionRow } from "../lib/client/decisionModelRow.ts";
 import { POST as saveSettings } from "../app/api/agent-settings/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -560,6 +560,126 @@ test("a server that a Run of another model replaces shows Stopping… on its own
   assert.equal(await replacing, `http://127.0.0.1:${h.children[1].port}/v1`);
   const state = decisionServerState();
   assert.equal(decisionRow(h.files[0], state, "", "").control, "idle"); assert.equal(decisionRow(h.files[1], state, "", "").control, "running");
+});
+
+// Why a start or a stop failed (defects 3 and 4 of the review of this branch): the reason is the server state's, it is
+// about one model, and it ends when what it says has ended.
+const NOT_STOPPED = "The decision model did not stop in time. Press Stop again.";
+const NOT_REPLACED = "The previous decision model server did not stop in time. A second one was not started; run the model again to retry.";
+/** What a row reads every few seconds (app/DecisionModelControl.tsx). */
+const polled = async () => (await (await readModels(new Request("http://localhost/api/local-models?decision=1"))).json()).decision;
+/** What a row shows after its own action was answered: it takes the answer's state and keeps what actionFailure says. */
+function answered(file, action, response, body) {
+  const kept = actionFailure(action, { ok: response.ok, error: body.error, decision: body.decision });
+  return { kept, row: decisionRow(file, body.decision, "", kept) };
+}
+
+test("why a Stop failed stands on the row for as long as that server is there: when it has ended by itself, the row asks for no Stop", llamaOnly, async () => {
+  const h = setup();
+  const [file] = h.files;
+  await startDecisionServer(file);
+  h.autoExit = false;
+  const refused = await changeModels(post({ action: "decision_stop" }));
+  assert.equal(refused.status, 409);
+  const { kept, row } = answered(file, "decision_stop", refused, await refused.json());
+  assert.deepEqual(row, { control: "running", problem: NOT_STOPPED });
+  // The server ends by itself a little later, as one does that only needed longer than the wait. The row reads again.
+  h.exit(h.children[0]);
+  assert.deepEqual(decisionRow(file, await polled(), "", kept), { control: "idle", problem: "" }, "the row offers Run and still says to press Stop again");
+  // The reason is the state's, not the row's: a row that did not press Stop, or was opened after it, shows it as well.
+  await startDecisionServer(file);
+  await assert.rejects(stopDecisionServer(), { message: NOT_STOPPED });
+  let state = await polled();
+  assert.deepEqual([state.running, state.error, state.errorFile], [true, NOT_STOPPED, file]);
+  assert.deepEqual(decisionRow(file, state, "", ""), { control: "running", problem: NOT_STOPPED });
+  // Stop pressed again: while it is on its way the earlier reason is not shown, on this row or another, and it ends with the server.
+  assert.deepEqual(decisionRow(file, state, "decision_stop", ""), { control: "stopping", problem: "" });
+  process.env.LLAMA_STOP_TIMEOUT_MS = "2000";
+  const again = stopDecisionServer();
+  await pause(10);
+  assert.deepEqual(decisionRow(file, await polled(), "", ""), { control: "stopping", problem: "" });
+  h.exit(h.children[1], null);
+  assert.deepEqual(await again, { stopped: true });
+  state = await polled();
+  assert.deepEqual([state.error, state.errorFile], [null, null]);
+  assert.deepEqual(decisionRow(file, state, "", ""), { control: "idle", problem: "" });
+});
+
+test("why a Run failed stands on the row of the model that was to run, never on the row of the server that was there", llamaOnly, async () => {
+  const h = setup({ decisions: 2 });
+  const [first, second] = h.files;
+  await startDecisionServer(first);
+  h.autoExit = false;
+  // Run of the second model: the first does not end, so nothing is started beside it.
+  const refused = await changeModels(post({ action: "decision_start", file: second }));
+  assert.equal(refused.status, 409);
+  const said = await refused.json();
+  assert.equal(said.error, NOT_REPLACED);
+  assert.deepEqual(answered(second, "decision_start", refused, said).row, { control: "idle", problem: NOT_REPLACED });
+  assert.deepEqual(decisionRow(first, said.decision, "", ""), { control: "running", problem: "" });
+  // Stop on the first now works. Its row was told another model's refused Run, under a Run button.
+  h.autoExit = true;
+  const stopped = await changeModels(post({ action: "decision_stop" }));
+  assert.equal(stopped.status, 200);
+  let state = (await stopped.json()).decision;
+  assert.deepEqual(decisionRow(first, state, "", ""), { control: "idle", problem: "" }, "a Stop that worked is answered with the reason of another model's Run");
+  // The reason was about the server that had not ended. That server is gone, and so is the reason: Run works again.
+  assert.deepEqual(decisionRow(second, state, "", ""), { control: "idle", problem: "" });
+  assert.deepEqual([state.error, state.errorFile], [null, null]);
+  // The same when the first server ends by itself after the refused Run.
+  await startDecisionServer(first);
+  h.autoExit = false;
+  await assert.rejects(startDecisionServer(second), { message: NOT_REPLACED });
+  state = await polled();
+  assert.deepEqual([state.running, state.file, state.error, state.errorFile], [true, first, NOT_REPLACED, second]);
+  assert.equal(decisionRow(second, state, "", "").problem, NOT_REPLACED, "a row opened anew shows it too");
+  h.exit(h.children[1]);
+  state = await polled();
+  assert.deepEqual(decisionRow(first, state, "", ""), { control: "idle", problem: "" });
+  assert.deepEqual(decisionRow(second, state, "", ""), { control: "idle", problem: "" });
+});
+
+test("a Run that fails before anything is spawned says so on its own row, not on the row of the model that ran last", llamaOnly, async () => {
+  const h = setup({ decisions: 2 });
+  const [first, second] = h.files;
+  await startDecisionServer(first);
+  await stopDecisionServer();
+  // The engine is gone and its setup fails: the start of the second model ends before it has a process.
+  process.env.LLAMA_SERVER_EXE = join(temp.path, "engine-not-installed", "llama-server.exe");
+  const setupFailed = Promise.reject(new Error("Not enough disk space for runtime setup.")); setupFailed.catch(() => {});
+  globalThis.sparkNativeRuntime = { state: { phase: "downloading", message: "", downloaded: 0, total: 0 }, promise: setupFailed };
+  const refused = await changeModels(post({ action: "decision_start", file: second }));
+  assert.equal(refused.status, 409);
+  const said = await refused.json();
+  assert.equal(said.error, "Not enough disk space for runtime setup."); assert.equal(h.children.length, 1, "nothing was spawned for it");
+  assert.deepEqual(decisionRow(first, said.decision, "", ""), { control: "idle", problem: "" }, "the reason stands on the row of the model that ran before");
+  assert.deepEqual(answered(second, "decision_start", refused, said).row, { control: "idle", problem: "Not enough disk space for runtime setup." });
+  assert.deepEqual([said.decision.file, said.decision.errorFile], [second, second]);
+  // A start that is under way has no reason yet: the one before it ended when it began.
+  process.env.LLAMA_SERVER_EXE = process.execPath; delete globalThis.sparkNativeRuntime;
+  h.ready = false;
+  const starting = startDecisionServer(second);
+  await until(() => h.children.length === 2);
+  assert.equal((await polled()).error, null);
+  h.ready = true;
+  await starting;
+  assert.deepEqual(decisionRow(second, await polled(), "", ""), { control: "running", problem: "" });
+});
+
+test("a Run that the app's quit refuses says why on its row, and the row keeps only that an action got no answer", llamaOnly, async () => {
+  const h = setup(), quit = globalThis.__sparkChatStopDecisionModel;
+  await quit();
+  const refused = await changeModels(post({ action: "decision_start", file: h.files[0] }));
+  assert.equal(refused.status, 409);
+  const { kept, row } = answered(h.files[0], "decision_start", refused, await refused.json());
+  assert.deepEqual(row, { control: "idle", problem: "The decision model was not started, because the app is closing." });
+  assert.equal(kept, "", "the reason is in the state the answer brought; the row keeps no copy of it");
+  // No answer at all is the one thing the server's state cannot say. The row drops it at its next read.
+  assert.equal(actionFailure("decision_start", null), "The decision model could not be reached.");
+  assert.equal(actionFailure("decision_stop", { ok: false, error: "Expected same-origin JSON." }), "Expected same-origin JSON.");
+  assert.equal(actionFailure("decision_stop", { ok: false }), "The decision model could not be stopped.");
+  assert.equal(actionFailure("decision_start", { ok: false }), "The decision model could not be started.");
+  assert.equal(actionFailure("decision_start", { ok: true }), "");
 });
 
 test("the idle stop of a server that does not end keeps it, and a later tick tries again", llamaOnly, async () => {
