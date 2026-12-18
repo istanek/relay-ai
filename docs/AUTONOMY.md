@@ -390,22 +390,36 @@ to it. The card names "an earlier run in this chat". The same holds for the cont
 (section 6), which is a new run in the first run's chat and until now did not count what that run had read. A run a
 person started is not concerned.
 
-A scheduled run also counts an excerpt of an earlier run that the bot's memory put before it (`MEMORY_EXCERPT`;
-owner's sign-off, 2026-12-18). The prompt head of every run ends with excerpts
-of the bot's two most relevant journal entries: an earlier run's request and answers, 1,000 characters each
-(`agentSnapshot`, `lib/memory/agentMemory.ts`). An answer can repeat what its run read, and the excerpt stands in
-the run's own context, where no tool result marks it.
+A scheduled run is not handed an excerpt of an earlier run that can repeat outside text, and it counts one that its
+chat was handed (`MEMORY_EXCERPT`; owner's sign-off and decision, 2026-12-18). The prompt head of every run ends
+with excerpts of the bot's two most relevant journal entries: an earlier run's request and answers, 1,000 characters
+each (`journalExcerpts`, `lib/memory/agentMemory.ts`). An answer can repeat what its run read, and the excerpt
+stands in the run's own context, where no tool result marks it.
 
 - The head that is frozen for a chat and a bot keeps whose excerpts its memory holds and whether one of those runs
   had read outside content, decided when the snapshot is taken (`lib/prompt/promptHead.ts`). A head stored before
   that gets its excerpts' runs from its own text and keeps its bytes; one that cannot be read is taken again, once.
 - Every run that is handed the head is recorded with that mark (table `memory_excerpts`). The mark is never taken
   back, and a head without excerpts records nothing.
-- A run started by a schedule counts as having received an outside result from its first step when it, or a worker
-  below it, was given an excerpt of a run that had read outside content. That run then counts in turn, so the mark
-  goes on from run to run: a repeating task is usually given its last run's excerpt, so once marked it tends to stay
-  marked. The card names "an excerpt of an earlier run in the bot's memory".
-- A run a person started is not concerned, and the task's switch for commands exempts the task as after a page.
+- A run nobody watches, one a schedule started or a worker below one, is handed excerpts only of runs whose answer
+  cannot repeat outside text (owner's decision, 2026-12-18: "ano, nedavat, je to riziko kvuli prompt injection").
+  They are the two most relevant of those runs. Such a run is still stored, and neither it nor a run that worked in
+  its chat before it read outside content or is recorded as given an excerpt of a run that had: a later answer in a
+  chat can repeat what an earlier run of it read or was given, whoever started those runs. That is asked more
+  strictly than the mark, which for a run a person started counts only what the run itself read
+  (`repeatsNothingOutside`, `lib/prompt/promptHead.ts`). So a scheduled run in a chat of its own is not held for
+  what its memory put before it.
+- A snapshot such a run takes is stored with those excerpts. One a watched run stored keeps its bytes: the
+  unattended run reads it with the excerpt line replaced, and the next watched run in the chat reads what it read
+  before.
+- The mark stays where the chat already holds what a marked excerpt said: the chat's stored head has one, so an
+  earlier run of the chat was handed it, or an earlier run of the chat is recorded with one. A task that continues
+  in such a chat, and a follow-up a bot scheduled there, is recorded with the mark though it is handed other
+  excerpts. A run started by a schedule counts as having received an outside result from its first step when it,
+  or a worker below it, is recorded with the mark; so does a run recorded before this decision, when a scheduled run
+  was still handed the excerpt. The card names "an excerpt of an earlier run in the bot's memory".
+- A run a person started is not concerned: it is handed the most relevant excerpts as before. The task's switch for
+  commands exempts the task from the hold as after a page; it does not change which excerpts its runs are handed.
 - Not covered: the notes and learned procedures in the bot's memory, which a model wrote from a run that may have
   read outside content, and what `session_search` and `history_recall` return of earlier chats (both count as
   never outside text in `lib/tools/toolRegistry.ts`).

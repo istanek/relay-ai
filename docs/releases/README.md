@@ -120,6 +120,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   sixty requests in an hour, which a shared office address reaches quickly. The line now says what happened (rate
   limited and when it resets, not reached, or no build for this machine) and has **Check again**. A check that just
   failed is not repeated for a minute by itself.
+- **A scheduled run is not handed what a web page could have written into its bot's memory.** Every run is given
+  short excerpts of the bot's two most relevant earlier runs. An excerpt of a run that had read a web page, search
+  results or an MCP result can repeat what was written there, and it reached a scheduled run with nothing marking
+  it. A scheduled run, and a helper working for one, is now given excerpts only of runs that could not repeat
+  outside text, so its memory gives it no reason to wait for you; notes and learned procedures are given as always.
+  One case waits: a task or a follow-up that runs in a chat where an earlier run was given such an excerpt, since
+  that chat already holds what the run answered from it. Its commands and installs wait for your approval, unless
+  **Run commands without waiting for me** is on for the task. Chats you start yourself are not affected.
 
 ## Published releases
 
