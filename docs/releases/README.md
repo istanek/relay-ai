@@ -9,7 +9,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+Changes made after 3.2.0, until the next release:
+
+- **Jev no longer flags the notice of a task you confirmed.** When a bot scheduled work and you confirmed it on its
+  card, its answer only said so, and Jev's final review read that as an answer that does not address the request:
+  the chat showed **Review needed**. Such an answer is no longer sent to the final review and shows **Jev: Not
+  checked**; the work itself is reviewed when the task runs. A schedule you declined is reviewed as before.
 
 ## Published releases
 
