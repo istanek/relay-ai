@@ -2,6 +2,8 @@ import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
 import { addMessage, createConversation, db, getConversation, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
 import { continueCarriedReport, lastDeliveredTaskRun, listMessages, saveCarriedReport } from "../storage/db";
+import { allowedTaskCommands, forgetTaskCommands, releaseTaskCommands, taskCommandHold } from "../storage/db";
+import { storedFiles } from "../tools/taskCommands";
 import { harnessSettings } from "../storage/harnessSettings";
 import { appendTaskEvent } from "../storage/taskSchema";
 import { operationsForRun } from "../tools/toolOperations";
@@ -32,6 +34,27 @@ import { lastReport } from "./lastReport";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
+}
+/**
+ * What Tasks shows of the commands the user allowed a task (lib/tools/untrustedContent.ts): each command's text, the
+ * files it stays bound to, and the hold on them with the file that caused it.
+ */
+export function taskCommands(taskId: string) {
+  const commands = allowedTaskCommands(taskId).map(row => ({ id: row.id, command: row.command, created: row.created,
+    files: storedFiles(row.files).filter(file => file.sha256 !== null).map(file => file.path) }));
+  const hold = commands.length ? taskCommandHold(taskId) : undefined;
+  return { allowed_commands: commands, commands_hold: hold ? { path: hold.path, at: hold.at } : null };
+}
+/**
+ * The user's hand on that list, in Tasks: one command removed, or the hold lifted. Neither waits for a running task
+ * to end; a command that is removed waits from the run's next call. A list that is emptied has no hold left to keep.
+ */
+export function changeTaskCommands(taskId: string, change: { forget: string } | { release: true }) {
+  if (!scheduledTasks().some(task => task.id === taskId)) throw new Error("No such task.");
+  if ("forget" in change) {
+    if (!forgetTaskCommands(taskId, change.forget)) throw new Error("This command is no longer on the task's list.");
+    if (!allowedTaskCommands(taskId).length) releaseTaskCommands(taskId);
+  } else releaseTaskCommands(taskId);
 }
 export function taskHistory(id: string) {
   return db().prepare(`SELECT r.* FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 20`).all(id);
@@ -147,6 +170,8 @@ export function updateTask(id: string, input: Record<string, unknown>) {
       .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, value.unattended,
         value.trigger.kind, value.trigger.config, sameTrigger ? task.trigger_state : baseline(task.workspace, value.trigger), value.report,
         sameChat, sameChat ? task.chat_id : "", id);
+    // The commands the user allowed were allowed for the task's bot (lib/tools/untrustedContent.ts): another bot has none.
+    if (value.botId !== task.bot_id) { forgetTaskCommands(id); releaseTaskCommands(id); }
     // New instructions are a new goal: what the bot reported of the old one no longer stands on the task's card.
     if (value.prompt !== task.prompt) db().prepare("UPDATE scheduled_tasks SET goal_reached=0 WHERE id=?").run(id);
     pinGoogleTaskAccounts(id, value.botId);
