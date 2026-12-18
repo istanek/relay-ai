@@ -110,7 +110,8 @@
 .sp-lm-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .sp-lm-slot { display: flex; justify-content: flex-end; min-width: 72px; }
 .sp-lm-decision-head { margin-top: 18px; }
-.sp-lm-decision { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+/* What a failed start says can be several lines: the control keeps to its own width, so the model name beside it keeps its line. */
+.sp-lm-decision { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 340px; }
 .sp-lm-decision > .sp-lm-reason { flex-basis: 100%; text-align: right; }
 .sp-lm .sp-local-list li button.sp-lm-details-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 6px 4px 6px 8px; border: 0; background: none; color: var(--sp-muted); }
 .sp-lm .sp-local-list li button.sp-lm-details-toggle:hover, .sp-lm .sp-local-list li button.sp-lm-details-toggle[aria-expanded=true] { color: var(--sp-ink); }
