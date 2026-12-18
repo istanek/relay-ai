@@ -9,7 +9,7 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
  * A command the user allowed a scheduled task (lib/tools/untrustedContent.ts), in the app as a user gets it:
  *
  * - a scheduled run that searched the web waits before its command, and the card offers "Approve and allow for this task";
- * - the task's next run runs that command without a card;
+ * - the task's next run is told the command in its instruction and runs it without a card;
  * - Tasks lists the command under the task, and Remove takes it off the list;
  * - the run after that waits again.
  *
@@ -18,7 +18,7 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 let app;
-const errors = [], output = join(root, "tests/.tmp/ui-task-allowed-commands");
+const errors = [], told = [], output = join(root, "tests/.tmp/ui-task-allowed-commands");
 const command = "echo allowed-fixture", prompt = "Search for the vendor's status and print the fixture line.";
 // The search provider the task's run asks: its results are outside content, whatever they say.
 const search = createServer((request, response) => {
@@ -31,6 +31,9 @@ const provider = await fakeProvider((body, response, _count, request) => {
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Allowed commands fixture" }, finish_reason: "stop" }] }));
   // Each occurrence has a chat of its own, so its tool results are all this request holds.
   const tools = body.messages.filter(message => message.role === "tool").length;
+  // Whether this request tells the run its task's allowed commands (lib/prompt/prompts.ts).
+  told.push(body.messages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n")
+    .includes(`These commands the user allowed for this task: ${JSON.stringify(command)}.`));
   if (tools === 0) return reply(response, { content: "Searching.", calls: [{ name: "web_search", args: { query: "vendor status" } }] });
   // The command delivers no file and says so, or the run's own checks would send its answer to review.
   if (tools === 1) return reply(response, { content: "Printing the line.", calls: [{ name: "run_command", args: { command, outputs: [] } }] });
@@ -95,11 +98,13 @@ try {
   let now = await until("its first run completed", ranTimes(1));
   assert.deepEqual(now.allowed_commands.map(item => item.command), [command]);
   assert.equal(now.commands_hold, null);
+  assert.deepEqual(told, [false, false, false], "A run of a task without allowed commands is told of none");
 
   // Second run: the same command after the same search, and nobody is asked.
   await post({ action: "run", id: now.id });
   now = await until("a second run completed without anyone answering a card", ranTimes(2));
   assert.equal((await get(`/api/tool-approvals?conversationId=${now.history[0].conversation_id}`)).approvals.length, 0);
+  assert.deepEqual(told.slice(3), [true, true, true], "The second run is told the command it may run");
 
   // Tasks lists the command under the task; Remove takes it off.
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
@@ -117,10 +122,12 @@ try {
   // Third run: the command is no longer allowed, so it waits again.
   await post({ action: "run", id: now.id });
   await until("a third run that waits again", item => item.waiting === true);
+  assert.deepEqual(told.slice(6), [false, false], "Once removed, the command is no longer told");
   await post({ action: "stop", id: now.id });
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ cardOffersTheList: true, nextRunDoesNotWait: true, listedUnderTheTask: true, removedWaitsAgain: true, errors }, null, 2));
-  console.log("Allowed commands UI passed: the card offers the task's list, the next run does not wait, Tasks lists and removes the command, and then it waits again.");
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ cardOffersTheList: true, nextRunIsToldAndDoesNotWait: true, listedUnderTheTask: true, removedWaitsAgain: true,
+    errors }, null, 2));
+  console.log("Allowed commands UI passed: the card offers the task's list, the next run is told the command and does not wait, Tasks lists and removes it, and then it waits again.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close(); await new Promise(resolve => search.close(resolve)); temp.cleanup();

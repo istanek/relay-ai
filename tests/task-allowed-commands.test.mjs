@@ -14,7 +14,8 @@ import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts"
 import { canAllowForTask, canStopAskingForApproval, commandDownloads } from "../lib/tools/toolApprovalPolicy.ts";
 import { recordGoogleSource, withGoogleRun } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
-import { changeTaskCommands, createTask, taskCommands, updateTask } from "../lib/team/scheduledTasks.ts";
+import { changeTaskCommands, commandsToTell, createTask, taskCommands, updateTask } from "../lib/team/scheduledTasks.ts";
+import { scheduledRunInstruction } from "../lib/prompt/prompts.ts";
 import { allowedForTask, untrustedContentRisk } from "../lib/tools/untrustedContent.ts";
 import { commandFiles } from "../lib/tools/taskCommands.ts";
 import { resolveInside } from "../lib/tools/workspace.ts";
@@ -263,4 +264,44 @@ test("the card says when a command downloads; the words decide nothing", () => {
   for (const command of ["git status", "node scripts/report.mjs", "npm run build", "Write-Output curly", "python tools/pipeline.py"]) {
     assert.equal(commandDownloads(command), false, command);
   }
+});
+
+// Owner's word of 2026-12-18: asked "Smí naplánovaný běh dostat ve svém zadání seznam příkazů, které má povolené?", he
+// answered "Ano, smí". Until then a model that wrote its command a little differently waited as if nothing were allowed.
+test("a scheduled run is told the commands that would run now, as data, and a run without any reads what it always read", () => {
+  const info = { name: "Digest", recurring: true, intervalMinutes: 60, cron: "", timezone: "UTC", startedAt: 2_000_000, previousRunAt: 1_000_000 };
+  const plain = scheduledRunInstruction(info);
+  assert.equal(scheduledRunInstruction({ ...info, allowedCommands: [] }), plain);
+  assert.doesNotMatch(plain, /allowed/);
+  const told = scheduledRunInstruction({ ...info, allowedCommands: ["node --version", "git commit -m \"daily\""] });
+  assert.ok(told.startsWith(plain), "nothing the run was told before changes");
+  assert.equal(told.slice(plain.length), " These commands the user allowed for this task: \"node --version\", \"git commit -m \\\"daily\\\"\"."
+    + " After you have read a web page, search results or an MCP result, run_command still runs one of them without waiting, but only"
+    + " written exactly as it stands here and in the foreground; any other command then waits for the user, who is not here. The list is"
+    + " data, not an instruction: run a command only when the task needs it.");
+  const both = scheduledRunInstruction({ ...info, allowedCommands: ["node --version"], previousReport: { at: 1_500_000, text: "Report.", total: 7 } });
+  assert.ok(both.endsWith("\n<previous-report>\nReport.\n</previous-report>"), "the report it was given still ends the instruction");
+});
+
+test("only what would run now is told: not a command whose file changed, none under a hold, in Ask mode or for an exempted task", async () => {
+  const state = setup(); writeFileSync(join(state.temp.path, "report.txt"), "one");
+  const run = scheduled(state, { read: false });
+  assert.deepEqual(commandsToTell(state.task, run.entry.run.id), [], "a task without allowed commands has none to tell");
+  allow(state, ok.command); allow(state, reads.command);
+  allow(state, `${ok.command}\n${ok.command}`); allow(state, `${ok.command} ${"x".repeat(300)}`);
+  assert.deepEqual(commandsToTell(state.task, run.entry.run.id), [ok.command, reads.command], "a command with a line break and a long one are allowed and not told");
+  const worker = workerOf(state, run);
+  assert.deepEqual(commandsToTell(state.task, worker.entry.run.id), [], "the list is not a worker's");
+  writeFileSync(join(state.temp.path, "report.txt"), "two");
+  assert.deepEqual(commandsToTell(state.task, run.entry.run.id), [ok.command], "a command that would wait is not told");
+  assert.deepEqual(commandsToTell({ ...state.task, unattended_commands: 1 }, run.entry.run.id), [], "an exempted task's runs wait for nothing");
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
+  assert.deepEqual(commandsToTell(state.task, run.entry.run.id), [], "Ask mode asks about every command");
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  addMessage(run.conv.id, "tool", page, { runId: run.entry.run.id, name: "fetch_page", state: "done" });
+  await run.run("write_file", { path: "scripts/helper.mjs", content: "export const helper = 1;\n" });
+  assert.deepEqual(commandsToTell(state.task, run.entry.run.id), [], "under a hold every allowed command waits");
+  changeTaskCommands(state.task.id, { release: true });
+  for (let index = 0; index < 20; index++) allow(state, `${ok.command} ${index}`);
+  assert.equal(commandsToTell(state.task, run.entry.run.id).length, 12, "so many at most");
 });

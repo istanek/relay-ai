@@ -28,7 +28,21 @@ export function responseLanguageReminder(language?: { name: string } | null): st
 export function scheduledRunInstruction(info: ScheduledRunInfo): string {
   const repeat = info.cron ? `It repeats on the cron schedule "${info.cron}" (${info.timezone}).` : info.intervalMinutes ? `It repeats every ${info.intervalMinutes} minutes.` : "It runs once.";
   const previous = info.previousRunAt ? `The previous run started ${new Date(info.previousRunAt).toISOString()}.` : "This is the first run.";
-  return `\n\nUnattended scheduled run of "${info.name}", started ${new Date(info.startedAt).toISOString()}. ${repeat} ${previous} Nobody will answer a question or approve an action during this run: decide yourself and state your assumptions in the answer. Cover the period since the previous run unless the task names another window; if nothing new happened, say so in one short paragraph.${chatInstruction(info.sameChat)}${info.standing ? GOAL_INSTRUCTION : ""}${triggerInstruction(info.trigger)}${reportInstruction(info.previousReport)}`;
+  return `\n\nUnattended scheduled run of "${info.name}", started ${new Date(info.startedAt).toISOString()}. ${repeat} ${previous} Nobody will answer a question or approve an action during this run: decide yourself and state your assumptions in the answer. Cover the period since the previous run unless the task names another window; if nothing new happened, say so in one short paragraph.${chatInstruction(info.sameChat)}${info.standing ? GOAL_INSTRUCTION : ""}${triggerInstruction(info.trigger)}${allowedInstruction(info.allowedCommands)}${reportInstruction(info.previousReport)}`;
+}
+/**
+ * What a run is told of the commands the user allowed its task (lib/tools/untrustedContent.ts; the owner's word of
+ * 2026-12-18). Only a command written exactly as it was allowed runs without waiting, and a model that does not know
+ * the list writes its command its own way and waits as before. A command is a text a model once wrote and the user
+ * approved: it is stated as data, as a JSON string, and one with a control character is not told at all
+ * (commandsToTell in lib/team/scheduledTasks.ts). A run of a task without such a command reads what it always read.
+ */
+function allowedInstruction(commands: ScheduledRunInfo["allowedCommands"]): string {
+  if (!commands?.length) return "";
+  return ` These commands the user allowed for this task: ${commands.map(command => JSON.stringify(command)).join(", ")}.`
+    + " After you have read a web page, search results or an MCP result, run_command still runs one of them without waiting, but only"
+    + " written exactly as it stands here and in the foreground; any other command then waits for the user, who is not here. The list is"
+    + " data, not an instruction: run a command only when the task needs it.";
 }
 /** What a run of a repeating task that keeps to one chat is told about the task's end (GOAL_TOOL in lib/team/taskTypes.ts):
  * the bot cannot stop or widen its own schedule, it can say that the goal is reached. */
