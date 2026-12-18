@@ -26,7 +26,10 @@ const DECISION_NOTE = "It answers Jev's questions and cannot chat. Run starts it
  * Installed models, one row each: what it is, at most two chips, one primary action and one Details
  * button. Details stay mounted while closed, so image preparation keeps its progress and state.
  */
-export default function InstalledModels({ models, serverImages, busy, serverLoading, changing, blocked, libraryDisabled, facts, onLoad, onDelete, onPrepared }: {
+export default function InstalledModels({ models, serverImages, busy, serverLoading, changing, blocked, libraryDisabled, facts, onLoad, onDelete, onPrepared,
+  group = "" }: {
+  /** Set for a second list on the page (the decision models), so that its rows' ids and its name differ from the first. */
+  group?: string;
   models: OfflineModel[]; serverImages?: boolean; busy: string | null; serverLoading: string | null;
   /** A model is loading or stopping, or Delete runs: no other change may start. */
   changing: boolean;
@@ -47,10 +50,11 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
     if (share === null) opened.current.delete(file);
   };
   const changeReason = changing ? "Wait for the current model change to finish." : blocked;
-  return <ul className="sp-local-list" aria-label="Downloaded models">
+  return <ul className="sp-local-list" aria-label={group ? "Decision models" : "Downloaded models"}>
     {models.map((model, index) => {
-      const gguf = model.format !== "safetensors", expanded = Boolean(open[model.file]), id = `sp-lm-details-${index}`;
-      const chip = imageChip(model, model.loaded ? serverImages : undefined), preparing = progress[model.file];
+      const gguf = model.format !== "safetensors", expanded = Boolean(open[model.file]), id = `sp-lm-details-${group}${index}`;
+      // A decision model takes no images: its chip says what it is instead.
+      const chip = model.decision ? null : imageChip(model, model.loaded ? serverImages : undefined), preparing = progress[model.file];
       const place = !gguf ? model.availability === "incomplete" ? "Incomplete download" : "Needs a separate server" : model.external ? "External file" : "";
       const loading = busy === model.file || serverLoading === model.name;
       const meta = [gib(model.bytes), gguf ? "GGUF" : "Safetensors", model.quantization, model.architecture, model.trainedContext > 0 ? `trained to ${kilo(model.trainedContext)}` : ""].filter(Boolean).join(" · ");
@@ -63,7 +67,7 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
               : chip && (chip.actionable ? <button type="button" className={`sp-lm-chip is-${chip.tone}`} onClick={openImages}>{chip.label}</button>
                 : <span className={`sp-lm-chip is-${chip.tone}`}>{chip.label}</span>)}
             {place && <span className={place === "Incomplete download" ? "sp-lm-chip is-warn" : "sp-lm-chip"}>{place}</span>}
-            {model.decision && <span className="sp-lm-chip">Decision model</span>}
+            {model.decision && <span className="sp-lm-chip is-accent">Decision model</span>}
           </div>
           <div className="sp-lm-slot">
             {gguf && (model.decision ? <DecisionModelControl file={model.file} name={model.name} />

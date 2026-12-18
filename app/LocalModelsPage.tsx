@@ -47,6 +47,8 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
   const [autoRestore, setAutoRestore] = useState<boolean | null>(null), [startupSaving, setStartupSaving] = useState(false), [startupError, setStartupError] = useState("");
   const startupRequest = useRef<AbortController | null>(null);
+  // A decision model answers Jev and cannot chat: it has a section of its own below the chat models.
+  const chat = models.filter(model => !model.decision), decision = models.filter(model => model.decision);
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/local-models?preferences=1", { cache: "no-store", signal: controller.signal }).then(async response => {
@@ -139,7 +141,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
       <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
         onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} onWindowFailed={() => setFactsRevision(value => value + 1)} />
       <div className="sp-lm-section-head">
-        <h3>Installed {scanned && <span className="sp-lm-count">{models.length}</span>}</h3>
+        <h3>Installed {scanned && <span className="sp-lm-count">{chat.length}</span>}</h3>
         <p>One model runs at a time. Load switches to it.</p>
         <div className="sp-lm-head-actions">
           <button type="button" className="sp-lm-quiet" aria-label="Refresh local models" disabled={refreshing || changing} onClick={onRefresh}><span aria-hidden="true">↻ </span>{refreshing ? "Refreshing…" : "Refresh"}</button>
@@ -147,11 +149,19 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
         </div>
       </div>
       {scanError && <p className="sp-modal-warn" role="alert">{scanError}</p>}
-      {models.length ? <InstalledModels models={models} serverImages={server?.supportsImages} busy={busy} serverLoading={server?.loading ?? null} changing={changing} blocked={blocked}
-        libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
+      {models.length ? chat.length > 0 && <InstalledModels models={chat} serverImages={server?.supportsImages} busy={busy} serverLoading={server?.loading ?? null}
+        changing={changing} blocked={blocked} libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
         : scanned && !scanError && <div className="sp-lm-empty"><strong>No models installed yet</strong><p>Download a recommended model or any GGUF from Hugging Face. Nothing downloads until you review it.</p>
           <div><button type="button" className="sp-lm-primary" onClick={() => show("get", "panel")}>Get models</button>
             {summary.external > 0 && <button type="button" className="sp-lm-link" onClick={openFound}>or copy {summary.external === 1 ? "the GGUF file" : `${summary.external} GGUF files`} already on this computer</button>}</div></div>}
+      {decision.length > 0 && <>
+        <div className="sp-lm-section-head sp-lm-decision-head">
+          <h3>Decision model <span className="sp-lm-count">{decision.length}</span></h3>
+          <p>Answers Jev&apos;s questions and cannot chat. It runs beside the chat model, for Jev only.</p>
+        </div>
+        <InstalledModels models={decision} group="decision" busy={busy} serverLoading={server?.loading ?? null} changing={changing} blocked={blocked}
+          libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
+      </>}
     </section>
     <ModelLibrary view={current} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
       loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
