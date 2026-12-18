@@ -109,6 +109,7 @@
 .sp-lm .sp-lm-row-main small { display: block; margin-top: 3px; color: var(--sp-faint); font-size: 11.5px; }
 .sp-lm-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .sp-lm-slot { display: flex; justify-content: flex-end; min-width: 72px; }
+.sp-lm-decision-head { margin-top: 18px; }
 .sp-lm-decision { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .sp-lm-decision > .sp-lm-reason { flex-basis: 100%; text-align: right; }
 .sp-lm .sp-local-list li button.sp-lm-details-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 6px 4px 6px 8px; border: 0; background: none; color: var(--sp-muted); }

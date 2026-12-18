@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { listLocalModels, type LocalModel } from "../models/localModels";
-import { ensureLlamaRuntime, llamaExecutable } from "../models/nativeRuntime";
+import { ensureLlamaRuntime, installedRuntime, llamaExecutable } from "../models/nativeRuntime";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { log } from "../platform/log";
 import { registerManagedJev } from "./jevManaged";
@@ -38,7 +38,15 @@ const FLAGS = ["-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "
 /** How long a start may take, and how long the server stays without a question. */
 const loadMs = () => Number(process.env.JEV_LOCAL_LOAD_TIMEOUT_MS ?? 180_000), idleMs = () => Number(process.env.JEV_LOCAL_IDLE_MS ?? 600_000);
 const NOT_A_DECISION_MODEL = "That file is not a decision model in a configured model folder.";
-const OLD_BUILD = "This llama.cpp does not serve decision models. Update the runtime in Local models (b13335 or newer) and run the model again.";
+const OLD_BUILD = "This engine (llama.cpp) does not serve this decision model. "
+  + "Update the engine in Local models > Get models > Advanced, then run the model again.";
+/**
+ * The first official llama.cpp build that knows a decision type, where that is known. The owner's own engine, b12987,
+ * answered "unsupported decision model type: nvidia-nemotron-decision" on 2026-12-18; b13335 serves it.
+ */
+const NEEDS_BUILD: Record<string, number> = { "nvidia-nemotron-decision": 13335 };
+/** The colour codes llama-server writes into its log lines. */
+const COLOUR = /\u001b\[[0-9;]*m/g;
 
 type DecisionState = { pid: number | null; file: string | null; port: number | null; alias: string; starting: Promise<string> | null; error: string | null;
   used: number; stop?: AbortController; warmed?: boolean; found?: { at: number; models: LocalModel[] } };
@@ -108,11 +116,15 @@ async function launch(model: LocalModel): Promise<string> {
     if (exe !== llamaExecutable()) throw new Error(`The model's runtime is missing at ${exe}. Set up llama.cpp in Local models, then run the model again.`);
     exe = await ensureLlamaRuntime(stop.signal);
   }
+  // An engine the app installed says which build it is: one too old for this model's type is not started at all.
+  const engine = exe === llamaExecutable() ? installedRuntime() : null, build = Number(engine?.release.replace(/^b/, "")) || 0;
+  const needs = NEEDS_BUILD[model.decision ?? ""];
+  if (needs && build && build < needs) throw new Error(`${OLD_BUILD} The engine in use is ${engine!.release}; this model needs b${needs} or newer.`);
   const port = await freePort();
   const child = spawn(exe, ["--model", model.file, "--alias", model.name, "--host", "127.0.0.1", "--port", String(port), ...FLAGS],
     { detached: false, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
   let said = "", exited = false;
-  child.stderr?.on("data", chunk => { said = (said + String(chunk)).slice(-2000); });
+  child.stderr?.on("data", chunk => { said = (said + String(chunk).replace(COLOUR, "")).slice(-2000); });
   child.once("error", () => { exited = true; });
   child.once("exit", () => { exited = true; if (state().pid === child.pid) Object.assign(state(), { pid: null, port: null }); });
   Object.assign(current, { pid: child.pid ?? null, file: model.file, port, alias: model.name, stop, error: null });
@@ -122,6 +134,7 @@ async function launch(model: LocalModel): Promise<string> {
   for (;;) {
     if (stop.signal.aborted) fail("The decision model was stopped while it was starting.");
     if (exited) {
+      if (/unsupported decision model type/i.test(said)) fail(OLD_BUILD);
       const last = said.trim().split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 300);
       fail(`llama-server could not start the decision model${last ? ` (${last})` : ""}. It needs llama.cpp b13335 or newer and enough free memory.`);
     }

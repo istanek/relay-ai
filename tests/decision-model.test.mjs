@@ -152,13 +152,21 @@ test("a llama.cpp that does not serve decisions, or that gives the file up, is s
   const h = setup();
   // An older build loads the file as a text model and says so in its list.
   h.outputs = ["text"];
-  await assert.rejects(startDecisionServer(), /does not serve decision models[\s\S]*b13335/);
+  await assert.rejects(startDecisionServer(), /does not serve this decision model/);
   assert.equal(h.kills.length, 1); assert.equal(decisionServerState().running, false);
-  assert.match(decisionServerState().error, /does not serve decision models/); assert.equal(decisionServerState().file, h.files[0], "the row can say why");
+  assert.match(decisionServerState().error, /does not serve this decision model/); assert.equal(decisionServerState().file, h.files[0], "the row can say why");
+  // The owner's engine of 2026-12-18 (b12987) said this, in colour, and ended: the user is told to update the engine.
+  h.outputs = ["decisions"]; h.ready = false;
+  h.onSpawn = child => setTimeout(() => {
+    child.stderr.emit("data", "\u001b[34m0.03.433.398\u001b[0m \u001b[31mE srv    load_model: failed to init decision model: unsupported decision model type: nvidia-nemotron-decision\u001b[0m\n");
+    h.exit(child);
+  }, 5);
+  await assert.rejects(startDecisionServer(), /does not serve this decision model\. Update the engine in Local models > Get models > Advanced/);
+  assert.ok(!decisionServerState().error.includes("\u001b"), "no colour codes in what the row shows");
   // A build that refuses the file never lists it and ends: its last words are passed on.
   h.outputs = ["decisions"]; h.ready = false;
-  h.onSpawn = child => setTimeout(() => { child.stderr.emit("data", "llama_model_load: error loading model\nunknown decision type 'nvidia-nemotron-decision'\n"); h.exit(child); }, 5);
-  await assert.rejects(startDecisionServer(), /could not start the decision model \(unknown decision type 'nvidia-nemotron-decision'\)[\s\S]*b13335/);
+  h.onSpawn = child => setTimeout(() => { child.stderr.emit("data", "llama_model_load: error loading model\nsome other refusal of the file\n"); h.exit(child); }, 5);
+  await assert.rejects(startDecisionServer(), /could not start the decision model \(some other refusal of the file\)[\s\S]*b13335/);
   // A server that says nothing about what it puts out is taken at its word once it lists the model.
   h.onSpawn = undefined; h.ready = true; h.listsOutputs = false;
   assert.match(await startDecisionServer(), /^http:\/\/127\.0\.0\.1:\d+\/v1$/); assert.equal(decisionServerState().error, null);
