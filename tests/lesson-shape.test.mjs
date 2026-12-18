@@ -335,7 +335,8 @@ test("a quote that is empty or too short once it is read the way it is compared 
   assert.equal(quoteSupported(stored, "BUILD     ok"), true, "its case and spacing read as the evidence's, and still eight");
   assert.equal(quoteSupported(stored, "finished in 41s\nto keep the cache"), true, "a real line break");
   assert.equal(quoteSupported(stored, "finished in 41s\\nto keep the cache"), true, "the escape of one");
-  assert.equal(quoteSupported(stored, "\\nto keep"), true, "an escape counts where the evidence is written with it");
+  assert.equal(quoteSupported(stored, "\\nto keep"), false, "seven characters as it reads: an escape is spacing, also where the evidence is written with it");
+  assert.equal(quoteSupported(stored, "\\nto keep the"), true, "eleven characters behind the same escape");
   assert.equal(quoteSupported(stored, "npm run build finished ... exit code: 0", elided), true, "an elision between parts of twelve and more");
   assert.equal(quoteSupported(stored, "finished in 41s\nto keep ... pass --keep\\nexit code: 0", elided), true, "parts with a line break and with its escape");
   assert.equal(quoteRun(stored, "nothing of this kind ... exit code: 0"), "exit code: 0");
@@ -355,6 +356,57 @@ test("a quote that is empty or too short once it is read the way it is compared 
   assert.deepEqual([outcome.saved, outcome.retired, outcome.leftOut], [1, 1, { lessons: { unsupported: 1 } }]);
   assert.deepEqual(listAgentMemories(root, "", "spark").map(item => item.key.split(":").slice(0, 2).join(":")).sort(), ["learned:cache", "renderer"]);
   assert.deepEqual(listArchivedMemories(root, "spark").map(item => item.key), ["build time"]);
+});
+
+test("a quote made only of escapes supports nothing, also where the result is written with the same escapes", async () => {
+  // Results as the app stores them. PowerShell output with one blank line holds \r\n\r\n; three blank lines are four
+  // escapes of a line break in a row. As written each run of escapes has eight characters and more; as it reads, none.
+  const crlf = JSON.stringify({ stdout: "Build OK\r\n\r\nnpm run build finished in 41s\r\n", exitCode: 0 });
+  const blank = JSON.stringify({ stdout: "Build OK\n\n\n\nnpm run build finished in 41s", exitCode: 0 });
+  const tabs = JSON.stringify({ stdout: "a\t\t\t\tb", exitCode: 0 });
+  const six = JSON.stringify({ stdout: "Build OK finished\n\n\n\n\n\nexit code: 0 here", exitCode: 0 });
+  const control = JSON.stringify({ stdout: "page one\f\f\f\fpage two\b\b\b\b\u0000\u0000\u001b\u001b end" });
+  const elided = { elision: true };
+  const nothing = [[crlf, "\\r\\n\\r\\n"], [blank, "\\n\\n\\n\\n"], [tabs, "\\t\\t\\t\\t"], [six, "\\n\\n\\n\\n\\n\\n"],
+    // Escapes of characters that are no text either: a page break, a backspace, and control characters by their number.
+    [control, "\\f\\f\\f\\f"], [control, "\\b\\b\\b\\b"], [control, "\\u0000\\u0000"], [control, "\\u001b\\u001b"], [control, "\\b\\b\\b\\b\\u0000\\u0000\\u001b\\u001b"]];
+  for (const [stored, quote] of nothing) {
+    assert.ok(stored.includes(quote) && quote.length >= 8, `the result is written with ${quote}`);
+    assert.equal(quoteSupported(stored, quote), false, quote);
+    assert.equal(quoteSupported(stored, quote, elided), false, quote);
+    assert.equal(quoteRun(stored, quote), null, quote);
+  }
+  assert.equal(quoteSupported(blank, "\\u000a\\u000a\\u000a\\u000a"), false, "the same line breaks written by their number");
+  // A part of a quote with an elision is counted the same way, and so is the part that stands for it where its text is kept.
+  assert.equal(quoteSupported(six, "Build OK finished ... \\n\\n\\n\\n\\n\\n", elided), false, "a part that reads as nothing after one that is there");
+  assert.equal(quoteSupported(six, "\\n\\n\\n\\n\\n\\n ... exit code: 0 here", elided), false);
+  assert.equal(quoteRun(six, "\\n\\n\\n\\n\\n\\n ... \\n\\n\\n\\n\\n\\n"), null);
+  assert.equal(quoteRun(six, "nothing of this kind ... \\n\\n\\n\\n\\n\\n"), null);
+  // What still holds on the same results: a quote across the blank lines, copied with its escapes or with real line breaks.
+  assert.equal(quoteSupported(crlf, "Build OK\\r\\n\\r\\nnpm run build finished in 41s"), true, "copied with its escapes");
+  assert.equal(quoteSupported(crlf, "Build OK\r\n\r\nnpm run build finished in 41s"), true, "real line breaks");
+  assert.equal(quoteSupported(blank, "Build OK\n\nnpm run build finished"), true, "fewer line breaks: spacing is spacing");
+  assert.equal(quoteSupported(tabs, "\\t\\t\\t\\tb\",\"exitCode\":0"), true, "escapes before fifteen characters that are there");
+  assert.equal(quoteSupported(control, "page one\\f\\f\\f\\fpage two"), true, "an escape of a page break, copied");
+  assert.equal(quoteSupported(control, "page one\f\f\f\fpage two"), true, "and as it reads");
+  assert.equal(quoteSupported(six, "Build OK finished ... exit code: 0 here", elided), true);
+  assert.equal(quoteRun(six, "Build OK finished ... \\n\\n\\n\\n\\n\\n"), "Build OK finished");
+  // Through the lesson check, on both results: the quote of escapes keeps no lesson and retires no note.
+  for (const [stored, escapes] of [[crlf, "\\r\\n\\r\\n"], [blank, "\\n\\n\\n\\n"]]) {
+    const root = setup(), t = task(root, "completed", "Build the project"), source = result(t, stored);
+    const renderer = putAgentMemory({ scope: "workspace", key: "renderer", value: "The renderer checks pass on this machine." }, root,
+      { conversationId: t.conversation.id }, "spark");
+    await model(JSON.stringify({ lessons: [
+      { kind: "workspace", topic: "invented", note: "In this workspace every release is signed by hand before it is uploaded.", sourceId: source.id, quote: escapes },
+      { kind: "workspace", topic: "build time", note: "In this workspace the build prints Build OK and takes about forty seconds.", sourceId: source.id,
+        quote: `Build OK${escapes}npm run build finished in 41s` },
+    ], retire: [{ id: renderer.id, reason: "Nothing in this run's evidence is about the renderer checks.", sourceId: source.id, quote: escapes }] }));
+    const outcome = await learn(t, root);
+    assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.leftOut], ["saved", 1, 0, { lessons: { unsupported: 1 } }], escapes);
+    assert.deepEqual(listAgentMemories(root, "", "spark").map(item => item.key.split(":").slice(0, 2).join(":")).sort(), ["learned:build time", "renderer"]);
+    assert.deepEqual(listArchivedMemories(root, "spark"), []);
+    closeDb();
+  }
 });
 
 // A correction of a value is not a repeat of the note it corrects (an independent review of e52151b, finding 3).

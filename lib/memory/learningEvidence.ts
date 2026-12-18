@@ -84,47 +84,63 @@ export function outsideResults(conversationId: string): (row: Pick<MessageRow, "
   return row => outsideEvidence(row.name) || recalledTools(row.name, row.content, chat).some(tool => OUTSIDE_TOOLS.has(tool));
 }
 
-const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+/**
+ * A text as it is compared and counted: without case, and with its spacing and its characters that are no text
+ * (control and format characters, such as a backspace or a zero-width space) as one space.
+ */
+const plain = (text: string) => text.toLowerCase().replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim();
 /**
  * JSON escapes read as the characters they stand for, in one pass from the left, so that an escaped backslash is not
- * read as the start of the next escape. A tool's result is JSON, and a model quotes what it reads in it.
+ * read as the start of the next escape. A tool's result is JSON, and a model quotes what it reads in it. The escapes
+ * of spacing and of a backspace read as a space, as plain reads the characters themselves.
  */
 const readEscapes = (text: string) => text.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (whole, code: string) =>
-  code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : "nrt".includes(code) ? " " : '"\\/'.includes(code) ? code : whole);
+  code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : "bfnrt".includes(code) ? " " : '"\\/'.includes(code) ? code : whole);
 /**
- * The shortest quote that says anything, and the shortest part of a quote with an elision. Both are counted on the text
- * that is compared (held), not on the quote as the model wrote it.
+ * The shortest quote that says anything, and the shortest part of a quote with an elision. Both are counted on the
+ * quote as it reads (held), not as the model wrote it.
  */
 export const QUOTE_CHARS = 8, QUOTE_PART = 12;
 const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(part => part.trim()).filter(Boolean);
 /**
- * Whether an excerpt holds the parts of a quote, one after the other. The excerpt is compared as it is written and as
- * it reads; a part as the model gave it and, should it have copied the escapes, as it reads: each without case and
- * spacing. A part counts only in a reading in which it has `least` characters, so a text that is empty or too short
- * once it is read that way is in no excerpt.
+ * Whether an excerpt holds the parts of a quote, one after the other.
  *
- * Until 2026-12-18 the length was counted on the quote as the model wrote it. Four escapes of a line break are eight
- * characters as written and none as they read, and an empty text is found in every excerpt: such a quote supported a
- * lesson and retired a note, whatever the run's result said (an independent review of e52151b, finding 4).
+ * A part says something when it has `least` characters as it reads: with its escapes read and without case, spacing
+ * and characters that are no text. That is counted once, before anything is compared, so a part that is empty or too
+ * short as it reads is in no excerpt, however it is written. What reads shorter than it is: a path whose backslash
+ * stands before b, f, n, r or t, which is counted as an escape. Such a quote is refused sooner, never taken sooner.
+ *
+ * Then the excerpt is compared as it is written and as it reads, with a part as the model gave it and, should it have
+ * copied the escapes, as it reads.
+ *
+ * The count has been wrong twice (an independent review of e52151b, finding 4, and the review of its first fix):
+ *
+ * - Until 2026-12-18 it was made on the quote as the model wrote it, while the comparison read its escapes. Four
+ *   escapes of a line break are eight characters as written and none as they read, and an empty text is found in every
+ *   excerpt: such a quote supported a lesson and retired a note, whatever the run's result said.
+ * - Then it was made in each reading that was compared. In the reading as written the four escapes were still eight
+ *   characters, and they are found wherever a result is stored with the same escapes in a row: three blank lines, or
+ *   one blank line of PowerShell output (\r\n\r\n). The cause is a quote without content, not a reading of it.
  */
 function held(excerpt: string, parts: readonly string[], least: number): boolean {
-  const written = plain(excerpt), read = plain(readEscapes(excerpt));
+  const given = parts.map(plain), read = parts.map(part => plain(readEscapes(part)));
+  if (!parts.length || read.some(part => part.length < least)) return false;
   const inOrder = (text: string, words: readonly string[]) => {
     let from = 0;
-    return words.length > 0 && words.every(part => {
-      const at = part.length >= least ? text.indexOf(part, from) : -1;
+    return words.every(part => {
+      const at = text.indexOf(part, from);
       from = at + part.length;
       return at >= 0;
     });
   };
-  const given = parts.map(plain);
-  return inOrder(written, given) || inOrder(read, given) || inOrder(read, parts.map(part => plain(readEscapes(part))));
+  const written = plain(excerpt), reads = plain(readEscapes(excerpt));
+  return inOrder(written, given) || inOrder(reads, given) || inOrder(reads, read);
 }
 /**
  * Whether an excerpt holds a quote. The model may not paraphrase evidence: the quote's words have to be the
  * excerpt's, in order. What may differ is how they are written down: letter case, spacing, and a JSON escape against
  * the character it stands for (a line break, a quotation mark or a path's backslash inside a command's output). A
- * quote says something from QUOTE_CHARS characters, as they are compared (held).
+ * quote says something from QUOTE_CHARS characters, as it reads (held).
  *
  * elision: a quote may also leave something out, "..." or "…" between parts of QUOTE_PART characters or more that are
  * each in the excerpt, one after the other. Only where the quote is the support of a lesson in the model's own words
