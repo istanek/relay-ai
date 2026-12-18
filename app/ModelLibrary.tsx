@@ -41,7 +41,9 @@ const statusLabel = (status: DownloadJob["status"]) => status === "completed" ? 
  * mounted, so switching keeps the search, the review and the polling.
  */
 
-type RuntimeUpdate = { installed: { release: string; backend: string; arch: string; installed: number; managed: boolean; path: string } | null; latest: { release: string; backend: string; published?: string } | null; updatable: boolean };
+type RuntimeUpdate = { installed: { release: string; backend: string; arch: string; installed: number; managed: boolean; path: string } | null; latest: { release: string; backend: string; published?: string } | null; updatable: boolean;
+  /** Why the newest build is not known, when it is not. */
+  unknown?: string };
 
 /**
  * Which llama.cpp build is installed, and whether a newer one is out.
@@ -53,20 +55,21 @@ type RuntimeUpdate = { installed: { release: string; backend: string; arch: stri
  * Updating is a button, never automatic: a new llama.cpp build can change how a model answers.
  */
 function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string; onUpdate: () => void }) {
-  const [state, setState] = useState<RuntimeUpdate | null>(null);
+  const [state, setState] = useState<RuntimeUpdate | null>(null), [asked, setAsked] = useState(0);
   // Read again when a setup ends: this line said b10360 and "not installed by this app" while the strip above it
   // already said Ready, because it only ever read once. Reported after a successful install, with the old path
   // still in the field below - which is worse than stale text, because saving that field would switch back.
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/model-library?runtime=1", { signal: controller.signal })
+    // Check again asks GitHub at once; otherwise a read that just failed stands for a minute.
+    fetch(`/api/model-library?runtime=1${asked ? "&fresh=1" : ""}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(data => { if (data) setState(data); })
       .catch(() => { /* Offline, or a hand-picked server with no record: the line simply does not appear. */ });
     return () => controller.abort();
-  }, [phase]);
+  }, [phase, asked]);
   if (!state?.installed) return null;
-  const { installed, latest, updatable } = state;
+  const { installed, latest, updatable, unknown } = state;
   const build = installed.release || "build unknown";
   // Dates, not a verdict. Upstream ships several builds a day, so "up to date" is a claim with a shelf life of
   // hours - reported as "the engine looks old" the morning after an install that was current when it ran.
@@ -82,7 +85,8 @@ function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string;
     {latest ? updatable
       ? <> · <strong>newest is {newest}</strong> <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Update the engine</button><small className="sp-engine-note">The new build installs beside this one and is used after the local model is restarted. A failed update leaves the working engine untouched. Upstream publishes several builds a day, so a gap of a few is normal and not a reason on its own.</small></>
       : ` · newest is ${newest}, which is this one`
-      : " · newest build unknown offline"}</p>;
+      : <> · newest build unknown{unknown ? `: ${unknown}` : " offline"}{" "}
+        <button type="button" className="sp-lm-link" disabled={busy} onClick={() => setAsked(count => count + 1)}>Check again</button></>}</p>;
 }
 
 export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null, managedVllm = false }: {

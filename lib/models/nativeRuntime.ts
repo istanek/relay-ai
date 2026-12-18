@@ -281,26 +281,46 @@ export function installedRuntime(): InstalledRuntime | null {
  * anything - a new llama.cpp build can change how a model behaves, so updating stays the user's decision.
  */
 const CATALOG_TTL = 3600_000;
-const catalog = globalThis as typeof globalThis & { sparkRuntimeCatalog?: { at: number; release: string; backend: string; published?: string } | null };
+const catalog = globalThis as typeof globalThis & { sparkRuntimeCatalog?: { at: number; release: string; backend: string; published?: string } | null;
+  /** Why the last read of the catalog gave nothing, in words for Settings, and when; unset after a read that worked. */
+  sparkRuntimeCatalogWhy?: string; sparkRuntimeCatalogFailed?: number };
+/** How long a failed read stands before GitHub is asked again by itself: the page that shows it asks every few seconds. */
+const CATALOG_RETRY = 60_000;
 
-export async function latestRuntime(signal?: AbortSignal): Promise<{ release: string; backend: string; published?: string } | null> {
+export async function latestRuntime(signal?: AbortSignal, fresh = false): Promise<{ release: string; backend: string; published?: string } | null> {
   if (!runtimeSupport("llama").automatic) return null;
   if (catalog.sparkRuntimeCatalog && Date.now() - catalog.sparkRuntimeCatalog.at < CATALOG_TTL) return catalog.sparkRuntimeCatalog;
+  // A read that just failed is not repeated at once, unless the user asked for it (`fresh`: Check again).
+  if (!fresh && catalog.sparkRuntimeCatalogFailed && Date.now() - catalog.sparkRuntimeCatalogFailed < CATALOG_RETRY) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   signal?.addEventListener("abort", () => controller.abort(), { once: true });
   try {
     const response = await officialFetch("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10", controller.signal);
     const releases = await response.json();
-    if (!Array.isArray(releases)) return null;
+    if (!Array.isArray(releases)) {
+      Object.assign(catalog, { sparkRuntimeCatalogWhy: "GitHub's list of builds could not be read.", sparkRuntimeCatalogFailed: Date.now() });
+      return null;
+    }
     // The same choice the installer would make, so "newer available" never offers a build this machine cannot use.
     const chosen = chooseWindowsAssets(releases, nativeArchitecture(), await cudaVersion(controller.signal).catch(() => null));
     // When it was published, not just which number it is: upstream ships several builds a day, so "newer exists" is
     // true within hours of any install and says nothing about whether the gap is worth acting on.
     const published = (releases as { tag_name?: string; published_at?: string }[]).find(item => item.tag_name === chosen.release)?.published_at;
     catalog.sparkRuntimeCatalog = { at: Date.now(), release: chosen.release, backend: chosen.backend, ...(published ? { published } : {}) };
+    catalog.sparkRuntimeCatalogWhy = undefined; catalog.sparkRuntimeCatalogFailed = undefined;
     return catalog.sparkRuntimeCatalog;
-  } catch { return null; }
+  } catch (error) {
+    // The line in Settings said "unknown offline" for every failure. The owner read that on 2026-12-18 with the
+    // network up: GitHub had refused the address after sixty requests in an hour. Its refusal is said in its own
+    // words (githubRefusal), a catalog with no build for this machine too, and anything else as not reached.
+    const said = error instanceof Error ? error.message : "";
+    catalog.sparkRuntimeCatalogWhy = controller.signal.aborted ? "GitHub did not answer in time."
+      : /^(?:GitHub is rate-limiting|The download returned HTTP|No verified native Windows)/.test(said) ? said.replace(/ Setup can be retried then\.$/, "")
+      : "GitHub could not be reached.";
+    catalog.sparkRuntimeCatalogFailed = Date.now();
+    return null;
+  }
   finally { clearTimeout(timer); }
 }
 
@@ -311,7 +331,7 @@ const buildNumber = (release: string) => Number(release.replace(/^b/, "")) || 0;
  * What Settings shows about the engine: what is installed, what is newest, and whether that is an upgrade.
  * Everything is optional - offline, or on a machine with a hand-picked llama-server, this is simply quiet.
  */
-export async function runtimeUpdateStatus(signal?: AbortSignal) {
+export async function runtimeUpdateStatus(signal?: AbortSignal, fresh = false) {
   let installed = installedRuntime();
   if (installed && !installed.release) {
     // "b10360-48d22e295" -> b10360, from what the running server reported to /props. Imported here, inside an async
@@ -322,9 +342,11 @@ export async function runtimeUpdateStatus(signal?: AbortSignal) {
       if (reported) installed = { ...installed, release: reported[1] };
     } catch { /* The server has not answered yet, or there is none: the build stays unknown. */ }
   }
-  const latest = await latestRuntime(signal);
+  const latest = await latestRuntime(signal, fresh);
   // A newer build is only an update for a runtime this app installed: someone else's folder is not ours to replace.
-  return { installed, latest, updatable: Boolean(installed?.managed && installed.release && latest && buildNumber(latest.release) > buildNumber(installed.release)) };
+  const updatable = Boolean(installed?.managed && installed.release && latest && buildNumber(latest.release) > buildNumber(installed.release));
+  // `unknown`: why no newest build can be named, when none can.
+  return { installed, latest, updatable, ...(!latest && catalog.sparkRuntimeCatalogWhy ? { unknown: catalog.sparkRuntimeCatalogWhy } : {}) };
 }
 
 /** How long an engine check holds. Upstream ships several builds a day; asking once a day is already generous. */

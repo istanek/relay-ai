@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     if (q.has("repo")) return Response.json(await hubManifest(q.get("repo")!, "main", request.signal));
     if (q.has("search")) return Response.json({ models: await searchHubModels(q.get("search")!, q.get("format") === "safetensors" ? "safetensors" : "gguf", q.get("author") || "", request.signal) });
     // Which llama.cpp build is installed and whether a newer one exists. Cached upstream and never installs anything.
-    if (q.has("runtime")) return Response.json(await runtimeUpdateStatus(request.signal), { headers: { "cache-control": "no-store" } });
+    if (q.has("runtime")) return Response.json(await runtimeUpdateStatus(request.signal, q.get("fresh") === "1"), { headers: { "cache-control": "no-store" } });
     return Response.json({ settings: librarySettings(), downloads: listDownloads(), externalModels: listLocalModels({ includeHiddenExternal: true }).filter(model => model.external) }, { headers: { "cache-control": "no-store" } });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
 }

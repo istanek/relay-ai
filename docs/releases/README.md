@@ -9,7 +9,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+Changes made after 3.2.0, until the next release:
+
+- **The engine line says why the newest build is unknown.** Local models > Get models > Advanced said "newest build
+  unknown offline" whenever GitHub could not be asked, also with the network up: GitHub refuses an address after
+  sixty requests in an hour, which a shared office address reaches quickly. The line now says what happened (rate
+  limited and when it resets, not reached, or no build for this machine) and has **Check again**. A check that just
+  failed is not repeated for a minute by itself.
 
 ## Published releases
 
