@@ -55,7 +55,7 @@ type RuntimeUpdate = { installed: { release: string; backend: string; arch: stri
  * Updating is a button, never automatic: a new llama.cpp build can change how a model answers.
  */
 function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string; onUpdate: () => void }) {
-  const [state, setState] = useState<RuntimeUpdate | null>(null), [asked, setAsked] = useState(0);
+  const [state, setState] = useState<RuntimeUpdate | null>(null), [asked, setAsked] = useState(0), [checking, setChecking] = useState(false);
   // Read again when a setup ends: this line said b10360 and "not installed by this app" while the strip above it
   // already said Ready, because it only ever read once. Reported after a successful install, with the old path
   // still in the field below - which is worse than stale text, because saving that field would switch back.
@@ -65,7 +65,9 @@ function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string;
     fetch(`/api/model-library?runtime=1${asked ? "&fresh=1" : ""}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(data => { if (data) setState(data); })
-      .catch(() => { /* Offline, or a hand-picked server with no record: the line simply does not appear. */ });
+      .catch(() => { /* Offline, or a hand-picked server with no record: the line simply does not appear. */ })
+      // The same answer twice looks like a button that does nothing: the button says that it is asking.
+      .finally(() => { if (!controller.signal.aborted) setChecking(false); });
     return () => controller.abort();
   }, [phase, asked]);
   if (!state?.installed) return null;
@@ -86,7 +88,8 @@ function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string;
       ? <> · <strong>newest is {newest}</strong> <button type="button" className="sp-lm-link" disabled={busy} onClick={onUpdate}>Update the engine</button><small className="sp-engine-note">The new build installs beside this one and is used after the local model is restarted. A failed update leaves the working engine untouched. Upstream publishes several builds a day, so a gap of a few is normal and not a reason on its own.</small></>
       : ` · newest is ${newest}, which is this one`
       : <> · newest build unknown{unknown ? `: ${unknown}` : " offline"}{" "}
-        <button type="button" className="sp-lm-link" disabled={busy} onClick={() => setAsked(count => count + 1)}>Check again</button></>}</p>;
+        <button type="button" className="sp-lm-link" disabled={busy || checking} onClick={() => { setChecking(true); setAsked(count => count + 1); }}>
+          {checking ? "Checking…" : "Check again"}</button></>}</p>;
 }
 
 export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null, managedVllm = false }: {

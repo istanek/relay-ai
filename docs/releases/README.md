@@ -120,8 +120,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
 - **The engine line says why the newest build is unknown.** Local models > Get models > Advanced said "newest build
   unknown offline" whenever GitHub could not be asked, also with the network up: GitHub refuses an address after
   sixty requests in an hour, which a shared office address reaches quickly. The line now says what happened (rate
-  limited and when it resets, not reached, or no build for this machine) and has **Check again**. A check that just
-  failed is not repeated for a minute by itself.
+  limited and when it resets, not reached, or no build for this machine, with the CUDA version the newest builds
+  need and the one this machine supports) and has **Check again**, which reads **Checking…** while it asks. A check
+  that just failed is not repeated for a minute by itself. An engine this app installed for a CUDA version also
+  shows that builds for it run here: a newer build for the same CUDA is offered even when the driver reports a lower
+  version, and it replaces the engine in use only after it has listed a CUDA device.
 
 ## Published releases
 
