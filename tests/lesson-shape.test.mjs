@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun, listMessages, saveReceipt, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { listAgentMemories, listArchivedMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
+import { listAgentMemories, listArchivedMemories, putAgentMemory, restoreAgentMemory } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, prepareRunLearning } from "../lib/memory/learning.ts";
 import { cancelRunLearning, settleRunLearning, startRunLearning } from "../lib/memory/runLearning.ts";
 import { listLearnedProcedures } from "../lib/memory/learnedProcedures.ts";
@@ -355,4 +355,149 @@ test("a quote that is empty or too short once it is read the way it is compared 
   assert.deepEqual([outcome.saved, outcome.retired, outcome.leftOut], [1, 1, { lessons: { unsupported: 1 } }]);
   assert.deepEqual(listAgentMemories(root, "", "spark").map(item => item.key.split(":").slice(0, 2).join(":")).sort(), ["learned:cache", "renderer"]);
   assert.deepEqual(listArchivedMemories(root, "spark").map(item => item.key), ["build time"]);
+});
+
+// A correction of a value is not a repeat of the note it corrects (an independent review of e52151b, finding 3).
+const PORT = port => `In this workspace the development server listens on port ${port}.`;
+const SERVER = '{"stdout":"> next dev --port 3211\\n ready - started server on 127.0.0.1:3211","exitCode":0}';
+const moved = (note, retiredId, sourceId, port = 3211) => JSON.stringify({
+  lessons: [{ kind: "workspace", topic: "dev server port", note, sourceId, quote: `started server on 127.0.0.1:${port}` }],
+  retire: [{ id: retiredId, reason: `The server of this run started on port ${port}, not on 3210.`, sourceId, quote: `started server on 127.0.0.1:${port}` }] });
+
+test("a corrected value replaces the note it corrects: one note with the new value stays, and the old one can be restored", async () => {
+  const root = setup(), t = task(root, "completed", "Start the development server and open the page.");
+  const old = putAgentMemory({ scope: "workspace", key: "dev server port", value: PORT(3210) }, root, { conversationId: t.conversation.id }, "spark");
+  const source = result(t, SERVER);
+  await model(moved(PORT(3211), old.id, source.id));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.leftOut], ["saved", 1, 1, ["dev server port"], undefined]);
+  const active = listAgentMemories(root, "", "spark");
+  assert.deepEqual(active.map(note => note.value), [`Agent-derived workspace lesson (recheck before reuse): ${PORT(3211)}\nEvidence message: ${source.id}`]);
+  assert.deepEqual(listArchivedMemories(root, "spark").map(note => [note.id, note.value, note.reason]), [[old.id, PORT(3210), "contradicted"]]);
+  // The way back: the old note is put back as it was, beside the new one.
+  assert.deepEqual({ ...restoreAgentMemory(old.id, root, "spark") }, { ...old });
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.id).sort(), [active[0].id, old.id].sort());
+  assert.deepEqual(listArchivedMemories(root, "spark"), []);
+  // A note the lesson check wrote itself, with its first words and the line of its evidence, is replaced the same way.
+  const later = task(root, "completed", "Start the development server once more."), again = result(later, SERVER.replaceAll("3211", "3212"));
+  await model(moved(PORT(3212), active[0].id, again.id, 3212));
+  const next = await learn(later, root);
+  assert.deepEqual([next.status, next.saved, next.retired, next.leftOut], ["saved", 1, 1, undefined]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.value.match(/port (\d+)/)[1]).sort(), ["3210", "3212"]);
+  assert.deepEqual(listArchivedMemories(root, "spark").map(note => note.id), [active[0].id]);
+});
+
+test("a lesson that differs from a note in a value or in a denial is not known already; the same lesson again still is", async () => {
+  // The measure by itself. A number, and a version as one value.
+  assert.equal(coveredByNote(PORT(3211), PORT(3210)), false, "another number");
+  assert.equal(coveredByNote(PORT(3210), `${PORT(3210)} It is set in package.json.`), true, "the same number");
+  assert.equal(coveredByNote("In this workspace the development server listens on a port of its own.", PORT(3210)), true, "a lesson that names no value");
+  const node = version => `In this workspace the tests need Node ${version} and run through npm run check.`;
+  assert.equal(coveredByNote(node("26.12.1"), node("26.12.0")), false, "another version");
+  assert.equal(coveredByNote(node("12.26.1"), node("26.12.1")), false, "the same digits in another order");
+  assert.equal(coveredByNote(node("26.12.1"), node("26.12.1")), true);
+  assert.equal(coveredByNote(node("v26"), node("V26")), true, "without case, as the words are");
+  // A denial, by a word of its own and by the beginning of a word, in English and in Czech.
+  const clean = needs => `In this workspace the build script ${needs} a clean checkout before it runs.`;
+  assert.equal(coveredByNote(clean("does not need"), clean("does need")), false, "denied where the note is not");
+  assert.equal(coveredByNote(clean("does need"), clean("does not need")), false, "and the other way round");
+  assert.equal(coveredByNote(clean("doesn't need"), clean("does not need")), true, "the same denial written shorter");
+  const reach = how => `In this workspace the staging database is ${how} from the build machine.`;
+  assert.equal(coveredByNote(reach("unavailable"), reach("available")), false);
+  assert.equal(coveredByNote(reach("available"), reach("unavailable")), false);
+  assert.equal(coveredByNote(reach("not available"), reach("unavailable")), true, "one denial each, said in two ways");
+  const czech = runs => `V tomto projektu vývojový server ${runs} na portu 3210 bez proměnné PORT v souboru .env.`;
+  assert.equal(coveredByNote(czech("neběží"), czech("běží")), false);
+  assert.equal(coveredByNote(czech("běží"), czech("neběží")), false);
+  assert.equal(coveredByNote(czech("neběží"), czech("neběží")), true);
+  // A method lesson, which is known at a lower share of its words, is not known with another value either.
+  const wait = seconds => `Run the renderer checks with a timeout of ${seconds} seconds before reporting a change of the renderer as done.`;
+  const method = cue => lessonValue({ kind: "method", content: wait(120), sourceId: "message-1", cue });
+  assert.equal(coveredByMethodNote(wait(300), method("After the renderer was changed")), false);
+  assert.equal(coveredByMethodNote("Before reporting a renderer change as done, run the renderer checks with a timeout of 120 seconds.",
+    method("After the renderer was changed")), true);
+  // What the app writes around a lesson is not what the note says: the id of its evidence names no value, its cue denies nothing.
+  assert.equal(coveredByNote(PORT(3211), lessonValue({ kind: "workspace", content: PORT(3210), sourceId: "3211" })), false);
+  assert.equal(coveredByMethodNote(wait(120), method("When the renderer checks do not finish in time")), true);
+  // Through the lesson check. A later run finds another port and its answer retires nothing: the correction is kept beside the old note.
+  const root = setup(), first = task(root), started = result(first, '{"stdout":" ready - started server on 127.0.0.1:3210","exitCode":0}');
+  const lesson = (topic, note, source, port) => ({ kind: "workspace", topic, note, sourceId: source.id, quote: `started server on 127.0.0.1:${port}` });
+  await model(JSON.stringify({ lessons: [lesson("dev server port", PORT(3210), started, 3210)] }));
+  assert.equal((await learn(first, root)).saved, 1);
+  const later = task(root), other = result(later, SERVER);
+  await model(JSON.stringify({ lessons: [lesson("dev server port", PORT(3211), other, 3211)] }));
+  const outcome = await learn(later, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.leftOut], ["saved", 1, 0, undefined]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.value.match(/port (\d+)/)[1]).sort(), ["3210", "3211"]);
+  // The same value once more, in other words: a real repeat is still left out.
+  const again = task(root), repeat = result(again, SERVER);
+  await model(JSON.stringify({ lessons: [
+    lesson("port of the server", "The development server of this workspace listens on port 3211, as before.", repeat, 3211)] }));
+  const third = await learn(again, root);
+  assert.deepEqual([third.status, third.saved, third.leftOut], ["no-new-lessons", 0, { lessons: { known: 1 } }]);
+  assert.equal(listAgentMemories(root, "", "spark").length, 2);
+});
+
+test("a note the same answer validly retires is no reason to call a lesson known; one it cannot retire still is", async () => {
+  const root = setup(), t = task(root, "completed", "Run the tests.");
+  const tests = script => `In this workspace the tests run through ${script} and need a build of the renderer first.`;
+  const old = putAgentMemory({ scope: "workspace", key: "test command", value: tests("npm test") }, root, { conversationId: t.conversation.id }, "spark");
+  const output = '{"stdout":"npm error Missing script: test\\n> npm run check\\nAll 212 checks passed after the renderer build","exitCode":0}';
+  const lesson = source => ({ kind: "workspace", topic: "test command", note: tests("npm run check"), sourceId: source.id,
+    quote: "All 212 checks passed after the renderer build" });
+  // The lesson names no value and denies nothing: by its words it is what the old note says.
+  assert.equal(coveredByNote(tests("npm run check"), old.value), true);
+  // A retirement whose quote is not in the evidence retires nothing: the note stays, and the lesson is known by it.
+  const source = result(t, output);
+  await model(JSON.stringify({ lessons: [lesson(source)],
+    retire: [{ id: old.id, reason: "The script named test is said to be gone.", sourceId: source.id, quote: "the test script was removed" }] }));
+  const refused = await learn(t, root);
+  assert.deepEqual([refused.status, refused.saved, refused.retired, refused.leftOut], ["no-new-lessons", 0, 0, { lessons: { known: 1 } }]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.id), [old.id]);
+  // With a quote the evidence holds the note is retired, and the lesson takes its place.
+  const later = task(root, "completed", "Run the tests."), again = result(later, output);
+  await model(JSON.stringify({ lessons: [lesson(again)],
+    retire: [{ id: old.id, reason: "This workspace has no script named test.", sourceId: again.id, quote: "Missing script: test" }] }));
+  const outcome = await learn(later, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.leftOut], ["saved", 1, 1, ["test command"], undefined]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.value.split("\n")[0]),
+    [`Agent-derived workspace lesson (recheck before reuse): ${tests("npm run check")}`]);
+  assert.deepEqual(listArchivedMemories(root, "spark").map(note => note.id), [old.id]);
+});
+
+test("a replacement is one change: a lesson that cannot be written leaves the note it would replace, and a full memory has room for one", async () => {
+  const root = setup(), t = task(root, "completed", "Start the development server.");
+  const own = (scope, key, value) => putAgentMemory({ scope, key, value }, root, { conversationId: t.conversation.id }, "spark");
+  const old = own("workspace", "dev server port", PORT(3210)), stale = own("workspace", "defuddle", "Defuddle CLI is installed globally and works.");
+  // Text that memory does not take (a zero-width space): the lesson is not written, so the note it would have replaced is not retired.
+  const source = result(t, SERVER);
+  await model(moved(PORT(3211).replace("development server", "development​ server"), old.id, source.id));
+  const refused = await learn(t, root);
+  assert.deepEqual([refused.status, refused.saved, refused.retired, refused.retiredNotes], ["no-new-lessons", 0, 0, []]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.id).sort(), [old.id, stale.id].sort());
+  assert.deepEqual(listArchivedMemories(root, "spark"), []);
+  // A full memory. The note that is replaced makes the room its replacement needs.
+  for (let index = 2; index < 100; index++)
+    putAgentMemory({ scope: "workspace", key: `fact ${index}`, value: `Fixture fact ${index} of a full memory.` }, root, undefined, "spark");
+  const workspaceNotes = () => listAgentMemories(root, "", "spark").filter(note => note.scope !== "global");
+  assert.equal(workspaceNotes().length, 100);
+  const later = task(root, "completed", "Start the development server."), again = result(later, SERVER);
+  await model(moved(PORT(3211), old.id, again.id));
+  const full = await learn(later, root);
+  assert.deepEqual([full.status, full.saved, full.retired, full.retiredNotes], ["saved", 1, 1, ["dev server port"]]);
+  assert.equal(workspaceNotes().length, 100);
+  assert.ok(workspaceNotes().some(note => note.value.includes(PORT(3211))) && !workspaceNotes().some(note => note.id === old.id));
+  // Still full. A lesson that would replace a note for all chats finds no place: that note stays, and a retirement
+  // of the same answer that replaces nothing is made as it always was.
+  const everywhere = own("global", "dev server port", PORT(3210));
+  const third = task(root, "completed", "Start the development server.");
+  const once = result(third, '{"stdout":" ready - started server on 127.0.0.1:3212","stderr":"defuddle: command not found","exitCode":0}');
+  const answer = JSON.parse(moved(PORT(3212), everywhere.id, once.id, 3212));
+  answer.retire.push({ id: stale.id, reason: "The command is not installed on this machine.", sourceId: once.id, quote: "defuddle: command not found" });
+  await model(JSON.stringify(answer));
+  const held = await learn(third, root);
+  assert.deepEqual([held.status, held.saved, held.retired, held.retiredNotes], ["saved", 0, 1, ["defuddle"]]);
+  assert.ok(listAgentMemories(root, "", "spark").some(note => note.id === everywhere.id), "the note it would have replaced stays");
+  assert.ok(!listAgentMemories(root, "", "spark").some(note => note.value.includes(PORT(3212))));
+  assert.deepEqual(listArchivedMemories(root, "spark").map(note => note.id).sort(), [old.id, stale.id].sort());
 });

@@ -213,6 +213,34 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   return true;
 }
+/**
+ * Writes a note of the agent's in the place of notes it stands for now: a lesson that corrects what its run's evidence
+ * contradicted (lib/memory/learning.ts). One change. The notes are set aside, with the reason "contradicted", and the
+ * note is written, or nothing happens: a note that cannot be written (a full scope, a name that exists, text memory
+ * does not take) throws as putAgentMemory does and leaves in memory what it would have replaced, so a correction never
+ * ends with neither note. The notes go first, so that a replacement finds room in a full scope.
+ *
+ * `replaced` names each note as it was read. One that is no longer this bot's own note without a copy in project
+ * knowledge, or that was changed since, stays where it is, and the new note is written beside it. Returns the note and
+ * the ids of the notes that were set aside.
+ */
+export function putAgentMemoryInPlaceOf(input: NoteInput, replaced: readonly Pick<AgentMemoryEntry, "id" | "updated">[], workspace: string,
+  source: NoteSource, botId: string, now = Date.now()): { note: AgentMemoryEntry; setAside: string[] } {
+  const handle = db(), aside: string[] = [];
+  let note: AgentMemoryEntry;
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    for (const old of replaced) {
+      const current = movableNote(old.id);
+      if (!current || current.bot_id !== botId || current.updated !== old.updated) continue;
+      setAside(current, "contradicted", "", now); aside.push(current.id);
+    }
+    note = writeNote(input, workspace, source, botId);
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+  exportAgentMemories(botId);
+  return { note, setAside: aside };
+}
 /** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
 function movableNote(id: string): AgentMemoryEntry | undefined {
   return db().prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
