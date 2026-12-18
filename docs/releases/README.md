@@ -9,7 +9,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+Changes made after 3.2.0, until the next release:
+
+- **A bot also learns from a run Jev was undecided about.** With Jev on, a completed run was learned from only
+  when Jev supported its answer. Jev reaches no conclusion about many answers, so in the owner's trial one
+  completed run in four taught anything, and a bot with Jev on learned less than one without it. A run Jev could
+  not decide is now learned from like a run without Jev. A run Jev found a problem in still teaches nothing. A
+  lesson rests on an exact quote of what a tool returned and is marked to be rechecked before it is used.
 
 ## Published releases
 
