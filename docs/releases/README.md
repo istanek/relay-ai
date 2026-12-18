@@ -183,9 +183,10 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   or from an MCP server is not shown to the lesson check. When the bot read such a result a second time, from the
   record the app keeps of it (`obs_recall`), from the chat's history or from a search of past chats, the same words
   were shown and could become a note. Such a recall is now left out and counted with the results from outside,
-  wherever the app's record names the tool whose result it returned. A recall of a command's output or of a file is
-  learned from as before. A recall whose record does not name the tool, such as a later page of a history search
-  that begins inside a long message, is not covered.
+  also when it was made in another chat or is a recall of a recall. A recall of a command's output or of a file is
+  learned from as before. Where the app's records do not say whose text a recall returned, it is left out as well:
+  a later page of a history search that begins inside a long message, and a recall of a recall past the fourth in
+  a row.
 - **Relay keeps the request at which a response went wrong.** When a model spends its whole response limit on
   thinking, an answer or a tool call is cut off at the limit, or an answer is held back because the task was not
   finished, the run goes on as before. Relay now also keeps

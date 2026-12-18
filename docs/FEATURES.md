@@ -730,8 +730,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   because the run contradicted it, and the line in the chat says both.
   What a bot read on the web, in a search or from an MCP server is not learned from: such results
   are not shown to the lesson check, and neither is such a result when the bot reads it again from
-  the chat's records or from a past chat. Its line in the chat says how many results it was not
-  shown and how many lessons the model proposed that did not become a note, and why.
+  the chat's records or from a past chat. Where the app's records do not say whose text such a
+  second reading returned, as on a later page of a search of the chat's history, it is left out
+  as well. Its line in the chat says how many results it was not shown and how many lessons the
+  model proposed that did not become a note, and why.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it
