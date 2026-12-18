@@ -143,7 +143,7 @@ trial below). A lesson about the same thing that says something else is kept (`s
 
 - Which notes an answer validly retires is worked out before its lessons are judged, and a lesson is known only by a
   note that stays. A lesson that is about a note its own answer retires is written in that note's place, in one
-  change (`putAgentMemoryInPlaceOf` in `lib/memory/agentMemory.ts`): the note is set aside and the lesson written, or
+  change (`putAgentMemoriesInPlaceOf` in `lib/memory/agentMemory.ts`): the note is set aside and the lesson written, or
   neither. A lesson that cannot be written, because memory does not take its text or its scope is full, leaves the
   note it would have replaced, and that note is not retired by this answer. A replacement inside a full scope finds
   room, because the note goes first. A retirement that replaces nothing is made as before.

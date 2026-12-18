@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "../storage/db";
-import { archiveAgentMemory, exportAgentMemories, listAgentMemories, putAgentMemoryInPlaceOf, memorySafeText, memoryBotId } from "./agentMemory";
+import { archiveAgentMemory, exportAgentMemories, listAgentMemories, putAgentMemoriesInPlaceOf, memorySafeText, memoryBotId } from "./agentMemory";
 import { messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
@@ -279,8 +279,8 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
       if ("leave" in lesson) { left[lesson.leave] = (left[lesson.leave] ?? 0) + 1; continue; }
       signal?.throwIfAborted();
       try {
-        // A replacement is one change (putAgentMemoryInPlaceOf): the lesson and the notes it replaces, or neither.
-        const { setAside } = putAgentMemoryInPlaceOf({ scope: "workspace", key: lesson.key, value: lessonValue(lesson) }, lesson.replaces, workspace,
+        // A replacement is one change (putAgentMemoriesInPlaceOf): the lesson and the notes it replaces, or neither.
+        const { setAside } = putAgentMemoriesInPlaceOf([{ scope: "workspace", key: lesson.key, value: lessonValue(lesson) }], lesson.replaces, workspace,
           { conversationId, runId }, botId);
         saved++;
         for (const note of lesson.replaces.filter(item => setAside.includes(item.id))) { gone.add(note.id); retired++; retiredNotes.push(note.key); }

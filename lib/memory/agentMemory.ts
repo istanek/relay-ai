@@ -214,20 +214,20 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
   return true;
 }
 /**
- * Writes a note of the agent's in the place of notes it stands for now: a lesson that corrects what its run's evidence
- * contradicted (lib/memory/learning.ts). One change. The notes are set aside, with the reason "contradicted", and the
- * note is written, or nothing happens: a note that cannot be written (a full scope, a name that exists, text memory
- * does not take) throws as putAgentMemory does and leaves in memory what it would have replaced, so a correction never
- * ends with neither note. The notes go first, so that a replacement finds room in a full scope.
+ * Writes notes of the agent's in the place of notes they stand for now: lessons that correct what their run's evidence
+ * contradicted (lib/memory/learning.ts). One change. The old notes are set aside, with the reason "contradicted", and
+ * the new ones are written, or nothing happens: a note that cannot be written (a full scope, a name that exists, text
+ * memory does not take) throws as putAgentMemory does and leaves in memory what would have been replaced, so a
+ * correction never ends with neither note. The old notes go first, so that a replacement finds room in a full scope.
  *
  * `replaced` names each note as it was read. One that is no longer this bot's own note without a copy in project
- * knowledge, or that was changed since, stays where it is, and the new note is written beside it. Returns the note and
- * the ids of the notes that were set aside.
+ * knowledge, or that was changed since, stays where it is, and the new notes are written beside it. Returns the notes
+ * that were written and the ids of the notes that were set aside.
  */
-export function putAgentMemoryInPlaceOf(input: NoteInput, replaced: readonly Pick<AgentMemoryEntry, "id" | "updated">[], workspace: string,
-  source: NoteSource, botId: string, now = Date.now()): { note: AgentMemoryEntry; setAside: string[] } {
+export function putAgentMemoriesInPlaceOf(inputs: readonly NoteInput[], replaced: readonly Pick<AgentMemoryEntry, "id" | "updated">[],
+  workspace: string, source: NoteSource, botId: string, now = Date.now()): { notes: AgentMemoryEntry[]; setAside: string[] } {
   const handle = db(), aside: string[] = [];
-  let note: AgentMemoryEntry;
+  let notes: AgentMemoryEntry[];
   handle.exec("BEGIN IMMEDIATE");
   try {
     for (const old of replaced) {
@@ -235,11 +235,11 @@ export function putAgentMemoryInPlaceOf(input: NoteInput, replaced: readonly Pic
       if (!current || current.bot_id !== botId || current.updated !== old.updated) continue;
       setAside(current, "contradicted", "", now); aside.push(current.id);
     }
-    note = writeNote(input, workspace, source, botId);
+    notes = inputs.map(input => writeNote(input, workspace, source, botId));
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   exportAgentMemories(botId);
-  return { note, setAside: aside };
+  return { notes, setAside: aside };
 }
 /** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
 function movableNote(id: string): AgentMemoryEntry | undefined {
