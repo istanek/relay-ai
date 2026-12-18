@@ -10,7 +10,7 @@ import { isPendingHandoffReply } from "../team/handoffContinuation";
 import { jevEnabled } from "../storage/harnessSettings";
 import { reviewAnswer } from "../review/typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "../review/reviewPresentation";
-import { codingReviewApplicability, screenReviewApplicability } from "../review/reviewApplicability";
+import { codingReviewApplicability, scheduledTaskApplicability, screenReviewApplicability } from "../review/reviewApplicability";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { dispatchToolCall, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { log } from "../platform/log";
@@ -338,7 +338,8 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
     round.markRevision?.({ source: "jev", action: previousCandidate.decision.action, previousMessageId: previousCandidate.candidateId });
   }
   const reviewable = jevEnabled("review") && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId);
-  const screenOnly = reviewable && ctx.runId ? screenReviewApplicability(ctx.runId) : undefined;
+  // An answer Jev cannot judge by its text: one that rests on pixels, or the notice of a task the user confirmed.
+  const screenOnly = reviewable && ctx.runId ? screenReviewApplicability(ctx.runId) ?? scheduledTaskApplicability(ctx.runId) : undefined;
   if (screenOnly && ctx.runId) { saveJevSkip(ctx.runId, screenOnly.reason); log("info", "review.finished", { runId: ctx.runId, status: "not_applicable", skipped: screenOnly.reason, ms: 0 }); }
   if (reviewable && ctx.runId && !screenOnly) {
     // Work whose current verification passed stands on that verification: an uncertain Jev review is then only a

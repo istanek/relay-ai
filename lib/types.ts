@@ -314,7 +314,7 @@ export type Verification = { passed: boolean; results: CheckResult[]; checkedAt:
 export type RunReceipt = {
   jevUsage?: import("./review/jevUsageTypes").JevUsageSummary;
   /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
-  jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" | "image_evidence" };
+  jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" | "image_evidence" | "scheduled_task" };
   /** Direct coding children of this attempt only; counts come from their saved receipts, never parent authorship. */
   codingWorkers?: { runId: string; conversationId: string; status: RunStatus; recordedChanges: number | null }[];
   task?: { taskId: string; attempt: number; ownerBotId: string; roundsUsed: number; roundLimit: number; roundsRemaining: number | null; contractVersion: number; state: string } | null;

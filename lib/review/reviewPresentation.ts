@@ -332,6 +332,10 @@ export function receiptReviewSummary(receipt?: Pick<RunReceipt, "semanticReview"
     return { label: "Jev: Not checked", tone: "neutral",
       detail: "This answer rests on a picture, and Jev reads text only, so it was not sent for review. Check the answer against the picture." };
   }
+  if (receipt?.jevReview?.applicability === "not_applicable" && receipt.jevReview.reason === "scheduled_task") {
+    return { label: "Jev: Not checked", tone: "neutral",
+      detail: "This answer says that a task was scheduled, which you confirmed on its card. The work itself is reviewed when the task runs." };
+  }
   return null;
 }
 export function runReviewSummary(run?: Pick<AgentRun, "receipt"> | null): ReturnType<typeof reviewSummary> {

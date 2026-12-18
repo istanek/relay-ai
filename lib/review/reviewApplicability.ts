@@ -109,3 +109,24 @@ export function screenReviewApplicability(runId?: string): RunReceipt["jevReview
   if (files.length && files.every(file => file.kind === "image")) return { applicability: "not_applicable", reason: "image_evidence" };
   return undefined;
 }
+
+/**
+ * An answer that says a task was scheduled (owner's report of 2026-12-18). Asked "Za dvě minuty se vrať do tohoto
+ * chatu a napiš mi, kolik je hodin", the bot scheduled the follow-up, the owner confirmed it on its card, and the bot
+ * said that the run would start in two minutes. Jev read that as an answer that does not address the request (0.86)
+ * and the chat showed "Review needed". The request is not answered yet, and is not meant to be: the work was put off
+ * with the user's own confirmation, and the answer is the notice of that. The same holds for a new chat the bot
+ * opens and for a repeating task: the run that does the work is reviewed when the task runs.
+ *
+ * So a run in which schedule_task created a task, which only happens once the user confirmed it, is not sent to the
+ * final review, with a reason of its own. A schedule the user declined, or one that failed, creates nothing and the
+ * answer is reviewed as any other.
+ */
+export function scheduledTaskApplicability(runId?: string): RunReceipt["jevReview"] {
+  const run = runId ? getRun(runId) : null;
+  if (!run) return undefined;
+  const created = (content: string) => { try { return (JSON.parse(content) as { status?: unknown }).status === "created"; } catch { return false; } };
+  const scheduled = listMessages(run.conversation_id)
+    .some(row => row.run_id === runId && row.role === "tool" && row.name === "schedule_task" && row.state === "done" && created(row.content));
+  return scheduled ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined;
+}
