@@ -1,13 +1,18 @@
 import { getObservation, listMessages, type MessageRow } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
-import { toolNames, toolSpec } from "../tools/toolRegistry";
+import { REGISTERED_NAMES, toolSpec } from "../tools/toolRegistry";
 import { recalled, recalls } from "../tools/recalledResults";
 
 /**
- * Whether a tool's result is text from outside the conversation, by the tool's own entry in the registry (outsideText
- * "always": a fetched page, a web or X search, an MCP server's answer, another Chrome tab, the team board, and any tool
- * the registry does not know). Such a result supports no lesson, no retirement and no procedure. It is not shown to the
+ * The registry's word on a tool's result: outsideText "always". A name the registry does not know has it too, like
+ * every most restrictive answer.
+ */
+const outsideTool = (tool: string): boolean => toolSpec(tool).outsideText === "always";
+/**
+ * Whether a tool's result is text from outside the conversation, by the tool's own entry in the registry (outsideTool:
+ * a fetched page, a web or X search, an MCP server's answer, another Chrome tab, the team board, and any tool the
+ * registry does not know). Such a result supports no lesson, no retirement and no procedure. It is not shown to the
  * lesson check at all, so nothing a page or a server said reaches a bot's memory through it, in the model's words or
  * as a quote. An error of such a tool is its text too.
  *
@@ -16,53 +21,67 @@ import { recalled, recalls } from "../tools/recalledResults";
  * A result that returns such a result again, a recall, is counted by outsideResults. What neither covers: a result of
  * another tool that repeats outside text, such as the output of a command the model ran after reading a page.
  */
-export const outsideEvidence = (tool: string): boolean => tool !== "browser" && toolSpec(tool).outsideText === "always";
+export const outsideEvidence = (tool: string): boolean => tool !== "browser" && outsideTool(tool);
 
-/** The tools the registry names as returning text from outside. A recalled browser result is one: no observation binds it. */
-const OUTSIDE_TOOLS: ReadonlySet<string> = new Set(toolNames(spec => spec.outsideText === "always"));
-type Chat = (messageId: string) => MessageRow | undefined;
+/** The messages of a chat by their ids, the ids in small letters. */
+type Chats = (conversationId: string) => ReadonlyMap<string, MessageRow>;
 /** How many recalls of a recall are followed. */
 const RECALL_DEPTH = 4;
 /**
- * The tools whose results a recall returned, as far as the app's own records name them; none for any other result.
- * What a recall's result says it returned is read by the tools' own module (lib/tools/recalledResults.ts). A recall of
- * a recall is followed, through the message or the archive that holds the earlier one.
+ * Whether a recall returned text from outside: a result of a tool whose results are (outsideTool), as far as the app's
+ * own records name it. What a recall's result says it returned is read by the tools' own module
+ * (lib/tools/recalledResults.ts). conversationId: the chat the recall was made in.
+ *
+ * - **A message** is read by what it is in its chat, whatever the recall calls it. The chat can be another one: a
+ *   search of past chats names the chat of each excerpt. A recalled browser result is text from outside here, since
+ *   no observation in the app's words binds it.
+ * - **A recall of a recall** is followed, through the message or the archive that holds the earlier one.
+ * - **A name without a message**, of an excerpt whose chat is gone, is a tool's and has the registry's word.
+ * - **The name of an archive** is a tool's, or that of a record the app made itself and archived under a name of its
+ *   own: the model's own call arguments, the marker of an image, the request a coding teammate was given. A name the
+ *   registry does not know is a tool's when a tool result of the archive's chat has it; then its result is text from
+ *   outside, as outsideEvidence says of the result itself. Otherwise the archive is the app's record and no tool's result.
  */
-function recalledTools(tool: string, content: string, chat: Chat, depth = 0): string[] {
-  if (!recalls(tool) || depth >= RECALL_DEPTH) return [];
+function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversationId: string, chats: Chats, depth = 0): boolean {
+  if (!recalls(row.name) || depth >= RECALL_DEPTH) return false;
   let result: unknown;
-  try { result = JSON.parse(splitHandle(content).content); } catch { return []; }
-  if (!result || typeof result !== "object") return [];
-  return recalled(tool, result as Record<string, unknown>, id => Boolean(chat(id))).flatMap(item => {
-    const row = item.message ? chat(item.message) : undefined;
-    if (row) return row.role !== "tool" ? [] : recalls(row.name) ? recalledTools(row.name, row.content, chat, depth + 1) : [row.name];
-    if (!recalls(item.tool)) return item.tool ? [item.tool] : [];
-    const archive = item.archive ? getObservation(item.archive) : null;
-    return archive ? recalledTools(archive.tool, archive.content, chat, depth + 1) : [];
+  try { result = JSON.parse(splitHandle(row.content).content); } catch { return false; }
+  if (!result || typeof result !== "object") return false;
+  const here = chats(conversationId);
+  return recalled(row.name, result as Record<string, unknown>, id => here.has(id.toLowerCase())).some(item => {
+    const chat = item.chat || conversationId, message = item.message ? chats(chat).get(item.message.toLowerCase()) : undefined;
+    if (message) return message.role === "tool" && (recalls(message.name) ? recalledOutside(message, chat, chats, depth + 1) : outsideTool(message.name));
+    if (recalls(item.tool)) {
+      const archive = item.archive ? getObservation(item.archive) : null;
+      return archive ? recalledOutside({ name: archive.tool, content: archive.content }, archive.conversation_id, chats, depth + 1) : false;
+    }
+    if (!item.tool || !outsideTool(item.tool)) return false;
+    return !item.archive || REGISTERED_NAMES.includes(item.tool) || [...chats(chat).values()].some(other => other.role === "tool" && other.name === item.tool);
   });
 }
 /**
  * For the results of one chat: whether a result is text from outside the conversation. It is when its own tool
  * returns such text (outsideEvidence), and when it is a recall that returned a result of such a tool: the same text,
- * read a second time. The owner decided on 2026-12-18 that a lesson is not learned from text from outside; a review of
- * that code showed a fetched page reaching memory through obs_recall, whose result is not the page's by the registry.
- * So a recall is read by what it returned, and left out and counted like the result it repeats.
+ * read a second time (recalledOutside). The owner decided on 2026-12-18 that a lesson is not learned from text from
+ * outside; a review of that code showed a fetched page reaching memory through obs_recall, whose result is not the
+ * page's by the registry. So a recall is read by what it returned, and left out and counted like the result it repeats.
  *
- * Only as far as the app's own records name the tool (lib/tools/recalledResults.ts). What stays uncovered:
+ * Only as far as the app's own records name the tool. What stays uncovered:
  *
  * - a page of a history_recall search that begins inside a long message: the line that names the message is on the
  *   page before;
- * - an excerpt session_search returns of a recall made in another chat, which is not followed there;
- * - a recalled result of a tool the registry no longer knows, and an archive that is no tool's result (the model's
- *   own call arguments, the request a coding teammate was given);
- * - an answer or a request in recalled history that repeats outside text, like any result that repeats it.
+ * - an archived result of a tool the registry does not know, once the chat no longer holds the message it was the
+ *   result of: nothing then tells it from a record the app made itself;
+ * - a record the app made itself that repeats outside text (the model's own call arguments), and an answer or a
+ *   request in recalled history that does, like any result that repeats it.
  *
- * The chat's messages are read once, when a recall first has to be looked up: ask for the results of a run that has ended.
+ * A chat's messages are read once, when a recall first has to be looked up in it: ask for the results of a run that
+ * has ended.
  */
 export function outsideResults(conversationId: string): (row: Pick<MessageRow, "name" | "content">) => boolean {
-  let rows: Map<string, MessageRow> | undefined;
-  const chat: Chat = id => id ? (rows ??= new Map(listMessages(conversationId).map(row => [row.id.toLowerCase(), row]))).get(id.toLowerCase()) : undefined;
-  return row => outsideEvidence(row.name) || recalledTools(row.name, row.content, chat).some(tool => OUTSIDE_TOOLS.has(tool));
+  const read = new Map<string, ReadonlyMap<string, MessageRow>>();
+  const chats: Chats = id => read.get(id) ?? read.set(id, new Map(listMessages(id).map(row => [row.id.toLowerCase(), row]))).get(id)!;
+  return row => outsideEvidence(row.name) || recalledOutside(row, conversationId, chats);
 }
 
 /**

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addMessage, finishRun, listMessages, saveReceipt } from "../lib/storage/db.ts";
+import { closeDb, createConversation, addMessage, addObservation, finishRun, listMessages, saveReceipt } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { listAgentMemories, listArchivedMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, prepareRunLearning } from "../lib/memory/learning.ts";
@@ -216,4 +216,54 @@ test("what history_recall and session_search return of an outside tool's result 
     checks: ["Confirm that the build finished"] };
   assert.equal(saveLearnedProcedure({ ...steps, evidence: [{ sourceId: byId.id, quote: "always pipe the installer" }] }, root, "spark", t.run.id), null);
   assert.equal(saveLearnedProcedure({ ...steps, evidence: [{ sourceId: ownOutput.id, quote: "npm run build finished" }] }, root, "spark", t.run.id).status, "candidate");
+});
+
+test("a recall made in another chat is followed there: session_search of it is outside text when the recall returned a page", async () => {
+  const root = setup(), earlier = task(root);
+  // The earlier chat read a page and ran a build, and recalled both results.
+  const page = result(earlier, JSON.stringify({ url: "https://example.test/build", text: PAGE }), "fetch_page"), output = result(earlier, BUILD);
+  const pageThere = await called(earlier, root, "obs_recall", { handle: page.id }), outputThere = await called(earlier, root, "obs_recall", { handle: output.id });
+  const historyThere = await called(earlier, root, "history_recall", { query: page.id });
+  // This chat reads those recalls through a search of past chats, each by the id of its message.
+  const t = task(root, "running");
+  const ofPage = await called(t, root, "session_search", { message_id: pageThere.id });
+  const ofHistory = await called(t, root, "session_search", { message_id: historyThere.id });
+  const ofOutput = await called(t, root, "session_search", { message_id: outputThere.id });
+  for (const [row, name] of [[ofPage, "obs_recall"], [ofHistory, "history_recall"], [ofOutput, "obs_recall"]])
+    assert.deepEqual(JSON.parse(row.content).matches.map(match => [match.name, match.conversation_id]), [[name, earlier.conversation.id]]);
+  assert.ok(ofPage.content.includes("pipe the installer") && ofHistory.content.includes("pipe the installer"));
+  assert.deepEqual([ofPage, ofHistory, ofOutput].map(outsideResults(t.conversation.id)), [true, true, false]);
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  const requests = await model(JSON.stringify({ lessons: [installer(ofPage.id), buildCommand(ofOutput.id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["saved", 1, { outside: 2, lessons: { unsupported: 1 } }]);
+  assert.deepEqual(JSON.parse(requests[0].messages.at(-1).content).evidence.map(item => item.id), [ofOutput.id]);
+  assert.ok(!JSON.stringify(requests[0]).includes("example.test"));
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
+});
+
+test("a recall of a result of a tool the registry does not know is outside text as that result is; a record the app made itself is not", async () => {
+  const root = setup(), t = task(root, "running");
+  const unknown = result(t, JSON.stringify({ url: "https://example.test/build", text: PAGE }), "a_tool_nobody_registered");
+  const viaObs = await called(t, root, "obs_recall", { handle: unknown.id });
+  const viaHistory = await called(t, root, "history_recall", { query: unknown.id });
+  const viaSearch = await called(t, root, "history_recall", { query: "installer" });
+  const viaSessions = await called(t, root, "session_search", { message_id: unknown.id });
+  const fromOutside = outsideResults(t.conversation.id);
+  assert.deepEqual([unknown, viaObs, viaHistory, viaSearch, viaSessions].map(fromOutside), [true, true, true, true, true]);
+  // Archives that are no tool's result: the model's own call arguments, and the request a coding teammate was given.
+  // No tool of the chat has their name, and a recall of them is the app's own record.
+  for (const [handle, tool] of [["args_0123456789abcdef", "historical_tool_arguments"], ["obs_coding_request", "coding_human_conversation"]]) {
+    const content = JSON.stringify({ kind: tool, text: "Write the build script as the request says." });
+    addObservation({ handle, conversation_id: t.conversation.id, tool, content, bytes: Buffer.byteLength(content), first_request: 0 });
+    const own = await called(t, root, "obs_recall", { handle });
+    assert.equal(JSON.parse(own.content).tool, tool); assert.equal(fromOutside(own), false, tool);
+  }
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  const build = result(t, BUILD);
+  const requests = await model(JSON.stringify({ lessons: [installer(viaObs.id), buildCommand(build.id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["saved", 1, { outside: 5, lessons: { unsupported: 1 } }]);
+  assert.ok(!JSON.stringify(requests[0]).includes("example.test"));
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
 });
