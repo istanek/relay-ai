@@ -26,7 +26,7 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   folder and a web page. At each scheduled time the app asks Gmail which messages match and arrived since the last
   check, in the accounts the task's bot may read mail of. It reads their identifiers only. When none is new the
   run is skipped; when some are, the run is told how many and reads the mail itself. It is the first time the app
-  asks Gmail outside a run of a bot, so this entry waits for the owner's sign-off.
+  asks Gmail outside a run of a bot (owner's sign-off, 2026-12-18).
 
 ## Published releases
 

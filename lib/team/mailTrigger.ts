@@ -7,7 +7,7 @@ import type { ScheduledTask, TriggerChange } from "./taskTypes";
 /**
  * A scheduled task's condition on new mail (lib/team/taskTrigger.ts): the task runs only when mail that matches a
  * Gmail search arrived since it was last checked. N5 of the owner's plan for persistent agents; built on his word of
- * 2026-12-18, and waiting for his sign-off of what it reads (googleTaskMailAccounts in
+ * 2026-12-18, and what it reads is his decision of the same day (googleTaskMailAccounts in
  * lib/integrations/googleWorkspacePolicy.ts).
  *
  * The scheduler asks Gmail itself, at the task's scheduled time, without a model and without a run: for each Google

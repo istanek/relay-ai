@@ -129,7 +129,8 @@ export function bindGoogleTaskConversation(taskId: string, conversationId: strin
 }
 
 /**
- * PROPOSAL of 2026-12-18. Not to be merged without the owner's explicit sign-off.
+ * Owner's decision of 2026-12-18. It was built as a proposal that night; asked afterwards "Schvalujete, aby plánovač
+ * četl z Gmailu identifikátory zpráv pro úlohu s poštovní podmínkou?", he answered "Ano, schvaluji".
  *
  * The accounts whose Gmail a scheduled task's mail condition may ask about (lib/team/mailTrigger.ts). It is the one
  * reading of a Google account outside an agent run. Until now account data was read only by a tool call of a current
