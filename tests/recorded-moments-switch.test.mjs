@@ -41,6 +41,15 @@ const origin = (run, conversation) => ({ runId: run.id, conversationId: conversa
   guard: "output-recovery", variant: "reasoning" });
 /** The user's switch, saved the way the settings are saved; at: when, where a test tells the time itself. */
 const switchTo = (on, at) => saveHarnessSettings({ ...harnessSettings(), adjustFromExperience: on }, at);
+/**
+ * What is held in memory for a moment, read where lib/models/sentRequest.ts holds it: the last request of each run
+ * under the run's id, and the marked ones. A guard finds a request the provider held only by naming its call, which a
+ * test outside the run loop cannot do, so asking as a guard would say "nothing" of a held request as well. The tests
+ * that turn the switch off in a run first find here what the run holds, so neither reading can pass by looking in the
+ * wrong place.
+ */
+const held = () => globalThis.sparkSentRequests ?? new Map();
+const marked = () => globalThis.sparkPendingMoments ?? [];
 /** A response that spent its limit on thinking, which the output recovery acts on, and then the answer. */
 const cutOffThenAnswer = (response, count) => count === 1
   ? reply(response, { thinking: "Let me think about every release since the first one.", finish: "length" })
@@ -56,8 +65,8 @@ async function cutOffRun(root) {
 test("a request sent while the switch is off is not held at all", async () => {
   const { root, dir } = await setup((body, response, count) => cutOffThenAnswer(response, count));
   switchTo(false);
-  const { conversation, run } = await cutOffRun(root);
-  assert.equal(markGuardMoment(run.id, origin(run, conversation)), false, "not even the run's last request is held");
+  await cutOffRun(root);
+  assert.equal(held().size, 0, "not even the run's last request is held");
   assert.deepEqual(takePendingMoments(), [], "and the guard had nothing to mark");
   assert.deepEqual(listMoments(dir), []);
 });
@@ -78,24 +87,30 @@ test("a request sent while the switch is off is never kept, also when the switch
 });
 
 test("turning the switch off between a request and its response lets the request go, also when it is on again at once", async () => {
+  const heldAt = {};
   const { root, dir } = await setup((body, response, count) => {
     // Sent while the switch was on, so it is held; off and on again before the response comes.
-    if (count === 1) { switchTo(false); switchTo(true); }
+    if (count === 1) { heldAt.sent = held().size; switchTo(false); heldAt.off = held().size; switchTo(true); }
     cutOffThenAnswer(response, count);
   });
   await cutOffRun(root);
   assert.equal(harnessSettings().adjustFromExperience, true);
+  assert.deepEqual(heldAt, { sent: 1, off: 0 }, "the request on its way was held, and went as the switch was saved off");
+  assert.deepEqual(marked(), [], "so the guard that acted on its response found nothing to mark");
   assert.deepEqual(keepRecordedMoments(Date.now() + 5000, runExists), [], "what was held when the switch went off is gone for good");
   assert.deepEqual(listMoments(dir), []);
 });
 
 test("turning the switch off between a guard's mark and the tick: the marked request is not written, also when it is on again", async () => {
   const { root, dir } = await setup((body, response, count) => cutOffThenAnswer(response, count));
-  const { conversation, run } = await cutOffRun(root);
+  const { run } = await cutOffRun(root);
   // The guard marked the first request and the run's last one is held; no tick has come yet.
-  switchTo(false); switchTo(true);
-  assert.equal(markGuardMoment(run.id, origin(run, conversation)), false, "the last request of the run went with the switch");
-  assert.deepEqual(keepRecordedMoments(Date.now() + 5000, runExists), [], "and so did the marked one");
+  assert.equal(marked().length, 1); assert.equal(held().has(run.id), true);
+  switchTo(false);
+  assert.equal(held().has(run.id), false, "the last request of the run went with the switch");
+  assert.deepEqual(marked(), [], "and so did the marked one");
+  switchTo(true);
+  assert.deepEqual(keepRecordedMoments(Date.now() + 5000, runExists), [], "so the tick has nothing to write when the switch is on again");
   assert.deepEqual(listMoments(dir), []);
 });
 
