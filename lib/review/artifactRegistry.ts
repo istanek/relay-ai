@@ -33,6 +33,14 @@ function store() {
 export const UNDECLARED_OUTPUTS_HINT = "No outputs were given, so the files this call delivered are unknown and a final answer is not accepted yet."
   + " Before answering, call verify_task with outputs: those files, or [] if it delivered none. Do not repeat the call."
   + " Give outputs with every later command or MCP call.";
+/**
+ * The same, said with the result of a later call of another tool while the scope is still open. In a trial with two
+ * real models on 2026-12-18 the note above was followed every time it stood in the latest result (8 of 8 on each
+ * server) and less once another result came after it: the model then answered at once in 1 to 3 requests of 8, and
+ * in none of 8 with this line in that later result.
+ */
+export const UNDECLARED_OUTPUTS_REMINDER = "An earlier command or MCP call in this run gave no outputs, so a final answer is not accepted yet."
+  + " Before answering, call verify_task with outputs: the files it delivered, or [] if it delivered none.";
 /** Missing output declarations are unknown scope, not proof that no file was produced. */
 export function noteArtifactScope(runId: string | undefined, declared: boolean) {
   if (!runId) return;

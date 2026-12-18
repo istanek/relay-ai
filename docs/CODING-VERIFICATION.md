@@ -193,12 +193,15 @@ for none. A call without it leaves the run's output scope unknown (`noteArtifact
 `lib/review/artifactRegistry.ts`), which is not proof that no file was produced. The verification a final answer
 starts then fails its `Declared output scope` check, the answer is not accepted, and the model has to call
 `verify_task` with `outputs` and answer again. So that it need not answer twice, the result of such a call says so
-at once, in the field `undeclaredOutputs` (`UNDECLARED_OUTPUTS_HINT`; `undeclaredOutputsDue` in
+at once, in the field `undeclaredOutputs` (`UNDECLARED_OUTPUTS_HINT`; `undeclaredOutputsNote` in
 `lib/agent/runLoopDispatch.ts`): declare the outputs with `verify_task` before answering, do not repeat the call,
 and give `outputs` with later calls. It is said only where an answer would be held: the role verifies its files (the
 task owner, a coding worker), the scope is open, and `verify_task` is among the bot's tools. Every such call is
-told, since each one opens the scope again. The check is unchanged, so a model that does not follow the hint is
-stopped as before. The log line `output_scope.hint` names the run and the tool, never the command, and counts how
+told, since each one opens the scope again. While the scope stays open, the result of any other tool carries a
+shorter reminder in the same field (`UNDECLARED_OUTPUTS_REMINDER`): with two real models the note was followed in 8
+requests of 8 while it stood in the latest result, and the model answered at once in 1 to 3 of 8 once another
+result stood after it, in none of 8 with the reminder there. A command that gave its outputs and `verify_task`
+itself are not told. The check is unchanged, so a model that does not follow the hint is stopped as before. The log line `output_scope.hint` names the run and the tool, never the command, and counts how
 often outputs are left out.
 
 **A check that is wrong.** The requirements are fixed once work has started; the checks are not. The task owner

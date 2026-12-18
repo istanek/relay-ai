@@ -7,7 +7,7 @@ import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "../platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "../integrations/browserGuidance";
-import { UNDECLARED_OUTPUTS_HINT, unresolvedArtifactScope } from "../review/artifactRegistry";
+import { UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../review/artifactRegistry";
 import { requiresArtifactVerification } from "../team/workerPolicy";
 import type { ToolCall } from "../models/provider";
 import type { Attachment, RunTaskPhase } from "../types";
@@ -151,8 +151,8 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     const result = await withReviewRecoveryScope(Boolean(currentReviewRecovery(ctx)), () => executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
       progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx), verificationIntent: deps.verificationIntent, sourcePageBytes: ctx.sourcePageBytes }));
     // What the model reads of the result: the tool's own fields, and what a call without outputs has left open.
-    const told = undeclaredOutputsDue(ctx, speaker, name, args, result.result)
-      ? { ...result.result as object, undeclaredOutputs: UNDECLARED_OUTPUTS_HINT } : result.result;
+    const open = undeclaredOutputsNote(ctx, speaker, name, args, result.result);
+    const told = open ? { ...result.result as object, undeclaredOutputs: open } : result.result;
     payload = JSON.stringify(told);
     detail = result.detail;
     if (name === "run_command" && browserHintDue(ctx, speaker, args, result.result)) payload = JSON.stringify({ ...told as object, hint: BROWSER_COMMAND_HINT });
@@ -235,15 +235,20 @@ export function collectTeamResults(deps: Omit<DispatchDeps, "handoff">): Promise
  * lib/review/artifactRegistry.ts), and its result says so with what to do before answering (UNDECLARED_OUTPUTS_HINT).
  * Only where a final answer would be held for it: the speaker's role verifies its files, the scope is open as the
  * verification reads it, and verify_task is among the speaker's tools. Every such call is told, since each one opens
- * the scope again. The call has already run: this never blocks it.
+ * the scope again. While the scope stays open, the result of any other tool reminds of it (UNDECLARED_OUTPUTS_REMINDER):
+ * a model follows the note in the latest result, and less once another result stands after it. A command that gave
+ * its outputs is not told, and neither is verify_task, which is how the scope is declared. The call has already run:
+ * this never blocks it.
  */
-function undeclaredOutputsDue(ctx: RunContext, speaker: Speaker, name: string, args: Record<string, unknown>, result: unknown): boolean {
-  if (!["run_command", "mcp_call"].includes(name) || args.outputs !== undefined || !result || typeof result !== "object" || Array.isArray(result)) return false;
-  if (!requiresArtifactVerification(speaker.bot) || !unresolvedArtifactScope(ctx.runId)) return false;
-  if (!availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "verify_task")) return false;
+function undeclaredOutputsNote(ctx: RunContext, speaker: Speaker, name: string, args: Record<string, unknown>, result: unknown): string | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const command = name === "run_command" || name === "mcp_call";
+  if (command ? args.outputs !== undefined : name === "verify_task") return undefined;
+  if (!requiresArtifactVerification(speaker.bot) || !unresolvedArtifactScope(ctx.runId)) return undefined;
+  if (!availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "verify_task")) return undefined;
   // How often a model leaves the outputs out; never the command, which can carry credentials.
-  log("info", "output_scope.hint", { runId: ctx.runId, tool: name });
-  return true;
+  if (command) log("info", "output_scope.hint", { runId: ctx.runId, tool: name });
+  return command ? UNDECLARED_OUTPUTS_HINT : UNDECLARED_OUTPUTS_REMINDER;
 }
 
 /** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */
