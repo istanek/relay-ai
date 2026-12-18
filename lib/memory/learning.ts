@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "../storage/db";
-import { archiveAgentMemory, exportAgentMemories, listAgentMemories, putAgentMemoriesInPlaceOf, memorySafeText, memoryBotId } from "./agentMemory";
+import { listAgentMemories, putAgentMemoriesInPlaceOf, memorySafeText, memoryBotId } from "./agentMemory";
 import { messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import type { AgentMemoryEntry } from "../types";
 import { saveLearnedProcedure, type LearnedProcedure } from "./learnedProcedures";
-import { coveredByMethodNote, coveredByNote, coveredByProcedure, lessonCue, lessonValue, aboutTheSame, LESSON_CHARS } from "./lessonShape";
+import { coveredByMethodNote, coveredByNote, coveredByProcedure, lessonCue, lessonValue, LESSON_CHARS } from "./lessonShape";
 import { EVIDENCE_PROMPT, NOTHING_PROMPT, PROCEDURE_FIRST_PROMPT, SHAPE_PROMPT } from "./lessonShape";
 import { log } from "../platform/log";
 import { learningEvidenceScope, learningRequestIndex, outsideResults, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
@@ -148,19 +148,21 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
   return "status" in prepared ? prepared : learnFromSnapshot(prepared, signal);
 }
 
-/** A lesson to keep. replaces: the notes its answer retires that it is about, in whose place it is written. */
-type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; content: string; sourceId: string; cue: string | null; replaces: AgentMemoryEntry[] };
+/** A lesson to keep. */
+type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; content: string; sourceId: string; cue: string | null };
+/** What a lesson is judged against: a note's name and its text. */
+type NoteText = Pick<AgentMemoryEntry, "key" | "value">;
 /**
  * What one proposed lesson comes to: the note to keep, or why it is left out. recallable: the answer's procedure, if a
- * later run can read it. notes: what the bot has and keeps, the lessons this answer has already added among them.
- * retiring: the notes this answer validly retires (retirable), which are not among `notes`.
+ * later run can read it. notes: what the bot has and keeps, and the lessons of this answer that are kept before this
+ * one. The notes this answer validly retires (retirable) are not among them.
  *
  * A lesson is known by a note that stays, never by one its own answer retires. Until 2026-12-18 it was judged against
  * both, and the retirement was made afterwards: a corrected value ("port 3211") was left out as a repeat of the note it
  * corrected ("port 3210"), that note was set aside, and memory held neither (an independent review of e52151b, finding 3).
  */
 function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnapshot, recallable: readonly LearnedProcedure[],
-  notes: readonly AgentMemoryEntry[], retiring: readonly AgentMemoryEntry[]): KeptLesson | { leave: LeftOutReason } {
+  notes: readonly NoteText[]): KeptLesson | { leave: LeftOutReason } {
   const declared = LESSON_KINDS.find(name => name === candidate.kind) ?? "workspace";
   const topic = candidate.topic, note = candidate.note;
   if (typeof topic !== "string" || !topic.trim() || topic.length > 60 || typeof note !== "string" || note.length < 20 || note.length > 600
@@ -193,12 +195,10 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   if (own && kind === "method" && recallable.some(item => coveredByProcedure(note, item))) return { leave: "procedure" };
   const digest = createHash("sha256").update(normalize(content)).digest("hex").slice(0, 12);
   // The same text again, or the same lesson in mostly the same words as a note the bot already has and keeps.
-  const same = (item: AgentMemoryEntry) => item.key.endsWith(digest) || item.value.includes(content);
+  const same = (item: NoteText) => item.key.endsWith(digest) || item.value.includes(content);
   const said = kind === "method" ? coveredByMethodNote : coveredByNote;
   if (notes.some(item => same(item) || (own && said(note, item.value)))) return { leave: "known" };
-  // Of the notes its answer retires, the lesson stands in the place of those it is about, whatever it says of them.
-  const replaces = retiring.filter(item => same(item) || (own && aboutTheSame(note, item.value, kind === "method")));
-  return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, content, sourceId: source.id, cue, replaces };
+  return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, content, sourceId: source.id, cue };
 }
 
 /**
@@ -265,39 +265,44 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
         if (kept.status === "checked") recallable.push(kept);
       } catch { /* An optional proposal cannot fail the original task. */ }
     }
-    const left: Partial<Record<LeftOutReason, number>> = {};
     // Which notes the answer validly retires is settled before its lessons are judged: such a note is no reason to call
-    // a lesson known, and the lesson that is about it is written in its place (judgeLesson).
+    // a lesson known (judgeLesson). A retirement stands on its own quote, whatever becomes of the answer's lessons.
     const memory = () => listAgentMemories(workspace, "", botId), now = memory();
     const retiring = retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot, now) ?? [])
       .filter((note, index, all) => all.findIndex(item => item.id === note.id) === index);
-    // gone: set aside with the lesson that replaced it. held: its replacement could not be written, so it is not retired.
-    const gone = new Set<string>(), held = new Set<string>();
-    for (const candidate of lessons.slice(0, 3)) {
-      const open = retiring.filter(note => !gone.has(note.id));
-      const lesson = judgeLesson(candidate, snapshot, recallable, memory().filter(note => !open.some(item => item.id === note.id)), open);
-      if ("leave" in lesson) { left[lesson.leave] = (left[lesson.leave] ?? 0) + 1; continue; }
-      signal?.throwIfAborted();
-      try {
-        // A replacement is one change (putAgentMemoriesInPlaceOf): the lesson and the notes it replaces, or neither.
-        const { setAside } = putAgentMemoriesInPlaceOf([{ scope: "workspace", key: lesson.key, value: lessonValue(lesson) }], lesson.replaces, workspace,
-          { conversationId, runId }, botId);
-        saved++;
-        for (const note of lesson.replaces.filter(item => setAside.includes(item.id))) { gone.add(note.id); retired++; retiredNotes.push(note.key); }
-      } catch {
-        // Full memory or a concurrent note does not invalidate task completion. What the lesson would have replaced stays.
-        for (const note of lesson.replaces) held.add(note.id);
+    // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept.
+    // Returns how many were left out, by why.
+    const judged = (notes: () => readonly NoteText[], keep: (lesson: KeptLesson) => void) => {
+      const left: Partial<Record<LeftOutReason, number>> = {};
+      for (const candidate of lessons.slice(0, 3)) {
+        const lesson = judgeLesson(candidate, snapshot, recallable, notes());
+        if ("leave" in lesson) left[lesson.leave] = (left[lesson.leave] ?? 0) + 1; else keep(lesson);
       }
-    }
-    for (const note of retiring) {
-      if (gone.has(note.id) || held.has(note.id)) continue;
-      signal?.throwIfAborted();
+      return left;
+    };
+    const source = { conversationId, runId }, kept: KeptLesson[] = [];
+    const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
+    const staying = now.filter(note => !retiring.some(item => item.id === note.id));
+    let left = judged(() => [...staying, ...kept.map(asNote)], lesson => kept.push(lesson));
+    signal?.throwIfAborted();
+    try {
+      // What the answer changes is one change (putAgentMemoriesInPlaceOf): the notes it retires are set aside and the
+      // lessons it keeps are written, the notes first. So a lesson that corrects a retired note finds room in a full
+      // scope and stands in that note's place, and the app does not have to tell from its words which lesson that is.
       // Set aside, not deleted (agent_memory_archive): a retirement the app makes by itself can be taken back in
       // Settings > Identity & memory, like the notes its daily upkeep sets aside. A concurrent edit keeps the note.
-      try {
-        if (!archiveAgentMemory(note.id, "contradicted", "", Date.now(), note.updated)) continue;
-        exportAgentMemories(botId); retired++; retiredNotes.push(note.key);
-      } catch { /* A note that cannot be moved stays where it is. */ }
+      const { setAside } = putAgentMemoriesInPlaceOf(kept.map(asNote), retiring, workspace, source, botId);
+      saved = kept.length;
+      for (const note of retiring.filter(item => setAside.includes(item.id))) { retired++; retiredNotes.push(note.key); }
+    } catch {
+      // A lesson the check keeps could not be written: memory does not take its text, a note of its name was written
+      // meanwhile, or its scope is full even without the retired notes. It may be the correction of a retired note, so
+      // no note is retired by this answer: a run never ends with neither the old note nor the new. That does not
+      // invalidate the task. The lessons are judged again, against the notes that stay after all, and each is written
+      // by itself where memory takes it.
+      left = judged(memory, lesson => {
+        try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; } catch { /* Full memory or a concurrent note. */ }
+      });
     }
     const leftOut = { ...(snapshot.outside ? { outside: snapshot.outside } : {}), ...(Object.keys(left).length ? { lessons: left } : {}) };
     const status = saved || retired || savedProcedures ? "saved" : "no-new-lessons";

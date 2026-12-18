@@ -214,11 +214,12 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
   return true;
 }
 /**
- * Writes notes of the agent's in the place of notes they stand for now: lessons that correct what their run's evidence
- * contradicted (lib/memory/learning.ts). One change. The old notes are set aside, with the reason "contradicted", and
- * the new ones are written, or nothing happens: a note that cannot be written (a full scope, a name that exists, text
- * memory does not take) throws as putAgentMemory does and leaves in memory what would have been replaced, so a
- * correction never ends with neither note. The old notes go first, so that a replacement finds room in a full scope.
+ * What the lesson check's answer changes in a bot's memory (lib/memory/learning.ts): the notes its run's evidence
+ * contradicted are set aside, with the reason "contradicted", and the lessons it keeps are written. One change, all
+ * of it or nothing: a note that cannot be written (a full scope, a name that exists, text memory does not take)
+ * throws as putAgentMemory does and leaves in memory every note that would have been set aside, so a correction never
+ * ends with neither the old note nor the new. The old notes go first, so that the new ones find room in a full scope:
+ * a note of the workspace that is set aside makes room for one lesson, a note for all chats makes none.
  *
  * `replaced` names each note as it was read. One that is no longer this bot's own note without a copy in project
  * knowledge, or that was changed since, stays where it is, and the new notes are written beside it. Returns the notes
@@ -226,6 +227,7 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
  */
 export function putAgentMemoriesInPlaceOf(inputs: readonly NoteInput[], replaced: readonly Pick<AgentMemoryEntry, "id" | "updated">[],
   workspace: string, source: NoteSource, botId: string, now = Date.now()): { notes: AgentMemoryEntry[]; setAside: string[] } {
+  if (!inputs.length && !replaced.length) return { notes: [], setAside: [] };
   const handle = db(), aside: string[] = [];
   let notes: AgentMemoryEntry[];
   handle.exec("BEGIN IMMEDIATE");

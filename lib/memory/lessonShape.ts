@@ -119,7 +119,7 @@ export function coveredByProcedure(note: string, procedure: { title: string; whe
  *
  * method: for a method lesson, also a method note of the bot that holds METHOD_COVERS of the lesson's longer words.
  */
-export function aboutTheSame(note: string, existing: string, method = false): boolean {
+function aboutTheSame(note: string, existing: string, method = false): boolean {
   const share = shareIn(note, existing, 4, 6);
   return share >= NOTE_COVERS || (method && existing.startsWith(METHOD_NOTE) && share >= METHOD_COVERS);
 }
