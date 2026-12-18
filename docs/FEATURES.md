@@ -722,6 +722,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   A lesson about how to work is kept with the situation it applies to (the line **Applies when:**
   in the note) and is not kept without one. A way of working of several steps is kept as a
   learned procedure, which a later task reads when its situation arises, not as one more note.
+  A lesson that a note of the bot already says is not kept again. One that corrects a note is:
+  it names another number or version, or denies what the note says. When the lesson check also
+  retires the old note, the new one takes its place in one step, and the old one is set aside,
+  where **Restore** puts it back.
   What a bot read on the web, in a search or from an MCP server is not learned from: such results
   are not shown to the lesson check. Its line in the chat says how many results it was not shown
   and how many lessons the model proposed that did not become a note, and why.

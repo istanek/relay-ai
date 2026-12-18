@@ -158,6 +158,19 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   output has an escape, another result of the run than the one named, and, for a lesson in the model's own words,
   two exact parts joined by "...". All of this comes from a trial of the lesson check on a real model, described in
   [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **A corrected fact is no longer lost as a repeat.** When a run found that something a bot had noted had changed,
+  say the development server's port from 3210 to 3211, the lesson check left the new note out, because it shared
+  nearly all its words with the old one, and set the old note aside, because the run contradicted it. The bot was
+  left with neither, and the line in the chat still said that the check had saved something. A lesson that names
+  another number or version than a note, or denies what the note says, is now kept. When the check also retires the
+  old note, the new one takes its place in one step and the old one can be restored in Settings → Identity & memory;
+  when the new note cannot be written, the old one stays. A real repeat is still left out. An opposite said with
+  another word, such as "enabled" and "disabled", is kept only when the check also retires the old note.
+- **A quote that says nothing supports no lesson.** A lesson, and a note the lesson check retires, each rest on an
+  exact quote of at least eight characters from a result of the run. The length was counted on the quote as the model
+  wrote it. A quote made only of the signs for line breaks reads as nothing and was found in any result, so the check
+  could keep a lesson and set a note aside with no evidence at all. The length is now counted on the text that is
+  compared, for a whole quote and for each part of a quote with "...".
 - **Relay keeps the request at which a response went wrong.** When a model spends its whole response limit on
   thinking, an answer or a tool call is cut off at the limit, or an answer is held back because the task was not
   finished, the run goes on as before. Relay now also keeps

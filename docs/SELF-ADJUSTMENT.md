@@ -116,6 +116,34 @@ model's own words.
 not become a note, by why: already known, without a situation, said by the procedure, not supported by its quote, of
 a kind its evidence does not allow, not well-formed. A check that keeps less than it did can be seen there.
 
+**A correction is not a repeat.** A lesson is left out as known when a note the bot keeps already says it: four
+fifths of the lesson's longer words are in that note, three fifths for a method lesson against a method note (the
+trial below). A lesson about the same thing that says something else is kept (`saysOtherwise` in
+`lib/memory/lessonShape.ts`):
+
+| The lesson | For example |
+|---|---|
+| names a value the note does not name: a word with a digit, a version counted as one word | "port 3211" against "port 3210", "Node 26.12.1" against "Node 26.12.0" |
+| denies more often or less often than the note: a word of denial in English or Czech, a verb with "n't", or a word that is a word of the other text behind "un", "non" or the Czech "ne" | "does not need" against "needs", "unavailable" against "available", "neběží" against "běží" |
+
+- Which notes an answer validly retires is worked out before its lessons are judged, and a lesson is known only by a
+  note that stays. A lesson that is about a note its own answer retires is written in that note's place, in one
+  change (`putAgentMemoryInPlaceOf` in `lib/memory/agentMemory.ts`): the note is set aside and the lesson written, or
+  neither. A lesson that cannot be written, because memory does not take its text or its scope is full, leaves the
+  note it would have replaced, and that note is not retired by this answer. A replacement inside a full scope finds
+  room, because the note goes first. A retirement that replaces nothing is made as before.
+- Not seen: an opposite said with another word ("enabled" and "disabled", "passes" and "fails"), a value written as a
+  word or a name ("npm" against "pnpm"), a denial in another language. Such a correction is kept when the answer
+  also retires the note it corrects; without that it is still left out as known.
+- The rule can only make a lesson known less often than the share of words did. Where it is wrong, a lesson is kept
+  beside a note that says the same. The sentence the app writes around an observation (a file, a browser action, the
+  checks, a failure) denies once, so a lesson that denies nothing is not known by such a note.
+- A lesson that memory refuses is not counted among the lessons left out.
+- Until this, a corrected value was lost. A bot had the note "In this workspace the development server listens on
+  port 3210"; a run showed port 3211, and the answer proposed the note with 3211 and retired the old one. The new
+  note was left out as known, the old one was set aside, and the record said "saved" with neither in memory (found
+  by an independent review of the code on 18 December 2026, like the shortest quote below).
+
 **A trial with a real model, 18 December 2026.** Twelve finished runs of the owner's were put to the lesson check with
 the request as it was in 3.2.0 and with the request above, by one model on two servers (the trial's files are not in
 the repository). On each server the newer request proposed fewer lessons (13 against 22, and 18 against 25), left
@@ -153,6 +181,12 @@ failure, a file, checks or browser observation) and where it retires a note, it 
 because what an elision leaves out can be the word that turns the sentence round; of a quote with an elision the
 longest part that is there is kept.
 
+A quote says something from eight characters, and each part of a quote with an elision from twelve. Both are counted
+on the text that is compared, without its spacing and with its escapes read, in each reading that is compared. They
+were first counted on the quote as the model wrote it: four escapes of a line break are eight characters as written
+and none as they read, and an empty text is found in every result, so such a quote kept a lesson and retired a note
+whatever the run's results said.
+
 A third pass over the same runs, with the quote check as above: the lessons left out as unsupported fell from 6 and
 4 to 1 and 1, and the notes at the end were 6 and 7. What remained was one method kept three times on the second
 server, twice in English and once in Czech. The two in English shared 0.62 of their longer words, under the four
@@ -188,8 +222,9 @@ makes no model request.
 - Forgetting what a chat taught, when you delete the chat, also forgets the notes of it that were set aside.
 - The lesson check after a run could already retire a note of the agent's that the run's own evidence
   contradicted, and deleted it. It now sets the note aside the same way, with the reason "what a later run found
-  contradicted it", so that this change of memory can be taken back too. That check has its own switch (automatic
-  learning, for each bot) and is not part of the daily pass.
+  contradicted it", so that this change of memory can be taken back too. A lesson of the same answer that corrects
+  the note is written in its place in the same change ("A correction is not a repeat", above). That check has its
+  own switch (automatic learning, for each bot) and is not part of the daily pass.
 
 What it cannot do: retire a note a newer one contradicts. "Supplied to a run" is read from the runs that are still
 kept: a note last supplied in a chat you deleted looks unused.
