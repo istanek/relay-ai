@@ -611,6 +611,33 @@ test("a retirement stands on its own quote: a lesson the check does not keep lea
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.id), [says.id]);
 });
 
+test("a note the answer retires and gives again word for word is neither contradicted nor new: it stays as it was", async () => {
+  const root = setup(), first = task(root, "completed", "Start the development server."), started = result(first, SERVER);
+  const lesson = source => ({ kind: "workspace", topic: "dev server port", note: PORT(3211), sourceId: source.id, quote: "started server on 127.0.0.1:3211" });
+  await model(JSON.stringify({ lessons: [lesson(started)] }));
+  assert.equal((await learn(first, root)).saved, 1);
+  const [kept] = listAgentMemories(root, "", "spark");
+  // A later run finds the same port. Its answer retires the note and proposes the same sentence again, under another topic too.
+  const later = task(root, "completed", "Start the development server once more."), again = result(later, SERVER);
+  const answer = JSON.parse(moved(PORT(3211), kept.id, again.id));
+  answer.lessons.push({ ...lesson(again), topic: "port of the server", note: `  ${PORT(3211).toUpperCase()}` });
+  await model(JSON.stringify(answer));
+  const outcome = await learn(later, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.leftOut], ["no-new-lessons", 0, 0, [], { lessons: { known: 2 } }]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => ({ ...note })), [{ ...kept }], "the note is the one that was there, with its date and its evidence");
+  assert.deepEqual(listArchivedMemories(root, "spark"), []);
+  // A lesson that says less than the note it retires is a correction, not the same text: the note goes and the lesson is kept.
+  const longer = putAgentMemory({ scope: "workspace", key: "how the server starts", value: `${PORT(3212)} It is started by npm run dev.` }, root,
+    { conversationId: later.conversation.id }, "spark");
+  const third = task(root, "completed", "Start the development server."), other = result(third, SERVER.replaceAll("3211", "3212"));
+  await model(moved(PORT(3212), longer.id, other.id, 3212));
+  const next = await learn(third, root);
+  assert.deepEqual([next.status, next.saved, next.retired, next.retiredNotes, next.leftOut], ["saved", 1, 1, ["how the server starts"], undefined]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.value.split("\n")[0]).sort(),
+    [3211, 3212].map(port => `Agent-derived workspace lesson (recheck before reuse): ${PORT(port)}`));
+  assert.deepEqual(listArchivedMemories(root, "spark").map(note => note.id), [longer.id]);
+});
+
 test("a change of memory that is made is counted, also when the memory file cannot be written after it", async () => {
   const root = setup(), t = task(root, "completed", "Start the development server."), home = process.env.SPARK_AGENT_HOME;
   const old = putAgentMemory({ scope: "workspace", key: "dev server port", value: PORT(3210) }, root, { conversationId: t.conversation.id }, "spark");

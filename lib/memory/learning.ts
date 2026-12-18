@@ -148,8 +148,8 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
   return "status" in prepared ? prepared : learnFromSnapshot(prepared, signal);
 }
 
-/** A lesson to keep. */
-type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; content: string; sourceId: string; cue: string | null };
+/** A lesson to keep. digest: of its text without case and spacing, which is also the end of the name it is kept under. */
+type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; digest: string; content: string; sourceId: string; cue: string | null };
 /** What a lesson is judged against: a note's name and its text. */
 type NoteText = Pick<AgentMemoryEntry, "key" | "value">;
 /**
@@ -198,7 +198,7 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   const same = (item: NoteText) => item.key.endsWith(digest) || item.value.includes(content);
   const said = kind === "method" ? coveredByMethodNote : coveredByNote;
   if (notes.some(item => same(item) || (own && said(note, item.value)))) return { leave: "known" };
-  return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, content, sourceId: source.id, cue };
+  return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, digest, content, sourceId: source.id, cue };
 }
 
 /**
@@ -231,7 +231,7 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   // Which notes the answer validly retires is settled before its lessons are judged: such a note is no reason to call
   // a lesson known (judgeLesson). A retirement stands on its own quote, whatever becomes of the answer's lessons.
   const memory = () => listAgentMemories(workspace, "", botId), now = memory();
-  const retiring = answer.retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot, now) ?? [])
+  let retiring = answer.retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot, now) ?? [])
     .filter((note, index, all) => all.findIndex(item => item.id === note.id) === index);
   // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept.
   // Returns how many were left out, by why.
@@ -243,10 +243,23 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     }
     return left;
   };
-  const source = { conversationId, runId }, kept: KeptLesson[] = [];
+  const source = { conversationId, runId };
   const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
-  const staying = now.filter(note => !retiring.some(item => item.id === note.id));
-  let left = judged(() => [...staying, ...kept.map(asNote)], lesson => kept.push(lesson));
+  // The lessons that are kept beside the notes that stay when `retiring` are set aside.
+  const keptBeside = () => {
+    const staying = now.filter(note => !retiring.some(item => item.id === note.id)), kept: KeptLesson[] = [];
+    return { kept, left: judged(() => [...staying, ...kept.map(asNote)], lesson => kept.push(lesson)) };
+  };
+  let { kept, left } = keptBeside();
+  // A note the answer retires and gives again, word for word, in a lesson it keeps is neither contradicted nor new
+  // (its name ends with the digest of that text: the lesson check kept it from the same words). It is not retired, and
+  // the lesson is then known by it. Otherwise the note would be set aside and written once more under its own name:
+  // the record would count a contradicted note, and the one set aside could not be restored beside its twin.
+  const givenAgain = () => retiring.filter(note => kept.some(lesson => note.key.endsWith(lesson.digest)));
+  for (let again = givenAgain(); again.length; again = givenAgain()) {
+    retiring = retiring.filter(note => !again.includes(note));
+    ({ kept, left } = keptBeside());
+  }
   signal?.throwIfAborted();
   try {
     // What the answer changes is one change (putAgentMemoriesInPlaceOf): the notes it retires are set aside and the
