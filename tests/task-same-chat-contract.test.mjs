@@ -1,7 +1,13 @@
 // What a chat holds of its task besides the messages: the plan, the contract and the saved verification (agent_state
-// in lib/storage/db.ts), which completion reads by the chat (lib/agent/runLoopCompletion.ts). A new message by the user
-// starts a new task without them. A continuation keeps the plan and the contract, and its checks run again: Continue in
-// the chat, and the scheduler's own continuation of an occurrence. In every case the chat's messages stay.
+// in lib/storage/db.ts), which completion reads by the chat (lib/agent/runLoopCompletion.ts). A new task in a chat that
+// exists starts without them, whoever starts it: a new message by the user, or the scheduler for a task that runs in
+// that chat (beginTaskInChat in lib/team/taskCoordinator.ts). A continuation keeps the plan and the contract, and its
+// checks run again: Continue in the chat, and the scheduler's own continuation of an occurrence. In every case the
+// chat's messages stay.
+//
+// Review of 2026-12-18, finding 5: the scheduler did not start a new task that way. A scheduled task in a chat whose
+// earlier task was left unfinished asked "Kolik je 6 × 7?", the model answered 42, and the run was checked against the
+// earlier task's file and ended needing review after three model calls.
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -12,8 +18,9 @@ import { defineContract } from "../lib/harness/contract.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { recordTaskContract, taskContext } from "../lib/team/taskCoordinator.ts";
-import { createTask, settleTasks, stopScheduler, tickTasks } from "../lib/team/scheduledTasks.ts";
+import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, tickTasks } from "../lib/team/scheduledTasks.ts";
 import { executeTool } from "../lib/tools/tools.ts";
+import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { POST as postChat } from "../app/api/chat/route.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -78,8 +85,98 @@ const answerOf = (chat, run) => rowsOf(chat, run).filter(row => row.role === "as
 const taskOf = run => taskContext(run.id).taskId;
 const post = body => postChat(new Request("http://localhost/api/chat", { method: "POST",
   body: JSON.stringify({ endpoint: "test", model: "fixture", ...body }) }));
+const stored = task => scheduledTasks().find(item => item.id === task.id);
+/** One occurrence of `task` to its end: the one that is due, or one started by hand as Run now does. Returns its run. */
+async function occurrence(task, due = false) {
+  if (!due) changeTask(task.id, "run");
+  tickTasks(Date.now()); await settleTasks();
+  return getRun(stored(task).last_run);
+}
+/** What the run's receipt says of a contract: its objective, the contract and the checks' result. */
+const receiptOf = run => { const { objective, contract, verification } = JSON.parse(getRun(run.id).receipt); return { objective, contract, verification }; };
 
-test("a new message by the user starts a new task in the chat: the earlier task's plan, contract and checks go, the messages stay", async () => {
+test("a scheduled task in a chat whose earlier task was left unfinished answers its own question and is not checked against that task's file", async () => {
+  const { provider, temp } = await setup(() => "42");
+  const { chat, run: earlier, rows } = await unfinishedChat(temp);
+  // What a bot's schedule_task with in_this_chat creates: a task that runs once, in this chat.
+  const task = createTask({ name: "Sum", prompt: QUESTION, endpoint: "test", model: "fixture", next_run: Date.now() - 10, interval_minutes: 0,
+    bot_id: "researcher" }, chat.id);
+  const run = await occurrence(task, true);
+  assert.equal(run.conversation_id, chat.id);
+  assert.deepEqual([run.status, run.error, provider.requests.length], ["completed", "", 1], "one model call ends it");
+  assert.equal(answerOf(chat, run), "42");
+  assert.deepEqual(checksIn(chat, run), [], "the earlier task's checks did not run for it");
+  assert.deepEqual(state(chat), NONE, "the plan, the contract and the saved checks were the earlier task's");
+  assert.deepEqual(receiptOf(run), { objective: "", contract: null, verification: null }, "and its receipt does not show them as its own");
+  assert.notEqual(taskOf(run), taskOf(earlier), "it is a task of its own");
+  // The chat itself is whole: every earlier message is stored, and was before the run.
+  assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows);
+  assert.ok(told(provider.requests[0]).includes(REQUEST) && told(provider.requests[0]).includes("I have not written report.txt yet."));
+  assert.equal(rowsOf(chat, run).find(row => row.role === "user").content, QUESTION);
+});
+
+async function pending(id) {
+  for (let i = 0; i < 400; i++) { const result = pendingApprovals(id)[0]; if (result) return result; await new Promise(resolve => setTimeout(resolve, 5)); }
+  throw new Error("No approval requested");
+}
+/** The scheduler is driven by hand here: the tool starts its timer, which is stopped, and a tick is allowed again. */
+const byHand = () => { stopScheduler(); delete globalThis.sparkTaskStopped; };
+
+test("a bot that comes back to its own chat is not held to the task it scheduled the follow-up from", async () => {
+  const { provider, temp } = await setup(() => "They have not replied yet.");
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxRunSeconds: 30 });
+  const chat = createConversation("Vendor", "spark"), entry = beginRun(chat.id, temp.path, "test", "fixture");
+  cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  addMessage(chat.id, "user", `${REQUEST} Check tomorrow whether the vendor replied.`, { runId: entry.run.id });
+  await leaveUnfinished(chat, entry, temp, "spark");
+  // The bot schedules its return with the tool, and the user confirms it on the card.
+  const followUp = { name: "Vendor reply", prompt: "Check whether the vendor replied about the invoice and report.", start_at: "now", in_this_chat: true };
+  const action = executeTool("schedule_task", followUp, context(chat, entry, temp, "spark"));
+  decideApproval((await pending(chat.id)).id, entry.run.id, true);
+  await action;
+  byHand();
+  finishRun(entry.run.id, "needs_review", "Failed checks: report.txt holds the totals."); entry.dispose();
+  const rows = listMessages(chat.id), [task] = scheduledTasks();
+  assert.deepEqual([task.same_chat, task.chat_id, task.interval_minutes], [1, chat.id, 0]);
+  assert.ok(state(chat).contract && state(chat).verification?.passed === false, "the bot's own task left its contract and failed checks in the chat");
+
+  const run = await occurrence(task, true);
+  assert.equal(run.conversation_id, chat.id);
+  assert.deepEqual([run.status, run.error, provider.requests.length], ["completed", "", 1], "one model call ends it");
+  assert.equal(answerOf(chat, run), "They have not replied yet.");
+  assert.deepEqual(checksIn(chat, run), []);
+  assert.deepEqual(state(chat), NONE);
+  assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows, "every earlier message is still in the chat");
+  assert.ok(told(provider.requests[0]).includes(REQUEST) && told(provider.requests[0]).includes(followUp.prompt), "and before the run");
+});
+
+test("the second occurrence of a repeating task in one chat is not held to the contract the first one recorded", async () => {
+  let number = 1;
+  // The first occurrence records a contract about a file and never writes it; every other request is answered in words.
+  const { provider } = await setup(count => count === 1 ? { calls: [{ name: "set_task_contract", args: REPORT }] } : `Report ${number}.`);
+  const task = createTask({ name: "Goal", prompt: "Move the migration on and report what changed.", endpoint: "test", model: "fixture",
+    next_run: Date.now() - 10, interval_minutes: 60, bot_id: "researcher", same_chat: true });
+  const first = await occurrence(task, true), chat = { id: first.conversation_id };
+  assert.equal(first.status, "needs_review", first.error);
+  assert.match(first.error, /report\.txt holds the totals/);
+  assert.deepEqual(state(chat).contract?.requirements.map(item => item.text), ["report.txt holds the totals"]);
+  assert.ok(checksIn(chat, first).length >= 1, "the first occurrence was checked against its own contract");
+  assert.equal(state(chat).verification?.passed, false);
+  const rows = listMessages(chat.id), used = provider.requests.length;
+
+  number = 2;
+  const second = await occurrence(task);
+  assert.equal(second.conversation_id, chat.id);
+  assert.deepEqual([second.status, second.error, provider.requests.length - used], ["completed", "", 1], "one model call ends the second occurrence");
+  assert.equal(answerOf(chat, second), "Report 2.");
+  assert.deepEqual(checksIn(chat, second), []);
+  assert.deepEqual(state(chat), NONE);
+  assert.notEqual(taskOf(second), taskOf(first), "each occurrence is a task of its own");
+  assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows, "what the first occurrence said and did is still in the chat");
+  assert.ok(told(provider.requests.at(-1)).includes("Report 1."), "and before the second");
+});
+
+test("a new message by the user starts a new task in the same way: the earlier task's plan, contract and checks go, the messages stay", async () => {
   const { provider, temp } = await setup(() => "42");
   const { chat, run: earlier, rows } = await unfinishedChat(temp);
   const response = await post({ conversationId: chat.id, message: { content: QUESTION } });

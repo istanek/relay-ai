@@ -143,9 +143,11 @@ export const usableRequests = (runId?: string): number => taskRequestAllowance(r
  * (completionSnapshot in lib/agent/runLoopCompletion.ts), so a task that kept them would be held to checks of work it
  * was never asked for.
  *
- * The chat route calls this for a message that is not a continuation, in the transaction that starts the run. A
- * Continue does not: it is another attempt of the same task and keeps its plan and its contract. Only its saved
- * verification goes, because its checks run again.
+ * Whoever starts a run that is not a continuation calls this in the transaction that starts the run: the chat route
+ * for a message by the user, and the scheduler for an occurrence of a task (claimTask in lib/team/scheduledTasks.ts),
+ * which may run in a chat that exists. A Continue does not, whether the user asks for it or the scheduler continues an
+ * occurrence (continueTask): it is another attempt of the same task and keeps its plan and its contract. Only its
+ * saved verification goes, because its checks run again.
  */
 export function beginTaskInChat(conversationId: string) {
   saveContract(conversationId, null);

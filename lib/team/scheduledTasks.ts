@@ -11,7 +11,7 @@ import { appendTaskEvent } from "../storage/taskSchema";
 import { operationsForRun } from "../tools/toolOperations";
 import { continuationBrief } from "../review/reviewPresentation";
 import { CONTINUE_PROMPT } from "../agent/continuePrompt";
-import { taskContext } from "./taskCoordinator";
+import { beginTaskInChat, taskContext } from "./taskCoordinator";
 import type { AgentRun } from "../types";
 import { beginRun, stopRun } from "../agent/runs";
 import { executeRun } from "../agent/execution";
@@ -147,7 +147,10 @@ function taskInput(input: Record<string, unknown>, workspace: string) {
  * - Not a chat that is gone, and not one that belongs to another bot than the task's: the occurrence then opens a
  *   chat as any task does, and the task continues there.
  * - Each occurrence is a new task in that chat and not a Continue: Continue shares one task's budget, which a goal
- *   would use up within days. The chat's history, with its compaction, is what carries the work on.
+ *   would use up within days. The chat's history, with its compaction, is what carries the work on. The plan, the
+ *   contract and the saved checks of the task before it do not: the claim starts the occurrence without them, as a
+ *   new message by the user does (beginTaskInChat in lib/team/taskCoordinator.ts). Until 2026-12-18 it kept them, and
+ *   a follow-up that only asked a question was checked against the earlier task's file and ended needing review.
  * - A run nobody watches now has a whole chat before it. What follows for commands is in lib/tools/untrustedContent.ts
  *   (EARLIER_IN_CHAT); the rules for Google content go with the chat as they always did.
  */
@@ -253,6 +256,9 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
     // The run is told when the previous occurrence started, so it can cover the period since then.
     const previous = db().prepare("SELECT r.started FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 1").get(task.id) as { started: number } | undefined;
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
+    // Every occurrence is a new task. In a chat that exists it has the chat's messages before it and not the plan, the
+    // contract and the saved checks of the task that worked there last; a chat this claim opened holds none.
+    beginTaskInChat(conversation.id);
     addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
     const recurring = Boolean(task.cron || task.interval_minutes);
     // What the task last reported, where the user asked for each run to be told (lib/team/lastReport.ts). Read before this
