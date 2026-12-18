@@ -682,6 +682,33 @@ test("a Run that the app's quit refuses says why on its row, and the row keeps o
   assert.equal(actionFailure("decision_start", { ok: true }), "");
 });
 
+test("Run right after a Stop that reached a start begins a new start: a start that is ending is not joined", llamaOnly, async () => {
+  const h = setup(), [file] = h.files;
+  // While the model loads.
+  h.ready = false; h.exitAfter = 20;
+  let ending = startDecisionServer(file); ending.catch(() => {});
+  await until(() => h.children.length === 1);
+  let stopping = stopDecisionServer(), again = startDecisionServer(file);
+  assert.notEqual(again, ending, "Run was handed the start that Stop had just ended");
+  h.ready = true;
+  assert.equal(await again, `http://127.0.0.1:${h.children[1].port}/v1`);
+  await assert.rejects(ending, /The decision model was stopped while it was starting\./);
+  assert.deepEqual(await stopping, { stopped: true });
+  assert.deepEqual(h.children.map(child => child.alive), [false, true]); assert.equal(decisionServerState().error, null);
+  // Before anything is spawned, while the engine is being set up.
+  await stopDecisionServer();
+  const engine = engineBeingSetUp();
+  ending = startDecisionServer(file); ending.catch(() => {});
+  await pause(20);
+  stopping = stopDecisionServer(); again = startDecisionServer(file);
+  assert.notEqual(again, ending);
+  engine.ready();
+  assert.equal(await again, `http://127.0.0.1:${h.children[2].port}/v1`);
+  await assert.rejects(ending, /The decision model was stopped while it was starting\./);
+  assert.deepEqual(await stopping, { stopped: false });
+  assert.equal(h.children.length, 3); assert.deepEqual(alive(h), ["decision-1"]);
+});
+
 test("the idle stop of a server that does not end keeps it, and a later tick tries again", llamaOnly, async () => {
   const h = setup();
   keepDecisionServer();

@@ -248,14 +248,15 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
 }
 
 /**
- * Starts the decision model `file`, or the installed one when none is named. A start under way is joined, not doubled.
- * What ran or was starting before is stopped first and its end waited for; when its process does not end, nothing is
- * started and the start says so. Once the app has begun to quit, every start is refused.
+ * Starts the decision model `file`, or the installed one when none is named. A start under way is joined, not doubled,
+ * unless it has been told to stop: that one is ending, and a new start waits for its end. What ran or was starting
+ * before is stopped first and its end waited for; when its process does not end, nothing is started and the start
+ * says so. Once the app has begun to quit, every start is refused.
  */
 export function startDecisionServer(file?: string): Promise<string> {
   const current = state();
   if (current.closed) { keepReason(file, CLOSING); return Promise.reject(new Error(CLOSING)); }
-  if (current.starting && (!file || file === current.file)) return current.starting;
+  if (current.starting && !current.stop?.signal.aborted && (!file || file === current.file)) return current.starting;
   if (running() && (!file || file === current.file)) { current.used = Date.now(); return Promise.resolve(address()); }
   // The earlier start is told to stop here, before this start's own means of stopping takes its place in the state.
   const earlier = current.starting || current.stopping || current.pid ? stopDecisionServer() : null;
