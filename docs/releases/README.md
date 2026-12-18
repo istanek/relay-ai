@@ -9,7 +9,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+Changes made after 3.2.0, until the next release:
+
+- **The Team view stays closed when you send a request.** Every request opened the side panel on Team. It now
+  stays as you left it: closed until you press **Team** in the header, and open on Team for the next request when you
+  had it open. A file or page the agent shows is kept for its tab and does not open the panel either. **Open this
+  view when a task starts**, at the foot of the Team view, brings the earlier behaviour back.
 
 ## Published releases
 

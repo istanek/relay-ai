@@ -824,11 +824,12 @@ Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
   hands the run's view to the panel through `showAutomaticReview`, as it hands
   over file previews, and the panel stores it for the Browser tab
   (`previewTaskPanel` in `lib/client/taskPanelState.ts`):
-  - a run opens the panel on Team, and an automatic view does not switch the
-    tab: the Browser tab gets a "Content available" mark and shows the view
-    when the user selects it;
-  - after the user closed the panel (×), views are still stored but do not
-    reopen it during that attempt;
+  - an automatic view does not open the panel and does not switch its tab:
+    the Browser tab gets a "Content available" mark and shows the view when
+    the user selects it. A run opens the panel on Team only where the user
+    turned that on (docs/TEAM-ACTIVITY-PANEL.md);
+  - while the panel is closed, by the user (×) or because the run did not
+    open it, views are still stored but do not open it during that attempt;
   - never while the user edits a file in the panel;
   - the same view again changes nothing, so the view does not remount.
 
@@ -840,7 +841,8 @@ Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
     run instead of streaming it. Its snapshot poll asks GET `/api/browser`
     with the run's id until the run's session is live, then stores the view
     for the Browser tab once per opening of the chat, as the event would;
-    the panel opens on Team (`observeTaskPanel`).
+    the panel stays as it was, or opens on Team where the user turned that
+    on (`observeTaskPanel`).
   - While the shown run has browsed and its view is not in the panel, the top
     bar has an "Agent browser" button that opens the panel on the Browser tab
     (an explicit open, like a file chip). This is the way back after × during
