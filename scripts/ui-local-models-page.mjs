@@ -16,6 +16,8 @@ import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace(), GiB = 1024 ** 3;
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const output = join(root, "tests/.tmp/ui-local-models-page"); mkdirSync(output, { recursive: true });
+/** The decision model's server as its row is told, and what the row asked for. */
+const decision = { running: false, starting: false, file: null, error: null }, decisionPosts = [];
 const library = "C:\\Users\\fixture\\AppData\\Roaming\\RTX SPARK AI\\agent\\models";
 const models = [
   { file: `${library}\\unsloth\\Qwen3-Coder-Next-GGUF\\3f9a1c2e7b4d\\Qwen3-Coder-Next-UD-Q3_K_XL\\Qwen3-Coder-Next-UD-Q3_K_XL.gguf`, name: "Qwen3-Coder-Next-UD-Q3_K_XL", bytes: 33.8 * GiB, architecture: "qwen3next", trainedContext: 262144,
@@ -135,6 +137,13 @@ try {
   await page.route("**/api/model-recommendations*", route => { recommendationRequests++; return route.fulfill({ json: { hardware, models: catalog, suggestedId: "qwen36-35b", checkedAt: Date.now() } }); });
   await page.route(/\/api\/local-models(?:\?.*)?$/, route => {
     const url = new URL(route.request().url());
+    // The decision model's row asks for its server's state by itself and starts or stops it (app/DecisionModelControl.tsx).
+    if (route.request().method() === "POST" && String(route.request().postDataJSON()?.action).startsWith("decision_")) {
+      const sent = route.request().postDataJSON(); decisionPosts.push(sent);
+      Object.assign(decision, sent.action === "decision_start" ? { running: true, file: sent.file } : { running: false, file: null });
+      return route.fulfill({ json: { decision } });
+    }
+    if (route.request().method() === "GET" && url.searchParams.get("decision") === "1") return route.fulfill({ json: { decision } });
     if (route.request().method() === "POST") { loads++; return route.fulfill({ status: 409, json: { error: "Fixture: loading is not part of this check." } }); }
     if (route.request().method() !== "GET") return route.fulfill({ status: 409, json: { error: "Fixture: stopping is not part of this check." } });
     if (url.searchParams.get("window") === "1") return route.fulfill({ json: { window: facts } });
@@ -594,6 +603,29 @@ try {
   chatRunning = false;
   assert.deepEqual(errors, []);
   console.log("Blocked: one reason for Reload, Stop and the window, referenced by each, and by the window with the connection note passed.");
+
+  // A decision model answers Jev's questions and cannot chat: its row has no Load. Run starts it beside the chat model.
+  const decisionName = "NVIDIA-Nemotron-3.5-Decision-8B-Q8_0", decisionFile = `${library}\\owner\\${decisionName}-GGUF\\7c1d\\${decisionName}\\${decisionName}.gguf`;
+  models.push({ file: decisionFile, name: decisionName, bytes: 8.4 * GiB, architecture: "mistral3", trainedContext: 131072, loaded: false, server: "llama-server.exe",
+    format: "gguf", availability: "loadable", deleteDirectory: `${library}\\owner\\${decisionName}-GGUF\\7c1d\\${decisionName}`, decision: "nvidia-nemotron-decision" });
+  await settings.getByRole("button", { name: "Refresh local models", exact: true }).click();
+  const decisionRow = settings.locator(".sp-local-list > li").filter({ hasText: decisionName });
+  await decisionRow.locator(".sp-lm-chips").getByText("Decision model", { exact: true }).waitFor();
+  assert.equal(await decisionRow.getByRole("button", { name: "Load", exact: true }).count(), 0, "a decision model is not loaded as the chat model");
+  const loadsBefore = loads;
+  await decisionRow.getByRole("button", { name: `Run ${decisionName} for Jev`, exact: true }).click();
+  await decisionRow.getByText("Running for Jev", { exact: true }).waitFor();
+  assert.deepEqual(decisionPosts, [{ action: "decision_start", file: decisionFile }]);
+  await capture("decision-model-running-light-1440.png");
+  await decisionRow.getByRole("button", { name: `Stop ${decisionName}`, exact: true }).click();
+  await decisionRow.getByRole("button", { name: `Run ${decisionName} for Jev`, exact: true }).waitFor();
+  assert.deepEqual(decisionPosts.map(sent => sent.action), ["decision_start", "decision_stop"]);
+  assert.equal(loads, loadsBefore, "the chat model's server was not asked to load or stop anything");
+  await decisionRow.getByRole("button", { name: `Details for ${decisionName}`, exact: true }).click();
+  await decisionRow.getByText(/It answers Jev's questions and cannot chat\./).waitFor();
+  assert.equal(await decisionRow.getByRole("region", { name: "Image support" }).count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("Decision model: its own row without Load, Run and Stop through its own action, and what it is for passed.");
   console.log(`PASS: Local models views, Installed card in every state and rows, Get models with review and outcomes, Advanced, sticky and short/narrow layouts, keyboard and screen-reader access; ${captures} app-only captures in tests/.tmp/ui-local-models-page. No real model, runtime, download or inference.`);
 } catch (error) { console.error(log.slice(-2000)); if (page) { await capture("failure.png").catch(() => {}); console.error((await page.locator("body").innerText()).slice(-4000)); } throw error; }
 finally { if (app) await app.close(); if (serverProcess && serverProcess.exitCode === null) { const exited = once(serverProcess, "exit"); serverProcess.kill(); await exited; } await provider.close(); temp.cleanup(); }

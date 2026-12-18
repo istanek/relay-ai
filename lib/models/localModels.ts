@@ -60,6 +60,11 @@ export type LocalModel = {
   imageSupport?: ImageSupport;
   external?: boolean;
   hidden?: boolean;
+  /**
+   * The file's decision type, when it is a decision model (ModelMemoryMetadata.decisionType). Such a model is never
+   * loaded as the chat model: it is run beside it, for Jev (lib/review/jevLocalServer.ts).
+   */
+  decision?: string;
 };
 
 export type LocalServerState = {
@@ -161,7 +166,7 @@ const PREFIX_RE = /^\S+\s+[EWI]\s+\S+:\s*/;
  * This is a bounded discovery check, not verification of every tensor. Optional
  * metadata beyond the prefix stays unknown; it must not hide a real model.
  */
-function readGgufHeader(file: string, bytes: number): { architecture: string; trainedContext: number } | null {
+function readGgufHeader(file: string, bytes: number): { architecture: string; trainedContext: number; decision: string } | null {
   let fd: number | undefined;
   try {
     if (!Number.isSafeInteger(bytes) || bytes < 24) return null;
@@ -176,7 +181,7 @@ function readGgufHeader(file: string, bytes: number): { architecture: string; tr
     const buffer = Buffer.alloc(Math.min(bytes, 512 * 1024));
     const read = readSync(fd, buffer, 0, buffer.length, 0);
     const metadata = ggufMemoryMetadata(buffer.subarray(0, read));
-    return { architecture: metadata.architecture ?? "", trainedContext: metadata.context ?? 0 };
+    return { architecture: metadata.architecture ?? "", trainedContext: metadata.context ?? 0, decision: metadata.decisionType ?? "" };
   } catch {
     return null;
   } finally {
@@ -241,6 +246,7 @@ export function listLocalModels({ includeHiddenExternal = false } = {}): LocalMo
         server: executable,
         external, hidden,
         imageSupport: modelImageSupport(file, modelHome()),
+        ...(header.decision ? { decision: header.decision } : {}),
       });
     }
   }
@@ -458,9 +464,12 @@ export function stopLocalServer({ preserveSelection = false }: { preserveSelecti
   return current.stopping;
 }
 
+/** Said when a decision model is asked to load as the chat model. */
+export const DECISION_NOT_CHAT = "This is a decision model: it answers Jev's questions and cannot chat. Run it from its row in Local models.";
 export async function loadLocalModel(file: string, { restore = false }: { restore?: boolean } = {}): Promise<LocalServerState> {
   const model = listLocalModels().find((entry) => entry.file === file);
   if (!model) throw new Error("That model is not in any configured model directory.");
+  if (model.decision) throw new Error(DECISION_NOT_CHAT);
   if (!existsSync(model.server)) {
     if (restore || model.server !== llamaExecutable()) throw new Error(`The model's runtime is missing at ${model.server}. Set up llama.cpp in Local models, then load the model again.`);
   }

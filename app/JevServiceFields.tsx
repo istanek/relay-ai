@@ -2,8 +2,9 @@
 import type { ReactNode } from "react";
 import type { HarnessSettings } from "@/lib/types";
 
-const LOCAL_NOTE = "A llama-server on this computer that serves a decision model at /v1/systemone, for example NVIDIA Nemotron 3.5 "
-  + "Decision. Jev asks it the same questions and reads the answers with the same thresholds, and sends it no key. With a "
+const LOCAL_NOTE = "A decision model on this computer, for example NVIDIA Nemotron 3.5 Decision. Leave the address empty to use the "
+  + "decision model in Local models: Relay starts it when Jev needs it. Or give the address of a llama-server you run yourself that "
+  + "serves one at /v1/systemone. Jev asks it the same questions and reads the answers with the same thresholds, and sends it no key. With a "
   + "TypeSafe key set below, a review goes to TypeSafe whenever this server does not answer; to keep everything on this "
   + "computer, remove the TypeSafe key.";
 
