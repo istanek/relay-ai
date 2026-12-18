@@ -32,7 +32,8 @@ const provider = await fakeProvider((body, response, _count, request) => {
   // Each occurrence has a chat of its own, so its tool results are all this request holds.
   const tools = body.messages.filter(message => message.role === "tool").length;
   if (tools === 0) return reply(response, { content: "Searching.", calls: [{ name: "web_search", args: { query: "vendor status" } }] });
-  if (tools === 1) return reply(response, { content: "Printing the line.", calls: [{ name: "run_command", args: { command } }] });
+  // The command delivers no file and says so, or the run's own checks would send its answer to review.
+  if (tools === 1) return reply(response, { content: "Printing the line.", calls: [{ name: "run_command", args: { command, outputs: [] } }] });
   return reply(response, { content: "Digest done." });
 }, { metadata: true });
 
