@@ -1,0 +1,150 @@
+// What a chat holds of its task besides the messages: the plan, the contract and the saved verification (agent_state
+// in lib/storage/db.ts), which completion reads by the chat (lib/agent/runLoopCompletion.ts). A new message by the user
+// starts a new task without them. A continuation keeps the plan and the contract, and its checks run again: Continue in
+// the chat, and the scheduler's own continuation of an occurrence. In every case the chat's messages stay.
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, listRuns, savePlan } from "../lib/storage/db.ts";
+import { beginRun } from "../lib/agent/runs.ts";
+import { defineContract } from "../lib/harness/contract.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
+import { getBot } from "../lib/team/bots.ts";
+import { recordTaskContract, taskContext } from "../lib/team/taskCoordinator.ts";
+import { createTask, settleTasks, stopScheduler, tickTasks } from "../lib/team/scheduledTasks.ts";
+import { executeTool } from "../lib/tools/tools.ts";
+import { POST as postChat } from "../app/api/chat/route.ts";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+
+const original = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  stopScheduler(); await settleTasks();
+  for (const done of cleanups.splice(0).reverse()) await done();
+  closeDb();
+  for (const key of ["sparkTaskStopped", "sparkTaskJobs", "sparkToolApprovals", "sparkTaskContinueSeen", "sparkTaskNoContinue"]) delete globalThis[key];
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+/** A profile of its own and a scripted model: `model(count)` is the answer to the count-th request, a text or what reply takes. */
+async function setup(model) {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const provider = await fakeProvider((_body, response, count) => {
+    const next = model(count);
+    reply(response, typeof next === "string" ? { content: next } : next);
+  });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url);
+  Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
+    SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  return { provider, temp };
+}
+/** The earlier task of these chats: a file with the quarter's totals, which nobody writes unless a test does. */
+const REPORT = { objective: "Write the quarter's report", requirements: [{ requirement: "report.txt holds the totals", kind: "artifact",
+  checks: [{ kind: "file_contains", target: "report.txt", expected: "Total: 1200", description: "report.txt holds the totals" }] }] };
+const REQUEST = "Write report.txt with the quarter's totals.", PLAN = [{ step: "Write report.txt", status: "in_progress" }];
+const QUESTION = "Kolik je 6 × 7?";
+/** What a chat holds of its task besides the messages. */
+const state = chat => { const { plan, contract, verification } = getAgentState(chat.id); return { plan, contract, verification }; };
+const NONE = { plan: [], contract: null, verification: null };
+const context = (chat, entry, temp, botId) => ({ conversationId: chat.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal,
+  bot: getBot(botId), endpoint: "test", model: "fixture" });
+/** In a running run: the task's contract is recorded, its plan saved, and its checks run, which fail because the file is not there. */
+async function leaveUnfinished(chat, entry, temp, botId) {
+  recordTaskContract(entry.run.id, defineContract(REPORT, null, { runId: entry.run.id, policy: { allowCommands: true }, frozen: false }).contract, {}, botId);
+  savePlan(chat.id, PLAN);
+  assert.equal((await executeTool("verify_task", {}, context(chat, entry, temp, botId))).result.passed, false);
+}
+/**
+ * A chat whose task was left unfinished: its contract asks for report.txt with the totals, the file was never written,
+ * and the failed checks are saved. Returns the chat, its run, the chat's messages and what it holds of the task then.
+ */
+async function unfinishedChat(temp, botId = "researcher") {
+  const chat = createConversation("Report", botId), entry = beginRun(chat.id, temp.path, "test", "fixture");
+  addMessage(chat.id, "user", REQUEST, { runId: entry.run.id });
+  await leaveUnfinished(chat, entry, temp, botId);
+  addMessage(chat.id, "assistant", "I have not written report.txt yet.", { runId: entry.run.id });
+  finishRun(entry.run.id, "needs_review", "Failed checks: report.txt holds the totals."); entry.dispose();
+  const left = state(chat);
+  assert.ok(left.contract && left.verification?.passed === false, "the unfinished task's contract and failed checks are in the chat");
+  assert.deepEqual(left.plan, PLAN);
+  return { chat, run: getRun(entry.run.id), rows: listMessages(chat.id), left };
+}
+const told = request => JSON.stringify(request.messages);
+const rowsOf = (chat, run) => listMessages(chat.id).filter(row => row.run_id === run.id);
+/** The checks that ran in a run: its verify_task results, as the chat keeps them. */
+const checksIn = (chat, run) => rowsOf(chat, run).filter(row => row.role === "tool" && row.name === "verify_task");
+const answerOf = (chat, run) => rowsOf(chat, run).filter(row => row.role === "assistant" && row.content).at(-1)?.content;
+const taskOf = run => taskContext(run.id).taskId;
+const post = body => postChat(new Request("http://localhost/api/chat", { method: "POST",
+  body: JSON.stringify({ endpoint: "test", model: "fixture", ...body }) }));
+
+test("a new message by the user starts a new task in the chat: the earlier task's plan, contract and checks go, the messages stay", async () => {
+  const { provider, temp } = await setup(() => "42");
+  const { chat, run: earlier, rows } = await unfinishedChat(temp);
+  const response = await post({ conversationId: chat.id, message: { content: QUESTION } });
+  assert.equal(response.status, 200); await response.text();
+  const run = listRuns(chat.id).at(-1);
+  assert.deepEqual([run.status, run.error, provider.requests.length], ["completed", "", 1], "one model call ends it");
+  assert.equal(answerOf(chat, run), "42");
+  assert.deepEqual(checksIn(chat, run), [], "the earlier task's checks did not run for it");
+  assert.deepEqual(state(chat), NONE);
+  assert.notEqual(taskOf(run), taskOf(earlier), "it is a task of its own");
+  assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows, "every earlier message is still in the chat");
+  assert.ok(told(provider.requests[0]).includes(REQUEST) && told(provider.requests[0]).includes("I have not written report.txt yet."), "and before the run");
+});
+
+test("Continue in the chat is the same task: it keeps the plan and the contract, and its checks run again on the original contract", async () => {
+  const { provider, temp } = await setup(() => "The report is written.");
+  const { chat, run: earlier, rows, left } = await unfinishedChat(temp);
+  // The file is still missing: the continued run is held to the original contract.
+  let response = await post({ conversationId: chat.id, resume: true, message: { content: "Continue" } });
+  assert.equal(response.status, 200); await response.text();
+  const held = listRuns(chat.id).at(-1);
+  assert.equal(held.status, "needs_review");
+  assert.match(held.error, /report\.txt holds the totals/);
+  assert.equal(taskOf(held), taskOf(earlier));
+  assert.equal(checksIn(chat, held)[0].tool_call_id, `resume_verify_${held.id}`, "the saved checks ran before the model spoke");
+  assert.deepEqual([state(chat).contract, state(chat).plan], [left.contract, PLAN]);
+  assert.equal(state(chat).verification.passed, false);
+
+  // The user writes the file: the next Continue passes the same checks and completes.
+  writeFileSync(join(temp.path, "report.txt"), "Total: 1200\n");
+  const used = provider.requests.length;
+  response = await post({ conversationId: chat.id, resume: true, message: { content: "Continue" } });
+  assert.equal(response.status, 200); await response.text();
+  const done = listRuns(chat.id).at(-1);
+  assert.deepEqual([done.status, done.error, provider.requests.length - used], ["completed", "", 1]);
+  assert.equal(taskOf(done), taskOf(earlier));
+  assert.deepEqual([state(chat).contract, state(chat).plan], [left.contract, PLAN]);
+  const verification = state(chat).verification;
+  assert.equal(verification.passed, true);
+  assert.deepEqual(verification.results.map(result => [result.check.target, result.passed]), [["report.txt", true]]);
+  assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows, "every earlier message is still in the chat");
+});
+
+test("the scheduler's own continuation of an occurrence is the same task and is checked against the occurrence's contract", async () => {
+  const { provider, temp } = await setup(() => "The report is written.");
+  saveHarnessSettings({ ...harnessSettings(), continueUnattendedRuns: true });
+  const task = createTask({ name: "Report", prompt: REQUEST, endpoint: "test", model: "fixture", next_run: Date.now() + 3_600_000, interval_minutes: 60,
+    bot_id: "researcher" });
+  // An occurrence as the scheduler claims it, which recorded its contract and was interrupted before it wrote the file.
+  const chat = createConversation(`Task: ${task.name}`, "researcher"), entry = beginRun(chat.id, temp.path, "test", "fixture");
+  addMessage(chat.id, "user", task.prompt, { runId: entry.run.id });
+  db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
+  db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=? WHERE id=?").run(entry.run.id, entry.run.id, task.id);
+  await leaveUnfinished(chat, entry, temp, "researcher");
+  finishRun(entry.run.id, "interrupted", "The app stopped during this run."); entry.dispose();
+  const left = state(chat), rows = listMessages(chat.id);
+  writeFileSync(join(temp.path, "report.txt"), "Total: 1200\n");
+
+  tickTasks(0); await settleTasks();
+  const [first, continued] = listRuns(chat.id);
+  assert.equal(first.id, entry.run.id);
+  assert.deepEqual([continued.status, continued.error, provider.requests.length], ["completed", "", 1]);
+  assert.equal(taskOf(continued), taskOf(first), "another attempt of the same task");
+  assert.equal(checksIn(chat, continued)[0].tool_call_id, `resume_verify_${continued.id}`, "the saved checks ran before the model spoke");
+  assert.deepEqual([state(chat).contract, state(chat).plan], [left.contract, PLAN]);
+  assert.deepEqual(state(chat).verification.results.map(result => [result.check.target, result.passed]), [["report.txt", true]]);
+  assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows, "every earlier message is still in the chat");
+});
