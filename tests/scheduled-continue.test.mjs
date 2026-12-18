@@ -228,3 +228,24 @@ test("an occurrence that waited for its model's server does not continue once an
   const now = taskNow(report);
   assert.deepEqual([now.active_run, now.last_run, now.consecutive_failures], [null, runId, 0], "an answer that needs review was delivered, as without a continuation");
 });
+
+test("an occurrence the user has continued while it waited for its server is not continued a second time", async () => {
+  const { temp, provider, bodies } = await setup();
+  process.env.LLAMA_PORT = String(new URL(provider.url).port);
+  globalThis.sparkLocalProbe = { at: Date.now(), running: false };
+  const task = hourly(), { conversation, runId } = occurrence(temp, task, "interrupted", { error: "The app stopped during this run." });
+  await tick();
+  assert.equal(taskNow(task).active_run, runId, "the task waits for its model's server");
+  // The user is there first and presses Continue in the task's chat.
+  const response = await postChat(new Request("http://localhost/api/chat", { method: "POST",
+    body: JSON.stringify({ endpoint: "test", model: "test-model", conversationId: conversation.id, resume: true, message: { content: CONTINUE_PROMPT } }) }));
+  assert.equal(response.status, 200); await response.text();
+  globalThis.sparkLocalProbe = { at: Date.now(), running: true };
+  await tick();
+  const runs = attempts(conversation);
+  assert.deepEqual(runs.map(run => [run.status, run.attempt]), [["interrupted", 1], ["completed", 2]], "the user's Continue was the second attempt, and no third follows");
+  assert.equal(runs[0].task, runs[1].task);
+  assert.equal(bodies.length, 1);
+  assert.equal(db().prepare("SELECT count(*) AS n FROM scheduled_task_runs WHERE task_id=?").get(task.id).n, 1, "nothing ran without the user");
+  assert.deepEqual([taskNow(task).active_run, taskNow(task).last_run, taskNow(task).consecutive_failures], [null, runId, 1], "the occurrence is counted as its own run ended");
+});

@@ -389,10 +389,12 @@ export const CONTINUE_WAIT_MS = 10 * 60_000;
  * or another scheduled run is working; look again at the next tick, for ten minutes at most. null: count the run as it ended.
  *
  * - Only the occurrence's first run. A continuation is never continued, so an occurrence runs twice at most.
- * - Only while that run is the newest of its chat. A Continue continues the chat's newest run (bindRunToTask in
- *   lib/team/taskCoordinator.ts), and a run that started there since, by a message of the user's or for another task, began
- *   a task of its own (beginTaskInChat): the continuation would be an attempt of that task and not of the occurrence's.
- *   Until 2026-12-19 it started all the same, as the second attempt of the other task.
+ * - Only while that run is the newest of its chat, the rule messages queued for a run follow too (eligible in
+ *   lib/agent/queuedContinuations.ts). A Continue continues the chat's newest run (bindRunToTask in
+ *   lib/team/taskCoordinator.ts). A run that started there since has begun a task of its own, by a message of the user's
+ *   or for another task (beginTaskInChat), and the continuation would be an attempt of that task and not of the
+ *   occurrence's; or the user has continued the occurrence already, and it is continued once. Until 2026-12-19 the
+ *   continuation started all the same, as the next attempt of whatever task the chat's newest run belonged to.
  * - Never a run that was stopped, failed or ran out of its budget, and never past an action whose outcome is unknown.
  * - Not while work without the user is paused or its hour is full, not a task the user stopped or paused meanwhile, and
  *   not when a recurring task's next occurrence is already due: that one starts in its place.
@@ -405,7 +407,7 @@ function continuation(task: ScheduledTask, run: AgentRun | null, now: number): "
     const attempt = db().prepare("SELECT attempt_no,parent_run_id FROM task_attempts WHERE run_id=?").get(run.id) as
       { attempt_no: number; parent_run_id: string | null } | undefined;
     if (attempt?.attempt_no !== 1 || attempt.parent_run_id) return null;
-    // The chat has gone on to another task: there is nothing of the occurrence's left there to continue.
+    // The chat has gone on: the run that started there since is another task's, or has continued this one already.
     if (listRuns(run.conversation_id).at(-1)?.id !== run.id) return null;
     if (operationsForRun(run.id).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state))) return null;
     const autonomy = autonomyState(now), recurring = Boolean(task.cron || task.interval_minutes);

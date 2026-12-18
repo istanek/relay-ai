@@ -764,12 +764,15 @@ started, and Continue, are never counted or held.
   content is held as before, its requests count against the hourly limit, and it draws on the request allowance of
   the task it continues. The task records `continued_unattended`.
   - Only the occurrence's first run continues. A continuation is never continued, so an occurrence runs twice at most.
-  - Only while that run is the newest of its chat. Continue continues the chat's newest run, and a run that started
-    there since began a task of its own: a message of the user's in the task's chat, or another task's occurrence in
-    a chat two tasks share (section 6). The scheduler's run would be an attempt of that task, so it does not start
-    and the occurrence is counted as it ended. Until 2026-12-19 it started: after a message of the user's as the
-    second attempt of the user's task, with nobody watching, and after another task's occurrence as the second
-    attempt of that one, while the task that was to continue was counted by how that run ended.
+  - Only while that run is the newest of its chat, as messages queued for a run are sent on only while their run is
+    (`eligible`, `lib/agent/queuedContinuations.ts`). Continue continues the chat's newest run. A run that started
+    there since has begun a task of its own, a message of the user's in the task's chat or another task's
+    occurrence in a chat two tasks share (section 6), and the scheduler's run would be an attempt of that task; or
+    the user has continued the occurrence already, by Continue or by messages queued for it, and an occurrence is
+    continued once. In each case nothing starts and the occurrence is counted as its own run ended. Until
+    2026-12-19 the continuation started: after a message of the user's as the second attempt of the user's task,
+    with nobody watching, after another task's occurrence as the second attempt of that one, and after the user's
+    Continue as a third attempt, while the task that was to continue was counted by how that run ended.
   - Never a run that was stopped, that failed or that ran out of its limits, and never past an action whose outcome
     is unknown (an operation still `executing` or `outcome_unknown`).
   - Not while work without the user is paused or its hour is full, not a task the user stops or pauses meanwhile,

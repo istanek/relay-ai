@@ -179,9 +179,10 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   scheduled run. To take the earlier task up again, ask for it in a new message.
 - **A scheduled run does not continue by itself in a chat that has gone on.** With **Let a scheduled run continue
   once by itself** on, a run that ended unfinished went on in its chat even when something else had started there
-  since. After a message of yours it ran, with nobody watching, as a continuation of your request, and where another
-  task had run in the chat meanwhile it continued that task instead of its own. Such a run now stays as it ended,
-  and Tasks counts it so. Continue in the chat is unchanged.
+  since. After a message of yours it ran, with nobody watching, as a continuation of your request; where another
+  task had run in the chat meanwhile it continued that task instead of its own; and after your own Continue it
+  continued the task once more. Such a run now stays as it ended, and Tasks counts it so. Continue in the chat is
+  unchanged.
 
 ## Published releases
 
