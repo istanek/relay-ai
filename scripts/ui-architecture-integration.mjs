@@ -19,7 +19,7 @@ mkdirSync(profile,{recursive:true}); mkdirSync(workspace,{recursive:true});
 const env = {...process.env};
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|^(?:LLM_|LLAMA_|SPARK_|TYPESAFE_|SEARCH_|X_SEARCH_|AGENT_|OLLAMA_|IMAGE_GENERATOR_|MCP_|GOOGLE_|REDUCER_|OBSIDIAN_|NEXT_|__NEXT_|NODE_OPTIONS$|NODE_PATH$|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete env[key];
 Object.assign(env,{NODE_ENV:'production',SPARK_BUILD_DIR:build,SPARK_CHAT_PROFILE:profile,SPARK_CHAT_DB:join(profile,'spark-chat.db'),SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_AGENT_HOME:join(profile,'agent'),AGENT_WORKSPACE:workspace,
-  SPARK_DEFAULT_TEAM:'presets',SPARK_MCP_HIDDEN:'*',SPARK_MCP_SERVERS:'',TYPESAFE_ENABLED:'false',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',OBSIDIAN_VAULT:'',LLAMA_MODEL_DIRS:join(output,'no-models'),
+  SPARK_DEFAULT_TEAM:'presets',SPARK_MCP_HIDDEN:'*',SPARK_MCP_SERVERS:'',SPARK_TEAM_VIEW_ON_TASK: 'open', TYPESAFE_ENABLED:'false',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',OBSIDIAN_VAULT:'',LLAMA_MODEL_DIRS:join(output,'no-models'),
   LLM_ENDPOINTS:'unconfigured',LLM_UNCONFIGURED_URL:'http://127.0.0.1:9/v1',LLM_UNCONFIGURED_TYPE:'openai',LLM_UNCONFIGURED_MODEL:'no-inference',IMAGE_GENERATOR_ENDPOINT:''});
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const executablePath = join(stage,'node_modules/electron/dist/electron.exe');

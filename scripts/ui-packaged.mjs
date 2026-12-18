@@ -163,7 +163,7 @@ try {
   for (const key of Object.keys(env)) if (/^(?:LLM_|LLAMA_|TYPESAFE_|AGENT_|SPARK_|OLLAMA_|X_SEARCH_|IMAGE_GENERATOR_|SEARCH_|REDUCER_)|KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.NODE_PATH;
-  Object.assign(env, { SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: join(temp.path, "workspace"), OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", SPARK_MCP_SERVERS: "" });
+  Object.assign(env, { SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: join(temp.path, "workspace"), OLLAMA_LAN_DISCOVERY: "false", SPARK_TEAM_VIEW_ON_TASK: "open", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", SPARK_MCP_SERVERS: "" });
   const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); env.LLAMA_PORT = String(probe.address().port); await new Promise(resolve => probe.close(resolve));
   env.LLAMA_MODEL_DIRS = join(temp.path, "no-external-models");
   app = await _electron.launch({ executablePath: join(copiedBundle, relative(sourceBundle, executable)), cwd: isolated, env, timeout: 60000 });

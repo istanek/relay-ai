@@ -165,7 +165,7 @@ const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", SPA
   SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"),
   AGENT_WORKSPACE: workspace, LLAMA_MODEL_DIRS: join(temp.path, "no-models"), LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url,
   LLM_TEST_TYPE: "openai", LLM_TEST_LABEL: "Test model", LLM_TEST_MODEL: "", LLM_MODEL: "test-model", LLM_MAX_ROUNDS: "24",
-  SPARK_TASK_MAX_ROUNDS: "60", AGENT_MAX_RUN_SECONDS: "180", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "true", TYPESAFE_BASE_URL: provider.url, AGENT_AUTO_LEARN: "false",
+  SPARK_TASK_MAX_ROUNDS: "60", AGENT_MAX_RUN_SECONDS: "180", OLLAMA_LAN_DISCOVERY: "false", SPARK_TEAM_VIEW_ON_TASK: "open", TYPESAFE_ENABLED: "true", TYPESAFE_BASE_URL: provider.url, AGENT_AUTO_LEARN: "false",
   REDUCER_ENDPOINT: "", REDUCER_MODEL: "", X_SEARCH_ENDPOINT: "", IMAGE_GENERATOR_ENDPOINT: "" };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
 env.TYPESAFE_API_KEY = "isolated-fixture-key";

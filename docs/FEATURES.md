@@ -49,7 +49,8 @@ Closing the app within those ten seconds deletes it too. A deletion that cannot 
 time is up (the chat's own task is still running, say) brings the chat back and says why.
 The portable Fixer's chat list works the same way, without the backups choice: it takes no daily backups.
 The settings icon beside the bot opens its profile, instructions, model, collaboration and tools tabs.
-The header's **Team** button opens the team view of the open chat's task. A chat that is working
+The header's **Team** button opens the team view of the open chat's task. Sending a request does not
+open it by itself; **Open this view when a task starts**, at the foot of the team view, turns that on. A chat that is working
 has a dot in the chat list, and the bot menu says for each bot whether it is working or needs
 attention. **Your team** and **Tasks** are also available in the sidebar.
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and

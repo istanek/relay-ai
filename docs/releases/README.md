@@ -125,6 +125,10 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   that just failed is not repeated for a minute by itself. An engine this app installed for a CUDA version also
   shows that builds for it run here: a newer build for the same CUDA is offered even when the driver reports a lower
   version, and it replaces the engine in use only after it has listed a CUDA device.
+- **The Team view stays closed when you send a request.** Every request opened the side panel on Team. It now
+  stays as you left it: closed until you press **Team** in the header, and open on Team for the next request when you
+  had it open. A file or page the agent shows is kept for its tab and does not open the panel either. **Open this
+  view when a task starts**, at the foot of the Team view, brings the earlier behaviour back.
 
 ## Published releases
 

@@ -294,7 +294,7 @@ const freePort = () => new Promise(resolve => { const probe = createNetServer();
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
 Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-check"), SPARK_CHAT_PROFILE: join(output, "profile"), SPARK_CHAT_DB: join(output, "profile", "spark-chat.db"),
-  SPARK_CHAT_CONFIG_FILE: join(output, "profile", "config.env"), SPARK_AGENT_HOME: join(output, "profile", "agent"), SPARK_DEFAULT_TEAM: "presets", AGENT_WORKSPACE: workspace, AGENT_AUTO_LEARN: "false",
+  SPARK_CHAT_CONFIG_FILE: join(output, "profile", "config.env"), SPARK_AGENT_HOME: join(output, "profile", "agent"), SPARK_DEFAULT_TEAM: "presets", AGENT_WORKSPACE: workspace, SPARK_TEAM_VIEW_ON_TASK: "open", AGENT_AUTO_LEARN: "false",
   OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLAMA_PORT: String(await freePort()), IMAGE_GENERATOR_ENDPOINT: "",
   LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "2048", LLM_MAX_ROUNDS: "12" });
 delete env.ELECTRON_RUN_AS_NODE;
