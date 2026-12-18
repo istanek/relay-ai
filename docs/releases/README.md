@@ -167,6 +167,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   which a change of the app's own settings can later be tried before it is made, and a developer can send one again
   with `scripts/request-replay.mjs`. Turning off **Let Relay adjust itself from experience** removes them within a
   day. The details are in [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **A scheduled run in a chat that exists is not held to the task before it.** A bot's follow-up in its own chat,
+  and each run of a task that continues in one chat, is a task of its own. It was still checked against what the
+  chat's earlier task had to deliver: where that task had been left unfinished, a follow-up that only asked a
+  question was told twice that the task was not finished and ended as **Review needed**, with the earlier task's
+  requirements and plan shown as its own. Such a run now starts as a new message of yours does: with the whole
+  conversation above it, and without the earlier task's plan, requirements and check results. Continue, pressed by
+  you or made by the scheduler for a run that ended unfinished, still continues the same task and checks it against
+  its original requirements.
 
 ## Published releases
 

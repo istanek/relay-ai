@@ -73,10 +73,15 @@ user asked for, each an artifact, a behavior or a source), `checks` (`c1`, `c2`,
 requirement) and `reviews` (teammates the user asked to review, and the files they read). Its integrity rules:
 
 1. Requirements are the user's request in the agent's words. Once work has started, their text does not change.
-   Only a new user message changes what is asked: `POST` in `app/api/chat/route.ts` clears the conversation's contract
-   for a message that is not a continuation, and that run starts a new task. A requirement's kind says how it is
-   proven, and one correction of it exists: from behavior to artifact, with a reason (`kinds` of `revise_checks`,
-   below). The kind it had stays on the requirement.
+   Only a new task changes what is asked. The contract, the plan and the saved verification are kept with the
+   conversation and read by it, so a new task in a conversation that exists begins without those of the task before
+   it (`beginTaskInChat` in `lib/team/taskCoordinator.ts`); the messages stay. Two places start one, each in the
+   transaction that starts its run: `POST` in `app/api/chat/route.ts` for a message that is not a continuation, and
+   the scheduler's claim of an occurrence (`claimTask` in `lib/team/scheduledTasks.ts`), which runs in a conversation
+   that exists when the task keeps to one chat ([AUTONOMY.md](AUTONOMY.md), section 6). A continuation keeps the
+   contract and the plan (section 7, **Continue**). A requirement's kind says how it is proven, and one correction
+   of it exists: from behavior to artifact, with a reason (`kinds` of `revise_checks`, below). The kind it had
+   stays on the requirement.
 2. Checks are a ledger: added at any time, replaced with a stated reason, never deleted. Every decision reads active
    checks only (`activeChecks`), and whether a check passes is computed by running it.
 3. A requirement is **covered** only when at least one active check can prove it (section 4) and every active check
@@ -512,14 +517,15 @@ complete response to that request has arrived (`correctionDelivered`), 3 more st
 Stagnation is a cost limit, not a verdict: finished, verified work still completes.
 
 **Continue.** Continue sends `CONTINUE_PROMPT` (`lib/agent/continuePrompt.ts`), and the new run is the next attempt of
-the same task (`bindRunToTask` with `resume`): same owner, same contract and fixed requirements, same shared
-allowance. Before its first round the saved checks run again when the verification is not current
-(`runResumeVerification`), so the model starts from actual results. The run block carries a recovery packet
-(`recoveryInstruction` in `lib/agent/runRecovery.ts`): pointers to the original request and the earlier attempt, its
-failure, the current verification, and the next action for the role. A Continue after a stall of a multi-step
-implementation in a real software project can re-pin the same bot as coordinator and worker
-(`recoverStalledCodingContinuation`). Messages still queued when a run ends `completed` or `needs_review` continue the
-task without the user (`lib/agent/queuedContinuations.ts`).
+the same task (`bindRunToTask` with `resume`): same owner, same contract and fixed requirements, same plan, same
+shared allowance. Only the saved verification is cleared when it starts. Before its first round the saved checks run
+again when the verification is not current (`runResumeVerification`), so the model starts from actual results. The
+scheduler's own continuation of an occurrence (`continueTask`; [AUTONOMY.md](AUTONOMY.md), section 7) starts the
+same way. The run block carries a recovery packet (`recoveryInstruction` in `lib/agent/runRecovery.ts`): pointers to
+the original request and the earlier attempt, its failure, the current verification, and the next action for the
+role. A Continue after a stall of a multi-step implementation in a real software project can re-pin the same bot as
+coordinator and worker (`recoverStalledCodingContinuation`). Messages still queued when a run ends `completed` or
+`needs_review` continue the task without the user (`lib/agent/queuedContinuations.ts`).
 
 ## 8. Completion
 
@@ -794,7 +800,7 @@ Tests are `node:test` files in `tests/`; `tests/helpers.mjs` has the scripted pr
 
 | Topic | Files in `tests/` |
 |---|---|
-| Contract and check ledger | `harness-contract.test.mjs`, `contract-tool-answers.test.mjs`, `acceptance-coverage-verification.test.mjs`, `run-context-contract.test.mjs` |
+| Contract and check ledger | `harness-contract.test.mjs`, `contract-tool-answers.test.mjs`, `acceptance-coverage-verification.test.mjs`, `run-context-contract.test.mjs`; what a new task and a continuation keep of a chat's contract, plan and verification: `task-same-chat-contract.test.mjs` |
 | Check vocabulary, browser checks, tool arguments | `browser-acceptance.test.mjs`, `browser-probe-resources.test.mjs`, `acceptance-command-syntax.test.mjs`, `tool-validation.test.mjs` |
 | Completion decision and its loop | `harness-completion.test.mjs`, `run-loop-completion.test.mjs`, `stagnation-completion.test.mjs`, `closing-summary.test.mjs`, `run-finish.test.mjs`, `run-finalization.test.mjs` |
 | Verification | `verification.test.mjs`, `project-checks.test.mjs`, `source-read-verification.test.mjs`, `verification-progress.test.mjs`, `verification-scope.test.mjs`, `verification-failure.test.mjs`, `html-version-verification.test.mjs`, `task-artifacts.test.mjs`, `completion-resource-freshness.test.mjs` |
@@ -839,6 +845,7 @@ know today:
 | The dead-end rule counts failed checks, not progress | `failureStreak` compares which checks failed after each batch (and after each `verify_task` inside one), not the files or what the checks saw. A task whose checks can pass only after several batches is warned after the second and stopped after the third although the work moved. The texts therefore say what was counted ("the same checks failed in N consecutive batches"), the warning tells the coordinator that the next batch has to change what fails, and reporting to the user is named before `revise_checks`, which is otherwise the cheapest way to be allowed another batch. Whether the rule should also look at the files or at what a check saw is an open decision |
 | The order of a coding contract is an instruction | Nothing refuses a browser check written before its page exists; the coordinator is told when to write it (section 10, "When the checks are written"). A worker's first batch for a new page is therefore checked by the worker's own use of the page and by the page-load check only: a defect that an early check caught and the worker repaired inside that batch (two of ten live runs had one) now costs a repair batch. Checks written with the page in view can also be fitted to what the page does instead of what was asked; the requirements, fixed in the user's words before dispatch, and the proof rule of section 4 stand against that. The order was measured on two tasks with one pair of models; the coordinator followed it in three of the four runs that had it, and where it did not, the run went as before the change |
 | What a page shows when it opens is often recorded as a behavior | "Starts at 0.0" or "three cards with these prices" is true on the fresh page, so a check of it proves an artifact and not a behavior, and a model that recorded it as a behavior then adds an interaction the requirement has nothing to do with (a focus, a click on another control). It cost one to three verification rounds in five live runs. The description of the kinds in `set_task_contract` does not say where a page's initial state belongs; whether it should is an open decision |
+| A chat holds the state of one task | The plan, the contract and the saved verification are kept by conversation (`agent_state`), and completion, verification and the receipt read them by the conversation, not by the task. A new task there begins by clearing them (section 3), so a task left unfinished in the chat cannot be continued once a newer one has started: Continue, and the scheduler's continuation of an occurrence, continue the chat's newest run. The versioned contract is already kept by task (`task_contracts`); keeping the three by task and reading them through the run is the shape that would lift this, and it is not built |
 | The blocked-answer counter | It is keyed by the reason text for the whole run (`handleBlocked`). Kept on purpose: counting only repeats without new evidence would loosen the guard against endless repair loops |
 | Review currency reads recorded writes only | A teammate review goes stale when `write_file`, `edit_file` or `generate_image` changed a reviewed file afterwards (`lastChange` in `lib/review/finalReviewEvidence.ts`); a file rewritten by a command does not make it stale |
 | Code detection is an extension list | `isCodeArtifact`; a script type that is not on the list can be assigned to a specialist in a coding task |

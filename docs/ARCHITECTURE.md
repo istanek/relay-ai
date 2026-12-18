@@ -65,8 +65,9 @@ sequenceDiagram
    dropped stream does not stop the run: the client recovers it by the command id.
 2. `proxy.ts` runs `checkHttpRequest` (`lib/security/httpPerimeter.ts`) on every request, pages and APIs alike.
 3. `POST` in `app/api/chat/route.ts` validates the request (each command id runs once), applies the coding route
-   bound earlier, calls `beginRun` (`lib/agent/runs.ts`) and stores the user message in one transaction, and streams events
-   (SSE) while `executeRun` works.
+   bound earlier, calls `beginRun` (`lib/agent/runs.ts`), begins a new task in the chat unless the message continues
+   one (`beginTaskInChat`, `lib/team/taskCoordinator.ts`) and stores the user message, all in one transaction, and
+   streams events (SSE) while `executeRun` works.
 4. `executeRun` (`lib/agent/execution.ts`) is the one lifecycle for interactive, scheduled and delegated runs. Around
    `runChat` it settles processes the run started (`quiesceRunResources`), applies the final verification freshness
    check, writes the receipt (`lib/storage/receipts.ts`) and starts background learning (`lib/memory/runLearning.ts`).
