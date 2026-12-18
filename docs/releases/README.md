@@ -175,6 +175,23 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   ended; the row says **Stopping…** meanwhile. When the server has not ended in time, the row says so and still
   shows the model as running, with **Stop** to press again, and Relay starts no second one beside it. This was
   tried with simulated servers only, not with a real model.
+- **Closing Relay no longer starts a decision model.** While Relay closes, a run that is still finishing may ask
+  Jev once more. With **Decision model** set to **This computer**, that question started the decision model's
+  server again right after Relay had stopped it, and the server then outlived the app: it kept the model in memory,
+  and the next launch of Relay started a second one beside it. Once Relay has begun to close it starts no decision
+  model: not for a question, not for **Run**, not by itself. Such a question is treated as one the local model did
+  not answer. Tried with simulated servers only.
+- **A decision model's row says what is being done, and a reason stands where it belongs.** While Relay started a
+  decision model by itself and the engine was still being set up, the model's row showed **Run**, and pressing it
+  began the start again instead of joining the one under way. The row now says **Starting…** from the first
+  moment of a start, and **Run** on a model that is already being started joins that start. It says
+  **Stopping…** whoever stops the model: you, the ten minutes without a question, or **Run** on another decision
+  model. Why a start or a stop failed is shown on the row of the model it is about: when **Run** on one model
+  failed before its server was started, the reason appeared on the row of the model that had run before. A reason
+  also goes when it no longer holds: the note that a server did not stop in time disappears once that server has
+  ended, instead of asking for a **Stop** that is no longer there. And a model's file cannot be deleted while its
+  server is starting, running or still ending. Tried with simulated servers only; the row was not looked at in
+  the running app.
 
 ## Published releases
 

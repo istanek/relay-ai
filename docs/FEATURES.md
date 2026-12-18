@@ -1004,14 +1004,19 @@ Point the app at whatever you have:
   **Decision model**. Its row has **Run** and **Stop** instead of **Load**: it runs in a server of
   its own beside the chat model. With **Decision model** set to **This computer** and no address
   given, Relay starts it when Jev is turned on, once after the app starts, and whenever a question
-  comes and it is not running; it stops after ten minutes without a question. **Stop** waits until
-  the model's server has really ended, and the row says **Stopping…** meanwhile. If the server has
-  not ended in time, the row says so and still shows the model as running, with **Stop** to press
-  again; Relay starts no second server beside one that has not ended. A question that comes
-  while it is still loading waits for it as long as that question may take. When it is not ready
-  by then or cannot start (a llama.cpp older than b13335, not enough memory), the review goes to
-  TypeSafe if its key is set, and Jev is unavailable without one. Relay does not check memory
-  before starting it: the model takes about 9 GB next to the chat model.
+  comes and it is not running; it stops after ten minutes without a question. The row says
+  **Starting…** from the first moment of a start, also one Relay began by itself, and **Run** on
+  that model then joins the start. **Stop** waits until the model's server has really ended, and
+  the row says **Stopping…** meanwhile, whoever stops it. If the server has not ended in time, the
+  row says so and still shows the model as running, with **Stop** to press again; Relay starts no
+  second server beside one that has not ended, and the note goes once that server has ended. Why a
+  start failed is shown on the row of the model that was to run. A model's file cannot be deleted
+  while its server is starting, running or still ending. Once Relay has begun to close, it starts
+  no decision model. A question that comes while it is still loading waits for it as long as that
+  question may take. When it is not ready by then or cannot start (a llama.cpp older than b13335,
+  not enough memory), the review goes to TypeSafe if its key is set, and Jev is unavailable
+  without one. Relay does not check memory before starting it: the model takes about 9 GB next to
+  the chat model.
 - **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >

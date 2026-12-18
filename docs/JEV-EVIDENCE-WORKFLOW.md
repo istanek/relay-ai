@@ -35,9 +35,19 @@ prompt in one batch). It is started by **Run** on the model's row in Local model
 Jev is on, and by a question that finds it not running, which waits for it within its own time limit; it is stopped
 after ten minutes without a question, by **Stop** and when the app quits. A stop also ends a start that is under
 way, wherever it waits, and then waits until the server's process is gone, with the code that confirms the end of
-the chat model's server (`lib/models/serverProcess.ts`). The app forgets a process only when it has ended: one that
-is still alive after the wait (`LLAMA_STOP_TIMEOUT_MS`, ten seconds unless set) stays the running server, the stop
-fails with that reason, and no second server is started beside it. After a start the server must list the
+the chat model's server (`lib/models/serverProcess.ts`). When the start itself began the engine's setup, the stop
+cancels that setup too; a setup that was already under way goes on. The app forgets a process only when it has
+ended: one that is still alive after the wait (`LLAMA_STOP_TIMEOUT_MS`, ten seconds unless set) stays the running
+server, the stop fails with that reason, and no second server is started beside it. A start that has been told to
+stop is not joined by a later one, which waits for its end. Once the app has begun to quit, the module is
+closed for good before the server is stopped: nothing is started after that, and a question gets no address, which
+is a local service that did not answer. The state the row reads (`decisionServerState`) is about one model: the
+server's while it serves or is being stopped (`stopping`), else the model that is being started, which a start
+names from its first moment. Why the last start or stop failed is kept there with the model it is about (`error`,
+`errorFile`) until the next start or stop begins, and a reason about a server that did not end goes when that
+server's process has; the row shows it (`lib/client/decisionModelRow.ts`) and keeps no copy. A model's file counts
+as in use (`decisionModelInUse`) while a start for it is under way or the process spawned for it has not ended, and
+is not deleted then. After a start the server must list the
 model, and where it says what it puts out, that must include `decisions`. A model that is not ready in time or
 cannot start is a local service that did not answer, with what follows from that below. It gets no key and no pinned model: the server
 answers with the model it loaded, and the review records that name. The questions, thresholds and routing are the
