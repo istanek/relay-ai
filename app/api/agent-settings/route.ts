@@ -98,8 +98,12 @@ export async function POST(request: Request) {
       throw new Error("Choose whether the app may adjust settings from experience.");
     }
     const adjustFromExperience = body.adjustFromExperience ?? harnessSettings().adjustFromExperience;
+    if (body.mergeSimilarNotes !== undefined && typeof body.mergeSimilarNotes !== "boolean") {
+      throw new Error("Choose whether the memory upkeep may ask the bot's model to merge similar notes.");
+    }
+    const mergeSimilarNotes = body.mergeSimilarNotes ?? harnessSettings().mergeSimilarNotes;
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
-      autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, continueUnattendedRuns, adjustFromExperience,
+      autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, continueUnattendedRuns, adjustFromExperience, mergeSimilarNotes,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments, keepTeamOutcomes,
       jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview"), ...jevChoice };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;

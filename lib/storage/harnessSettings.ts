@@ -38,6 +38,8 @@ export function harnessSettings(): HarnessSettings {
     continueUnattendedRuns: saved.continueUnattendedRuns === true,
     // On unless turned off (owner's tiers of 2026-12-10: the first tier changes at once, with a way back).
     adjustFromExperience: saved.adjustFromExperience !== false,
+    // Off unless turned on: with it the app sends a request to the user's model by itself (lib/memory/memoryMerge.ts).
+    mergeSimilarNotes: saved.mergeSimilarNotes === true,
     // Settings saved before these existed had one switch for all three, typeSafeEnabled: each follows it until changed.
     jevStartChecks: saved.jevStartChecks !== false,
     jevAssistance: saved.jevAssistance !== false,
