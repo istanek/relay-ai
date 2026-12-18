@@ -1,5 +1,5 @@
 // A scheduled run counts an excerpt of an earlier run that the bot's memory put before it, when that run had read
-// outside content (lib/tools/untrustedContent.ts MEMORY_EXCERPT, proposed 2026-12-18 for the owner's sign-off). The
+// outside content (lib/tools/untrustedContent.ts MEMORY_EXCERPT, the owner's sign-off of 2026-12-18). The
 // record it reads is written when the prompt head is handed to a run: tests/memory-excerpts.test.mjs.
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
