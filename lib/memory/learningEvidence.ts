@@ -2,6 +2,7 @@ import { getObservation, listMessages, type MessageRow } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
 import { toolNames, toolSpec } from "../tools/toolRegistry";
+import { recalled, recalls } from "../tools/recalledResults";
 
 /**
  * Whether a tool's result is text from outside the conversation, by the tool's own entry in the registry (outsideText
@@ -19,43 +20,23 @@ export const outsideEvidence = (tool: string): boolean => tool !== "browser" && 
 
 /** The tools the registry names as returning text from outside. A recalled browser result is one: no observation binds it. */
 const OUTSIDE_TOOLS: ReadonlySet<string> = new Set(toolNames(spec => spec.outsideText === "always"));
-/** An earlier result, as the recall that returned it names it: its tool, the message it is, the archive that holds it. */
-type Recalled = { tool: string; message?: string; archive?: string };
 type Chat = (messageId: string) => MessageRow | undefined;
-const word = (value: unknown) => typeof value === "string" ? value : "";
-/** The line history_recall writes above each tool result it shows (lib/tools/tools.ts). */
-const HISTORY_RESULT = /(?:^|\n\n)\[([^\]\s]+)\] tool \(([^)\s]+)\): /g;
 /** How many recalls of a recall are followed. */
 const RECALL_DEPTH = 4;
 /**
- * What the result of each tool that returns earlier results says about them (lib/tools/tools.ts):
- *
- * - obs_recall names the tool of the archived result it returns a page of, and the archive (lib/prompt/observations.ts).
- *   A recalled image is no text and names nothing here.
- * - history_recall, asked for one message by its id, returns that message. Otherwise it shows messages of the chat,
- *   each tool result under a line with its id and tool. An index of a run ("run:") holds ids and names, no result.
- * - session_search returns excerpts of messages of the bot's chats, each with its role and tool.
- */
-const RECALLED: Record<string, (result: Record<string, unknown>, chat: Chat) => Recalled[]> = {
-  obs_recall: result => [{ tool: word(result.tool), archive: word(result.handle) }],
-  history_recall: (result, chat) => chat(word(result.query)) ? [{ tool: "", message: word(result.query) }]
-    : [...word(result.text).matchAll(HISTORY_RESULT)].map(shown => ({ tool: shown[2], message: shown[1] })),
-  session_search: result => (Array.isArray(result.matches) ? result.matches as Record<string, unknown>[] : [])
-    .filter(match => match?.role === "tool").map(match => ({ tool: word(match.name), message: word(match.id) })),
-};
-/**
- * The tools whose results a recall returned, as far as the app's own records name them; none for any other result. A
- * recall of a recall is followed, through the message or the archive that holds the earlier one.
+ * The tools whose results a recall returned, as far as the app's own records name them; none for any other result.
+ * What a recall's result says it returned is read by the tools' own module (lib/tools/recalledResults.ts). A recall of
+ * a recall is followed, through the message or the archive that holds the earlier one.
  */
 function recalledTools(tool: string, content: string, chat: Chat, depth = 0): string[] {
-  if (!Object.hasOwn(RECALLED, tool) || depth >= RECALL_DEPTH) return [];
+  if (!recalls(tool) || depth >= RECALL_DEPTH) return [];
   let result: unknown;
   try { result = JSON.parse(splitHandle(content).content); } catch { return []; }
   if (!result || typeof result !== "object") return [];
-  return RECALLED[tool](result as Record<string, unknown>, chat).flatMap(item => {
+  return recalled(tool, result as Record<string, unknown>, id => Boolean(chat(id))).flatMap(item => {
     const row = item.message ? chat(item.message) : undefined;
-    if (row) return row.role !== "tool" ? [] : Object.hasOwn(RECALLED, row.name) ? recalledTools(row.name, row.content, chat, depth + 1) : [row.name];
-    if (!Object.hasOwn(RECALLED, item.tool)) return item.tool ? [item.tool] : [];
+    if (row) return row.role !== "tool" ? [] : recalls(row.name) ? recalledTools(row.name, row.content, chat, depth + 1) : [row.name];
+    if (!recalls(item.tool)) return item.tool ? [item.tool] : [];
     const archive = item.archive ? getObservation(item.archive) : null;
     return archive ? recalledTools(archive.tool, archive.content, chat, depth + 1) : [];
   });
@@ -67,7 +48,7 @@ function recalledTools(tool: string, content: string, chat: Chat, depth = 0): st
  * that code showed a fetched page reaching memory through obs_recall, whose result is not the page's by the registry.
  * So a recall is read by what it returned, and left out and counted like the result it repeats.
  *
- * Only as far as the app's own records name the tool (RECALLED). What stays uncovered:
+ * Only as far as the app's own records name the tool (lib/tools/recalledResults.ts). What stays uncovered:
  *
  * - a page of a history_recall search that begins inside a long message: the line that names the message is on the
  *   page before;
