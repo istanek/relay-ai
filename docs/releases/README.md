@@ -14,7 +14,8 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
 - **A bot that runs a command writes its answer once.** A command a bot ran without saying which files it delivers
   left that open, and the app found out only when the bot answered: the answer was withdrawn, the bot declared the
   files and wrote the same answer again. The command's result now tells the bot at once, so it declares them before
-  it answers. The check that holds an answer is unchanged: a bot that does not follow the note is stopped as before.
+  it answers, and the results of the tools it uses next remind it until it has. The check that holds an answer is
+  unchanged: a bot that does not follow the note is stopped as before.
 
 ## Published releases
 
