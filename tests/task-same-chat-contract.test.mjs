@@ -12,8 +12,9 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, listRuns, savePlan } from "../lib/storage/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, listRuns, runContextBlocks, savePlan } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
+import { RUN_CONTEXT_LABEL } from "../lib/prompt/runContext.ts";
 import { defineContract } from "../lib/harness/contract.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { getBot } from "../lib/team/bots.ts";
@@ -94,6 +95,12 @@ async function occurrence(task, due = false) {
 }
 /** What the run's receipt says of a contract: its objective, the contract and the checks' result. */
 const receiptOf = run => { const { objective, contract, verification } = JSON.parse(getRun(run.id).receipt); return { objective, contract, verification }; };
+/** The run's context block: what the app tells the run's model about its task, once, before the run's first row (lib/prompt/runContext.ts). */
+const blockOf = run => runContextBlocks(run.conversation_id).get(run.id) ?? "";
+const sentBlock = (request, block) => request.messages.some(message => typeof message.content === "string"
+  && message.content.startsWith(RUN_CONTEXT_LABEL) && message.content.includes(block));
+/** How a block opens the contract and the plan it carries. */
+const CONTRACT_TOLD = "Task contract (agent-proposed interpretation", PLAN_TOLD = "Plan at the start of this run";
 
 test("a scheduled task in a chat whose earlier task was left unfinished answers its own question and is not checked against that task's file", async () => {
   const { provider, temp } = await setup(() => "42");
@@ -113,6 +120,28 @@ test("a scheduled task in a chat whose earlier task was left unfinished answers 
   assert.deepEqual(listMessages(chat.id).slice(0, rows.length), rows);
   assert.ok(told(provider.requests[0]).includes(REQUEST) && told(provider.requests[0]).includes("I have not written report.txt yet."));
   assert.equal(rowsOf(chat, run).find(row => row.role === "user").content, QUESTION);
+});
+
+test("the model of a scheduled run in a chat that exists is told neither the earlier task's contract nor its plan as its own; a Continue is told both", async () => {
+  const { provider, temp } = await setup(() => "42");
+  const { chat } = await unfinishedChat(temp);
+  const task = createTask({ name: "Sum", prompt: QUESTION, endpoint: "test", model: "fixture", next_run: Date.now() - 10, interval_minutes: 0,
+    bot_id: "researcher" }, chat.id);
+  const run = await occurrence(task, true), block = blockOf(run);
+  assert.ok(block && sentBlock(provider.requests[0], block), "the run's context block is what its model was sent");
+  assert.ok(!block.includes(CONTRACT_TOLD) && !block.includes(PLAN_TOLD), block);
+  // The earlier task reaches the model as the chat's history and nowhere as a contract or a plan.
+  assert.ok(!told(provider.requests[0]).includes(CONTRACT_TOLD) && !told(provider.requests[0]).includes(PLAN_TOLD));
+  assert.ok(told(provider.requests[0]).includes(REQUEST));
+
+  // A continuation is told both, because they are its own task's.
+  const other = await unfinishedChat(temp), used = provider.requests.length;
+  const response = await post({ conversationId: other.chat.id, resume: true, message: { content: "Continue" } });
+  assert.equal(response.status, 200); await response.text();
+  const kept = blockOf(listRuns(other.chat.id).at(-1));
+  assert.ok(kept && sentBlock(provider.requests[used], kept));
+  assert.ok(kept.includes(CONTRACT_TOLD) && kept.includes("report.txt holds the totals"), kept);
+  assert.ok(kept.includes(`${PLAN_TOLD} (later update_plan calls supersede it):\n${JSON.stringify(PLAN)}`), kept);
 });
 
 async function pending(id) {

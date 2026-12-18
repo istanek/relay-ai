@@ -582,10 +582,13 @@ the editor of a repeating task (**Continue in one chat**, off by default), or a 
 - As a new task it starts without the plan, the contract and the saved verification of the task that worked in the
   chat before it, as a new message by the user does (`beginTaskInChat`, `lib/team/taskCoordinator.ts`;
   [HARNESS.md](HARNESS.md), section 3). It is checked against its own contract only, and its receipt shows no other.
-  Until 2026-12-18 the claim left the three in place: a follow-up that only asked a question, in a chat whose earlier
-  task had an unmet contract about a file, was checked against that file and ended `needs_review` after three model
-  requests. A task left unfinished in the chat is over once an occurrence starts there: Continue then continues the
-  occurrence, as it continues the newest task after a new message.
+  Its model is told no other either: the run's context block, which carries the contract and the plan a run starts
+  with, holds neither, and the earlier task is before the run only as the chat's history. Until 2026-12-18 the claim
+  left the three in place: a follow-up that only asked a question, in a chat whose earlier task had an unmet contract
+  about a file, was told that task's contract and plan as its own in its context block, was checked against that
+  file and ended `needs_review` after three model requests. A task left unfinished in the chat is over once an
+  occurrence starts there: Continue then continues the occurrence, as it continues the newest task after a new
+  message.
 - The chat is the one the task was scheduled from or last worked in; otherwise the chat of its last run, so a task
   switched over in the editor continues where the chat list shows it. The first occurrence of a task that has none
   opens one. A chat that is gone, or that belongs to another bot than the task's, is not used: the occurrence opens
