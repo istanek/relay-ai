@@ -20,6 +20,7 @@ import { getBot, saveBot } from "../lib/team/bots.ts";
 import { backupDatabase, backupFolder, restoreDatabase, settleBackupRemoval } from "../lib/storage/dbBackup.ts";
 import { resumeDeletionCleanup } from "../lib/storage/deletionOutbox.ts";
 import { DELETE, GET } from "../app/api/conversations/[id]/route.ts";
+import { POST as memoryRoute } from "../app/api/agent-memory/route.ts";
 
 const original = { ...process.env }, cleanups = [];
 let temp;
@@ -332,6 +333,38 @@ test("a merged note that was rewritten in a later chat still goes with any chat 
   await remove(chatA.id);
   assert.deepEqual(readable(root, A_ONLY), []);
   assert.deepEqual([kept(root), aside(root)], [[["Suite", FROM_B]], []]);
+});
+
+/** What Edit in Settings > Identity & memory sends: the note keeps its name and its id and is the user's from then on, with no source chat. */
+async function rewrittenInSettings(root, note, value) {
+  const response = await memoryRoute(new Request("http://localhost/api/agent-memory", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "remember", scope: "workspace", key: note.key, value, expectedUpdated: note.updated, workspace: root }) }));
+  assert.equal(response.status, 200);
+  return (await response.json()).note;
+}
+
+test("a merged note that the user rewrote in Settings still goes with any chat it was merged from, whatever it says now", async () => {
+  // The user's edit keeps the note, and so the record of its chats. A corrected word leaves chat A's sentence in it, and
+  // nothing tells that from a note the user wrote anew: in doubt, both are forgotten. The delete dialog names the note first.
+  const cases = [
+    { words: "a word corrected", value: BOTH.replace("The suite runs", "The whole suite runs"), holdsA: true },
+    { words: "the user's own words", value: "My own words: the suite is run before every merge.", holdsA: false },
+  ];
+  for (const item of cases) {
+    const root = setup(), { chatA, merged } = pair(root);
+    const mine = await rewrittenInSettings(root, merged, item.value);
+    assert.deepEqual([mine.id, mine.author, mine.source_conversation_id, mine.value.includes(A_ONLY)], [merged.id, "user", null, item.holdsA], item.words);
+    assert.deepEqual(await taught(chatA.id), { memories: 2, keys: ["Suite / Running tests", "Running tests"] }, `${item.words}: the dialog names the note`);
+    const body = await remove(chatA.id);
+    assert.equal(body.forgotten, 2, item.words);
+    assert.deepEqual(readable(root, A_ONLY), [], `${item.words}: no sentence of chat A's can be read again`);
+    assert.deepEqual([kept(root), aside(root)], [[["Suite", FROM_B]], []], `${item.words}: the note is gone, and what chat B taught is back as its own note`);
+  }
+  // Without the tick the user's note stays, as every note does.
+  const root = setup(), { chatA, merged } = pair(root);
+  await rewrittenInSettings(root, merged, cases[1].value);
+  assert.equal((await remove(chatA.id, "")).forgotten, 0);
+  assert.deepEqual(kept(root), [[merged.key, cases[1].value]]);
 });
 
 for (const shape of ["made since the record exists", "made before the record existed"]) {

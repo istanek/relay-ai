@@ -707,8 +707,11 @@ const hasToolOperations = (handle: DatabaseSync) => hasTable(handle, "tool_opera
  * one chat. So every chat of the two notes is on record here, with the chats they were themselves merged from, and
  * "Delete and forget" of any of them removes the note (conversationLessons). The record is by the note's id, which a
  * note keeps when it is set aside and when it returns, and it lasts as long as the note: also when the note is
- * rewritten later, because nothing says how much of the merged text the new text keeps. A chat that is deleted
- * without forgetting takes its rows along, as it clears a note's own source: what it taught stays.
+ * rewritten later, by a run in another chat or by the user in Settings (putAgentMemory keeps the id and replaces
+ * only the note's own source), because nothing says how much of the merged text the new text keeps. So a merged note
+ * that the user rewrote is still forgotten with any of its chats, whereas a note of one chat is no chat's once the
+ * user rewrote it. A chat that is deleted without forgetting takes its rows along, as it clears a note's own source:
+ * what it taught stays.
  *
  * A database from before the record gets it here, once, in the moment the table is made, from what its archive says
  * (archivedLineage). Not again: for a note merged since, the record is exact and the archive is not.
