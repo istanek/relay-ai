@@ -149,8 +149,9 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
         </div>
       </div>
       {scanError && <p className="sp-modal-warn" role="alert">{scanError}</p>}
-      {models.length ? chat.length > 0 && <InstalledModels models={chat} serverImages={server?.supportsImages} busy={busy} serverLoading={server?.loading ?? null}
-        changing={changing} blocked={blocked} libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
+      {models.length ? chat.length > 0 && <InstalledModels models={chat} serverImages={server?.supportsImages} busy={busy}
+        serverLoading={server?.loading ?? null} changing={changing} blocked={blocked} libraryDisabled={changing || running} facts={facts}
+        onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
         : scanned && !scanError && <div className="sp-lm-empty"><strong>No models installed yet</strong><p>Download a recommended model or any GGUF from Hugging Face. Nothing downloads until you review it.</p>
           <div><button type="button" className="sp-lm-primary" onClick={() => show("get", "panel")}>Get models</button>
             {summary.external > 0 && <button type="button" className="sp-lm-link" onClick={openFound}>or copy {summary.external === 1 ? "the GGUF file" : `${summary.external} GGUF files`} already on this computer</button>}</div></div>}
