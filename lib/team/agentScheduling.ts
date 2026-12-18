@@ -2,7 +2,8 @@ import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { nextCron } from "./cronSchedule";
 import { createTask, startScheduler } from "./scheduledTasks";
-import { approveScheduledTask } from "../tools/toolApprovals";
+import { allowOfferedCommands, approveScheduledTask, offeredCommands } from "../tools/toolApprovals";
+import { outsideContentBefore } from "../tools/untrustedContent";
 import type { ToolContext, ToolOutcome } from "../tools/tools";
 import type { ScheduledTaskPreview } from "../types";
 import { log } from "../platform/log";
@@ -20,8 +21,16 @@ import { log } from "../platform/log";
  * And how a bot comes back to its own conversation (2026-12-18, N9 of the owner's plan for persistent agents):
  * in_this_chat makes the task run in the chat it is scheduled from, with that chat before it, instead of a new one.
  * Only for the bot's own task, since the chat is its own, and confirmed on the same card, which says where it runs.
+ *
+ * And how a bot asks for commands its task may run without waiting after outside content (2026-12-18, the owner's
+ * "udelej oba dva body"): allowed_commands are listed on the same card, and only what the user allows there reaches
+ * the task's list (offeredCommands and allowOfferedCommands in lib/tools/toolApprovals.ts). The result tells the
+ * model which were allowed and which will wait.
  */
 const MINUTE = 60_000;
+/** What the model is told when the user allowed fewer commands than it asked for. */
+const COMMANDS_WAIT = "The user did not allow every command: after the task reads a web page, search results or an MCP result,"
+  + " those wait for the user's approval.";
 
 export function describeTiming(interval: number, cron: string, timezone: string): string {
   if (cron) return `Cron ${cron} (${timezone})`;
@@ -60,21 +69,29 @@ export async function scheduleTaskFromAgent(args: Record<string, unknown>, conte
   }
   // The expression and time zone are checked before the user is asked to confirm them.
   const firstRun = cron ? nextCron(cron, timezone, Date.now()) : start ?? Date.now() + interval * MINUTE;
+  // Judged before the user is asked: a command that cannot be allowed is the model's to leave out, not the user's to refuse.
+  const commands = offeredCommands(args.allowed_commands, workspace), after = commands.length ? outsideContentBefore(context) : null;
   const preview: ScheduledTaskPreview = { bot: botIdentity(target, false), requestedBy: botIdentity(requester, false), name: String(args.name), prompt: String(args.prompt), timing: describeTiming(interval, cron, timezone), firstRun, model, endpoint,
-    ...(here ? { sameChat: true as const } : {}) };
-  const approved = await approveScheduledTask(preview, context, workspace);
+    ...(here ? { sameChat: true as const } : {}), ...(commands.length ? { commands, ...(after ? { commandsAfter: after } : {}) } : {}) };
+  const { approved, allowed } = await approveScheduledTask(preview, context, workspace);
   if (!approved) throw new Error("The user declined this schedule. Do not create it another way; ask what to change, or continue without it.");
   const task = createTask({ name: preview.name, prompt: preview.prompt, model, endpoint, cron, timezone, interval_minutes: interval, bot_id: target.id, ...(cron ? {} : { next_run: firstRun }) },
     here ? context.conversationId : undefined);
+  // Before the scheduler can start the task: its first run reads the list.
+  const kept = allowOfferedCommands(task, commands, allowed, workspace);
+  const waiting = commands.map(item => item.command).filter(command => !kept.includes(command));
   startScheduler();
-  log("info", "task.scheduled_by_agent", { runId: context.runId, taskId: task.id, requester: requester.id, owner: target.id, interval, cron: Boolean(cron) });
+  log("info", "task.scheduled_by_agent", { runId: context.runId, taskId: task.id, requester: requester.id, owner: target.id, interval, cron: Boolean(cron),
+    ...(commands.length ? { allowedCommands: kept.length, offeredCommands: commands.length } : {}) });
   const due = new Date(task.next_run);
   // Due at once: the scheduler opens the task's chat on one of its next ticks, and the model can say where the work is.
   const soon = task.next_run <= Date.now() + MINUTE;
   const opens = here ? { chat: `The run starts in this chat by itself${soon ? ", once this run has ended" : ""}, with this conversation before it.` }
     : soon ? { chat: `A new chat named "Task: ${task.name}" opens in the chat list within seconds and starts this work by itself.` } : {};
   return {
-    result: { status: "created", approved: true, ...opens, task: { id: task.id, name: task.name, bot_id: task.bot_id, bot_name: target.name, model: task.model, endpoint: task.endpoint, timing: preview.timing, first_run: due.toISOString(), interval_minutes: task.interval_minutes, cron: task.cron, timezone: task.timezone } },
+    result: { status: "created", approved: true, ...opens, task: { id: task.id, name: task.name, bot_id: task.bot_id, bot_name: target.name, model: task.model, endpoint: task.endpoint, timing: preview.timing, first_run: due.toISOString(), interval_minutes: task.interval_minutes, cron: task.cron, timezone: task.timezone,
+      ...(commands.length ? { allowed_commands: kept, commands_that_wait: waiting } : {}) },
+      ...(waiting.length ? { note: COMMANDS_WAIT } : {}) },
     detail: `Scheduled "${task.name}" for ${target.name}: ${preview.timing[0].toLowerCase()}${preview.timing.slice(1)}, first run ${due.toLocaleString("en-GB", { timeZone: timezone })}${here ? ", in this chat" : ""}`,
   };
 }

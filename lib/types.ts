@@ -190,7 +190,14 @@ export type CommandRisk = { kind: "process-termination" | "deletion-outside-work
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string;
   /** The task runs in the chat it is scheduled from, with that chat's history, and not in a chat of its own. */
-  sameChat?: true };
+  sameChat?: true;
+  /**
+   * Commands the bot asks to have allowed for the task (lib/tools/untrustedContent.ts), each with the places in the
+   * workspace that it names as they were when the card was raised. The user allows them with the card's second
+   * answer, all or some; "Create task" alone allows none. commandsAfter: what the chat had read from outside before
+   * the bot asked, when it had (lib/tools/toolApprovals.ts offeredCommands).
+   */
+  commands?: { command: string; files: { path: string; sha256: string | null }[] }[]; commandsAfter?: string };
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
   /** A bot policy requiring individual consent even in Auto mode, independently of command risk. */
   requiredReason?: string;

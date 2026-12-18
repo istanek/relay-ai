@@ -14,7 +14,7 @@ import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts"
 import { canAllowForTask, canStopAskingForApproval, commandDownloads } from "../lib/tools/toolApprovalPolicy.ts";
 import { recordGoogleSource, withGoogleRun } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
-import { changeTaskCommands, commandsToTell, createTask, taskCommands, updateTask } from "../lib/team/scheduledTasks.ts";
+import { changeTaskCommands, commandsToTell, createTask, scheduledTasks, taskCommands, updateTask } from "../lib/team/scheduledTasks.ts";
 import { scheduledRunInstruction } from "../lib/prompt/prompts.ts";
 import { allowedForTask, untrustedContentRisk } from "../lib/tools/untrustedContent.ts";
 import { commandFiles } from "../lib/tools/taskCommands.ts";
@@ -304,4 +304,95 @@ test("only what would run now is told: not a command whose file changed, none un
   changeTaskCommands(state.task.id, { release: true });
   for (let index = 0; index < 20; index++) allow(state, `${ok.command} ${index}`);
   assert.equal(commandsToTell(state.task, run.entry.run.id).length, 12, "so many at most");
+});
+
+// Owner's word of 2026-12-18: asked "Smí bot navrhnout příkazy už na kartě plánu, kterou potvrzujete?", he answered
+// "udelej oba dva body". The card that confirms a task a bot schedules is the second way a command reaches a list.
+/** A run a person started, in the folder of `state`, whose bot can schedule a task. */
+function planning(state, { read = false } = {}) {
+  const conv = createConversation("Planning", "spark");
+  const begin = () => {
+    const entry = beginRun(conv.id, state.temp.path, "test", "test-model");
+    let ended = false;
+    const end = () => { if (ended) return; ended = true; stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); };
+    cleanups.push(end);
+    const context = { conversationId: conv.id, runId: entry.run.id, workspace: state.temp.path, signal: entry.controller.signal, bot: getBot("spark"), endpoint: "test", model: "test-model" };
+    const schedule = args => executeTool("schedule_task", { name: "Build check", prompt: "Check the build and print the line.", every_minutes: 60, ...args }, context);
+    return { conv, entry, context, schedule, end };
+  };
+  const first = begin();
+  if (read) addMessage(conv.id, "tool", page, { runId: first.entry.run.id, name: "fetch_page", state: "done" });
+  return { ...first, again: begin };
+}
+
+test("a bot may ask on the schedule card for commands: Create task allows none, the second answer allows what the user left ticked", async () => {
+  const state = setup(); writeFileSync(join(state.temp.path, "report.txt"), "one");
+  const chat = planning(state), run = chat.entry.run.id;
+  const first = chat.schedule({ allowed_commands: [ok.command, reads.command, ok.command] }), card = await pending(chat.conv.id);
+  assert.equal(card.tool, "schedule_task");
+  assert.deepEqual(card.schedule.commands.map(item => item.command), [ok.command, reads.command], "a command asked for twice is listed once");
+  assert.deepEqual(card.schedule.commands[1].files.find(file => file.path === "report.txt"), { path: "report.txt", sha256: sha("one") });
+  assert.equal(card.schedule.commandsAfter, undefined, "this chat has read nothing from outside");
+  assert.deepEqual(Object.keys(card.args).sort(), ["bot_id", "name", "prompt", "timing"]);
+  decideApproval(card.id, run, true);
+  const plain = (await first).result;
+  assert.deepEqual([plain.task.allowed_commands, plain.task.commands_that_wait], [[], [ok.command, reads.command]], "Create task alone allows nothing");
+  assert.match(plain.note, /did not allow every command/);
+  assert.deepEqual(allowedTaskCommands(plain.task.id), []);
+
+  const second = chat.schedule({ name: "Second check", allowed_commands: [ok.command, reads.command] }), next = await pending(chat.conv.id);
+  assert.throws(() => decideApproval(next.id, run, true, false, false, ["Remove-Item C:\\ -Recurse"]), /Only commands this card lists can be allowed with it/);
+  assert.throws(() => decideApproval(next.id, run, false, false, false, [reads.command]), /only by creating the task/, "declining allows nothing");
+  assert.equal(pendingApprovals(chat.conv.id).length, 1, "a refused answer leaves the card waiting");
+  decideApproval(next.id, run, true, false, false, [reads.command]);
+  const chosen = (await second).result;
+  assert.deepEqual([chosen.task.allowed_commands, chosen.task.commands_that_wait], [[reads.command], [ok.command]]);
+  const rows = allowedTaskCommands(chosen.task.id);
+  assert.deepEqual(rows.map(row => [row.command, row.bot_id, row.workspace]), [[reads.command, "spark", state.temp.path]]);
+  assert.match(rows[0].files, new RegExp(sha("one")), "with the fingerprints the card showed");
+  chat.end();
+
+  const task = scheduledTasks().find(item => item.id === chosen.task.id), later = scheduled(state, { task });
+  assert.equal(later.risk(reads), null, "a run of that task runs the allowed command after it read a page");
+  assert.equal(later.risk(ok)?.kind, "untrusted-content", "and waits for the one the user unticked");
+  assert.deepEqual(commandsToTell(task, later.entry.run.id), [reads.command], "and it is told which one");
+});
+
+test("what a bot cannot ask for on the schedule card is refused before the user is asked", async () => {
+  const state = setup(), chat = planning(state), count = scheduledTasks().length;
+  await assert.rejects(chat.schedule({ allowed_commands: ["git push --force origin main"] }),
+    /This command cannot be allowed in advance: git push --force origin main \(it asks the user in every run\./);
+  await assert.rejects(chat.schedule({ allowed_commands: [`${ok.command}\n${ok.command}`] }), /one line of at most 300 characters/);
+  await assert.rejects(chat.schedule({ allowed_commands: [`${ok.command} ${"x".repeat(300)}`] }), /300/);
+  await assert.rejects(chat.schedule({ allowed_commands: Array.from({ length: 6 }, (_, index) => `${ok.command} ${index}`) }), /5/);
+  await assert.rejects(chat.schedule({ allowed_commands: ok.command }), /allowed_commands/);
+  await assert.rejects(chat.schedule({ allowed_commands: [`type ${Array.from({ length: 41 }, (_, index) => `f${index}`).join(" ")}`] }), /names more than 40 places/);
+  assert.equal(pendingApprovals(chat.conv.id).length, 0, "no card was raised");
+  assert.equal(scheduledTasks().length, count);
+});
+
+test("a file that changes while the schedule card waits refuses the answer that allows its command, and nothing is scheduled", async () => {
+  const state = setup(); writeFileSync(join(state.temp.path, "report.txt"), "one");
+  const chat = planning(state), count = scheduledTasks().length;
+  const action = chat.schedule({ allowed_commands: [reads.command] }), rejection = assert.rejects(action), card = await pending(chat.conv.id);
+  writeFileSync(join(state.temp.path, "report.txt"), "swapped");
+  assert.throws(() => decideApproval(card.id, chat.entry.run.id, true, false, false, [reads.command]),
+    /While this card waited, a file one of its commands names changed: report\.txt is not the file it was when this card was raised\. Nothing was scheduled and nothing was allowed\./);
+  await rejection;
+  assert.equal(scheduledTasks().length, count);
+});
+
+test("the schedule card says when the chat had read outside content before the bot asked for commands", async () => {
+  const state = setup(), chat = planning(state, { read: true });
+  const first = chat.schedule({ allowed_commands: [ok.command] }), declined = assert.rejects(first, /declined this schedule/), card = await pending(chat.conv.id);
+  assert.equal(card.schedule.commandsAfter, "a fetch_page result");
+  decideApproval(card.id, chat.entry.run.id, false); await declined;
+  const without = chat.schedule({}), plain = assert.rejects(without, /declined this schedule/), bare = await pending(chat.conv.id);
+  assert.equal(bare.schedule.commands, undefined); assert.equal(bare.schedule.commandsAfter, undefined, "a card without commands says nothing of it");
+  decideApproval(bare.id, chat.entry.run.id, false); await plain;
+  finishRun(chat.entry.run.id, "completed"); chat.entry.dispose();
+  const next = chat.again(), later = next.schedule({ allowed_commands: [ok.command] }), again = assert.rejects(later, /declined this schedule/);
+  const second = await pending(chat.conv.id);
+  assert.equal(second.schedule.commandsAfter, "an earlier run in this chat", "what an earlier run of the chat read counts, whoever started this one");
+  decideApproval(second.id, next.entry.run.id, false); await again;
 });

@@ -132,6 +132,8 @@ export const tools: ToolDefinition[] = [
     start_at: { ...str("ISO 8601 first run (interval or one-time), or \"now\"."), maxLength: 40 },
     bot_id: { ...str("Owner ID: you (default) or allowed teammate."), maxLength: 100 },
     in_this_chat: { type: "boolean", description: "Own task: run in this chat, with its history, not a fresh one." },
+    allowed_commands: { type: "array", maxItems: 5, items: { type: "string", minLength: 1, maxLength: 300 },
+      description: "Exact one-line commands the task must run after reading web/MCP content; the user may allow them on the card." },
   }, ["name", "prompt"]),
   define(GOAL_TOOL, "Tell the user, once, that this repeating task has reached its goal. The schedule goes on until the user pauses it.",
     { summary: { ...str("What is reached, in one sentence in the user's language."), maxLength: 300 } }, ["summary"]),
