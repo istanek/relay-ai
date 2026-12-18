@@ -145,8 +145,11 @@ const optional = [
 // One gateway serves models that accept an effort level and models that reject it, so this fallback is per model.
 const effortRejected = new Set<string>();
 const EFFORT_REJECTED = /reasoning[_ .-]?effort/;
-// Models whose template rejected thinking switched off without an effort: Off goes out with the lowest one (offWithEffort).
+// Models whose template rejected thinking switched off without an effort, and models that went on thinking with the
+// switch off (completion below): Off goes out with the lowest effort (offWithEffort).
 const offNeedsEffort = new Set<string>();
+/** Thinking tokens in an answer to a request with thinking switched off, from which the switch counts as not honoured. */
+const OFF_IGNORED_TOKENS = 16;
 const modelKey = (url: string, model: string) => `${url}|${model}`;
 const effortKey = (cfg: TurnConfig) => modelKey(cfg.endpoint.baseUrl, cfg.model);
 // Newer Anthropic models behind the NVIDIA litellm gateway answer 400 "`temperature` is deprecated for this model"
@@ -410,11 +413,27 @@ async function completion(endpoint: Endpoint, model: string, system: string, inp
   options: { allowTruncated?: boolean; truncatedNote?: string }): Promise<string> {
   if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, signal, maxTokens);
   // Titles, summaries and lessons need no deliberation: each model's lowest level (glm cannot switch thinking off).
-  const response = await request({ endpoint, model, maxTokens, enableThinking: false, temperature: 0.1, reasoningEffort: "off" }, [
-    { role: "system", content: system }, { role: "user", content: input },
-  ], false, signal);
-  const data = await response.json();
-  reportTaskResponseUsage(response, { promptTokens: data.usage?.prompt_tokens ?? data.timings?.prompt_n, completionTokens: data.usage?.completion_tokens ?? data.timings?.predicted_n });
+  const cfg: TurnConfig = { endpoint, model, maxTokens, enableThinking: false, temperature: 0.1, reasoningEffort: "off" };
+  const ask = async () => {
+    const response = await request(cfg, [{ role: "system", content: system }, { role: "user", content: input }], false, signal);
+    const answer = await response.json();
+    reportTaskResponseUsage(response, { promptTokens: answer.usage?.prompt_tokens ?? answer.timings?.prompt_n,
+      completionTokens: answer.usage?.completion_tokens ?? answer.timings?.predicted_n });
+    return answer;
+  };
+  let data = await ask();
+  // A server that thinks although the switch is off takes the lowest effort beside the switch from now on. Measured
+  // on 2026-12-18 with GLM-5.3-Flash behind vLLM: with the switch alone it thought 97 to 241 tokens before a one-line
+  // answer, kept to the asked format once in five, and a lesson request was cut at its limit with nothing said 11
+  // times of 12; with "low" beside the switch it thought 20 to 75 tokens, kept to the format four times in five,
+  // and no lesson request of 24 was cut. A server that reports no thinking tokens, or none worth naming, is unchanged.
+  const thought = Number(data.usage?.completion_tokens_details?.reasoning_tokens);
+  if (thought >= OFF_IGNORED_TOKENS && !offNeedsEffort.has(effortKey(cfg)) && !effortRejected.has(effortKey(cfg))) {
+    offNeedsEffort.add(effortKey(cfg));
+    log("info", "provider.off_ignored", { endpoint: endpoint.id, model, thinkingTokens: thought });
+    // An answer that was cut with nothing said is asked for once more in that shape; one that came whole is kept.
+    if (data.choices?.[0]?.finish_reason === "length" && !String(data.choices?.[0]?.message?.content ?? "").trim()) data = await ask();
+  }
   const content = String(data.choices?.[0]?.message?.content ?? "").trim();
   // A model that cannot be told to stop deliberating spends the budget before its first visible character, so
   // "length" with nothing to show means the caller must fall back. Where text did arrive, a caller that says it
