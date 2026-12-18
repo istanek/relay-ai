@@ -85,7 +85,7 @@ test("a command a scheduled run waits for can be allowed for its task: its runs 
   assert.equal(card.risk.kind, "untrusted-content");
   assert.deepEqual({ taskId: card.taskAllow.taskId, taskName: card.taskAllow.taskName }, { taskId: state.task.id, taskName: "Nightly digest" });
   assert.equal(canAllowForTask(card), true); assert.equal(canStopAskingForApproval(card), false, "Auto mode is no answer to this card");
-  decideApproval(card.id, first.entry.run.id, true, false, true);
+  decideApproval(card.id, first.entry.run.id, true, { forTask: true });
   assert.equal((await action).result.exitCode, 0, "the answer also approves this one call");
   const rows = allowedTaskCommands(state.task.id);
   assert.deepEqual(rows.map(row => [row.command, row.bot_id, row.workspace]), [[ok.command, "spark", state.temp.path]]);
@@ -117,13 +117,13 @@ test("an allowed command waits again when a file it names changed, the card name
   const state = setup(); writeFileSync(join(state.temp.path, "report.txt"), "one");
   const first = scheduled(state), action = first.run("run_command", reads), card = await pending(first.conv.id);
   assert.deepEqual(card.taskAllow.files.find(file => file.path === "report.txt"), { path: "report.txt", sha256: sha("one") });
-  decideApproval(card.id, first.entry.run.id, true, false, true); await action;
+  decideApproval(card.id, first.entry.run.id, true, { forTask: true }); await action;
   assert.equal(first.risk(reads), null);
   writeFileSync(join(state.temp.path, "report.txt"), "two");
   assert.match(first.risk(reads).reason, /nobody is watching it\. You allowed this command for the task, but report\.txt is not the file it was when you allowed this command\.$/);
   const again = first.run("run_command", reads), second = await pending(first.conv.id);
   assert.equal(canAllowForTask(second), true, "the user who looked at the file can bind the command to it");
-  decideApproval(second.id, first.entry.run.id, true, false, true); await again;
+  decideApproval(second.id, first.entry.run.id, true, { forTask: true }); await again;
   const rows = allowedTaskCommands(state.task.id);
   assert.equal(rows.length, 1); assert.match(rows[0].files, new RegExp(sha("two")));
   assert.equal(first.risk(reads), null);
@@ -134,7 +134,7 @@ test("a file that changes while the card waits refuses the answer: nothing runs 
   const first = scheduled(state), action = first.run("run_command", reads);
   const rejection = assert.rejects(action), card = await pending(first.conv.id);
   writeFileSync(join(state.temp.path, "report.txt"), "swapped");
-  assert.throws(() => decideApproval(card.id, first.entry.run.id, true, false, true),
+  assert.throws(() => decideApproval(card.id, first.entry.run.id, true, { forTask: true }),
     /While this command waited, a file it names changed: report\.txt is not the file it was when this card was raised\. No action was executed and nothing was allowed\./);
   await rejection;
   assert.deepEqual(allowedTaskCommands(state.task.id), []);
@@ -161,7 +161,7 @@ test("a script written by a run of the task that had read outside content puts i
 
   const action = run.run("run_command", ok), rejection = assert.rejects(action, /Stopped|rejected/), card = await pending(run.conv.id);
   assert.equal(card.taskAllow, undefined, "a card raised under a hold does not offer the list");
-  assert.throws(() => decideApproval(card.id, run.entry.run.id, true, false, true), /cannot be allowed for a task/);
+  assert.throws(() => decideApproval(card.id, run.entry.run.id, true, { forTask: true }), /cannot be allowed for a task/);
   assert.equal(pendingApprovals(run.conv.id).length, 1, "a refused answer leaves the card waiting");
   decideApproval(card.id, run.entry.run.id, false); await rejection;
   run.end();
@@ -195,8 +195,8 @@ test("what no list lifts: Ask mode, a chat with Google content, and a command th
   const first = asked.run("run_command", ok), firstRejection = assert.rejects(first, /Stopped|rejected/), askCard = await pending(asked.conv.id);
   assert.equal(askCard.risk.kind, "untrusted-content"); assert.equal(askCard.taskAllow, undefined, "in Ask mode the next run would ask all the same");
   assert.equal(canAllowForTask(askCard), false);
-  assert.throws(() => decideApproval(askCard.id, asked.entry.run.id, true, false, true), /cannot be allowed for a task/);
-  assert.throws(() => decideApproval(askCard.id, asked.entry.run.id, false, false, true), /cannot be allowed for a task/, "allowing is an approval, never a rejection");
+  assert.throws(() => decideApproval(askCard.id, asked.entry.run.id, true, { forTask: true }), /cannot be allowed for a task/);
+  assert.throws(() => decideApproval(askCard.id, asked.entry.run.id, false, { forTask: true }), /cannot be allowed for a task/, "allowing is an approval, never a rejection");
   decideApproval(askCard.id, asked.entry.run.id, false); await firstRejection;
   asked.end(); closeDb(); delete globalThis.sparkToolApprovals;
 
@@ -341,10 +341,10 @@ test("a bot may ask on the schedule card for commands: Create task allows none, 
   assert.deepEqual(allowedTaskCommands(plain.task.id), []);
 
   const second = chat.schedule({ name: "Second check", allowed_commands: [ok.command, reads.command] }), next = await pending(chat.conv.id);
-  assert.throws(() => decideApproval(next.id, run, true, false, false, ["Remove-Item C:\\ -Recurse"]), /Only commands this card lists can be allowed with it/);
-  assert.throws(() => decideApproval(next.id, run, false, false, false, [reads.command]), /only by creating the task/, "declining allows nothing");
+  assert.throws(() => decideApproval(next.id, run, true, { commands: ["Remove-Item C:\\ -Recurse"] }), /Only commands this card lists can be allowed with it/);
+  assert.throws(() => decideApproval(next.id, run, false, { commands: [reads.command] }), /only by creating the task/, "declining allows nothing");
   assert.equal(pendingApprovals(chat.conv.id).length, 1, "a refused answer leaves the card waiting");
-  decideApproval(next.id, run, true, false, false, [reads.command]);
+  decideApproval(next.id, run, true, { commands: [reads.command] });
   const chosen = (await second).result;
   assert.deepEqual([chosen.task.allowed_commands, chosen.task.commands_that_wait], [[reads.command], [ok.command]]);
   const rows = allowedTaskCommands(chosen.task.id);
@@ -376,7 +376,7 @@ test("a file that changes while the schedule card waits refuses the answer that 
   const chat = planning(state), count = scheduledTasks().length;
   const action = chat.schedule({ allowed_commands: [reads.command] }), rejection = assert.rejects(action), card = await pending(chat.conv.id);
   writeFileSync(join(state.temp.path, "report.txt"), "swapped");
-  assert.throws(() => decideApproval(card.id, chat.entry.run.id, true, false, false, [reads.command]),
+  assert.throws(() => decideApproval(card.id, chat.entry.run.id, true, { commands: [reads.command] }),
     /While this card waited, a file one of its commands names changed: report\.txt is not the file it was when this card was raised\. Nothing was scheduled and nothing was allowed\./);
   await rejection;
   assert.equal(scheduledTasks().length, count);

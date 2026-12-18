@@ -201,7 +201,15 @@ function assertOffersUnchanged(request: ToolApprovalRequest, commands: readonly 
   }
 }
 
-export function decideApproval(id: string, runId: string, approved: boolean, stopAsking = false, forTask = false, commands: readonly string[] = []) {
+/**
+ * What the user's answer to a card carries beyond yes or no. stopAsking: "Approve and stop asking" (Auto mode from
+ * here on). forTask: "Approve and allow for this task". commands: those of a schedule card that "Create task and
+ * allow N commands" allows. Each is refused below unless the card is one that may be answered so.
+ */
+export type ApprovalAnswer = { stopAsking?: boolean; forTask?: boolean; commands?: readonly string[] };
+
+export function decideApproval(id: string, runId: string, approved: boolean, answer: ApprovalAnswer = {}) {
+  const { stopAsking = false, forTask = false, commands = [] } = answer;
   const entry = pending().get(id);
   if (!entry || entry.request.runId !== runId || getRun(runId)?.status !== "running") throw new Error("This approval request has expired or was already answered.");
   if (stopAsking && (!approved || !canStopAskingForApproval(entry.request))) {
