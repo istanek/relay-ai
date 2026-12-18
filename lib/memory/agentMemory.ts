@@ -157,7 +157,7 @@ export function forgetAgentMemory(id: string, workspace: string, expectedUpdated
  * note that was kept. Until 2026-12-14 the only way a note left memory was forgetAgentMemory, which deletes it, so no
  * change of memory the app made by itself could have been taken back.
  */
-export type ArchivedMemory = AgentMemoryEntry & { archived: number; reason: "duplicate" | "unused" | "contradicted"; kept_id: string };
+export type ArchivedMemory = AgentMemoryEntry & { archived: number; reason: "duplicate" | "unused" | "contradicted" | "merged"; kept_id: string };
 /** What the upkeep reads: every note, whether it has a copy in project knowledge, and when it was last supplied to a
  * run (null: never, as far as the kept runs say; the runs of a deleted chat are gone with their record). */
 export function memoryUpkeepNotes(): (AgentMemoryEntry & { shared: boolean; supplied: number | null })[] {
@@ -170,6 +170,21 @@ export function memoryUpkeepNotes(): (AgentMemoryEntry & { shared: boolean; supp
 }
 /** Whether any run is working, in this process or another: the upkeep waits for a quiet moment. */
 export const anyRunWorking = (): boolean => Boolean(db().prepare("SELECT 1 FROM runs WHERE status='running' LIMIT 1").get());
+/**
+ * The pairs of notes the upkeep's model step has put to a model, each named by its two notes and their dates of change
+ * (lib/memory/memoryMerge.ts): a pair the model left alone is not asked about again until one of its notes changes.
+ * The newest MERGE_OFFERED_KEPT are kept.
+ */
+const MERGE_OFFERED_KEPT = 600;
+export function mergeOffered(): string[] {
+  try {
+    const saved = JSON.parse(getSetting("memory.merge.offered") || "[]");
+    return Array.isArray(saved) ? saved.filter(item => typeof item === "string") : [];
+  } catch { return []; }
+}
+export function markMergeOffered(pairs: readonly string[]) {
+  if (pairs.length) setSetting("memory.merge.offered", JSON.stringify([...new Set([...mergeOffered(), ...pairs])].slice(-MERGE_OFFERED_KEPT)));
+}
 /** When the upkeep last went through memory, kept across restarts so that it goes once a day. */
 export const lastMemoryUpkeep = (): number => Number(getSetting("memory.upkeep.last")) || 0;
 export const markMemoryUpkeep = (now: number) => setSetting("memory.upkeep.last", String(now));
@@ -183,17 +198,65 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
   const handle = db();
   handle.exec("BEGIN IMMEDIATE");
   try {
-    const note = handle.prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
-      AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
+    const note = movableNote(id);
     if (!note || (expectedUpdated !== undefined && note.updated !== expectedUpdated)) { handle.exec("COMMIT"); return false; }
-    handle.prepare(`INSERT OR REPLACE INTO agent_memory_archive
-      (id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated,archived,reason,kept_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, note.source_conversation_id, note.source_message_id, note.created, note.updated,
-        now, reason, keptId);
-    handle.prepare("DELETE FROM agent_memories WHERE id=?").run(id);
+    setAside(note, reason, keptId, now);
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   return true;
+}
+/** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
+function movableNote(id: string): AgentMemoryEntry | undefined {
+  return db().prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
+    AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
+}
+/** Moves the note, as it is, from memory to the archive. Inside the caller's transaction. */
+function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], keptId: string, now: number) {
+  db().prepare(`INSERT OR REPLACE INTO agent_memory_archive
+    (id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated,archived,reason,kept_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, note.source_conversation_id, note.source_message_id, note.created, note.updated,
+      now, reason, keptId);
+  db().prepare("DELETE FROM agent_memories WHERE id=?").run(note.id);
+}
+/**
+ * Two notes of one bot and scope become one (lib/memory/memoryMerge.ts). Nothing is deleted: a note that is replaced
+ * goes to the archive as it was, with the reason "merged" and the id of the note that stands for it now, so Restore
+ * brings it back.
+ *
+ * - `merged.keep`: one of the two already says everything; it stays as it is and only the other is set aside.
+ * - `merged.key` and `merged.value`: a new note of the agent's replaces both. It has the source of the newer of the
+ *   two and the date the older was first written.
+ *
+ * Null, and nothing changes, when either note is no longer the agent's own note without a copy in project knowledge,
+ * was changed since it was read (`updated`), the two are not of one bot and scope, or a third note has the new name.
+ */
+export function mergeAgentMemories(first: Pick<AgentMemoryEntry, "id" | "updated">, second: Pick<AgentMemoryEntry, "id" | "updated">,
+  merged: { keep: string } | { key: string; value: string }, now = Date.now()): AgentMemoryEntry | null {
+  const text = "keep" in merged ? null : { key: validateNote(merged.key, 100).trim(), value: validateNote(merged.value, 800).trim() };
+  if (text && (!text.key || !text.value)) throw new Error("Memory needs a short key and a fact or preference.");
+  const handle = db();
+  let id: string;
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    const a = movableNote(first.id), b = movableNote(second.id);
+    const stale = !a || !b || a.id === b.id || a.updated !== first.updated || b.updated !== second.updated || a.bot_id !== b.bot_id || a.scope !== b.scope;
+    const taken = !stale && text && handle.prepare("SELECT 1 FROM agent_memories WHERE bot_id=? AND scope=? AND key=? AND id NOT IN (?,?)")
+      .get(a.bot_id, a.scope, text.key, a.id, b.id);
+    if (stale || taken || (!text && ![a.id, b.id].includes((merged as { keep: string }).keep))) { handle.exec("COMMIT"); return null; }
+    if (!text) {
+      id = (merged as { keep: string }).keep;
+      setAside(id === a.id ? b : a, "merged", id, now);
+    } else {
+      id = randomUUID();
+      const newer = a.updated >= b.updated ? a : b;
+      setAside(a, "merged", id, now); setAside(b, "merged", id, now);
+      handle.prepare(`INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
+        VALUES (?,?,?,?,?,'agent',?,?,?,?)`)
+        .run(id, a.bot_id, a.scope, text.key, text.value, newer.source_conversation_id, newer.source_message_id, Math.min(a.created, b.created), now);
+    }
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+  return db().prepare("SELECT * FROM agent_memories WHERE id=?").get(id) as unknown as AgentMemoryEntry;
 }
 /** The notes set aside for a bot in this workspace and for all chats, newest first. */
 export function listArchivedMemories(workspace: string, botId = "spark"): ArchivedMemory[] {

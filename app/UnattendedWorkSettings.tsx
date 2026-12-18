@@ -6,7 +6,8 @@ import type { HarnessSettings } from "@/lib/types";
  * hourly limit: what the limit is for, and whether a scheduled run that stopped may go on once by itself
  * (continueUnattendedRuns; lib/team/scheduledTasks.ts continuation), off unless the user turns it on, and whether the
  * app may change a setting by itself from the experience book (adjustFromExperience; lib/review/selfAdjust.ts), on
- * unless the user turns it off.
+ * unless the user turns it off, and whether the daily upkeep of memory may ask the bot's model to merge notes that say
+ * nearly the same (mergeSimilarNotes; lib/memory/memoryMerge.ts), off unless the user turns it on.
  */
 export default function UnattendedWorkSettings({ settings, onChange }: { settings: HarnessSettings; onChange: (settings: HarnessSettings) => void }) {
   return <>
@@ -28,6 +29,15 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
         step lower: Medium, then Low, never Off. You are told each time, your own setting is not rewritten, and Relay takes the change back
         when the runs after it end worse. The changes, with Undo, are in Settings &gt; Diagnostics. Nothing new is changed while work
         without you is paused. On unless you turn it off; off, no such change applies.</small></span>
+    </label>
+    <label className="sp-check-field">
+      <input type="checkbox" checked={settings.mergeSimilarNotes === true} disabled={settings.adjustFromExperience === false}
+        onChange={event => onChange({ ...settings, mergeSimilarNotes: event.target.checked })} />
+      <span>Let the memory upkeep merge similar notes with the bot&apos;s model<small>Once a day, in a quiet moment, Relay may send one
+        short request to a bot&apos;s own model: do these pairs of the bot&apos;s notes say the same? A pair that does becomes one note made
+        only of sentences of the two, word for word, and both go to Settings &gt; Identity &amp; memory, where Restore puts them back. Never
+        a note you wrote. It counts toward the hourly limit above, waits behind your chats, does not run while work without you is paused,
+        and never makes a server on your machines load a model. It needs the switch above. Off unless you turn it on.</small></span>
     </label>
   </>;
 }

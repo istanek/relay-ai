@@ -246,6 +246,9 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   keys are in `config.env` and the encrypted secret store; UI preferences in `lib/storage/uiPreferences.ts`. The changes
   the app made by itself are records laid over those settings, never rewrites of them (`lib/storage/selfAdjustments.ts`).
   A note its daily upkeep of memory sets aside is moved to `agent_memory_archive`, never deleted (`lib/memory/memoryUpkeep.ts`).
+  Where the user turned it on, the upkeep also asks a bot's own model whether two notes say the same and replaces such a pair
+  by one note of their own sentences (`lib/memory/memoryMerge.ts`): the one model request the app makes outside a run,
+  recorded in `upkeep_requests` and counted in the hour of work without the user.
 - **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON

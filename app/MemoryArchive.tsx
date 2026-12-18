@@ -5,6 +5,7 @@ const WHY: Record<ArchivedMemory["reason"], string> = {
   duplicate: "It said the same as a note that was kept",
   unused: "No run was given it for 60 days, and this memory was filling up",
   contradicted: "What a later run found contradicted it",
+  merged: "It said nearly the same as another note, and one note made of their sentences stands for both",
 };
 
 /**
@@ -20,7 +21,9 @@ export default function MemoryArchive({ items, busy, onAct }: { items: ArchivedM
     <p className="sp-modal-note">Once a day Relay sets aside notes the agent wrote that repeat another note, or that no run was given for 60 days
       once a memory holds 70 notes; and after a run, a note of the agent&apos;s that the run&apos;s own evidence contradicted. It never moves a
       note you wrote or one shared with the project, and it deletes nothing: Restore puts a note back as it was. The daily upkeep follows
-      Settings &gt; Agent &gt; Advanced settings &gt; Let Relay adjust itself from experience.</p>
+      Settings &gt; Agent &gt; Advanced settings &gt; Let Relay adjust itself from experience. Where you turned on merging there, two of the
+      agent&apos;s notes that its model found to say the same are here too, and one note made of their own sentences replaced them: to take a
+      merge back, restore both and forget the note that replaced them.</p>
     <div className="sp-memory-list">{items.map(item => <article key={item.id}>
       <header><strong>{item.key}</strong>
         <small>{item.scope === "global" ? "All chats" : "This workspace"} · set aside {new Date(item.archived).toLocaleDateString()}</small></header>

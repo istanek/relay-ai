@@ -146,13 +146,19 @@ try {
   await page.getByText("Advanced settings", { exact: true }).click();
   const maxRounds = page.getByRole("spinbutton", { name: "Tool rounds per attempt (0 = Auto)", exact: true });
   assert.equal(await maxRounds.getAttribute("min"), "0");
+  // The memory upkeep's request to a bot's model is the user's to turn on: off in a fresh profile, kept once saved.
+  const mergeNotes = page.getByRole("checkbox", { name: /^Let the memory upkeep merge similar notes/ });
+  assert.equal(await mergeNotes.isChecked(), false); await mergeNotes.check();
   await maxRounds.fill("17"); await page.getByRole("button", { name: "Save settings", exact: true }).click();
   await page.getByRole("region", { name: "Settings", exact: true }).waitFor({ state: "hidden" });
   assert.equal((await api("/api/agent-settings")).settings.maxRounds, 17);
+  assert.equal((await api("/api/agent-settings")).settings.mergeSimilarNotes, true);
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Agent", exact: true }).click(); await page.getByText("Advanced settings", { exact: true }).click();
   assert.equal(await maxRounds.inputValue(), "17"); await page.getByRole("button", { name: "Restore recommended limits", exact: true }).click(); assert.equal(await maxRounds.inputValue(), "0");
+  assert.equal(await mergeNotes.isChecked(), true, "Restoring the recommended limits is not a decision about memory"); await mergeNotes.uncheck();
   await page.getByRole("button", { name: "Save settings", exact: true }).click(); await page.getByRole("region", { name: "Settings", exact: true }).waitFor({ state: "hidden" });
   assert.equal((await api("/api/agent-settings")).settings.maxRounds, 0);
+  assert.equal((await api("/api/agent-settings")).settings.mergeSimilarNotes, false);
   proof.checks.explicitAndAutomaticAttemptSettingsPersist = true;
   // Deleting a chat that taught the bot something says so, and offers to forget it. A chat that taught nothing goes
   // without a question, as it always has.

@@ -75,6 +75,13 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   they are one file too, they counted as two, so teammates of two chats working in one folder could write it
   together. The name's case and accents are now compared the same way on every system. On Linux, where such names
   are different files, the two take turns.
+- **Notes that say nearly the same can be merged.** The daily upkeep of a bot's memory set aside only notes that
+  repeat another word for word. With **Let the memory upkeep merge similar notes with the bot's model** on (Settings →
+  Agent → Advanced settings; off unless you turn it on), Relay asks the bot's own model once a day about pairs of
+  the bot's notes that share most of their words. A pair that says the same becomes one note made only of sentences
+  of the two, and both go to Settings → Identity & memory, where Restore puts them back. It is the first request
+  Relay sends to a model by itself: it counts toward the hourly limit of work without you, waits behind your chats,
+  and never asks a model that would have to load first. How well a given model does this has not been measured.
 
 ## Published releases
 

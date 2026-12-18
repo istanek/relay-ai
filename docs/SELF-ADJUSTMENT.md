@@ -14,7 +14,7 @@ The owner's rule for changes Relay makes to itself has four tiers (decided 10 De
 | Never | The security modules, approvals, limits, its own permissions | Rule 3 of [AGENTS.md](../AGENTS.md) |
 
 What is built so far is two changes of the first tier: the depth a model thinks at, and the upkeep of the bots'
-memory.
+memory, with a step of that upkeep that asks a model and is off unless you turn it on.
 
 ## The change: a model thinks one step lower
 
@@ -99,9 +99,49 @@ makes no model request.
   contradicted it", so that this change of memory can be taken back too. That check has its own switch (automatic
   learning, for each bot) and is not part of the daily pass.
 
-What it cannot do yet: merge notes that say nearly the same in different words, or retire a note a newer one
-contradicts. Both need a model's reading. "Supplied to a run" is read from the runs that are still kept: a note
-last supplied in a chat you deleted looks unused.
+What it cannot do: retire a note a newer one contradicts. "Supplied to a run" is read from the runs that are still
+kept: a note last supplied in a chat you deleted looks unused.
+
+## Merging notes that say nearly the same: one request to the bot's model, off unless turned on
+
+Two notes that say the same in different words are not a repeat by the rule above, and both keep a place. Telling
+that they say the same needs a reading, so this step is the first request Relay sends to a model by itself, outside
+any run (`lib/memory/memoryMerge.ts`). It is yours to turn on: **Settings → Agent → Advanced settings → Let the
+memory upkeep merge similar notes with the bot's model** (`mergeSimilarNotes`). It also needs **Let Relay adjust
+itself from experience**, the switch of the upkeep itself.
+
+- **Which notes.** Notes the agent wrote that have no copy in the project's shared knowledge. Two of one bot and one
+  scope are a pair when they share at least half of their words: the words both have, over the words either has.
+  The measure and the half are a choice, not a finding. A note is in one pair a pass.
+- **One request a pass.** After the daily pass, for the bot and scope with the most pairs whose model can answer
+  now: one bounded request without tools, to that bot's own connection and model, with the two texts of each pair
+  and nothing else. A merge is one of the pass's five changes, so a day on which the rules moved five notes asks
+  nothing.
+- **Only the notes' own sentences.** The model answers with the text that could stand for both notes. Every sentence
+  of it must be a sentence of one of the two, apart from case, spacing and closing punctuation, and what is saved is
+  put together from the notes' own sentences. A sentence the answer leaves out must share half of its words with a
+  sentence it keeps; otherwise a fact was dropped. An answer that fails either test, is longer than a note may be,
+  or names a pair it was not asked about, changes nothing.
+- **Nothing is deleted.** Both notes go to the archive with the reason "merged" and the note that stands for them.
+  Where one of the two already says it all, that note stays as it is and only the other is set aside. Otherwise a
+  new note replaces both, named after both ("newer / older"), so **Restore** puts each note back under its own name;
+  to take a merge back, restore both and forget the note that replaced them.
+- **A pair is asked about once.** A pair the model left alone, or whose answer was refused, is not asked about again
+  until one of its notes changes. A request that failed, or an answer that is not what was asked for, is asked again
+  on a later day.
+- **When it does not ask.** The switch off, the upkeep's switch off, work without you paused or its hour full, a run
+  working, a bot without a connection and model of its own, and a model that would have to load first. A server on
+  this machine or network is asked only when it lists the model and does not list it as sleeping, unloaded or
+  loading. An Ollama server is never asked: its list names what is installed, not what is loaded. A server that
+  lists a model it has not loaded without saying so cannot be told apart.
+- **How it is counted.** The request waits behind every request someone is waiting for, as a scheduled run's does,
+  and counts toward the hourly limit of work without you. It is recorded without a run, as `memory_maintenance`,
+  with the connection, the model, the tokens the server reported and how it failed; no prompt and no answer
+  (`upkeep_requests`, `lib/team/taskCoordinator.ts`; `withUpkeepUsage`, `lib/team/taskUsageContext.ts`).
+- **You are told** by a notification that says how many pairs, and no word of any note.
+
+Not measured: whether a given model copies sentences word for word often enough for this to merge anything, and
+whether half of the words picks the right pairs. No request to a real model was made for it.
 
 ## The switch, and what stops it
 
@@ -140,6 +180,8 @@ repeat it.
 | The level a run uses | `lib/models/modelReasoning.ts` (`runReasoning`) |
 | The scheduler's call | `lib/team/scheduledTasks.ts` (`tickTasks`) |
 | The upkeep of memory: its rules and the daily pass | `lib/memory/memoryUpkeep.ts` |
+| The upkeep's model step: pairs, the request, what an answer may change | `lib/memory/memoryMerge.ts` |
+| A request the app makes outside a run: its queue class and its record | `lib/team/taskUsageContext.ts` (`withUpkeepUsage`), `lib/team/taskCoordinator.ts` (`upkeep_requests`) |
 | The archive: setting a note aside, restoring, deleting | `lib/memory/agentMemory.ts` (`agent_memory_archive`), `app/MemoryArchive.tsx`, the memory route |
 | The list and the switch in Settings | `app/SelfAdjustments.tsx`, `app/UnattendedWorkSettings.tsx`; Undo and Forget go through the tasks route, with Pause and Stop everything |
 
@@ -160,3 +202,11 @@ against a workspace's; the unused rule at, under and over seventy notes; five no
 restored unchanged; that only an agent's unshared note can be set aside; Restore refused instead of overwriting; a
 source chat deleted meanwhile, and a chat forgotten on purpose; the recall records; the pass, its notice and the
 memory file; the daily tick with a working run, the pause and the switch; and the Settings route.
+
+`tests/memory-merge.test.mjs`, with a scripted model: the measure and the sentences; which notes pair; what an answer
+for a pair amounts to (a note kept, a merge in the notes' own wording, a word of the model's own, a dropped fact, too
+long, empty); a merge with its archive rows, notification, recorded request and Restore; the same input twice; a pair
+asked about once; an answer that is no JSON and a request the server fails; a note changed while the model answered;
+five pairs a pass and what the day's rules leave; the switch, the pause and the full hour; a model that would have to
+load, a bot without a model, a working run, a server that is down; another bot's pairs; the tick; the settings route.
+`tests/upkeep-requests.test.mjs`: the record of such a request, its count in the hour, and its place in the queue.

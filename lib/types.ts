@@ -170,6 +170,12 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
    */
   adjustFromExperience: boolean;
   /**
+   * The daily upkeep of memory may ask the bot's own model whether two notes that share most of their words say the
+   * same, and replace such a pair by one note made of their own sentences (lib/memory/memoryMerge.ts). The app sends a
+   * request to the user's model by itself with it, so it is off unless the user turns it on.
+   */
+  mergeSimilarNotes: boolean;
+  /**
    * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
    */
