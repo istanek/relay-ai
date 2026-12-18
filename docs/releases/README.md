@@ -158,6 +158,15 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   output has an escape, another result of the run than the one named, and, for a lesson in the model's own words,
   two exact parts joined by "...". All of this comes from a trial of the lesson check on a real model, described in
   [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **Relay keeps the request at which a response went wrong.** When a model spends its whole response limit on
+  thinking, an answer or a tool call is cut off at the limit, or an answer is held back because the task was not
+  finished, the run goes on as before. Relay now also keeps
+  the request that led there: the whole request as it was sent, with the keys it knows masked, as a file in its own
+  folder on this computer. It keeps the newest 40 and none longer than 30 days, a deleted chat takes its own with
+  it, and none is kept of a chat with Google sources. Keeping one sends nothing anywhere. These are the cases on
+  which a change of the app's own settings can later be tried before it is made, and a developer can send one again
+  with `scripts/request-replay.mjs`. Turning off **Let Relay adjust itself from experience** removes them within a
+  day. The details are in [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
 
 ## Published releases
 

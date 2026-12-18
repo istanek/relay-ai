@@ -250,6 +250,27 @@ The book is read on the scheduler's tick: a minute after the app starts, then ev
 through once a day, never in the first ten minutes after the app starts; the date is stored, so a restart does not
 repeat it.
 
+## Recorded moments: the request a guard acted on
+
+The experience book counts that a guard of the run loop acted. A recorded moment is the case itself: the request the
+run had sent when a guard acted on the response to it (`lib/review/recordedMoments.ts`). It is the first
+step toward the second tier, trying a change before it is made: `scripts/request-replay.mjs` can send a moment again,
+as it was and with a change ([AGENT-BENCHMARK.md](AGENT-BENCHMARK.md)). Nothing in the app tries anything yet, and
+keeping a moment sends no request.
+
+| | |
+|---|---|
+| Which responses | Those the output recovery acted on: the limit spent on thinking (`reasoning`), an answer cut off (`prose`), a tool call cut off (`tool`), a thought ended at the app's thinking limit (`thinking-limit`). And an answer the app held back because the task was not finished (`completion-blocked`). Only on connections of the OpenAI-compatible kind, which is what the replay sends to. |
+| What is kept | The request as it went over the wire (messages, persona, tools, model, limits), with the keys Relay knows masked, and which run, chat, bot, connection, model and guard it is of. Never a header, so never a key, and never the response. |
+| Where | One file a moment in the folder `moments` of the agent's home, in the format of `scripts/request-recorder.mjs`. Not in the database. |
+| How many | The newest 40, none older than 30 days, and none of a request over 1.5 million characters. |
+| When it goes | With its chat when the chat is deleted. With its run when an exchange is taken back, at the next daily pass at the latest. All of them within a day of turning the switch off. |
+| When none is kept | While **Let Relay adjust itself from experience** is off, and for a chat with Google sources. |
+
+The run loop only marks the request, which is held in memory with the last request of four runs
+(`lib/models/sentRequest.ts`). The scheduler's tick writes the file within seconds, so a moment marked just before
+the app closes is lost. The tests are in `tests/recorded-moments.test.mjs`.
+
 ## What it cannot do
 
 - It reads counts, not causes. A model that got hard tasks spends more responses thinking; lowering its cap bounds

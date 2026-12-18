@@ -258,6 +258,11 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON
   run summary users share.
+- **Recorded moments.** The request a run had sent when a guard acted on the response to it (a lost or cut-off
+  response, an answer held back as unfinished) is kept as a
+  file in the folder `moments` of the agent's home, not in the database: the newest 40, for 30 days, gone with their
+  chat (`lib/review/recordedMoments.ts`, written on the scheduler's tick). The provider and the run loop only hand the
+  request over (`lib/models/sentRequest.ts`). [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md), "Recorded moments".
 
 Known debt: many modules run SQL themselves and some create tables lazily (section 13).
 

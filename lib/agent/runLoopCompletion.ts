@@ -22,6 +22,7 @@ import { writtenByRun } from "../review/artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
+import { markGuardMoment } from "../models/sentRequest";
 import { usableRequests } from "../team/taskCoordinator";
 import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
@@ -228,6 +229,9 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
     appendRuntimeNote(round.storedId, `TASK NOT FINISHED. ${decision.reason}\nWhat you can do:\n${decision.actions.map(action => `- ${action}`).join("\n")}`);
     ctx.emit({ type: "stage", id: `completion_blocked_${round.storedId}`, label: "Task not finished yet", icon: "chart", state: "warning", detail: decision.reason });
     guardFired(ctx.runId, "completion-blocked", { repeat: count + 1 });
+    // The request the held answer came from is marked for a recorded moment (lib/review/recordedMoments.ts).
+    markGuardMoment(ctx.runId, { conversationId: ctx.conversationId, botId: deps.speaker.bot.id, endpoint: deps.speaker.endpoint.id,
+      model: deps.speaker.model, guard: "completion-blocked", variant: "" });
     return "continue";
   }
   endRun(verdict, "needs_review",

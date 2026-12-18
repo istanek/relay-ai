@@ -28,7 +28,9 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
       <span>Let Relay adjust itself from experience<small>When a model keeps spending whole responses on thinking, new runs of it think one
         step lower: Medium, then Low, never Off. You are told each time, your own setting is not rewritten, and Relay takes the change back
         when the runs after it end worse. The changes, with Undo, are in Settings &gt; Diagnostics. Nothing new is changed while work
-        without you is paused. On unless you turn it off; off, no such change applies.</small></span>
+        without you is paused. While it is on, Relay also keeps the request to which a model&apos;s response was lost, cut off or held
+        back as unfinished, in its own folder on this computer: the newest 40, none longer than 30 days, and a deleted chat takes its own with it. On unless you
+        turn it off; off, no such change applies and the kept requests are removed within a day.</small></span>
     </label>
     <label className="sp-check-field">
       <input type="checkbox" checked={settings.mergeSimilarNotes === true} disabled={settings.adjustFromExperience === false}

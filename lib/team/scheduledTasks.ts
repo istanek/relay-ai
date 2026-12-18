@@ -6,6 +6,7 @@ import { allowedTaskCommands, forgetTaskCommands, releaseTaskCommands, taskComma
 import { storedFiles } from "../tools/taskCommands";
 import { allowedForTask } from "../tools/untrustedContent";
 import { harnessSettings } from "../storage/harnessSettings";
+import { keepRecordedMoments } from "../review/recordedMoments";
 import { appendTaskEvent } from "../storage/taskSchema";
 import { operationsForRun } from "../tools/toolOperations";
 import { continuationBrief } from "../review/reviewPresentation";
@@ -476,6 +477,8 @@ export function tickTasks(now = Date.now()) {
   // The scheduler's tick is the app's regular heartbeat, which is what a daily copy needs: it costs nothing on the
   // ticks where nothing is due, and an app opened once a day keeps a week of its conversations behind it.
   backupDatabaseIfDue(now);
+  // The requests a guard acted on since the last tick become recorded moments (lib/review/recordedMoments.ts).
+  keepRecordedMoments(now, runId => Boolean(getRun(runId)));
   recoverInterruptedRuns();
   expirePendingApprovals(now);
   reconcileTasks();

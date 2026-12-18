@@ -6,7 +6,8 @@
  *   node scripts/request-replay.mjs <recording.json> --to <provider base URL> [--repeat 8] [--variants variants.json]
  *     [--extract tasks.*.bot_id] [--extract-from delegate_tasks] [--model id] [--seconds 300] [--out folder]
  *
- * The recording is a file of scripts/request-recorder.mjs, or a bare request body. --variants names a JSON file of
+ * The recording is a file of scripts/request-recorder.mjs, a recorded moment the app kept by itself
+ * (lib/review/recordedMoments.ts), or a bare request body. --variants names a JSON file of
  * { "name": [transforms] } (scripts/request-replay-core.mjs lists the transforms); without it the recording is sent as
  * it was. --extract reads a path from the arguments of the first tool call (or of the call named by --extract-from), so
  * that a decision such as "which teammate got the task" is counted and not just "it called delegate_tasks".

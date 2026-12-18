@@ -975,6 +975,14 @@ change again until you press **Forget** on its line. The switch is **Settings â†
 settings â†’ Let Relay adjust itself from experience**, on unless you turn it off; off, no such change
 applies. Nothing new is changed while work without you is paused.
 
+While that switch is on, Relay also keeps the request to which a model's response was lost, cut
+off at its limit or held back because the task was not finished: the whole request as it was
+sent, with the keys Relay knows masked, as a
+file in its own folder on this computer. It keeps the newest 40 and none longer than 30 days. A
+deleted chat takes its own with it, and none is kept of a chat that used Google sources. Keeping
+one sends nothing anywhere. They are the cases on which a change can later be tried before Relay
+makes it. Turning the switch off removes them within a day.
+
 **Run details > Jev usage** shows actual Jev requests across the task, including its workers and
 Continue attempts, grouped by purpose. It includes startup routing, retries, provider-reported
 input/output tokens and measured request time. Startup decisions are visible here without newly

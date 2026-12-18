@@ -11,6 +11,7 @@ import { streamAnthropic, completeAnthropic } from "./anthropicChat";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
 import { systemMessagesFirst } from "./messageOrder";
 import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "../team/taskUsageContext";
+import { noteSentRequest } from "./sentRequest";
 import { runActivity } from "../agent/runActivity";
 import { isPortableFixer, portableEndpoint } from "../integrations/portableFixer";
 import { isTaskBudgetError } from "../team/taskCoordinator";
@@ -224,13 +225,19 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       ...(toolDefinitions ? { tools: projected ? compatibleTools!.tools : toolDefinitions } : {}),
       ...reasoningFields(reasoning, known),
     };
+    // The body as it goes over the wire, said once: a run's chat request is also held for the record of a moment a
+    // guard acts on (./sentRequest).
+    const url = `${cfg.endpoint.baseUrl}/chat/completions`, wire = JSON.stringify(body);
     let response: Response;
     log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), reasoningSource: cfg.reasoningSource, maxTokens: cfg.maxTokens });
     try {
-      response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
+      response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, url, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
-        body: JSON.stringify(body), signal,
-      }, () => { if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens, body.reasoning_budget_message); } });
+        body: wire, signal,
+      }, () => {
+        if (stream) noteSentRequest(taskUsageRunId(), url, wire);
+        if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens, body.reasoning_budget_message); }
+      });
     } catch (error) {
       if (isTaskBudgetError(error)) throw error;
       signal?.throwIfAborted();

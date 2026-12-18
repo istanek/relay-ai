@@ -220,6 +220,12 @@ its path, its body as it went on the wire, and the response's status, size and t
 holds the whole conversation, the persona and the tool list, so the folder must be outside
 the repository. No header is ever written, so no key, and no text of an answer.
 
+The app keeps such a file by itself when a guard acts on a response (a lost or cut-off response,
+an answer held back as unfinished): a recorded
+moment, in the folder `moments` of the agent's home ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md),
+"Recorded moments"). It has the same format, so `request-replay.mjs` takes it as it is and the
+proxy is not needed for it.
+
 `scripts/request-replay.mjs` sends one recording again. `--variants` names a JSON file of
 named lists of transforms; without it the recording is sent as it was.
 
