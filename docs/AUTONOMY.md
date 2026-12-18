@@ -392,8 +392,8 @@ A scheduled task is a saved prompt with a bot, a connection and model, a working
 (`lib/team/scheduledTasks.ts`). At most 100 are kept.
 
 **Creating one.** In the **Tasks** panel, or by a bot with `schedule_task` (`lib/team/agentScheduling.ts`). The tool
-joins a chat's catalog once the conversation mentions later or recurring work, or asks for a new chat
-(`lib/tools/onDemandTools.ts`). A `start_at` of `"now"` makes a one-time task that is due at once: this is how a bot
+joins a chat's catalog once the conversation mentions later or recurring work, a time from now or a named day ("in
+two hours", "za dvě minuty", "v pondělí"), or asks for a new chat (`lib/tools/onDemandTools.ts`). A `start_at` of `"now"` makes a one-time task that is due at once: this is how a bot
 opens a new chat, and that chat's run is a scheduled run in every respect. With `in_this_chat` the task runs in the
 chat it is scheduled from (below, **A task that keeps to one chat**); only the bot's own task can. It
 always waits for the user's confirmation; the card shows the owner, the timing, the first run, the model and the full
