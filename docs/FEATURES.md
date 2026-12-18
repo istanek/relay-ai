@@ -748,6 +748,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   nothing. It never touches a note you wrote, asks about at most five pairs a day, counts toward
   the hourly limit of work without you, waits behind your chats, does not run while that work is
   paused, and never asks a model that a server on your machines would have to load first.
+  A note made of two belongs to every chat its sentences came from. Deleting any of those chats
+  with **Also forget what was learned here** removes it, also from the backups if you remove the
+  chat from them, and what the other chats taught returns from that list to the bot's notes, or
+  stays in the list while a note of the same name exists or the memory is full.
 
 If historical notes and task journals prevent the current request from fitting,
 the app leaves those excerpts out of the prompt and tells the agent how to retrieve

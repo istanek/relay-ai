@@ -253,7 +253,11 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   A note its daily upkeep of memory sets aside is moved to `agent_memory_archive`, never deleted (`lib/memory/memoryUpkeep.ts`).
   Where the user turned it on, the upkeep also asks a bot's own model whether two notes say the same and replaces such a pair
   by one note of their own sentences (`lib/memory/memoryMerge.ts`): the one model request the app makes outside a run,
-  recorded in `upkeep_requests` and counted in the hour of work without the user.
+  recorded in `upkeep_requests` and counted in the hour of work without the user. Such a note has every chat it was
+  merged from on record (`agent_memory_sources`). What a chat taught, and what "Delete and forget" removes, is read
+  and written in one place for the database and for a backup being cleaned (`conversationLessons` and `lessonForgets`
+  in `lib/storage/db.ts`): a merged note goes with any of its chats, and the other chats' own notes return from the
+  archive.
 - **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON
