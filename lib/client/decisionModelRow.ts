@@ -2,7 +2,7 @@
  * What a decision model's row in Local models shows (app/DecisionModelControl.tsx): its one control, and the reason
  * beneath it when there is one. It follows from the state of the app's decision server as the row last read it
  * (lib/review/jevLocalServer.ts, which is about one file at a time), from the row's own action while that is on its
- * way, and from what that action was answered when it failed.
+ * way, and from what the row keeps of that action when it failed (actionFailure).
  *
  * This module imports nothing, so that the tests can ask it what a row shows without a browser.
  */
@@ -22,4 +22,14 @@ export function decisionRow(file: string, decision: DecisionRead | null, busy: D
   const control = busy === "decision_stop" || (mine && decision?.stopping) ? "stopping"
     : busy === "decision_start" || (mine && decision?.starting) ? "starting" : mine && decision?.running ? "running" : "idle";
   return { control, problem: failure || (mine && !decision?.running ? decision?.error : "") || "" };
+}
+
+/**
+ * What the row keeps of its own action once that has ended: nothing when it went well, the reason it was answered
+ * when it failed, and that the app could not be reached when there was no answer (`answer` is null).
+ */
+export function actionFailure(action: DecisionAction, answer: { ok: boolean; error?: string } | null): string {
+  if (!answer) return "The decision model could not be reached.";
+  if (answer.ok) return "";
+  return answer.error || (action === "decision_stop" ? "The decision model could not be stopped." : "The decision model could not be started.");
 }

@@ -1,12 +1,12 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { decisionRow, type DecisionAction, type DecisionRead } from "@/lib/client/decisionModelRow";
+import { actionFailure, decisionRow, type DecisionAction, type DecisionRead } from "@/lib/client/decisionModelRow";
 
 /**
  * Run and Stop on a decision model's row in Local models. Such a model does not chat: the app runs it beside the chat
  * model, in a process of its own, for Jev (lib/review/jevLocalServer.ts). The row asks for that server's state by
- * itself every few seconds while it is shown, so the page keeps no state for it. What it shows for that state is
- * decided in lib/client/decisionModelRow.ts.
+ * itself every few seconds while it is shown, so the page keeps no state for it. What it shows for that state, and
+ * what it keeps of an action that failed, is decided in lib/client/decisionModelRow.ts.
  *
  * A Stop waits until the server's process has ended, which can take seconds, and fails when it has not: the row then
  * shows the model as running again, with the reason and Stop to press once more.
@@ -32,9 +32,8 @@ export default function DecisionModelControl({ file, name }: { file: string; nam
         body: JSON.stringify(action === "decision_start" ? { action, file } : { action }) });
       const data = await response.json();
       if (data.decision) setDecision(data.decision);
-      const fallback = action === "decision_stop" ? "The decision model could not be stopped." : "The decision model could not be started.";
-      if (!response.ok) setFailure(data.error || fallback);
-    } catch { setFailure("The decision model could not be reached."); }
+      setFailure(actionFailure(action, { ok: response.ok, error: data.error }));
+    } catch { setFailure(actionFailure(action, null)); }
     finally { setBusy(""); }
   };
   const { control, problem } = decisionRow(file, decision, busy, failure);

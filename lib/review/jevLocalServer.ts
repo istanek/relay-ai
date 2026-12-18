@@ -100,6 +100,12 @@ const running = () => {
 };
 const address = () => `http://127.0.0.1:${state().port}/v1`;
 
+/** The process `pid` is known to have ended, by its exit or by a stop that saw it gone: the state forgets it. */
+function ended(pid: number | null | undefined) {
+  const current = state();
+  if (current.pid === pid) Object.assign(current, { pid: null, port: null });
+}
+
 /** The decision models among the local files. The folders are read again at most every thirty seconds unless asked. */
 export function decisionModels(fresh = false): LocalModel[] {
   const current = state();
@@ -180,7 +186,7 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
   let said = "", exited = false;
   child.stderr?.on("data", chunk => { said = (said + String(chunk).replace(COLOUR, "")).slice(-2000); });
   child.once("error", () => { exited = true; });
-  child.once("exit", () => { exited = true; if (state().pid === child.pid) Object.assign(state(), { pid: null, port: null }); });
+  child.once("exit", () => { exited = true; ended(child.pid); });
   Object.assign(current, { pid: child.pid ?? null, file: model.file, port, alias: model.name, error: null });
   log("info", "jev.local_server", { state: "starting", model: model.name, port });
   // A server that fails its start is told to end and is not one that serves. Its process id stays in the state until
@@ -269,13 +275,13 @@ async function end(): Promise<{ stopped: boolean }> {
   if (current.starting) await current.starting.catch(() => {});
   // Read only now: the start that was under way has settled, and the state names the process it spawned, if any.
   const pid = current.pid;
-  if (!isAlive(pid)) { Object.assign(current, { pid: null, port: null }); return { stopped: false }; }
+  if (!isAlive(pid)) { ended(pid); return { stopped: false }; }
   if (!(await endProcess(pid!))) {
     log("warn", "jev.local_server", { state: "not_stopped", pid });
     throw new Error(NOT_STOPPED);
   }
   // The child's exit may have cleared the state already; this stop forgets only the process it saw end.
-  if (current.pid === pid) Object.assign(current, { pid: null, port: null });
+  ended(pid);
   log("info", "jev.local_server", { state: "stopped" });
   return { stopped: true };
 }
