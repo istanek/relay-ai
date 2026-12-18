@@ -18,7 +18,7 @@ import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSett
 import { RunProgress } from "../lib/agent/runProgress.ts";
 import { dispatchToolCall } from "../lib/agent/runLoopDispatch.ts";
 import { BROWSER_COMMAND_HINT } from "../lib/integrations/browserGuidance.ts";
-import { UNDECLARED_OUTPUTS_HINT, unresolvedArtifactScope } from "../lib/review/artifactRegistry.ts";
+import { UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../lib/review/artifactRegistry.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -95,6 +95,25 @@ test("the text a model reads is pinned, and it stands before the browser hint wh
   const both = await run(say("agent-browser open index.html"));
   assert.equal(both.result.undeclaredOutputs, UNDECLARED_OUTPUTS_HINT); assert.equal(both.result.hint, BROWSER_COMMAND_HINT);
   assert.deepEqual(Object.keys(both.result).slice(-2), ["undeclaredOutputs", "hint"]);
+});
+
+test("while the scope stays open, the result of another tool reminds of it; a command that gave its outputs and verify_task do not", async () => {
+  assert.equal(UNDECLARED_OUTPUTS_REMINDER, "An earlier command or MCP call in this run gave no outputs, so a final answer is not accepted yet."
+    + " Before answering, call verify_task with outputs: the files it delivered, or [] if it delivered none.");
+  const { runId, run, call } = dispatcher();
+  // Nothing is open before a command left its outputs out.
+  const before = await call("list_files", { path: "." });
+  assert.equal(before.state, "done"); assert.equal("undeclaredOutputs" in before.result, false);
+  assert.equal((await run(say("no outputs named"))).result.undeclaredOutputs, UNDECLARED_OUTPUTS_HINT);
+  // The trial's case: the model lists the folder next, and would answer from that result.
+  const later = await call("list_files", { path: "." });
+  assert.equal(later.state, "done"); assert.equal(later.result.undeclaredOutputs, UNDECLARED_OUTPUTS_REMINDER);
+  assert.deepEqual(Object.keys(later.result).slice(-1), ["undeclaredOutputs"], "after the tool's own fields");
+  assert.equal("undeclaredOutputs" in (await run(say("outputs named"), { outputs: [] })).result, false, "a command that gave its outputs is not told");
+  assert.equal(unresolvedArtifactScope(runId), true);
+  const declared = await call("verify_task", { outputs: [] });
+  assert.equal(declared.result.passed, true, JSON.stringify(declared.result)); assert.equal("undeclaredOutputs" in declared.result, false);
+  assert.equal("undeclaredOutputs" in (await call("list_files", { path: "." })).result, false, "nothing is open any more");
 });
 
 test("nothing is said where no answer would be held: a role that verifies no files, and a bot that cannot call verify_task", async () => {
