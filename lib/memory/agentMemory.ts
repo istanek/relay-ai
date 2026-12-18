@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { conversationLessons, db, dbPath, getConversation, getRun, getSetting, lessonCount, lessonForgets, listMessages, listRuns, setSetting,
-  type MessageRow } from "../storage/db";
+import { MEMORY_SCOPE_NOTES, archivedNoteReturns, conversationLessons, db, dbPath, getConversation, getRun, getSetting, lessonCount, lessonForgets,
+  listMessages, listRuns, setSetting, type MessageRow } from "../storage/db";
 import type { AgentMemoryEntry } from "../types";
 import { botToolText } from "../team/botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -92,7 +92,8 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
   const scope = input.scope === "global" ? "global" : scopeFor(workspace);
   const previous = db().prepare("SELECT * FROM agent_memories WHERE bot_id = ? AND scope = ? AND key = ?").get(botId, scope, key) as AgentMemoryEntry | undefined;
   if (previous && input.expectedUpdated !== previous.updated) throw new Error("This memory already exists or changed. List it and pass expected_updated to replace it.");
-  if (!previous && (db().prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id = ? AND scope = ?").get(botId, scope) as { n: number }).n >= 100) throw new Error("This bot's memory scope is full (100 notes). Consolidate or forget older notes first.");
+  const inScope = () => (db().prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id = ? AND scope = ?").get(botId, scope) as { n: number }).n;
+  if (!previous && inScope() >= MEMORY_SCOPE_NOTES) throw new Error("This bot's memory scope is full (100 notes). Consolidate or forget older notes first.");
   const id = previous?.id ?? randomUUID(), now = Math.max(Date.now(), (previous?.updated ?? 0) + 1);
   const message = source ? [...listMessages(source.conversationId)].reverse().find(row => row.role === "user" && (!source.runId || row.run_id === source.runId)) : null;
   db().prepare(`INSERT INTO agent_memories(id, bot_id, scope, key, value, author, source_conversation_id, source_message_id, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -260,16 +261,11 @@ export function restoreAgentMemory(id: string, workspace: string, botId = "spark
     if (handle.prepare("SELECT 1 FROM agent_memories WHERE bot_id=? AND scope=? AND key=?").get(bot, note.scope, note.key)) {
       throw new Error(`A note named "${note.key}" exists now. Rename or forget it first, then restore this one.`);
     }
-    if ((handle.prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id=? AND scope=?").get(bot, note.scope) as { n: number }).n >= 100) {
+    const inScope = handle.prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id=? AND scope=?").get(bot, note.scope) as { n: number };
+    if (inScope.n >= MEMORY_SCOPE_NOTES) {
       throw new Error("This bot's memory scope is full (100 notes). Forget a note first, then restore this one.");
     }
-    // A source that is gone since is no source: the columns reference rows that must exist.
-    const there = (table: "conversations" | "messages", row: string | null) => row && handle.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(row) ? row : null;
-    const chat = there("conversations", note.source_conversation_id), message = chat ? there("messages", note.source_message_id) : null;
-    handle.prepare(`INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`)
-      .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, chat, message, note.created, note.updated);
-    handle.prepare("DELETE FROM agent_memory_archive WHERE id=?").run(id);
+    for (const { sql, params } of archivedNoteReturns(id)) handle.prepare(sql).run(...params);
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   exportAgentMemories(bot);

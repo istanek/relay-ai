@@ -753,6 +753,26 @@ export function lessonForgets(lessons: ConversationLessons): SqlStatement[] {
 export const lessonCount = (lessons: ConversationLessons): number =>
   lessons.notes.length + lessons.aside.length + new Set(lessons.procedures.map(row => row.id)).size + lessons.shared.length;
 
+/** The most notes a bot keeps in one scope: for one workspace, or for all chats (lib/memory/agentMemory.ts). */
+export const MEMORY_SCOPE_NOTES = 100;
+
+/**
+ * A note that was set aside goes back into memory as it was (restoreAgentMemory in lib/memory/agentMemory.ts), as plain
+ * statements for the caller's transaction. Nothing is overwritten and no scope is overfilled: while a note of its key
+ * exists or its scope is full, neither statement changes anything and the note stays set aside. A source that is gone
+ * since is no source: the columns reference rows that must exist.
+ */
+export function archivedNoteReturns(id: string): SqlStatement[] {
+  return [
+    { sql: `INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
+      SELECT a.id,a.bot_id,a.scope,a.key,a.value,a.author,c.id,m.id,a.created,a.updated FROM agent_memory_archive a
+      LEFT JOIN conversations c ON c.id=a.source_conversation_id LEFT JOIN messages m ON m.id=a.source_message_id AND c.id IS NOT NULL
+      WHERE a.id=? AND NOT EXISTS (SELECT 1 FROM agent_memories n WHERE n.bot_id=a.bot_id AND n.scope=a.scope AND n.key=a.key)
+        AND (SELECT count(*) FROM agent_memories n WHERE n.bot_id=a.bot_id AND n.scope=a.scope) < ${MEMORY_SCOPE_NOTES}`, params: [id] },
+    { sql: "DELETE FROM agent_memory_archive WHERE id=? AND EXISTS (SELECT 1 FROM agent_memories n WHERE n.id=agent_memory_archive.id)", params: [id] },
+  ];
+}
+
 /** Deletes a chat family from the live database, inside the caller's transaction, refusing evidence still unresolved. */
 export class ConversationDeletionBlocked extends Error {
   constructor() { super("Review and resolve the operation with an unknown outcome before deleting this conversation."); this.name = "ConversationDeletionBlocked"; }
