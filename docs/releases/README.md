@@ -14,6 +14,14 @@ Changes made after 3.2.0, until the next release:
 - **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
   A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
   **This computer**) and what they do are unchanged.
+- **Relay runs a decision model itself.** Until now Jev could be answered on this computer only by a llama-server
+  you started yourself and whose address you gave. A decision model, such as NVIDIA Nemotron 3.5 Decision, is now
+  downloaded or imported in Local models like any model, shown there as a **Decision model**, and started with
+  **Run** in a server of its own beside the chat model. With **Decision model** set to **This computer** and no
+  address, Jev uses it: Relay starts it when Jev needs it and stops it after ten minutes without a question. A
+  question that finds it still loading waits for it; when it is not ready in time or cannot start, the review goes
+  to TypeSafe if its key is set, as for any local service that does not answer. It needs llama.cpp b13335 or newer
+  and about 9 GB of memory next to the chat model, which Relay does not check before starting it.
 
 ## Published releases
 

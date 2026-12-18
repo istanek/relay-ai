@@ -26,7 +26,16 @@ set with `TYPESAFE_BASE_URL`, which must be HTTPS unless it is localhost.
 
 The service can instead be a decision model on this computer (Settings, Decision model: This computer; `jevService`
 and `jevLocalUrl` in the harness settings, `lib/review/jevService.ts`). It is a llama-server that serves the same
-`/v1/systemone` request and answer: llama.cpp's decision models, for example NVIDIA Nemotron 3.5 Decision 8B. Its address must be on this computer. It gets no key and no pinned model: the server
+`/v1/systemone` request and answer: llama.cpp's decision models, for example NVIDIA Nemotron 3.5 Decision 8B. Its address must be on this computer.
+With no address given, the app runs the decision model it finds among the local model files itself
+(`lib/review/jevLocalServer.ts`): a GGUF whose header has a key ending in `.decision.type`. It is a second
+llama-server, never the chat model's, on a free port of this computer, started with the flags the model was measured
+with (`-ngl 99 -fa on -c 32768 -b 32768 -ub 32768 -np 1`: the model is not causal and reads a question's whole
+prompt in one batch). It is started by **Run** on the model's row in Local models, once after the app starts when
+Jev is on, and by a question that finds it not running, which waits for it within its own time limit; it is stopped
+after ten minutes without a question, by **Stop** and when the app quits. After a start the server must list the
+model, and where it says what it puts out, that must include `decisions`. A model that is not ready in time or
+cannot start is a local service that did not answer, with what follows from that below. It gets no key and no pinned model: the server
 answers with the model it loaded, and the review records that name. The questions, thresholds and routing are the
 same as for TypeSafe. When it does not answer and a TypeSafe key is set, TypeSafe is asked the same masked request
 with its pinned model, and the review's advisory says that TypeSafe reviewed it (the owner's choice of 2026-12-16); a
