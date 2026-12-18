@@ -107,6 +107,9 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   card, its answer only said so, and Jev's final review read that as an answer that does not address the request:
   the chat showed **Review needed**. Such an answer is no longer sent to the final review and shows **Jev: Not
   checked**; the work itself is reviewed when the task runs. A schedule you declined is reviewed as before.
+- **File names and identifiers stand out in answers.** Inline code in an answer had only a faint grey background
+  and was easy to miss in a sentence. It is now tinted orange and outlined, in every theme (a darker orange on the
+  light one, for contrast). Code blocks are unchanged.
 
 ## Published releases
 
