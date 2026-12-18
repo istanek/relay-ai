@@ -88,6 +88,31 @@ test("a newer build is an update, the same build is not, and an unreadable catal
   delete globalThis.sparkRuntimeCatalog;
 });
 
+// The owner's Advanced page on 2026-12-18 said "newest build unknown offline" with the network up: GitHub had refused
+// this address after sixty requests in an hour, and the line had one sentence for every failure.
+test("when the newest build cannot be read, the status says why", async () => {
+  on("win32");
+  installed({ release: "b12987", arch: "arm64", backend: "cuda-13.5", installed: Date.now() });
+  const fetched = globalThis.fetch;
+  cleanups.push(() => { globalThis.fetch = fetched; delete globalThis.sparkRuntimeCatalogWhy; delete globalThis.sparkRuntimeCatalogFailed; });
+  const reset = String(Math.ceil((Date.now() + 5 * 60_000) / 1000));
+  globalThis.fetch = async () => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset } });
+  const limited = await runtimeUpdateStatus();
+  assert.equal(limited.latest, null); assert.equal(limited.updatable, false);
+  assert.match(limited.unknown, /^GitHub is rate-limiting this machine; it resets in about [56] minutes\.$/);
+  // The page asks every few seconds: a read that just failed stands, and only Check again asks GitHub at once.
+  let asked = 0;
+  globalThis.fetch = async () => { asked++; throw new TypeError("fetch failed"); };
+  assert.match((await runtimeUpdateStatus()).unknown, /rate-limiting/); assert.equal(asked, 0, "not asked again within the minute");
+  assert.equal((await runtimeUpdateStatus(undefined, true)).unknown, "GitHub could not be reached."); assert.equal(asked, 1);
+  globalThis.fetch = async () => new Response("{}", { status: 502 });
+  assert.match((await runtimeUpdateStatus(undefined, true)).unknown, /^The download returned HTTP 502\./);
+  // A read that works says nothing of the kind, and an earlier reason does not outlive it.
+  globalThis.sparkRuntimeCatalog = { at: Date.now(), release: "b13400", backend: "cuda-13.5" };
+  const known = await runtimeUpdateStatus();
+  assert.equal(known.updatable, true); assert.equal("unknown" in known, false);
+});
+
 test("the build offered is one this machine could actually install", () => {
   // latestRuntime answers from the same chooser as the installer, so "newer available" never names a build
   // with no asset for this architecture and driver.

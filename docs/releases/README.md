@@ -115,6 +115,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   completed run in four taught anything, and a bot with Jev on learned less than one without it. A run Jev could
   not decide is now learned from like a run without Jev. A run Jev found a problem in still teaches nothing. A
   lesson rests on an exact quote of what a tool returned and is marked to be rechecked before it is used.
+- **The engine line says why the newest build is unknown.** Local models > Get models > Advanced said "newest build
+  unknown offline" whenever GitHub could not be asked, also with the network up: GitHub refuses an address after
+  sixty requests in an hour, which a shared office address reaches quickly. The line now says what happened (rate
+  limited and when it resets, not reached, or no build for this machine) and has **Check again**. A check that just
+  failed is not repeated for a minute by itself.
 
 ## Published releases
 
