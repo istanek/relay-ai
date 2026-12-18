@@ -38,6 +38,11 @@ import { registerManagedJev } from "./jevManaged";
  *   once more right before the spawn, and the stop reads the process id only after the start has settled. A process
  *   that is still alive when the wait is over stays in the state: Stop says so and can be pressed again, and Run
  *   starts nothing beside it, because two servers would each hold the model in the GPU's memory.
+ * - **What the state says.** Whether the server serves is one thing and whether its process is still there is
+ *   another. A server that is being stopped is not one to send a question to, and the state says `stopping` for it
+ *   and names its file until the process is gone, so that its row shows what is being done whoever asked for it. A
+ *   model's file counts as in use while a start is under way or the process spawned for it has not been seen to end
+ *   (decisionModelInUse): it is not deleted under a server that may have it open.
  * - **Nothing is started once the app quits.** The quit closes this module before it stops the server. A run that is
  *   still winding down may ask Jev while the server's process ends, or after it: that question gets no address, and
  *   neither Run nor the warm start begins anything. A server started then would be the child of an app that is
@@ -81,8 +86,12 @@ type DecisionState = { pid: number | null; file: string | null; port: number | n
 const shared = globalThis as typeof globalThis & { sparkDecisionServer?: DecisionState; __sparkChatStopDecisionModel?: () => Promise<unknown> };
 const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, port: null, alias: "", starting: null, error: null, used: 0 });
 
-export type DecisionServerState = { running: boolean; starting: boolean; file: string | null; model: string; url: string; error: string | null;
-  models: { file: string; name: string; bytes: number }[] };
+/**
+ * What the row in Local models and the routes read. `running` is a server that serves: questions go to `url`.
+ * `stopping` is a stop under way whose process is still there. `file` is the model this is about.
+ */
+export type DecisionServerState = { running: boolean; starting: boolean; stopping: boolean; file: string | null; model: string; url: string;
+  error: string | null; models: { file: string; name: string; bytes: number }[] };
 
 /** A server that is being stopped is not one to send a question to. When the stop fails it counts as running again, which it is. */
 const running = () => {
@@ -100,11 +109,22 @@ export function decisionModels(fresh = false): LocalModel[] {
 }
 
 export function decisionServerState(fresh = false): DecisionServerState {
-  const current = state(), on = running();
-  // The file is named while it runs or starts, and after a start that failed, so that its row can say why.
-  const active = on || Boolean(current.starting);
-  return { running: on, starting: Boolean(current.starting), file: active || current.error ? current.file : null, model: active ? current.alias : "",
+  const current = state(), on = running(), starting = Boolean(current.starting);
+  // A stop that only waits for a start which has spawned nothing yet has no process to show for itself.
+  const stopping = Boolean(current.stopping) && isAlive(current.pid);
+  // The file is named while it runs, starts or is being stopped, and after a start that failed, so that its row can say why.
+  const active = on || starting || stopping;
+  return { running: on, starting, stopping, file: active || current.error ? current.file : null, model: active ? current.alias : "",
     url: on ? address() : "", error: current.error, models: decisionModels(fresh).map(({ file, name, bytes }) => ({ file, name, bytes })) };
+}
+
+/**
+ * Whether a server of the app's may have the model `file` open: a start is under way, or the process spawned for
+ * it has not been seen to end, whether it serves, is being stopped, or failed its start and was told to end.
+ */
+export function decisionModelInUse(file: string): boolean {
+  const current = state();
+  return current.file === file && (Boolean(current.starting) || isAlive(current.pid));
 }
 
 function freePort(): Promise<number> {

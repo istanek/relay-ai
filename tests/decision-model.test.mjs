@@ -18,6 +18,8 @@ import { jevService } from "../lib/review/jevService.ts";
 import { harnessSettings } from "../lib/storage/harnessSettings.ts";
 import { judgeStart } from "../lib/review/typesafe.ts";
 import { GET as readModels, POST as changeModels } from "../app/api/local-models/route.ts";
+import { POST as changeLibrary } from "../app/api/model-library/route.ts";
+import { decisionRow } from "../lib/client/decisionModelRow.ts";
 import { POST as saveSettings } from "../app/api/agent-settings/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -487,6 +489,77 @@ test("once the app has begun to quit nothing is started: not for a question duri
   assert.equal(ownedPid(), h.children[1].pid); assert.equal(await managedJevAddress(1000), "");
   assert.equal(h.children.length, 2);
   h.exit(h.children[1]);
+});
+
+/** What Delete on a model's row in Local models is answered: the reason of a refusal. */
+async function deletionRefused(file) {
+  const response = await changeLibrary(new Request("http://localhost/api/model-library", { method: "POST", body: JSON.stringify({ action: "delete-model", file }),
+    headers: { "content-type": "application/json", origin: "http://localhost", host: "localhost", "sec-fetch-site": "same-origin" } }));
+  return (await response.json()).error;
+}
+const STOP_FIRST = "Stop the decision model before deleting its files.";
+
+test("a server that is being stopped is said to be, whoever asked: its row shows Stopping…, and its file is not deleted before it has ended", llamaOnly, async () => {
+  const h = setup();
+  await startDecisionServer(h.files[0]);
+  assert.equal(await deletionRefused(h.files[0]), STOP_FIRST, "while it runs");
+  // A stop this row did not ask for, as the idle stop is. The process takes its time to end, as a real one may: here
+  // it ends when the test says so, within the two seconds this stop waits.
+  process.env.LLAMA_STOP_TIMEOUT_MS = "2000"; h.autoExit = false;
+  const stopping = stopDecisionServer();
+  await pause(10);
+  let state = decisionServerState();
+  assert.deepEqual([state.running, state.starting, state.stopping, state.file, state.url], [false, false, true, h.files[0], ""],
+    "the process is alive and the app's, and the state must say what is being done to it");
+  assert.deepEqual(decisionRow(h.files[0], state, "", ""), { control: "stopping", problem: "" });
+  assert.equal(await deletionRefused(h.files[0]), STOP_FIRST, "the server still has the file open");
+  assert.equal(h.children[0].alive, true);
+  // Once it has ended, the row offers Run and this guard no longer stands in the way of Delete. What refuses here is
+  // the library, for another reason: the fixture is a plain file, not a copy the library made.
+  h.exit(h.children[0], null);
+  assert.deepEqual(await stopping, { stopped: true });
+  state = decisionServerState();
+  assert.deepEqual([state.running, state.stopping, state.file], [false, false, null]);
+  assert.deepEqual(decisionRow(h.files[0], state, "", ""), { control: "idle", problem: "" });
+  assert.match(await deletionRefused(h.files[0]), /^Only downloaded or imported copies/);
+  // A stop that fails ends as it began: the server runs, at its address, and its file stays where it is.
+  process.env.LLAMA_STOP_TIMEOUT_MS = "30";
+  assert.equal(await startDecisionServer(h.files[0]), `http://127.0.0.1:${h.children[1].port}/v1`);
+  await assert.rejects(stopDecisionServer(), /did not stop in time/);
+  state = decisionServerState();
+  assert.deepEqual([state.running, state.stopping, state.file], [true, false, h.files[0]]);
+  assert.equal(decisionRow(h.files[0], state, "", "").control, "running");
+  assert.equal(await deletionRefused(h.files[0]), STOP_FIRST);
+  h.exit(h.children[1]);
+});
+
+test("the file of a server that failed its start is not deleted while that server's process is still there", llamaOnly, async () => {
+  const h = setup();
+  h.outputs = ["text"]; h.autoExit = false;
+  await assert.rejects(startDecisionServer(h.files[0]), /does not serve this decision model/);
+  // It does not serve and no stop is under way: its row offers Run again, with the reason.
+  const row = decisionRow(h.files[0], decisionServerState(), "", "");
+  assert.equal(row.control, "idle"); assert.match(row.problem, /does not serve this decision model/);
+  assert.equal(h.children[0].alive, true); assert.equal(ownedPid(), h.children[0].pid);
+  assert.equal(await deletionRefused(h.files[0]), STOP_FIRST, "the process was told to end and has not: it may have the file open");
+  h.exit(h.children[0]);
+  assert.match(await deletionRefused(h.files[0]), /^Only downloaded or imported copies/);
+});
+
+test("a server that a Run of another model replaces shows Stopping… on its own row until it has ended", llamaOnly, async () => {
+  const h = setup({ decisions: 2 });
+  await startDecisionServer(h.files[0]);
+  // The first server takes its time to end; the Run of the second model waits for that end before it spawns anything.
+  process.env.LLAMA_STOP_TIMEOUT_MS = "2000"; h.autoExit = false;
+  const replacing = startDecisionServer(h.files[1]);
+  await pause(10);
+  assert.equal(h.children.length, 1); assert.equal(h.children[0].alive, true);
+  assert.equal(decisionRow(h.files[0], decisionServerState(), "", "").control, "stopping", "the first is being ended, and its row did not ask for that");
+  assert.equal(await deletionRefused(h.files[0]), STOP_FIRST);
+  h.exit(h.children[0], null); h.autoExit = true;
+  assert.equal(await replacing, `http://127.0.0.1:${h.children[1].port}/v1`);
+  const state = decisionServerState();
+  assert.equal(decisionRow(h.files[0], state, "", "").control, "idle"); assert.equal(decisionRow(h.files[1], state, "", "").control, "running");
 });
 
 test("the idle stop of a server that does not end keeps it, and a later tick tries again", llamaOnly, async () => {

@@ -8,14 +8,18 @@
  */
 export type DecisionAction = "decision_start" | "decision_stop";
 /** The part of the decision server's state that a row reads. */
-export type DecisionRead = { running: boolean; starting: boolean; file: string | null; error: string | null };
+export type DecisionRead = { running: boolean; starting: boolean; stopping: boolean; file: string | null; error: string | null };
 /** `control` is what stands on the row: a disabled Stopping… or Starting…, the Running chip with Stop, or Run. */
 export type DecisionRow = { control: "stopping" | "starting" | "running" | "idle"; problem: string };
 
-/** The row of the model `file`. The server's state counts for this row only while it is about this file. */
+/**
+ * The row of the model `file`. The server's state counts for this row only while it is about this file. A stop under
+ * way is shown whoever asked for it, this row, the idle stop or a Run of another model, and comes before a start:
+ * a start that is being stopped is on its way out.
+ */
 export function decisionRow(file: string, decision: DecisionRead | null, busy: DecisionAction | "", failure: string): DecisionRow {
   const mine = decision?.file === file;
-  const control = busy === "decision_stop" ? "stopping" : busy === "decision_start" || (mine && decision?.starting) ? "starting"
-    : mine && decision?.running ? "running" : "idle";
+  const control = busy === "decision_stop" || (mine && decision?.stopping) ? "stopping"
+    : busy === "decision_start" || (mine && decision?.starting) ? "starting" : mine && decision?.running ? "running" : "idle";
   return { control, problem: failure || (mine && !decision?.running ? decision?.error : "") || "" };
 }
