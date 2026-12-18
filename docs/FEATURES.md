@@ -738,11 +738,18 @@ read a web page, search results or an MCP result, the run counts as having read 
 commands and installs wait for your approval unless **Run commands without waiting for me** is on
 for the task.
 
-The same holds for what a bot remembers. Every run is given short excerpts of the bot's two most
-relevant earlier runs in that folder. When a scheduled run is given an excerpt of a run that had
-read a web page, search results or an MCP result, it counts as having read them too, also when it
-reads nothing outside itself: its commands and installs wait for your approval unless that switch
-is on for the task. Chats you start yourself are not affected.
+What a bot remembers is kept out of this. Every run is given short excerpts of the bot's two most
+relevant earlier runs in that folder, and an excerpt of a run that had read a web page, search
+results or an MCP result can repeat what was written there. A scheduled run, and a helper working
+for one, is therefore given excerpts only of runs that could not: runs that read nothing outside,
+in a chat where no earlier run had, and that were not given such an excerpt themselves. A scheduled
+run that reads nothing outside itself runs its commands without waiting. Its notes and learned
+procedures are given as always, and chats you start yourself get the most relevant excerpts as
+before.
+
+One case still waits. When a task or a follow-up runs in a chat where an earlier run was given
+such an excerpt, that chat already holds what the run answered from it. Its commands and installs
+wait for your approval unless that switch is on for the task.
 
 **A task can run only when a folder changed.** A repeating task has **Run only when a folder
 changed** in its editor, with a folder of its workspace, for example `inbox`. At each scheduled
