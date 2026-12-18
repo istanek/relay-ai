@@ -470,9 +470,17 @@ gives the rule up for a whole task; this gives it up for one command at a time, 
 What it does not cover: an allowed command works with what the run made of outside content, so a script that sends
 a summary sends what the page said; a command that downloads (`git pull`, `npm install`, `curl`) brings something
 else on every run, which the card says before the user allows one; a command that names a file and rewrites it
-itself waits each time; and what an allowed command writes is not seen. Two parts of the proposal are not built,
-because the owner has not answered them: a bot proposing commands on the schedule card, and telling a scheduled run
-which commands it is allowed, so a model that writes its command differently still waits.
+itself waits each time; and what an allowed command writes is not seen.
+
+A scheduled run is told its task's allowed commands (owner's word, 2026-12-18: asked "Smí naplánovaný běh dostat ve
+svém zadání seznam příkazů, které má povolené?", he answered "Ano, smí"). Without that a model that wrote its command
+a little differently waited as if nothing were allowed. The run's instruction (`scheduledRunInstruction` in
+`lib/prompt/prompts.ts`) states them as data, each as a JSON string, and says that only a command written exactly so
+runs without waiting. It names only what would run now (`commandsToTell` in `lib/team/scheduledTasks.ts`): not a
+command whose file changed, none under a hold, none in Ask mode and none for an exempted task; at most twelve, and
+not one with a line break or longer than 300 characters. Telling allows nothing, since what runs is decided at the
+call, and a run of a task without such a command reads what it always read. One part of the proposal is not built,
+because the owner has not answered it: a bot proposing commands on the schedule card.
 
 A consultation or a specialist is refused instead of asked and told to hand the address back to its parent. A coding
 worker's request is shown in the coordinator's chat. Rejecting stops the run, as for any other action.

@@ -35,7 +35,10 @@ export type ScheduledRunInfo = { name: string; recurring: boolean; intervalMinut
   /** The run works in a chat that existed before it: the task's own from its earlier runs, or the one it was scheduled from. */
   sameChat?: true;
   /** The run is one of a repeating task that keeps to one chat: it works toward a goal over days and may report it reached. */
-  standing?: true };
+  standing?: true;
+  /** The commands the user allowed the task that run now without waiting after outside content (commandsToTell in
+   * lib/team/scheduledTasks.ts); absent when there is none to tell. */
+  allowedCommands?: string[] };
 /** The tool with which the bot of a repeating task that keeps to one chat tells the user that the task's goal is reached. */
 export const GOAL_TOOL = "report_goal_reached";
 /** What changed in the folder a task watches, as its run is told: names below the folder, at most TRIGGER_NAMES of

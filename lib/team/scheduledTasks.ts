@@ -4,6 +4,7 @@ import { addMessage, createConversation, db, getConversation, getJudgment, getRu
 import { continueCarriedReport, lastDeliveredTaskRun, listMessages, saveCarriedReport } from "../storage/db";
 import { allowedTaskCommands, forgetTaskCommands, releaseTaskCommands, taskCommandHold } from "../storage/db";
 import { storedFiles } from "../tools/taskCommands";
+import { allowedForTask } from "../tools/untrustedContent";
 import { harnessSettings } from "../storage/harnessSettings";
 import { appendTaskEvent } from "../storage/taskSchema";
 import { operationsForRun } from "../tools/toolOperations";
@@ -55,6 +56,32 @@ export function changeTaskCommands(taskId: string, change: { forget: string } | 
     if (!forgetTaskCommands(taskId, change.forget)) throw new Error("This command is no longer on the task's list.");
     if (!allowedTaskCommands(taskId).length) releaseTaskCommands(taskId);
   } else releaseTaskCommands(taskId);
+}
+/** How much of a task's list one run is told: so many commands, none longer than this, and so many characters in all. */
+const TOLD_COMMANDS = 12, TOLD_COMMAND_CHARS = 300, TOLD_CHARS = 1200;
+/**
+ * The commands a run of the task is told it may run without waiting after outside content (the owner's word of
+ * 2026-12-18: asked "Smí naplánovaný běh dostat ve svém zadání seznam příkazů, které má povolené?", he answered "Ano,
+ * smí"). Until then the run did not know its task's list, and a model that wrote its command a little differently
+ * waited as if nothing were allowed.
+ *
+ * Only what would run now, as lib/tools/untrustedContent.ts judges it for this very run: a command bound to another
+ * bot or folder, one whose file changed and all of them under a hold are not told. None in Ask mode, which asks about
+ * every command, and none for a task whose switch lifts the rule. A command with a line break or another control
+ * character, or a long one, stays allowed and is not told: it could not be stated as one plain string. Telling
+ * allows nothing: what runs is still decided at the call.
+ */
+export function commandsToTell(task: Pick<ScheduledTask, "id" | "workspace" | "unattended_commands">, runId: string): string[] {
+  if (task.unattended_commands || harnessSettings().approvalMode !== "auto") return [];
+  const told: string[] = [];
+  let used = 0;
+  for (const { command } of allowedTaskCommands(task.id)) {
+    if (command.length > TOLD_COMMAND_CHARS || /[\u0000-\u001f\u007f]/.test(command)) continue;
+    if (told.length >= TOLD_COMMANDS || used + command.length > TOLD_CHARS) break;
+    if (allowedForTask("run_command", { command }, runId, task.workspace)?.waits !== null) continue;
+    told.push(command); used += command.length;
+  }
+  return told;
 }
 export function taskHistory(id: string) {
   return db().prepare(`SELECT r.* FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 20`).all(id);
@@ -234,6 +261,8 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
     if (report) saveCarriedReport(entry.run.id, report.runId, report.outside);
     const next = recurring && task.enabled && task.next_run <= now ? task.cron ? nextCron(task.cron, task.timezone, now) : now + task.interval_minutes * 60000 : task.next_run;
     db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
+    // Read now that the run is one of the task's runs: the list is judged for this run.
+    const allowed = commandsToTell(task, entry.run.id);
     // The condition's state moves with the claim: what this run is told about is not told again.
     db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0,trigger_state=?,chat_id=? WHERE id=?")
       .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, trigger ? trigger.state : task.trigger_state,
@@ -244,6 +273,7 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
       previousRunAt: previous?.started ?? null,
       ...(trigger ? { trigger: trigger.change ?? trigger.unchanged } : {}),
       ...(report ? { previousReport: { at: report.at, text: report.text, total: report.total } } : {}),
+      ...(allowed.length ? { allowedCommands: allowed } : {}),
       ...(home ? { sameChat: true as const } : {}),
       ...(task.same_chat && recurring ? { standing: true as const } : {}) };
     return { entry, info };
@@ -412,8 +442,10 @@ function continueTask(task: ScheduledTask, run: AgentRun): boolean {
   log("info", "task.continued", { taskId: task.id, runId: entry.run.id, after: run.id, ended: run.status });
   const before = db().prepare(`SELECT r.started FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id
     WHERE t.task_id=? AND r.started<? ORDER BY r.started DESC LIMIT 1`).get(task.id, run.started) as { started: number } | undefined;
+  const allowed = commandsToTell(task, entry.run.id);
   launchRun(task.id, entry, { name: task.name, recurring: Boolean(task.cron || task.interval_minutes), intervalMinutes: task.interval_minutes, cron: task.cron,
-    timezone: task.timezone, startedAt: entry.run.started, previousRunAt: before?.started ?? null }, true);
+    timezone: task.timezone, startedAt: entry.run.started, previousRunAt: before?.started ?? null,
+    ...(allowed.length ? { allowedCommands: allowed } : {}) }, true);
   return true;
 }
 

@@ -592,8 +592,10 @@ Between the two you can allow a task single commands. When a scheduled run waits
 only because it has read outside content, and you use Auto mode, the card has a third answer,
 **Approve and allow for this task**. From then on that task's runs run that exact command without
 waiting after they read outside content. Any other command, and the same command written
-differently, still waits. The task's card in Tasks lists them under **Allowed commands**, where
-**Remove** takes one off, also while the task runs. What keeps an allowed command the one you saw:
+differently, still waits. So that the bot does write it the same way, each run of the task is told
+which commands it may run like this. The task's card in Tasks lists them under **Allowed
+commands**, where **Remove** takes one off, also while the task runs. What keeps an allowed
+command the one you saw:
 
 - It stays bound to the files it names in the task's folder. If one of them changes, the command
   waits again and the card names the file.
