@@ -38,6 +38,11 @@ import { registerManagedJev } from "./jevManaged";
  *   once more right before the spawn, and the stop reads the process id only after the start has settled. A process
  *   that is still alive when the wait is over stays in the state: Stop says so and can be pressed again, and Run
  *   starts nothing beside it, because two servers would each hold the model in the GPU's memory.
+ * - **Nothing is started once the app quits.** The quit closes this module before it stops the server. A run that is
+ *   still winding down may ask Jev while the server's process ends, or after it: that question gets no address, and
+ *   neither Run nor the warm start begins anything. A server started then would be the child of an app that is
+ *   exiting, and on Windows a child does not end with its parent: it would keep the model in the GPU's memory and
+ *   the next launch of the app would start a second one beside it.
  *
  * Not done here: no memory check before a start (the chat model's Load has none either; the download shows the fit),
  * nothing remembers across restarts which of several decision models was last run, and a server that does not end
@@ -54,6 +59,8 @@ const STOPPED = "The decision model was stopped while it was starting.";
 const NOT_STOPPED = "The decision model did not stop in time. Press Stop again.";
 /** What a start says that would have put a second server beside one that did not end. */
 const NOT_REPLACED = "The previous decision model server did not stop in time. A second one was not started; run the model again to retry.";
+/** What a start says after the app has begun to quit. */
+const CLOSING = "The decision model was not started, because the app is closing.";
 /**
  * The first official llama.cpp build that knows a decision type, where that is known. The owner's own engine, b12987,
  * answered "unsupported decision model type: nvidia-nemotron-decision" on 2026-12-18; b13335 serves it.
@@ -66,9 +73,11 @@ const COLOUR = /\u001b\[[0-9;]*m/g;
  * `pid` is the process this module spawned, kept until that process is known to have ended. `port` is set while that
  * server is meant to serve: a server that failed its start has a process id and no port until it is gone. `stop`
  * cancels the start under way and exists from before that start's first wait; `stopping` is the stop under way.
+ * `closed` is set when the app quits, and stays: nothing is started after it.
  */
 type DecisionState = { pid: number | null; file: string | null; port: number | null; alias: string; starting: Promise<string> | null; error: string | null;
-  used: number; stop?: AbortController; stopping?: Promise<{ stopped: boolean }>; warmed?: boolean; found?: { at: number; models: LocalModel[] } };
+  used: number; stop?: AbortController; stopping?: Promise<{ stopped: boolean }>; closed?: boolean; warmed?: boolean;
+  found?: { at: number; models: LocalModel[] } };
 const shared = globalThis as typeof globalThis & { sparkDecisionServer?: DecisionState; __sparkChatStopDecisionModel?: () => Promise<unknown> };
 const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, port: null, alias: "", starting: null, error: null, used: 0 });
 
@@ -185,10 +194,11 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
 /**
  * Starts the decision model `file`, or the installed one when none is named. A start under way is joined, not doubled.
  * What ran or was starting before is stopped first and its end waited for; when its process does not end, nothing is
- * started and the start says so.
+ * started and the start says so. Once the app has begun to quit, every start is refused.
  */
 export function startDecisionServer(file?: string): Promise<string> {
   const current = state();
+  if (current.closed) return Promise.reject(new Error(CLOSING));
   if (current.starting && (!file || file === current.file)) return current.starting;
   if (running() && (!file || file === current.file)) { current.used = Date.now(); return Promise.resolve(address()); }
   // The earlier start is told to stop here, before this start's own means of stopping takes its place in the state.
@@ -250,9 +260,13 @@ async function end(): Promise<{ stopped: boolean }> {
   return { stopped: true };
 }
 
-/** The address for one question: the running server's at once, otherwise a start that is waited for up to `waitMs`. */
+/**
+ * The address for one question: the running server's at once, otherwise a start that is waited for up to `waitMs`.
+ * None once the app has begun to quit: the server is being ended, or was, and none is started in its place.
+ */
 async function addressFor(waitMs: number, signal?: AbortSignal): Promise<string> {
   const current = state();
+  if (current.closed) return "";
   if (running()) { current.used = Date.now(); return address(); }
   if (!current.starting && !decisionModels().length) return "";
   const start = startDecisionServer();
@@ -272,10 +286,12 @@ function wanted(): boolean {
 
 /**
  * The scheduler's part, on every tick: once after the app starts the server is warmed when the settings ask for it,
- * and a server no question has reached for ten minutes is stopped. Neither is waited for.
+ * and a server no question has reached for ten minutes is stopped. Neither is waited for. A tick that still comes
+ * while the app quits does neither: the quit stops the server itself.
  */
 export function keepDecisionServer(now = Date.now()) {
   const current = state();
+  if (current.closed) return;
   if (!current.warmed) {
     current.warmed = true;
     try { if (wanted() && decisionModels().length) void startDecisionServer().catch(() => {}); } catch { /* A profile that cannot be read warms nothing. */ }
@@ -284,7 +300,11 @@ export function keepDecisionServer(now = Date.now()) {
   if (running() && now - current.used > idleMs()) void stopDecisionServer().catch(() => {});
 }
 
-// The app's quit (electron/main.js) waits for every such hook together, and one that rejected would end its wait for
-// the others. A server that did not end is in the log; the quit goes on.
-shared.__sparkChatStopDecisionModel = () => stopDecisionServer().catch(() => {});
+// The app's quit (electron/main.js). The module is closed before the server is stopped, so that nothing is started
+// while the stop waits for the process to end or after it. The quit waits for every such hook together, and one that
+// rejected would end its wait for the others: a server that did not end is in the log, and the quit goes on.
+shared.__sparkChatStopDecisionModel = () => {
+  state().closed = true;
+  return stopDecisionServer().catch(() => {});
+};
 registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor });

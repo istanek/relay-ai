@@ -293,6 +293,8 @@ async function until(met) {
 }
 const alive = h => h.children.filter(child => child.alive).map(child => child.model);
 const ownedPid = () => globalThis.sparkDecisionServer?.pid ?? null;
+/** The app started again after a quit: the server module's state is its process's, and a quit closes it for good. */
+const appStartedAgain = () => { delete globalThis.sparkDecisionServer; };
 
 /**
  * The engine's setup under way, as lib/models/nativeRuntime.ts keeps it: a start that finds no llama-server waits
@@ -439,7 +441,8 @@ test("the app quitting during a start leaves no process behind, and its hook nev
   await quit(); await pause(60);
   assert.deepEqual(alive(h), [], "a process was spawned after the app was told to quit");
   await assert.rejects(starting, /The decision model was stopped while it was starting\./);
-  // While the model loads.
+  // While the model loads. Each quit here is the quit of an app of its own: after one, nothing is started any more.
+  appStartedAgain();
   h.ready = false; h.exitAfter = 20;
   starting = startDecisionServer(); starting.catch(() => {});
   await until(() => h.children.length === 1);
@@ -448,11 +451,41 @@ test("the app quitting during a start leaves no process behind, and its hook nev
   await assert.rejects(starting, /The decision model was stopped while it was starting\./);
   // A server that does not end: Electron waits for every hook with Promise.all, so a hook that rejected would end
   // the wait for the others. This one says what it could not do in the log and lets the quit go on.
+  appStartedAgain();
   h.ready = true;
   await startDecisionServer();
   h.autoExit = false;
   await assert.doesNotReject(quit());
   assert.equal(ownedPid(), h.children[1].pid); assert.deepEqual(alive(h), ["decision-1"]);
+  h.exit(h.children[1]);
+});
+
+test("once the app has begun to quit nothing is started: not for a question during its stop or after it, not by Run or the tick", llamaOnly, async () => {
+  const h = setup(), quit = globalThis.__sparkChatStopDecisionModel;
+  await startDecisionServer();
+  // The server takes a moment to end, as a real one does, and a run that is still winding down asks Jev meanwhile.
+  h.exitAfter = 40;
+  const quitting = quit(), during = managedJevAddress(1000);
+  await quitting;
+  assert.equal(decisionServerState().starting, false, "a start was queued behind the quit's stop");
+  assert.equal(await during, "", "the question was given a server of an app that is quitting");
+  await pause(60);
+  assert.equal(h.children.length, 1, "a server was spawned after the app was told to quit"); assert.deepEqual(alive(h), []);
+  // After the hook has answered, the same holds for everything that starts one: a question, Run, the tick's warm start.
+  assert.equal(await managedJevAddress(1000), "");
+  await assert.rejects(startDecisionServer(h.files[0]), { message: "The decision model was not started, because the app is closing." });
+  const refused = await changeModels(post({ action: "decision_start", file: h.files[0] }));
+  assert.equal(refused.status, 409); assert.equal((await refused.json()).error, "The decision model was not started, because the app is closing.");
+  keepDecisionServer();
+  await pause(60);
+  assert.equal(h.children.length, 1); assert.deepEqual(alive(h), []); assert.equal(ownedPid(), null);
+  // A server that did not end by the quit is still the app's, and is not handed a question: the app is going.
+  appStartedAgain();
+  await startDecisionServer();
+  h.autoExit = false;
+  await quit();
+  assert.equal(ownedPid(), h.children[1].pid); assert.equal(await managedJevAddress(1000), "");
+  assert.equal(h.children.length, 2);
   h.exit(h.children[1]);
 });
 
