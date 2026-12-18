@@ -30,7 +30,8 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
         when the runs after it end worse. The changes, with Undo, are in Settings &gt; Diagnostics. Nothing new is changed while work
         without you is paused. While it is on, Relay also keeps the request to which a model&apos;s response was lost, cut off or held
         back as unfinished, in its own folder on this computer: the newest 40, none longer than 30 days, and a deleted chat takes its own with it. On unless you
-        turn it off; off, no such change applies and the kept requests are removed within a day.</small></span>
+        turn it off; off, no such change applies, no request sent meanwhile is kept, and the requests kept until then are removed within a
+        day, also when you turn it back on.</small></span>
     </label>
     <label className="sp-check-field">
       <input type="checkbox" checked={settings.mergeSimilarNotes === true} disabled={settings.adjustFromExperience === false}

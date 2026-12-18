@@ -3,6 +3,7 @@ import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
 import { RECOMMENDED_OUTPUT_TOKENS } from "../agent/outputBudget";
 import { parseAdjustments, serializeAdjustments, type SelfAdjustment } from "./selfAdjustments";
+import { forgetSentRequests } from "../models/sentRequest";
 
 /** The default of unattendedRequestsPerHour. */
 export const UNATTENDED_REQUESTS_PER_HOUR = 300;
@@ -87,8 +88,21 @@ export function versionSince(now = Date.now()): number {
   return from;
 }
 
-/** Turning the outcome counts off also deletes the ones kept so far: the switch is how they are cleared. */
-export function saveHarnessSettings(settings: HarnessSettings) {
+/**
+ * When "Let Relay adjust itself from experience" was last saved off; 0 when it never was. A request sent up to then is
+ * one the user said not to keep: the recorded moments of such requests go at the next daily pass, also when the switch
+ * is on again by then (lib/review/recordedMoments.ts). Stored, so that the app closing before that pass loses nothing.
+ */
+export const adjustFromExperienceOffAt = (): number => Number(getSetting("adjust.off_at")) || 0;
+
+/**
+ * Turning the outcome counts off also deletes the ones kept so far: the switch is how they are cleared.
+ * Saving "Let Relay adjust itself from experience" off is the user's word that no request of theirs is kept as a
+ * recorded moment: what is held in memory for one is let go at once (lib/models/sentRequest.ts), and the time is noted
+ * for the moments already on disk (adjustFromExperienceOffAt). now: the time of the save.
+ */
+export function saveHarnessSettings(settings: HarnessSettings, now = Date.now()) {
   setSetting("harness.settings", JSON.stringify(settings));
   if (settings.keepTeamOutcomes === false) clearTeamOutcomeArchive();
+  if (settings.adjustFromExperience === false) { forgetSentRequests(); setSetting("adjust.off_at", String(now)); }
 }
