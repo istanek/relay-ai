@@ -37,7 +37,8 @@ export const SUITE = [
   "model-fit", "model-images", "model-picker", "model-reasoning", "ollama-search", "output-budget",
   "portable-lifecycle", "read-aloud", "real-local", "reasoning-setting", "routing-confirmation", "run-activity",
   "schedule-task", "scroll-perf", "session", "settings-footer", "settings-transfer", "smoke", "splash",
-  "startup-perf", "steering", "stick-to-bottom", "tailscale", "tool-robustness", "workspace-recovery",
+  "startup-perf", "steering", "stick-to-bottom", "tailscale", "task-allowed-commands", "team-view-default", "tool-robustness",
+  "workspace-recovery",
 ];
 export const BY_NAME = [];
 export const ELSEWHERE = {

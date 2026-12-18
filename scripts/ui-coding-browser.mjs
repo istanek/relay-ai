@@ -132,7 +132,7 @@ const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
 Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-browser"), SPARK_CHAT_PROFILE: profile,
   SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_AGENT_HOME: join(profile, "agent"),
-  SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", AGENT_WORKSPACE: workspace, AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false",
+  SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", AGENT_WORKSPACE: workspace, SPARK_TEAM_VIEW_ON_TASK: "open", AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false",
   TYPESAFE_ENABLED: "true", TYPESAFE_BASE_URL: provider.url, TYPESAFE_API_KEY: "isolated-fixture-key", LLAMA_MODEL_DIRS: join(output, "no-models"), LLAMA_PORT: String(await freePort()),
   LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "main-model",
   LLM_CONTEXT_TOKENS: "65536", LLM_MAX_TOKENS: "2048", LLM_MAX_ROUNDS: "24", SPARK_TASK_MAX_ROUNDS: "40", AGENT_MAX_RUN_SECONDS: "180" });

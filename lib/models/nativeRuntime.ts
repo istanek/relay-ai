@@ -54,6 +54,20 @@ export async function cudaVersion(signal: AbortSignal) {
     return null;
   }
 }
+/** 13.05 -> "13.5": a CUDA version as a driver and a build's name write it. */
+const cudaName = (version: number) => `${Math.floor(version)}.${Math.round((version % 1) * 100)}`;
+/**
+ * The CUDA version a build may need on this machine: what the driver reports, or what the engine this app installed
+ * here was built for when that is higher. Such an engine was activated only after it had listed a CUDA device, so a
+ * build for the same CUDA runs here whatever number the driver reports. The owner's driver reported 13.4 beside a
+ * working cuda-13.5 engine (2026-12-18), every newer build needed 13.5, and no update was ever offered. A machine
+ * whose driver reports nothing stays on CPU builds, and install() still checks that the new build lists a CUDA
+ * device before it replaces the one in use.
+ */
+export function usableCuda(driver: number | null, installed: Pick<InstalledRuntime, "managed" | "backend"> | null = installedRuntime()): number | null {
+  const built = installed?.managed ? installed.backend.match(/^cuda-(\d+)\.(\d+)$/) : null;
+  return driver === null || !built ? driver : Math.max(driver, Number(built[1]) + Number(built[2]) / 100);
+}
 export function chooseWindowsAssets(releases: Release[], arch: string, cuda: number | null) {
   if (!["arm64", "x64"].includes(arch)) throw new Error("No native Windows build for this architecture.");
   for (const release of releases) {
@@ -74,7 +88,16 @@ export function chooseWindowsAssets(releases: Release[], arch: string, cuda: num
       return { release: release.tag_name, backend: candidate.backend, assets };
     }
   }
-  throw new Error(cuda === null ? `No verified native Windows ${arch} CPU release is available.` : `No verified native Windows ${arch} CUDA release matches this driver. Update the NVIDIA driver or choose your own compatible llama-server executable.`);
+  if (cuda === null) throw new Error(`No verified native Windows ${arch} CPU release is available.`);
+  // What the newest build needs, so the reason names both numbers: "matches this driver" alone sent the owner to
+  // Check again, which could only say it again.
+  const name = new RegExp(`-bin-win-cuda-(\\d+)\\.(\\d+)-${arch}\\.zip$`);
+  const needed = releases.filter(release => !release.draft && /^b\d+$/.test(release.tag_name) && Array.isArray(release.assets))
+    .map(release => release.assets.flatMap(asset => { const match = asset.name.match(name); return match ? [Number(match[1]) + Number(match[2]) / 100] : []; }))
+    .find(versions => versions.length);
+  const numbers = needed ? `: the newest builds need CUDA ${cudaName(Math.min(...needed))} and this machine supports up to ${cudaName(cuda)}` : "";
+  throw new Error(`No verified native Windows ${arch} CUDA release matches this driver${numbers}.`
+    + " Update the NVIDIA driver or choose your own compatible llama-server executable.");
 }
 /**
  * What to say when GitHub says no. The catalog is read unauthenticated, which is sixty requests an hour from this
@@ -203,7 +226,7 @@ async function install(signal: AbortSignal) {
   try {
     update({phase:"checking",message:`Checking native Windows ${arch} runtime and NVIDIA driver`});
     if (!runtimeSupport("llama").automatic) throw new Error(runtimeSupport("llama").reason);
-    const cuda = await cudaVersion(signal);
+    const cuda = usableCuda(await cudaVersion(signal));
     const response = await officialFetch("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",signal);
     const releases = await response.json(); if (!Array.isArray(releases)) throw new Error("Invalid official runtime catalog.");
     const selected = chooseWindowsAssets(releases,arch,cuda);
@@ -281,26 +304,46 @@ export function installedRuntime(): InstalledRuntime | null {
  * anything - a new llama.cpp build can change how a model behaves, so updating stays the user's decision.
  */
 const CATALOG_TTL = 3600_000;
-const catalog = globalThis as typeof globalThis & { sparkRuntimeCatalog?: { at: number; release: string; backend: string; published?: string } | null };
+const catalog = globalThis as typeof globalThis & { sparkRuntimeCatalog?: { at: number; release: string; backend: string; published?: string } | null;
+  /** Why the last read of the catalog gave nothing, in words for Settings, and when; unset after a read that worked. */
+  sparkRuntimeCatalogWhy?: string; sparkRuntimeCatalogFailed?: number };
+/** How long a failed read stands before GitHub is asked again by itself: the page that shows it asks every few seconds. */
+const CATALOG_RETRY = 60_000;
 
-export async function latestRuntime(signal?: AbortSignal): Promise<{ release: string; backend: string; published?: string } | null> {
+export async function latestRuntime(signal?: AbortSignal, fresh = false): Promise<{ release: string; backend: string; published?: string } | null> {
   if (!runtimeSupport("llama").automatic) return null;
   if (catalog.sparkRuntimeCatalog && Date.now() - catalog.sparkRuntimeCatalog.at < CATALOG_TTL) return catalog.sparkRuntimeCatalog;
+  // A read that just failed is not repeated at once, unless the user asked for it (`fresh`: Check again).
+  if (!fresh && catalog.sparkRuntimeCatalogFailed && Date.now() - catalog.sparkRuntimeCatalogFailed < CATALOG_RETRY) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   signal?.addEventListener("abort", () => controller.abort(), { once: true });
   try {
     const response = await officialFetch("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10", controller.signal);
     const releases = await response.json();
-    if (!Array.isArray(releases)) return null;
+    if (!Array.isArray(releases)) {
+      Object.assign(catalog, { sparkRuntimeCatalogWhy: "GitHub's list of builds could not be read.", sparkRuntimeCatalogFailed: Date.now() });
+      return null;
+    }
     // The same choice the installer would make, so "newer available" never offers a build this machine cannot use.
-    const chosen = chooseWindowsAssets(releases, nativeArchitecture(), await cudaVersion(controller.signal).catch(() => null));
+    const chosen = chooseWindowsAssets(releases, nativeArchitecture(), usableCuda(await cudaVersion(controller.signal).catch(() => null)));
     // When it was published, not just which number it is: upstream ships several builds a day, so "newer exists" is
     // true within hours of any install and says nothing about whether the gap is worth acting on.
     const published = (releases as { tag_name?: string; published_at?: string }[]).find(item => item.tag_name === chosen.release)?.published_at;
     catalog.sparkRuntimeCatalog = { at: Date.now(), release: chosen.release, backend: chosen.backend, ...(published ? { published } : {}) };
+    catalog.sparkRuntimeCatalogWhy = undefined; catalog.sparkRuntimeCatalogFailed = undefined;
     return catalog.sparkRuntimeCatalog;
-  } catch { return null; }
+  } catch (error) {
+    // The line in Settings said "unknown offline" for every failure. The owner read that on 2026-12-18 with the
+    // network up: GitHub had refused the address after sixty requests in an hour. Its refusal is said in its own
+    // words (githubRefusal), a catalog with no build for this machine too, and anything else as not reached.
+    const said = error instanceof Error ? error.message : "";
+    catalog.sparkRuntimeCatalogWhy = controller.signal.aborted ? "GitHub did not answer in time."
+      : /^(?:GitHub is rate-limiting|The download returned HTTP|No verified native Windows)/.test(said) ? said.replace(/ Setup can be retried then\.$/, "")
+      : "GitHub could not be reached.";
+    catalog.sparkRuntimeCatalogFailed = Date.now();
+    return null;
+  }
   finally { clearTimeout(timer); }
 }
 
@@ -311,7 +354,7 @@ const buildNumber = (release: string) => Number(release.replace(/^b/, "")) || 0;
  * What Settings shows about the engine: what is installed, what is newest, and whether that is an upgrade.
  * Everything is optional - offline, or on a machine with a hand-picked llama-server, this is simply quiet.
  */
-export async function runtimeUpdateStatus(signal?: AbortSignal) {
+export async function runtimeUpdateStatus(signal?: AbortSignal, fresh = false) {
   let installed = installedRuntime();
   if (installed && !installed.release) {
     // "b10360-48d22e295" -> b10360, from what the running server reported to /props. Imported here, inside an async
@@ -322,9 +365,11 @@ export async function runtimeUpdateStatus(signal?: AbortSignal) {
       if (reported) installed = { ...installed, release: reported[1] };
     } catch { /* The server has not answered yet, or there is none: the build stays unknown. */ }
   }
-  const latest = await latestRuntime(signal);
+  const latest = await latestRuntime(signal, fresh);
   // A newer build is only an update for a runtime this app installed: someone else's folder is not ours to replace.
-  return { installed, latest, updatable: Boolean(installed?.managed && installed.release && latest && buildNumber(latest.release) > buildNumber(installed.release)) };
+  const updatable = Boolean(installed?.managed && installed.release && latest && buildNumber(latest.release) > buildNumber(installed.release));
+  // `unknown`: why no newest build can be named, when none can.
+  return { installed, latest, updatable, ...(!latest && catalog.sparkRuntimeCatalogWhy ? { unknown: catalog.sparkRuntimeCatalogWhy } : {}) };
 }
 
 /** How long an engine check holds. Upstream ships several builds a day; asking once a day is already generous. */

@@ -3,6 +3,7 @@ import { cancelDownload, checkModelDownload, checkModelImageSupport, prepareMode
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/models/localModels";
 import { deleteOfflineModel, setExternalModelVisible } from "@/lib/models/offlineModels";
 import { sameOriginJson } from "@/lib/security/http";
+import { decisionServerState } from "@/lib/review/jevLocalServer";
 import { cancelRuntimeSetup, runtimeUpdateStatus, startRuntimeSetup, startRuntimeUpdate } from "@/lib/models/nativeRuntime";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export async function GET(request: Request) {
     if (q.has("repo")) return Response.json(await hubManifest(q.get("repo")!, "main", request.signal));
     if (q.has("search")) return Response.json({ models: await searchHubModels(q.get("search")!, q.get("format") === "safetensors" ? "safetensors" : "gguf", q.get("author") || "", request.signal) });
     // Which llama.cpp build is installed and whether a newer one exists. Cached upstream and never installs anything.
-    if (q.has("runtime")) return Response.json(await runtimeUpdateStatus(request.signal), { headers: { "cache-control": "no-store" } });
+    if (q.has("runtime")) return Response.json(await runtimeUpdateStatus(request.signal, q.get("fresh") === "1"), { headers: { "cache-control": "no-store" } });
     return Response.json({ settings: librarySettings(), downloads: listDownloads(), externalModels: listLocalModels({ includeHiddenExternal: true }).filter(model => model.external) }, { headers: { "cache-control": "no-store" } });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
 }
@@ -20,7 +21,12 @@ export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
   try {
     const body = await request.json();
-    if (body.action === "delete-model") return Response.json(await changeLocalModel(() => deleteOfflineModel(String(body.file || ""))));
+    if (body.action === "delete-model") {
+      const decision = decisionServerState();
+      const used = decision.file === String(body.file || "") && (decision.running || decision.starting);
+      if (used) throw new Error("Stop the decision model before deleting its files.");
+      return Response.json(await changeLocalModel(() => deleteOfflineModel(String(body.file || ""))));
+    }
     if (body.action === "hide-model" || body.action === "show-model") return Response.json(await changeLocalModel(() => setExternalModelVisible(String(body.file || ""), body.action === "show-model")));
     if (body.action === "install-runtime") return Response.json({ native: startRuntimeSetup() });
     if (body.action === "cancel-runtime") return Response.json({ native: cancelRuntimeSetup() });

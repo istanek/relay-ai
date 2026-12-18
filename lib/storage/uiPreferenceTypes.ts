@@ -6,7 +6,8 @@ export const SIDEBAR_WIDTH = { default: 224, min: 224, max: 360 } as const;
 export type ModelReasoning = ModelReference & { reasoning: ModelReasoningChoice };
 /** Remembered per-model choices; a newer choice for another model pushes out the oldest. */
 export const MODEL_REASONING_LIMIT = 200;
-export type UiPreferences = { theme: Theme; pinnedModels: ModelReference[]; sidebarWidth: number; modelReasoning: ModelReasoning[] };
+/** teamViewOnTask: the task panel opens on Team when a task starts; present only when it is on (lib/client/taskPanelState.ts). */
+export type UiPreferences = { theme: Theme; pinnedModels: ModelReference[]; sidebarWidth: number; modelReasoning: ModelReasoning[]; teamViewOnTask?: boolean };
 export const sameModel = (a: ModelReference, b: ModelReference) => a.endpoint === b.endpoint && a.model === b.model;
 /** The model's own choice, if it has one. */
 export const modelReasoningFor = (choices: readonly ModelReasoning[], model: ModelReference): ModelReasoningChoice | undefined =>

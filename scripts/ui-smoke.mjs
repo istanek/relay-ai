@@ -41,7 +41,7 @@ smoke: try {
   const env = { ...process.env, HOSTNAME: "127.0.0.1", PORT: String(port), NODE_ENV: "production",
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), AGENT_WORKSPACE: temp.path, LLAMA_MODEL_DIRS: join(temp.path, "no-models"),
     LLM_ENDPOINTS: "test", LLM_TEST_URL: model.url, LLM_TEST_LABEL: "Test model", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "", LLM_TEST_MODEL: "",
-    LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", OLLAMA_LAN_DISCOVERY: "false",
+    LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024", SPARK_TEAM_VIEW_ON_TASK: "open", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", OLLAMA_LAN_DISCOVERY: "false",
     // 2026-11-12: a model server on this machine gets one request at a time unless its connection says otherwise
     // (lib/models/inferenceAdmission.ts, commit a43e354 of 2026-11-04; docs/reports/LOCAL-INFERENCE-BUDGET-2026-11-04.md).
     // "Slow task" below keeps its response open while another chat completes, so without this the other chat stays at

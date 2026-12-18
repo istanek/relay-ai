@@ -110,6 +110,8 @@ export type ContractContext = {
   frozen: boolean;
   /** Project checks that exist in this workspace; unknown names are rejected. Omit to accept any name. */
   knownProjectChecks?: readonly string[];
+  /** What a refusal of an unknown project check adds: why discovery has none, and what one is (lib/review/projectChecks.ts). */
+  projectCheckHelp?: string;
   /** Content digest of a workspace path (file or folder), for file_unchanged baselines. */
   digest?: (target: string) => string;
 };
@@ -559,7 +561,8 @@ function projectNames(names: unknown, at: string, ctx: ContractContext, rejected
   const unknown = ctx.knownProjectChecks ? names.filter(name => !ctx.knownProjectChecks!.includes(name)) : [];
   if (unknown.length) {
     const known = ctx.knownProjectChecks!.length ? ctx.knownProjectChecks!.join("; ") : "none in this workspace yet";
-    rejected.push({ at, problems: [`unknown project check ${unknown.map(name => JSON.stringify(name)).join(", ")}; available: ${known}`] });
+    const help = ctx.projectCheckHelp ? `. ${ctx.projectCheckHelp}` : "";
+    rejected.push({ at, problems: [`unknown project check ${unknown.map(name => JSON.stringify(name)).join(", ")}; available: ${known}${help}`] });
   }
   return [...new Set(names.filter(name => !unknown.includes(name)))];
 }

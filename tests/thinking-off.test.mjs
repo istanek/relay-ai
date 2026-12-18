@@ -64,6 +64,56 @@ test('a template that takes Off only with an effort gets the request again with 
   assert.deepEqual(sent(server.requests.at(-1)), [true, undefined]);
 });
 
+/** A server that goes on thinking with the switch off unless an effort is named: `thinks` tokens, and nothing said when they fill the limit. */
+async function thinker(thinks = 240) {
+  const server = await fakeProvider((body, response) => {
+    const low = body.reasoning_effort === 'low', spent = low ? 20 : thinks, cut = !low && spent >= body.max_tokens;
+    response.end(JSON.stringify({ choices: [{ message: { content: cut ? '' : 'A title' }, finish_reason: cut ? 'length' : 'stop' }],
+      usage: { prompt_tokens: 9, completion_tokens: cut ? body.max_tokens : spent + 2, completion_tokens_details: { reasoning_tokens: cut ? body.max_tokens : spent } } }));
+  });
+  cleanup.push(() => server.close());
+  const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
+  process.env.SPARK_LOG_DIR = join(temp.path, 'logs');
+  delete process.env.SPARK_LOG_LEVEL;
+  const events = name => readFileSync(join(temp.path, 'logs', 'spark-chat.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(row => row.event === name);
+  return { server, events, endpoint: { id: 'vllm', label: 'vLLM', baseUrl: server.url, type: 'openai', apiKey: 'not-needed' } };
+}
+
+// The owner's connection "cloud" on 2026-12-18 (GLM-5.3-Flash behind vLLM): with thinking switched off the model thought
+// anyway, and the lesson request after a run was cut at its limit with nothing said eleven times of twelve.
+test('a model that thinks with the switch off is asked with the lowest effort from then on; an answer that was cut with nothing said is asked for once more', async () => {
+  const { server, events, endpoint } = await thinker();
+  // An answer that came whole is kept: no second request, but the model is remembered.
+  assert.equal(await completeText(endpoint, 'glm', 'Name the chat.', 'A chat about tea.'), 'A title');
+  assert.deepEqual(server.requests.map(sent), [[false, undefined]]);
+  assert.deepEqual(events('provider.off_ignored').map(row => [row.model, row.thinkingTokens]), [['glm', 240]]);
+  assert.equal(await completeText(endpoint, 'glm', 'Name the chat.', 'A chat about coffee.'), 'A title');
+  assert.deepEqual(sent(server.requests.at(-1)), [false, 'low'], 'the switch stays off; the lowest effort goes with it');
+  assert.equal(events('provider.off_ignored').length, 1, 'said once for a model');
+  // A run with Reasoning off for that model goes out in the same shape, and a request that thinks is unchanged.
+  const turn = { endpoint, model: 'glm', maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
+  await streamTurn([{ role: 'user', content: 'Hi.' }], turn, { onDelta() {}, onThinking() {}, useTools: false }).catch(() => {});
+  assert.deepEqual(sent(server.requests.at(-1)), [false, 'low']);
+  // Another model's first answer is cut with nothing said: it is asked for once more, with the effort, and that answer is used.
+  assert.equal(await completeText(endpoint, 'glm-large', 'Extract the lessons.', 'Evidence.', undefined, 200), 'A title');
+  assert.deepEqual(server.requests.slice(-2).map(body => [body.model, ...sent(body)]), [['glm-large', false, undefined], ['glm-large', false, 'low']]);
+});
+
+test('a model that does not think with the switch off, or reports no thinking tokens, is asked as before', async () => {
+  const { server, events, endpoint } = await thinker(0);
+  assert.equal(await completeText(endpoint, 'quiet', 'Name the chat.', 'A chat about tea.'), 'A title');
+  assert.equal(await completeText(endpoint, 'quiet', 'Name the chat.', 'A chat about coffee.'), 'A title');
+  assert.deepEqual(server.requests.map(sent), [[false, undefined], [false, undefined]]);
+  // A handful of tokens is a template's closing tag, not a thought.
+  const few = await thinker(8);
+  assert.equal(await completeText(few.endpoint, 'brief', 'Name the chat.', 'A chat about tea.'), 'A title');
+  assert.equal(await completeText(few.endpoint, 'brief', 'Name the chat.', 'A chat about milk.'), 'A title');
+  assert.deepEqual(few.server.requests.map(sent), [[false, undefined], [false, undefined]]);
+  // Nothing was reported for either model (the log may not exist at all).
+  const reported = () => { try { return events('provider.off_ignored'); } catch { return []; } };
+  assert.deepEqual(reported(), []);
+});
+
 test('the effort that goes with Off is the lowest one the template names, when the template was read', () => {
   const endpoint = { id: 'pair', label: 'NVIDIA PAIR', baseUrl: 'http://127.0.0.1:1/v1', type: 'openai', apiKey: 'not-needed' };
   const off = { kind: 'template', enable: false };

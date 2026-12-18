@@ -49,7 +49,8 @@ Closing the app within those ten seconds deletes it too. A deletion that cannot 
 time is up (the chat's own task is still running, say) brings the chat back and says why.
 The portable Fixer's chat list works the same way, without the backups choice: it takes no daily backups.
 The settings icon beside the bot opens its profile, instructions, model, collaboration and tools tabs.
-The header's **Team** button opens the team view of the open chat's task. A chat that is working
+The header's **Team** button opens the team view of the open chat's task. Sending a request does not
+open it by itself; **Open this view when a task starts**, at the foot of the team view, turns that on. A chat that is working
 has a dot in the chat list, and the bot menu says for each bot whether it is working or needs
 attention. **Your team** and **Tasks** are also available in the sidebar.
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
@@ -365,6 +366,11 @@ differ.
   run with your account permissions and are not an operating-system sandbox.
 - Commands run under a Windows Job Object, so stopping a run stops its whole process tree.
   Destructive commands pause for approval even in Auto mode.
+- A command that needs Node.js or Python on a computer that has neither is told what to do. The
+  app looks for them in its own installation and on your PATH, and does not lend commands the
+  Node it runs on itself. An agent that can prepare one does so, after your approval where you
+  are asked; one that cannot, such as a coding teammate, says in its answer that it has to be
+  prepared first. On macOS and Linux the app installs none: you install it yourself.
 
 **Workspace browser**, opened with **Show files** in the folder's menu under the message box, shows what is there. Clicking a code file the agent changed
 opens **Changes** beside the chat, showing recorded before/after text and individual edits.
@@ -582,6 +588,37 @@ says what you give up: what the task reads can contain someone else's instructio
 watching a scheduled run. Commands that always ask, and a chat with Gmail, Drive or Calendar
 content, still wait for you.
 
+Between the two you can allow a task single commands. When a scheduled run waits before a command
+only because it has read outside content, and you use Auto mode, the card has a third answer,
+**Approve and allow for this task**. From then on that task's runs run that exact command without
+waiting after they read outside content. Any other command, and the same command written
+differently, still waits. So that the bot does write it the same way, each run of the task is told
+which commands it may run like this. The task's card in Tasks lists them under **Allowed
+commands**, where **Remove** takes one off, also while the task runs. What keeps an allowed
+command the one you saw:
+
+- It stays bound to the files it names in the task's folder. If one of them changes, the command
+  waits again and the card names the file.
+- If a run of the task that has read outside content writes a script, or a file that decides what
+  commands run (git's own files, a package manager's settings or lock file, a `.env` file), all
+  the task's allowed commands wait again until you press **Lift the hold** under the task, which
+  names the file to look at first. A report, a table or notes do not do this.
+- Commands that always ask, a chat with Gmail, Drive or Calendar content and Ask mode ask as
+  before, and the card does not offer the answer for them.
+
+An allowed command still works with what the run made of what it read: a script that sends a
+summary sends what the page said. A command that downloads, such as `git pull` or `npm install`,
+brings something else on every run, and the card says so. A command that names a file and rewrites
+it itself waits each time. Only your answer on a card allows a command: a bot cannot, an imported
+task has none, and a task you give to another bot starts with none.
+
+A bot that schedules a task for you can ask for such commands at once. The card you confirm then
+lists them under **Commands … asks to run without waiting**, each ticked, with the files it stays
+bound to. **Create task** creates the task and allows none of them; **Create task and allow N
+commands** also allows the ones you left ticked. If the chat had read a web page, search results
+or an MCP result before the bot asked, the card says so: allow only commands you recognise. A bot
+cannot ask for a command that always asks.
+
 An ordinary approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 Actions requiring individual consent, including Fixer repair commands, do not offer **Approve and stop asking**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and
@@ -629,6 +666,13 @@ the task reads that you stopped it and can give the task to somebody else. While
 work beside it, the bot can also stop one of them itself when you ask it to, and it is told how
 each of them stands: what it is doing, for how long, and when it last gave a sign of life.
 
+**A teammate that stands still is stopped.** A teammate whose run gives no sign of life at all, for
+15 minutes between steps or for 45 minutes inside one step, is stopped by the app, and the bot
+that gave it the task reads that the task is not done and can do it itself or give it to somebody
+else. The others go on. A teammate that waits for your approval, for its turn in the folder, for a
+busy model or for teammates of its own is never stopped this way, and neither is one that is slow
+but still working.
+
 **Stop** ends a run at any point, and what it already did is kept. A run that stops for your review
 says why in its banner, such as the same unfinished state coming back. A run that hit its output
 limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer
@@ -671,7 +715,10 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   editable in its profile. A bot that gave a task's parts to two or more teammates also reads, in
   the same lesson check, how each of them ended (who, on which part, how it ended, after how
   long), and may keep one note about who suited which kind of part. It makes no extra model
-  request, and the note is a single task's observation, to be rechecked like any other.
+  request, and the note is a single task's observation, to be rechecked like any other. A run is
+  learned from when it completed and Jev did not find a problem in its answer: a run Jev supported,
+  one Jev reached no conclusion about, and one that had no review. A run that ended **Review
+  needed** and a repeating scheduled run teach nothing.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it
@@ -686,6 +733,15 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   experience** in Settings → Agent → Advanced settings. A note that the lesson check after a run
   retires, because what the run found contradicted it, is set aside in the same list instead of
   deleted.
+- **Merging notes that say nearly the same** — off unless you turn on **Let the memory upkeep
+  merge similar notes with the bot's model** in Settings → Agent → Advanced settings. After the
+  daily upkeep Relay may then send one short request to a bot's own model, by itself: do these
+  pairs of the bot's notes say the same? A pair that does becomes one note made only of sentences
+  of the two, word for word, and both notes go to the same list, where **Restore** puts them
+  back. An answer with a word of the model's own, or one that leaves a fact out, changes
+  nothing. It never touches a note you wrote, asks about at most five pairs a day, counts toward
+  the hourly limit of work without you, waits behind your chats, does not run while that work is
+  paused, and never asks a model that a server on your machines would have to load first.
 
 If historical notes and task journals prevent the current request from fitting,
 the app leaves those excerpts out of the prompt and tells the agent how to retrieve
@@ -708,6 +764,49 @@ says how many more there are while it is off. A new task belongs to the bot chos
 field of its editor: the selected bot unless you pick another, which also brings that bot's own
 connection and model. Editing a task can move it to another bot.
 
+**A bot can open a new chat.** Ask a bot for a new chat with something to do in it, for example
+"open a new chat and write the release checklist there". The bot creates a task that runs once,
+now: you confirm it on a card that shows the bot, the model and the full instructions, and within
+seconds a chat named **Task:** and the task's name opens in the chat list and starts by itself. It
+is a scheduled run like any other, so nobody is watching it, the rules of work without you apply
+and the task is listed in the Tasks panel. A bot schedules a task for later or on a repeating
+schedule the same way. An empty chat is not made this way: use **New chat**.
+
+**A task can continue in one chat.** A repeating task has **Continue in one chat** in its editor,
+off unless you turn it on. With it every run works in the task's one chat, with its earlier runs
+and their answers above it, instead of opening a chat of its own: the task can go on with a goal
+over days and build on what it did. Each run is still a task of its own with its own limits, and
+the task's instructions open each of them as a message. A run waits while something else is
+working in that chat. If you delete the chat or give it to another bot, the next run opens a new
+one and the task continues there. The task's card says **Continues in one chat**. When the bot
+finds that what the task works toward is reached, it tells you: a notification, a line on the
+task's card and its answer in the chat. The task still runs on until you pause it; a bot cannot
+pause, end or widen its own task.
+
+**A bot can come back to its own chat.** Ask a bot to look again later, for example "check
+tomorrow whether they replied". It schedules a task for this chat: the card you confirm says **in
+this chat**, and at that time the run starts here by itself, with the conversation above it. Only
+the bot's own task can run in its chat, not a teammate's. It is a scheduled run like any other:
+nobody is watching it and an approval waits 15 minutes.
+
+In a chat that continues, a run has everything above it before it. If an earlier run in that chat
+read a web page, search results or an MCP result, the run counts as having read them too, so its
+commands and installs wait for your approval unless **Run commands without waiting for me** is on
+for the task.
+
+What a bot remembers is kept out of this. Every run is given short excerpts of the bot's two most
+relevant earlier runs in that folder, and an excerpt of a run that had read a web page, search
+results or an MCP result can repeat what was written there. A scheduled run, and a helper working
+for one, is therefore given excerpts only of runs that could not: runs that read nothing outside,
+in a chat where no earlier run had, and that were not given such an excerpt themselves. A scheduled
+run that reads nothing outside itself runs its commands without waiting. Its notes and learned
+procedures are given as always, and chats you start yourself get the most relevant excerpts as
+before.
+
+One case still waits. When a task or a follow-up runs in a chat where an earlier run was given
+such an excerpt, that chat already holds what the run answered from it. Its commands and installs
+wait for your approval unless that switch is on for the task.
+
 **A task can run only when a folder changed.** A repeating task has **Run only when a folder
 changed** in its editor, with a folder of its workspace, for example `inbox`. At each scheduled
 time the app looks at the folder's files: their names, sizes and times of change, never their
@@ -723,6 +822,16 @@ its text with the last reading. Same text: the run is skipped. Changed text: the
 reads the page. The first reading starts nothing, and neither does a page that cannot be read; the
 task's card then says why. Only public addresses are read. A page whose text differs on every load
 (a clock, a counter) starts a run every time.
+
+**Or only when new mail arrived.** The same field takes a Gmail search instead, for example
+`from:billing@example.com`. At each scheduled time the app asks Gmail which messages match the
+search and arrived since the last check, in the Google accounts the task's bot may read mail of.
+It reads their identifiers only, never a subject, a sender or a word of a message. None is new:
+the run is skipped. Some are: the task runs, is told how many, and reads the mail itself with its
+Gmail tools. The first check starts nothing, and neither does a check that fails; the task's card
+then says why. Leave dates out of the search: the app asks for mail since its last check itself.
+An account you connect later is asked once you save the task again. **Run now** starts a run
+without asking Gmail.
 
 **A task can be told what it reported last time.** Every run of a task starts in a chat of its own
 with the task's instructions, so a daily summary can repeat what it said yesterday. Turn on **Tell
@@ -755,10 +864,11 @@ stopped, failed or ran out of its limits, and not while work without you is paus
 full. The continuation draws on the same request allowance as the run it continues, and the Tasks
 panel says **Waiting to continue** while it waits for a local model that is still loading.
 
-Every run opens a chat of its own, and the chat list shows one of them for a task: the chat of its
-last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
+Unless a task continues in one chat, every run opens a chat of its own, and the chat list shows one
+of them for a task: the chat of its last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
 chats** finds any of them. An earlier run's chat is in the list again while something is running in
-it, and all of a task's chats are when you delete the task.
+it, and all of a task's chats are when you delete the task. A chat you started yourself is always
+in the list, also when a task has run in it.
 
 ---
 
@@ -777,10 +887,11 @@ content checks** during it (including the order of search results), and **Final 
 after it. Turning off the final review keeps the other two. Settings saved before the split keep
 all three on or off, as the single switch had them.
 
-**Jev service** chooses who answers Jev's questions: **TypeSafe** (the default, with its API key and
-model version) or **This computer**, a decision model served by llama-server on this computer at
-the **Local service address**, for example NVIDIA Nemotron 3.5 Decision. Jev asks it the same
-questions with the same thresholds and sends it no key. **With a TypeSafe key set, a review goes to
+**Decision model** chooses who answers Jev's questions: **TypeSafe** (the default, with its API key and
+model version) or **This computer**, a decision model on this computer, for example NVIDIA
+Nemotron 3.5 Decision. Leave the **Local service address** empty and Relay runs the decision model
+you have in **Local models** itself; or give the address of a llama-server you run yourself. Jev
+asks it the same questions with the same thresholds and sends it no key. **With a TypeSafe key set, a review goes to
 TypeSafe whenever the local server does not answer**, and the review says so. To keep everything
 on this computer, remove the TypeSafe key: Jev is then unavailable for a task the local server
 does not answer.
@@ -815,6 +926,13 @@ be given the file's name and no pixel, and in 3.0.0 it could flag a correct desc
 without evidence and mark the chat **Review needed**. A request that also carries a document, and a
 run with any result in text, is still reviewed. A run that failed or stopped before its answer was
 never sent and does not say this.
+
+An answer that says a task was scheduled is not sent either. When a bot schedules work, a
+follow-up in this chat, a new chat or a repeating task, and you confirm it on its card, its answer
+only tells you so: the request is not answered yet, and Jev read that as an answer that does not
+address the request and marked the chat **Review needed**. Such a run now shows **Jev: Not
+checked**; the work itself is reviewed when the task runs. A schedule you declined creates nothing
+and the answer is reviewed as any other.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;
@@ -867,6 +985,16 @@ not a provider invoice, and no monetary price is inferred.
 
 Point the app at whatever you have:
 
+- **A decision model, in this app** — a GGUF that answers Jev's questions and cannot chat is
+  downloaded or imported like any model and shown in **Settings > Local models** with the chip
+  **Decision model**. Its row has **Run** and **Stop** instead of **Load**: it runs in a server of
+  its own beside the chat model. With **Decision model** set to **This computer** and no address
+  given, Relay starts it when Jev is turned on, once after the app starts, and whenever a question
+  comes and it is not running; it stops after ten minutes without a question. A question that comes
+  while it is still loading waits for it as long as that question may take. When it is not ready
+  by then or cannot start (a llama.cpp older than b13335, not enough memory), the review goes to
+  TypeSafe if its key is set, and Jev is unavailable without one. Relay does not check memory
+  before starting it: the model takes about 9 GB next to the chat model.
 - **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >

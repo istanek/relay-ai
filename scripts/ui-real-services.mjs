@@ -40,7 +40,7 @@ const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
 for (const name of fromEnvironment) env[name] = process.env[name];
 Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: configPath,
-  SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace, SPARK_BUILD_DIR: buildDirectory(root, ".next-handoff"), AGENT_AUTO_LEARN: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), OLLAMA_LAN_DISCOVERY: "false", LLM_MAX_ROUNDS: "12", AGENT_MAX_RUN_SECONDS: "600" });
+  SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace, SPARK_BUILD_DIR: buildDirectory(root, ".next-handoff"), SPARK_TEAM_VIEW_ON_TASK: "open", AGENT_AUTO_LEARN: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), OLLAMA_LAN_DISCOVERY: "false", LLM_MAX_ROUNDS: "12", AGENT_MAX_RUN_SECONDS: "600" });
 delete env.ELECTRON_RUN_AS_NODE;
 // The real main.js and its real in-process server run unchanged. Keep its test
 // window hidden so it cannot interrupt the user's installed application.

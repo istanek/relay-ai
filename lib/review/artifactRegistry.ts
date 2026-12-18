@@ -22,6 +22,25 @@ function store() {
     FOREIGN KEY(run_id,path) REFERENCES run_artifacts(run_id,path) ON DELETE CASCADE)`);
   return handle;
 }
+/**
+ * What a command or MCP call that gave no outputs is told with its result (lib/agent/runLoopDispatch.ts), where its
+ * run has to verify its files. The scope it left unknown fails the "Declared output scope" check of the verification
+ * a final answer starts (lib/review/verification.ts), and until 2026-12-18 that refusal was the first the model heard
+ * of it: it answered, the answer was withdrawn, it called verify_task with outputs and wrote the same answer again
+ * (finding 3 of the report the owner's bot made of its own runs). Told with the result, the model can declare the
+ * scope before it answers. The check itself is unchanged: a model that does not follow this is stopped as before.
+ */
+export const UNDECLARED_OUTPUTS_HINT = "No outputs were given, so the files this call delivered are unknown and a final answer is not accepted yet."
+  + " Before answering, call verify_task with outputs: those files, or [] if it delivered none. Do not repeat the call."
+  + " Give outputs with every later command or MCP call.";
+/**
+ * The same, said with the result of a later call of another tool while the scope is still open. In a trial with two
+ * real models on 2026-12-18 the note above was followed every time it stood in the latest result (8 of 8 on each
+ * server) and less once another result came after it: the model then answered at once in 1 to 3 requests of 8, and
+ * in none of 8 with this line in that later result.
+ */
+export const UNDECLARED_OUTPUTS_REMINDER = "An earlier command or MCP call in this run gave no outputs, so a final answer is not accepted yet."
+  + " Before answering, call verify_task with outputs: the files it delivered, or [] if it delivered none.";
 /** Missing output declarations are unknown scope, not proof that no file was produced. */
 export function noteArtifactScope(runId: string | undefined, declared: boolean) {
   if (!runId) return;

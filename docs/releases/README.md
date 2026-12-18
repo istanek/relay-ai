@@ -9,7 +9,136 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.2.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.2.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A review's correction is told once.** When Jev's review of an answer finds a concrete problem, the bot is told
+  what to reconcile and writes a complete replacement. That instruction reached the model twice in one request: on
+  the answer it withdrew and again in the note of the next request. It is told once now, by the note, which also
+  keeps to the room the model's window has.
+- **A question no longer starts a coding run.** In a chat with a coding team, a message with a word such as "fix",
+  "change", "make" or "opravit" anywhere in it started a coding run, with its contract and verification, so "Does
+  this make sense?" and "Could you tell me why the fix failed?" did. A sentence now has to ask for the work: "Add a
+  dark mode", "Can you fix the header?", "Můžeš to opravit?". A question that is not such a request, and a word that
+  only names a thing or is denied ("the fix failed", "don't change anything"), leave the message an ordinary one.
+- **Answers are written for a person.** A bot's report of what it found could read like a row of identifiers and
+  file references. The app now asks every bot to answer in whole sentences, with the outcome and what it means
+  first and the cause after it, to explain an uncommon term, and to give file paths, line numbers and names after
+  the explanation, not in place of it. It is one sentence of the text every model reads, so a bot's own instructions
+  and your profile still apply. How well a given model keeps to it has not been measured.
+- **A bot can open a new chat.** A bot asked to make a new chat said it could not: the only tool that opens one,
+  the one that schedules a task, joined a chat only when it spoke of later or recurring work. It now also joins
+  when a chat asks for a new chat, and a task can start "now". You confirm it on the schedule's card, and within
+  seconds a chat named after the task opens and starts its work by itself, as a scheduled run under the rules of
+  work without you.
+- **A task can continue in one chat, and a bot can come back to its own.** Every run of a task opened a chat of its
+  own, so a standing goal started from its instructions each time. A repeating task now has **Continue in one chat**
+  in its editor: each run works in the task's one chat, with its earlier runs above it, as a task of its own. A bot
+  asked to look again later schedules a task for its own chat; you confirm it on a card that says **in this chat**,
+  and the run starts there by itself. A time from now ("in two hours", "za dvě minuty") or a named day now brings the
+  scheduling tool into a chat, as "tomorrow" and "every morning" did. A scheduled run now counts what earlier runs in its chat read: after a web
+  page, search results or an MCP result there, its commands and installs wait for your approval. When the bot of a
+  task that continues in one chat finds its goal reached, it tells you with a notification and a line on the task's
+  card; the task runs on until you pause it.
+- **A task can run only when new mail arrived.** A repeating task's condition can now be a Gmail search, beside a
+  folder and a web page. At each scheduled time the app asks Gmail which messages match and arrived since the last
+  check, in the accounts the task's bot may read mail of. It reads their identifiers only. When none is new the
+  run is skipped; when some are, the run is told how many and reads the mail itself. It is the first time the app
+  asks Gmail outside a run of a bot (owner's sign-off, 2026-12-18).
+- **A bot that runs a command writes its answer once.** A command a bot ran without saying which files it delivers
+  left that open, and the app found out only when the bot answered: the answer was withdrawn, the bot declared the
+  files and wrote the same answer again. The command's result now tells the bot at once, so it declares them before
+  it answers, and the results of the tools it uses next remind it until it has. The check that holds an answer is
+  unchanged: a bot that does not follow the note is stopped as before.
+- **A teammate that stands still is stopped.** A delegated teammate whose run gave no sign of life held its whole
+  batch until you stopped it by hand. The app now stops it by itself, after 15 minutes of silence between steps or 45
+  minutes inside one step, and the bot that gave it the task reads that the task is not done and can do it itself or
+  give it to another teammate. A teammate that waits for your approval, for its turn in the folder, for a busy model
+  or for teammates of its own is not stopped, and neither is one that is slow but still working.
+- **A scheduled run is not handed what a web page could have written into its bot's memory.** Every run is given
+  short excerpts of the bot's two most relevant earlier runs. An excerpt of a run that had read a web page, search
+  results or an MCP result can repeat what was written there, and it reached a scheduled run with nothing marking
+  it. A scheduled run, and a helper working for one, is now given excerpts only of runs that could not repeat
+  outside text, so its memory gives it no reason to wait for you; notes and learned procedures are given as always.
+  One case waits: a task or a follow-up that runs in a chat where an earlier run was given such an excerpt, since
+  that chat already holds what the run answered from it. Its commands and installs wait for your approval, unless
+  **Run commands without waiting for me** is on for the task. Chats you start yourself are not affected.
+- **A coding task is told what a project test needs.** In a task for a coding team, a requirement about how a
+  program behaves (not a web page) can only be proven by the project's own test script. When the bot named that
+  test and the project had none it could run, it was told only that none was available, could do nothing about it,
+  and the task ended for your review. It is now told why: the project has no test script, or its dependencies are
+  not installed, or Node.js is not set up, and that the test can be used once that is fixed, which it can ask its
+  coding teammate to do. A project without a `package.json`, such as a Python project, still has no such test.
+- **A missing Node.js or Python says what to do.** On a computer without Node.js or Python, a command that needed
+  one failed with the shell's own "not recognized", and a verification said only that it was unavailable. The
+  command's result and the verification's notes now say how to get it: an agent that can prepare it does so with
+  your approval, and one that cannot, such as a coding teammate, tells you that it has to be prepared first. The
+  app still looks only in its own installation and on PATH, and does not lend commands the Node it runs on.
+  **Settings → Diagnostics → Experience** counts the runs in which this happened.
+- **Teammates never write one file at the same time, however its name is spelled.** A teammate that writes files
+  reserves the file it is writing. On Windows `Notes.md` and `notes.md` already counted as one file; on a Mac, where
+  they are one file too, they counted as two, so teammates of two chats working in one folder could write it
+  together. The name's case and accents are now compared the same way on every system. On Linux, where such names
+  are different files, the two take turns.
+- **Notes that say nearly the same can be merged.** The daily upkeep of a bot's memory set aside only notes that
+  repeat another word for word. With **Let the memory upkeep merge similar notes with the bot's model** on (Settings →
+  Agent → Advanced settings; off unless you turn it on), Relay asks the bot's own model once a day about pairs of
+  the bot's notes that share most of their words. A pair that says the same becomes one note made only of sentences
+  of the two, and both go to Settings → Identity & memory, where Restore puts them back. It is the first request
+  Relay sends to a model by itself: it counts toward the hourly limit of work without you, waits behind your chats,
+  and never asks a model that would have to load first. How well a given model does this has not been measured.
+- **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
+  A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
+  **This computer**) and what they do are unchanged.
+- **A model that thinks although asked not to no longer loses the app's own short requests.** Titles, the choice of
+  a bot for a request, summaries and the lessons after a run are asked with thinking switched off. A server that
+  ignores that switch (GLM-5.3-Flash behind vLLM, in the owner's trial) spent the whole answer on thinking: the
+  lesson request after a run came back empty eleven times of twelve, so such a bot learned next to nothing, and a
+  routing answer kept to its format once in five. When an answer to such a request reports thinking, the app now
+  names the lowest effort beside the switch for that model from then on, and asks once more for an answer that was
+  cut with nothing said. On that server thinking fell from 97 to 241 tokens a request to 20 to 75, and eleven of
+  twelve lesson requests were answered. A server that honours the switch is asked as before.
+- **Relay runs a decision model itself.** Until now Jev could be answered on this computer only by a llama-server
+  you started yourself and whose address you gave. A decision model, such as NVIDIA Nemotron 3.5 Decision, is now
+  downloaded or imported in Local models like any model, shown there as a **Decision model**, and started with
+  **Run** in a server of its own beside the chat model. With **Decision model** set to **This computer** and no
+  address, Jev uses it: Relay starts it when Jev needs it and stops it after ten minutes without a question. A
+  question that finds it still loading waits for it; when it is not ready in time or cannot start, the review goes
+  to TypeSafe if its key is set, as for any local service that does not answer. It needs llama.cpp b13335 or newer
+  and about 9 GB of memory next to the chat model, which Relay does not check before starting it.
+- **Jev no longer flags the notice of a task you confirmed.** When a bot scheduled work and you confirmed it on its
+  card, its answer only said so, and Jev's final review read that as an answer that does not address the request:
+  the chat showed **Review needed**. Such an answer is no longer sent to the final review and shows **Jev: Not
+  checked**; the work itself is reviewed when the task runs. A schedule you declined is reviewed as before.
+- **File names and identifiers stand out in answers.** Inline code in an answer had only a faint grey background
+  and was easy to miss in a sentence. It is now tinted orange and outlined, in every theme (a darker orange on the
+  light one, for contrast). Code blocks are unchanged.
+- **A bot also learns from a run Jev was undecided about.** With Jev on, a completed run was learned from only
+  when Jev supported its answer. Jev reaches no conclusion about many answers, so in the owner's trial one
+  completed run in four taught anything, and a bot with Jev on learned less than one without it. A run Jev could
+  not decide is now learned from like a run without Jev. A run Jev found a problem in still teaches nothing. A
+  lesson rests on an exact quote of what a tool returned and is marked to be rechecked before it is used.
+- **The engine line says why the newest build is unknown.** Local models > Get models > Advanced said "newest build
+  unknown offline" whenever GitHub could not be asked, also with the network up: GitHub refuses an address after
+  sixty requests in an hour, which a shared office address reaches quickly. The line now says what happened (rate
+  limited and when it resets, not reached, or no build for this machine, with the CUDA version the newest builds
+  need and the one this machine supports) and has **Check again**, which reads **Checking…** while it asks. A check
+  that just failed is not repeated for a minute by itself. An engine this app installed for a CUDA version also
+  shows that builds for it run here: a newer build for the same CUDA is offered even when the driver reports a lower
+  version, and it replaces the engine in use only after it has listed a CUDA device.
+- **The Team view stays closed when you send a request.** Every request opened the side panel on Team. It now
+  stays as you left it: closed until you press **Team** in the header, and open on Team for the next request when you
+  had it open. A file or page the agent shows is kept for its tab and does not open the panel either. **Open this
+  view when a task starts**, at the foot of the Team view, brings the earlier behaviour back.
+- **A scheduled task can be allowed single commands.** A scheduled run that has read a web page, search results or
+  an MCP result waits for you before every command, and the only way round that was the task's switch **Run commands
+  without waiting for me**, which gives the protection up for the whole task. In Auto mode the card of such a command
+  now has a third answer, **Approve and allow for this task**: the task's later runs then run that exact command
+  without waiting, and nothing else, and they are told which commands those are. The command stays bound to the
+  files it names in the task's folder and waits again when one changes. All of a task's allowed commands wait again
+  once a run that had read outside content writes a script, until you lift that hold. A bot that schedules a task
+  can ask for such commands on the card you confirm: **Create task** allows none, **Create task and allow N
+  commands** allows the ones you left ticked. They are listed under the task in Tasks, where you remove them. Commands that always ask, a chat with Gmail, Drive or Calendar content and
+  Ask mode ask as before.
 
 ## Published releases
 

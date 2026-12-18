@@ -1,6 +1,7 @@
 import { changeLocalModel, loadLocalModel, localModelAutoRestore, localServerState, saveLocalModelAutoRestore,
   stopLocalServer } from "@/lib/models/localModels";
 import { listOfflineModels } from "@/lib/models/offlineModels";
+import { decisionServerState, startDecisionServer, stopDecisionServer } from "@/lib/review/jevLocalServer";
 import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 import { ensureLocalModelConnection } from "@/lib/models/localModelConnection";
@@ -21,6 +22,10 @@ export async function GET(request?: Request) {
     const server = await localServerState();
     const connection = connectionSettings().endpoints.find(item => item.type === "openai" && item.baseUrl.replace(/\/+$/, "") === server.baseUrl);
     return Response.json({ server, connection, models: vllmOfflineModels(), autoRestore: vllmSettings().autoRestore }, { headers: { "cache-control": "no-store" } });
+  }
+  // The decision model the app runs for Jev (lib/review/jevLocalServer.ts): its row in Local models asks by itself.
+  if (request && new URL(request.url).searchParams.get("decision") === "1") {
+    return Response.json({ decision: decisionServerState() }, { headers: { "cache-control": "no-store" } });
   }
   // This preference does not need model enumeration or a potentially slow local server probe.
   if (request && new URL(request.url).searchParams.get("preferences") === "1") return Response.json({ autoRestore: localModelAutoRestore() }, { headers: { "cache-control": "no-store" } });
@@ -46,6 +51,17 @@ export async function POST(request: Request) {
     if (Object.keys(input).some(key => !["action", "autoRestore"].includes(key))) return Response.json({ error: "Unknown startup preference." }, { status: 400 });
     try { return Response.json({ autoRestore: usesVllm() ? updateVllmSettings({ ...vllmSettings(), autoRestore: input.autoRestore }).autoRestore : saveLocalModelAutoRestore(input.autoRestore) }); }
     catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
+  }
+  // A decision model runs beside the chat model in a process of its own, so neither action waits for running agents.
+  if (input.action === "decision_start" || input.action === "decision_stop") {
+    if (Object.keys(input).some(key => !["action", "file"].includes(key))) return Response.json({ error: "Unknown decision model field." }, { status: 400 });
+    try {
+      if (input.action === "decision_stop") await stopDecisionServer();
+      else await startDecisionServer(typeof input.file === "string" && input.file.trim() ? input.file.trim() : undefined);
+      return Response.json({ decision: decisionServerState(true) });
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : String(error), decision: decisionServerState(true) }, { status: 409 });
+    }
   }
   if (input.action !== undefined) return Response.json({ error: "Unknown local model action." }, { status: 400 });
   if (busy()) return Response.json({ error: "Wait for background agents to finish before reloading a local model." }, { status: 409 });

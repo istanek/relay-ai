@@ -16,7 +16,9 @@ import { wantsBotBuilding } from "../team/botBuilding";
  *
  * The words are generous on purpose. Nobody asks to "install an MCP server"; they ask to "connect ComfyUI" or "add
  * Obsidian as a plugin", so connecting, installing and integrating all count. A server that crashed does not.
- * Scheduling comes with any word about later or recurring work ("every morning", "remind me", "každý den").
+ * Scheduling comes with any word about later or recurring work ("every morning", "remind me", "každý den"), with a
+ * time from now or a named day ("in two hours", "za dvě minuty", "v pondělí"), and with a request for a new chat
+ * ("open a new chat", "udělej nový chat"): a task that starts now is how a bot opens one.
  *
  * Three things this inherits from lib/team/botBuilding.ts and does not get to change:
  *
@@ -35,19 +37,46 @@ const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu,
 const INSTALLING = /\bmcp\b|\b(?:connect\w*|integrat\w*|instal\w*|plugins?|pripoj\w*|propoj\w*|integrac\w*|nainstal\w*)/;
 /** Skills by name, or the CLI that installs them. */
 const SKILLS = /\bskills?\b|\bdovednost\w*/;
+const DAY_EN = "monday|tuesday|wednesday|thursday|friday|saturday|sunday", DAY_CS = "pondeli|utery|stredu|ctvrtek|patek|sobotu|nedeli";
+/**
+ * A time from now or a named day: "in two hours", "next week", "later today", "za dvě minuty", "za hodinu", "pozítří",
+ * "v pondělí", "v 15:30". Until 2026-12-18 only a calendar word or a word for repeating brought the tool, so a bot
+ * asked "za dvě minuty se vrať do tohoto chatu" had no way to come back and slept in a command for two minutes
+ * instead (two real models did, in the trial of the follow-up in a bot's own chat).
+ */
+const COUNT_EN = "\\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|half\\s+an?|a\\s+few|a\\s+couple\\s+of|several";
+const COUNT_CS = "\\d+|jednu|jeden|dve|dva|tri|ctyri|pet|sest|sedm|osm|devet|deset|dvacet|tricet|pul|ctvrt|par|nekolik";
+const FROM_NOW = [
+  `\\bin\\s+(?:${COUNT_EN})\\s+(?:min(?:ute)?s?|hours?|days?|weeks?|months?)\\b`,
+  `\\b(?:next\\s+(?:week|month|${DAY_EN})|(?:on|this)\\s+(?:${DAY_EN})|later\\s+(?:today|tonight|this\\s+\\w+)|(?:again|back)\\s+later)\\b`,
+  `\\bza\\s+(?:${COUNT_CS})\\s*(?:min\\w*|hod\\w*|dn[iuy]\\w*|den|tydn\\w*|tyden|mesic\\w*)`,
+  /\bza\s+(?:minutu|minutku|hodinu|hodinku|chvili|chvilku|den|tyden|mesic)\b/.source,
+  `\\b(?:pozitri|pozdeji|pristi\\s+(?:tyden|mesic|${DAY_CS})|v\\s+(?:${DAY_CS}))\\b`,
+  /\bv\s+\d{1,2}[:.]\d\d\b|\bv\s+\d{1,2}\s*hod/.source,
+].join("|");
 /** Something that happens later or again, in English and Czech. */
 const LATER = new RegExp([
   /\b(?:schedul\w*|remind\w*|recurring|cron|daily|weekly|hourly|monthly|tomorrow|tonight)\b/.source,
   /\bevery\s+(?:day|morning|evening|night|week|month|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+)\b/.source,
   /\bat\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\bat\s+\d{1,2}:\d\d\b/.source,
   /\b(?:naplanuj\w*|naplanov\w*|pripomen\w*|pripomin\w*|pravidelne|denne|tydne|mesicne|zitra|vecer|kazd(?:y|ou|e|eho|em)\s+[a-z]+)\b/.source,
+  FROM_NOW,
+].join("|"));
+/**
+ * A new chat, in English and Czech. Until 2026-12-17 a bot asked to make a new chat had no tool that could and said
+ * so (the owner's report): schedule_task opens a chat, and it was offered only for later or recurring work.
+ */
+const NEW_CHAT = new RegExp([
+  /\b(?:new|another|fresh|separate)\s+(?:chat|conversation|thread)s?\b/.source,
+  /\b(?:nov\w*|dalsi\w*|jin\w*|samostatn\w*|zvlast\w*)\s+(?:chat\w*|konverzac\w*|vlakn\w*)/.source,
 ].join("|"));
 
 export const ON_DEMAND_TOOLS: readonly OnDemandTool[] = [
   { names: ["create_bot", "update_bot"], asked: wantsBotBuilding, why: "a conversation has asked for or about a bot" },
   { names: ["install_mcp_server", "mcp_list_servers"], asked: text => INSTALLING.test(plain(text)), why: "a conversation has asked to connect or install something" },
   { names: ["install_skill"], asked: text => SKILLS.test(plain(text)) || INSTALLING.test(plain(text)), why: "a conversation has asked about skills or installing" },
-  { names: ["schedule_task"], asked: text => LATER.test(plain(text)), why: "a conversation has asked for later or recurring work" },
+  { names: ["schedule_task"], asked: text => LATER.test(plain(text)) || NEW_CHAT.test(plain(text)),
+    why: "a conversation has asked for later or recurring work, or for a new chat" },
 ];
 
 /** Every name that is held back until asked for, which is also what the window floor must not count. */

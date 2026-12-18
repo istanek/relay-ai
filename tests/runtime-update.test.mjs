@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, setSetting } from "../lib/storage/db.ts";
-import { checkEngineUpdate, chooseWindowsAssets, installedRuntime, lastEngineCheck, runtimeUpdateStatus } from "../lib/models/nativeRuntime.ts";
+import { checkEngineUpdate, chooseWindowsAssets, installedRuntime, lastEngineCheck, runtimeUpdateStatus, usableCuda } from "../lib/models/nativeRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
@@ -88,6 +88,31 @@ test("a newer build is an update, the same build is not, and an unreadable catal
   delete globalThis.sparkRuntimeCatalog;
 });
 
+// The owner's Advanced page on 2026-12-18 said "newest build unknown offline" with the network up: GitHub had refused
+// this address after sixty requests in an hour, and the line had one sentence for every failure.
+test("when the newest build cannot be read, the status says why", async () => {
+  on("win32");
+  installed({ release: "b12987", arch: "arm64", backend: "cuda-13.5", installed: Date.now() });
+  const fetched = globalThis.fetch;
+  cleanups.push(() => { globalThis.fetch = fetched; delete globalThis.sparkRuntimeCatalogWhy; delete globalThis.sparkRuntimeCatalogFailed; });
+  const reset = String(Math.ceil((Date.now() + 5 * 60_000) / 1000));
+  globalThis.fetch = async () => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset } });
+  const limited = await runtimeUpdateStatus();
+  assert.equal(limited.latest, null); assert.equal(limited.updatable, false);
+  assert.match(limited.unknown, /^GitHub is rate-limiting this machine; it resets in about [56] minutes\.$/);
+  // The page asks every few seconds: a read that just failed stands, and only Check again asks GitHub at once.
+  let asked = 0;
+  globalThis.fetch = async () => { asked++; throw new TypeError("fetch failed"); };
+  assert.match((await runtimeUpdateStatus()).unknown, /rate-limiting/); assert.equal(asked, 0, "not asked again within the minute");
+  assert.equal((await runtimeUpdateStatus(undefined, true)).unknown, "GitHub could not be reached."); assert.equal(asked, 1);
+  globalThis.fetch = async () => new Response("{}", { status: 502 });
+  assert.match((await runtimeUpdateStatus(undefined, true)).unknown, /^The download returned HTTP 502\./);
+  // A read that works says nothing of the kind, and an earlier reason does not outlive it.
+  globalThis.sparkRuntimeCatalog = { at: Date.now(), release: "b13400", backend: "cuda-13.5" };
+  const known = await runtimeUpdateStatus();
+  assert.equal(known.updatable, true); assert.equal("unknown" in known, false);
+});
+
 test("the build offered is one this machine could actually install", () => {
   // latestRuntime answers from the same chooser as the installer, so "newer available" never names a build
   // with no asset for this architecture and driver.
@@ -98,6 +123,31 @@ test("the build offered is one this machine could actually install", () => {
   assert.equal(chosen.release, "b11000");
   assert.equal(chosen.backend, "cpu");
   assert.throws(() => chooseWindowsAssets([release("b11000")], "riscv64", null), /No native Windows build/);
+});
+
+// The owner's driver reported CUDA 13.4 on 2026-12-18 beside a working engine this app had installed for 13.5. Every
+// newer build needed 13.5, so none was offered, and Check again could only repeat a reason that named no number.
+test("an engine this app installed for a CUDA version shows that a build for it runs here, whatever the driver reports", () => {
+  const release = (tag, cuda) => ({ tag_name: tag, assets: [`llama-${tag}-bin-win-cuda-${cuda}-arm64.zip`, `cudart-llama-bin-win-cuda-${cuda}-arm64.zip`]
+    .map(name => ({ name, size: 1024, digest: `sha256:${"a".repeat(64)}`, browser_download_url: `https://github.com/ggml-org/llama.cpp/releases/download/${tag}/${name}` })) });
+  const releases = [release("b13435", "13.5"), release("b13433", "13.5")];
+  // By the driver alone nothing matches, and the reason names what is needed and what this machine has.
+  assert.throws(() => chooseWindowsAssets(releases, "arm64", 13.04),
+    { message: "No verified native Windows arm64 CUDA release matches this driver: the newest builds need CUDA 13.5 and this machine supports up to 13.4."
+      + " Update the NVIDIA driver or choose your own compatible llama-server executable." });
+  // With the engine that is installed, a build for the same CUDA is one this machine can use.
+  const mine = { managed: true, backend: "cuda-13.5" };
+  assert.equal(usableCuda(13.04, mine), 13.05);
+  const chosen = chooseWindowsAssets(releases, "arm64", usableCuda(13.04, mine));
+  assert.deepEqual([chosen.release, chosen.backend, chosen.assets.length], ["b13435", "cuda-13.5", 2]);
+  // Never above what is installed.
+  assert.throws(() => chooseWindowsAssets([release("b13500", "13.6")], "arm64", usableCuda(13.04, mine)), /need CUDA 13\.6 and this machine supports up to 13\.5\./);
+  // Not for an engine someone placed by hand or a CPU build, not without a driver, and a newer driver counts as it is.
+  assert.equal(usableCuda(13.04, { managed: false, backend: "cuda-13.5" }), 13.04);
+  assert.equal(usableCuda(13.04, { managed: true, backend: "cpu" }), 13.04);
+  assert.equal(usableCuda(13.04, null), 13.04);
+  assert.equal(usableCuda(null, mine), null, "a machine whose driver reports nothing stays on CPU builds");
+  assert.equal(usableCuda(13.06, mine), 13.06);
 });
 
 /** The newest build, without going to GitHub: latestRuntime reads this cache before it reaches the network. */

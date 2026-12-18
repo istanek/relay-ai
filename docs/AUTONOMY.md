@@ -116,6 +116,33 @@ go on (`lib/team/detachedBatch.ts`):
 - On a connection that serves one request at a time the owner's reply waits its turn at the model like any other
   request; on one that serves several it does not wait.
 
+**A teammate that stands still.** A teammate that gave no sign of life held its batch until the user stopped it in
+the Team view, or the owner did after the user had written. Now the app stops it by itself and hands its task back
+as stalled (`lib/team/stalledTeammate.ts`, `stopStalledTeammates` in `lib/team/delegation.ts`; owner's word of
+18 December 2026). While a batch works, its teammates are looked at every 30 seconds:
+
+- What counts is the run's last sign of life as the app records it (`run_activity.last_signal`: a model request
+  starting, output arriving, a step starting or ending) and the user's last answer to an approval of the run.
+  Nothing is inferred from how long a task takes. A teammate that works for an hour and keeps giving signs is not
+  stalled, and one that repeats itself is ended by the run's own progress guard, as before.
+- Outside a step, 15 minutes of silence. The model stream's own limits act first: a request that is silent for
+  five minutes, or for a longer first-byte allowance the user set, is cut and asked again once, so fifteen minutes
+  mean that those did not act either. With a longer allowance the limit is that allowance and five minutes.
+- Inside a step, 45 minutes of silence. Every step bounds itself well below that: a command ten minutes, a model
+  that reads a long prompt thirty.
+- Never: a teammate that has not started because it waits for its turn in the working folder, one that waits for
+  an approval, one that waits for a place in its model's queue, one whose own teammates still work, one that is
+  finishing and one that is already being stopped.
+- The teammate ends as stopped with "Stopped by the app: no sign of life for N minutes" in its run, the others go
+  on, and the owner reads in that task's result that the task is not done and is its own again: to do itself, or to
+  give to another teammate in a later batch. The app picks nobody.
+- The guard `stalled-teammate` is counted with the teammate's own run (`guardFired`), so the experience book has it
+  by bot and model.
+
+Both times are the app's choice and are not measured. They stand above every wait the app already bounds, so the
+rule acts only where nothing else does: a request, a step or the app's own code that hangs. A teammate that is slow
+but alive is not stopped, and neither is a coding worker (`dispatch_coding_worker`), which this does not watch.
+
 **Stopping one teammate yourself.** In the Team view a working teammate's details have **Stop** *name*
 (`app/StopTeammate.tsx`; the run's Stop route). It ends that teammate and the teammates below it; the others go on,
 whether or not the owner is waiting for them, and the owner reads in the result that the user stopped it. The
@@ -355,6 +382,48 @@ read outside content: by its own tools, or by a report passed to it in turn, so 
 and a page's request would otherwise reach the next run's commands through it. The card names "the previous run's
 report" as what was read. A report from a run that read nothing outside holds nothing.
 
+A scheduled run also counts what earlier runs in its chat read (`EARLIER_IN_CHAT`; owner's sign-off, 2026-12-18). A task can keep to one chat, and a bot can schedule a follow-up for its own chat (section
+6, **A task that keeps to one chat**): such a run has the chat's earlier answers and tool results before it, which
+can repeat a page as a passed-on report can. It therefore counts as having received an outside result from its first
+step when a run that worked in its chat before it had: by its own tools, by a worker below it, or by a report passed
+to it. The card names "an earlier run in this chat". The same holds for the continuation of an interrupted occurrence
+(section 6), which is a new run in the first run's chat and until now did not count what that run had read. A run a
+person started is not concerned.
+
+A scheduled run is not handed an excerpt of an earlier run that can repeat outside text, and it counts one that its
+chat was handed (`MEMORY_EXCERPT`; owner's sign-off and decision, 2026-12-18). The prompt head of every run ends
+with excerpts of the bot's two most relevant journal entries: an earlier run's request and answers, 1,000 characters
+each (`journalExcerpts`, `lib/memory/agentMemory.ts`). An answer can repeat what its run read, and the excerpt
+stands in the run's own context, where no tool result marks it.
+
+- The head that is frozen for a chat and a bot keeps whose excerpts its memory holds and whether one of those runs
+  had read outside content, decided when the snapshot is taken (`lib/prompt/promptHead.ts`). A head stored before
+  that gets its excerpts' runs from its own text and keeps its bytes; one that cannot be read is taken again, once.
+- Every run that is handed the head is recorded with that mark (table `memory_excerpts`). The mark is never taken
+  back, and a head without excerpts records nothing.
+- A run nobody watches, one a schedule started or a worker below one, is handed excerpts only of runs whose answer
+  cannot repeat outside text (owner's decision, 2026-12-18: "ano, nedavat, je to riziko kvuli prompt injection").
+  They are the two most relevant of those runs. Such a run is still stored, and neither it nor a run that worked in
+  its chat before it read outside content or is recorded as given an excerpt of a run that had: a later answer in a
+  chat can repeat what an earlier run of it read or was given, whoever started those runs. That is asked more
+  strictly than the mark, which for a run a person started counts only what the run itself read
+  (`repeatsNothingOutside`, `lib/prompt/promptHead.ts`). So a scheduled run in a chat of its own is not held for
+  what its memory put before it.
+- A snapshot such a run takes is stored with those excerpts. One a watched run stored keeps its bytes: the
+  unattended run reads it with the excerpt line replaced, and the next watched run in the chat reads what it read
+  before.
+- The mark stays where the chat already holds what a marked excerpt said: the chat's stored head has one, so an
+  earlier run of the chat was handed it, or an earlier run of the chat is recorded with one. A task that continues
+  in such a chat, and a follow-up a bot scheduled there, is recorded with the mark though it is handed other
+  excerpts. A run started by a schedule counts as having received an outside result from its first step when it,
+  or a worker below it, is recorded with the mark; so does a run recorded before this decision, when a scheduled run
+  was still handed the excerpt. The card names "an excerpt of an earlier run in the bot's memory".
+- A run a person started is not concerned: it is handed the most relevant excerpts as before. The task's switch for
+  commands exempts the task from the hold as after a page; it does not change which excerpts its runs are handed.
+- Not covered: the notes and learned procedures in the bot's memory, which a model wrote from a run that may have
+  read outside content, and what `session_search` and `history_recall` return of earlier chats (both count as
+  never outside text in `lib/tools/toolRegistry.ts`).
+
 An `mcp_call` is not held in a scheduled run (owner's decision, 2026-11-29). It goes to a server the user added and
 enabled, and it follows the approval mode as in an interactive run: Auto sends it, Ask shows a card. Until then the
 rule held it too, so a task that works through an MCP server stopped at its second call on every occurrence. What
@@ -371,6 +440,59 @@ the reason for the rule: a page or MCP result the task reads can ask for a comma
 watching. The Google rules above, the commands that ask in Auto mode as well (section 4) and the 15 minutes a card
 waits are unchanged.
 
+Between the rule and that exemption stands a list the user keeps for a task (owner's decision, 2026-12-18: asked
+"Schvalujete, aby úloha po cizím obsahu směla bez čekání spustit příkazy ze svého seznamu?", he answered "Ano,
+schvaluji"). A run that a schedule started, and that waits before a command because of outside content, runs it
+without waiting when the user has allowed that exact command for its task (`task_allowed_commands`). The exemption
+gives the rule up for a whole task; this gives it up for one command at a time, and only as far as this holds:
+
+- **Only the user's answer on a card adds a command.** In Auto mode a card that waits for this reason has a third
+  answer, **Approve and allow for this task** (`canAllowForTask` in `lib/tools/toolApprovalPolicy.ts`).
+  A bot can ask for commands when it schedules a task, and the card that confirms the task is the other place where
+  the user allows them (below); the tool itself allows none. An import brings none and clears those of a task it
+  replaces, and a task that goes to another bot starts with none. The user removes a command under the task in Tasks (**Allowed
+  commands**), also while the task runs.
+- **The text is exact.** There are no patterns, and one more space is another command. It covers `run_command` in
+  the foreground. A background server, a command that another call runs with it (`verify_command`, a contract's
+  command checks), an installation and a worker's command wait as before.
+- **It is bound to the files it names.** The places in the task's folder that the command names are kept as they
+  were when it was allowed, a file with its SHA-256 (`lib/tools/taskCommands.ts`). When one differs the command
+  waits and the card names the file; **Approve and allow for this task** then binds it to the file as it is now. A
+  file that changes while a card waits refuses that answer and stops the run.
+- **A script written after outside content puts the list on hold.** Once a run of the task that had read outside
+  content, or a worker below it, writes a script (what `lib/tools/toolApprovals.ts` judges as one) or a file that
+  steers commands (git's own files, a package manager's settings or lock file, a dotenv file), every allowed command
+  of the task waits again until the user lifts the hold under the task, where the file is named
+  (`task_command_holds`). This covers what a fingerprint cannot: a module that the allowed script loads. A report,
+  a table or notes hold nothing.
+- **The other rules stand.** A chat with Google content asks as above, the commands of section 4 ask for a listed
+  command as for any other, Ask mode asks about every command, and the card offers the answer for none of these.
+
+What it does not cover: an allowed command works with what the run made of outside content, so a script that sends
+a summary sends what the page said; a command that downloads (`git pull`, `npm install`, `curl`) brings something
+else on every run, which the card says before the user allows one; a command that names a file and rewrites it
+itself waits each time; and what an allowed command writes is not seen.
+
+A scheduled run is told its task's allowed commands (owner's word, 2026-12-18: asked "Smí naplánovaný běh dostat ve
+svém zadání seznam příkazů, které má povolené?", he answered "Ano, smí"). Without that a model that wrote its command
+a little differently waited as if nothing were allowed. The run's instruction (`scheduledRunInstruction` in
+`lib/prompt/prompts.ts`) states them as data, each as a JSON string, and says that only a command written exactly so
+runs without waiting. It names only what would run now (`commandsToTell` in `lib/team/scheduledTasks.ts`): not a
+command whose file changed, none under a hold, none in Ask mode and none for an exempted task; at most twelve, and
+not one with a line break or longer than 300 characters. Telling allows nothing, since what runs is decided at the
+call, and a run of a task without such a command reads what it always read.
+
+A bot can ask for commands on the schedule card (owner's word, 2026-12-18: asked "Smí bot navrhnout příkazy už na
+kartě plánu, kterou potvrzujete?", he answered "udelej oba dva body"). `schedule_task` takes `allowed_commands`, up
+to five one-line commands of at most 300 characters. The card that confirms the task, in Ask and Auto mode alike,
+lists them with the files each stays bound to, ticked. **Create task** allows none of them; **Create task and allow
+N commands** allows those left ticked, and only then are they written to the new task's list (`offeredCommands` and
+`allowOfferedCommands` in `lib/tools/toolApprovals.ts`). What a bot may ask for is what the other card may offer:
+a command that asks in every run, or one whose files cannot be kept, is refused before the user is asked, with the
+reason for the model. The fingerprints are taken when the card is raised; a file that changes while it waits refuses
+the answer and nothing is scheduled. When the chat had read outside content before the bot asked, the card says so
+and what it was. The tool's result tells the model which commands were allowed and which will wait.
+
 A consultation or a specialist is refused instead of asked and told to hand the address back to its parent. A coding
 worker's request is shown in the coordinator's chat. Rejecting stops the run, as for any other action.
 
@@ -384,9 +506,12 @@ A scheduled task is a saved prompt with a bot, a connection and model, a working
 (`lib/team/scheduledTasks.ts`). At most 100 are kept.
 
 **Creating one.** In the **Tasks** panel, or by a bot with `schedule_task` (`lib/team/agentScheduling.ts`). The tool
-joins a chat's catalog once the conversation mentions later or recurring work (`lib/tools/onDemandTools.ts`). It
+joins a chat's catalog once the conversation mentions later or recurring work, a time from now or a named day ("in
+two hours", "za dvě minuty", "v pondělí"), or asks for a new chat (`lib/tools/onDemandTools.ts`). A `start_at` of `"now"` makes a one-time task that is due at once: this is how a bot
+opens a new chat, and that chat's run is a scheduled run in every respect. With `in_this_chat` the task runs in the
+chat it is scheduled from (below, **A task that keeps to one chat**); only the bot's own task can. It
 always waits for the user's confirmation; the card shows the owner, the timing, the first run, the model and the full
-prompt. The owner is the requesting bot or an allowed teammate, which then runs the task with its own model, or with
+prompt, and says when the task runs in this chat. The owner is the requesting bot or an allowed teammate, which then runs the task with its own model, or with
 the requesting run's when it has none. A delegated worker cannot schedule. The same limits apply as in the panel.
 
 **Timing.** Once at a given time, every 5 to 525,600 minutes, or by a cron expression of five numeric fields (lists,
@@ -403,7 +528,7 @@ model's time that every short completion has (`completeText`; [ARCHITECTURE.md](
 - The server owns the schedule: a timer checks every five seconds (`tickTasks`). The app must be running and the
   computer awake; nothing wakes the computer.
 - An occurrence is claimed in one database transaction before any model is contacted, so two app processes cannot
-  start it twice. Each occurrence opens a fresh chat with the task's bot.
+  start it twice. Each occurrence opens a fresh chat with the task's bot, unless the task keeps to one chat (below).
 - The chat list has one entry for a task: the chat of its last run. The chats of its earlier runs are left out of
   the list (`unlistedTaskChats`, `lib/team/scheduledTasks.ts`) and nothing else about them changes: they are stored,
   the task's **Recent runs** open the last twenty, and chat search finds any of them. One is listed again while a run
@@ -444,6 +569,34 @@ not bring it. With it on (`lastReport`, `lib/team/lastReport.ts`):
   recorded as the run it continues.
 - `history_recall` reads the run's own chat, so what the run is given is all it has of the earlier answer.
 
+**A task that keeps to one chat.** A standing goal that starts from its instructions every time cannot build on what
+it did, and a bot could not come back to its own conversation. A task can therefore run every occurrence in one chat
+(`scheduled_tasks.same_chat` and `chat_id`; `taskChat`, `lib/team/scheduledTasks.ts`). The user turns it on in
+the editor of a repeating task (**Continue in one chat**, off by default), or a bot schedules its own task with
+`in_this_chat`, which the user confirms on the schedule's card. An import does not bring it.
+
+- Each occurrence is a new run and a new task in that chat, not a Continue: Continue shares one task's budget, which
+  a goal would use up. The chat's history, with its compaction, carries the work on, and the run's context block
+  says that it continues in an existing chat (`scheduledRunInstruction`). The task's instructions are added to the
+  chat as a user message for each occurrence.
+- The chat is the one the task was scheduled from or last worked in; otherwise the chat of its last run, so a task
+  switched over in the editor continues where the chat list shows it. The first occurrence of a task that has none
+  opens one. A chat that is gone, or that belongs to another bot than the task's, is not used: the occurrence opens
+  a chat and the task continues there.
+- A chat holds one run at a time. An occurrence whose chat is working waits for it and is not consumed.
+- Such a run is not also told the last report (above): that answer is in the chat.
+- A chat that exists keeps the Google accounts it has; only a chat the task opens is bound to the task's accounts.
+- It is a scheduled run in every respect: nobody is watching it, a card waits 15 minutes, and what it may run after
+  outside content counts the whole chat (section 5).
+- The chat list leaves out only chats a task opened. A chat the user started stays in the list whatever a task that
+  ran in it does later.
+- The bot cannot end or widen its task: pausing, editing and deleting are the user's, in the Tasks panel. A run of
+  a repeating task that keeps to one chat is offered `report_goal_reached`, whatever tools its bot has
+  (`standingTaskAt`, `lib/storage/db.ts`), and is told so in its context block. Calling it tells the user through
+  the attention channel (`goal_reached`, `lib/platform/attention.ts`), records the time on the task
+  (`scheduled_tasks.goal_reached`) for its card, and leaves the schedule as it is. Saving the task with new
+  instructions clears the record.
+
 **A task that runs only when a folder changed.** A repeating task can have a condition, set in its editor: a
 folder in its workspace (`lib/team/taskTrigger.ts`). At each scheduled time the tick looks at the folder's files,
 without a model and without running anything: their names, sizes and times of change, never their content, at most
@@ -480,11 +633,38 @@ page's words (no scripts, styles, comments or markup), nothing of the page itsel
   tick, so other tasks are not held up. One read an occurrence, twenty seconds at most.
 - **Run now** starts a run without reading the page first, and the run is told so.
 - A page whose text differs on every load (a clock, a counter, rotating teasers) starts a run every time.
-- The address is http or https and has no name and password in it. A task has one condition, a folder or a page.
+- The address is http or https and has no name and password in it. A task has one condition: a folder, a page or
+  new mail.
 
-There is no condition on new mail yet: reading Gmail from the scheduler needs the owner's consent
-(`lib/integrations/googleWorkspacePolicy.ts`). There are no webhooks, and will not be: the HTTP perimeter admits
-the app's own session only.
+**A task that runs only when new mail arrived.** The third condition is a Gmail search (`lib/team/mailTrigger.ts`),
+for example `from:billing@example.com`. At each scheduled time the scheduler asks Gmail itself, without a model and
+without a run, which messages match the search and arrived since the last check. It is the one reading of a Google account outside
+an agent run (owner's sign-off, 2026-12-18), and `googleTaskMailAccounts` in
+`lib/integrations/googleWorkspacePolicy.ts` says which accounts it may ask.
+
+- What is asked: for each such account, the ids of the matching messages, at most 50, through the read-only client
+  every Gmail tool uses (`googleApiRequest`). No subject, sender, snippet or body is asked for, kept or told.
+- Which accounts: those pinned to the task when the user last saved it, and of those only the ones the task's bot
+  may read mail of now. Never more than a run of that task could read. An account connected later is asked once
+  the task is saved again.
+- No message is new: the occurrence is passed over, as for a folder.
+- Some are: the task runs, and its run is told the search, which is the user's own text and stated as data, and
+  how many messages are new ("at least" when Gmail had more than it listed). The run reads the mail itself with
+  its Gmail tools, and from then on its chat holds Gmail content (section 5).
+- The first answer records what is there and starts nothing. A check that fails (no account the bot may read,
+  Gmail not reachable, access taken away) starts nothing either: the occurrence is passed over, what was last seen
+  stays, and the task's card says why, in one of the app's own sentences.
+- The tick does not wait for Gmail, and asks once an occurrence: an occurrence that cannot start yet keeps the
+  answer it has. Twenty seconds at most.
+- Only mail since the last check counts: the search is sent with an `after:` of that time, less fifteen minutes
+  for mail that was on its way, so a deleted message does not make an older one look new. A search with a date
+  operator of its own is refused when the task is saved.
+- What the task keeps: the message ids of its last answers, at most 100 an account, and the time of the check.
+- **Run now** starts a run without asking Gmail, and the run is told so.
+- Only the user sets it, in the task editor. `schedule_task` has no such argument, an export leaves it out and a
+  copy from a file arrives without it and without an account to ask.
+
+There are no webhooks, and will not be: the HTTP perimeter admits the app's own session only.
 
 **Failures.** A run that ends `completed` or `needs_review` delivered an answer. Any other end counts as a failure: a
 one-time task pauses at once, a recurring one after three failures in a row (`SCHEDULE_FAILURE_LIMIT`), and the
@@ -546,7 +726,9 @@ started, and Continue, are never counted or held.
   `budget_exhausted` with a reason that says so, the task records `unattended_cap_reached`, and the user is told once
   an hour through the attention channel. While the hour has no room the scheduler starts nothing; a due task keeps
   its date. The default of 300 is a brake on a run that loops where nobody watches, about eight times the busiest
-  hour seen when it was chosen, not a measured need.
+  hour seen when it was chosen, not a measured need. A request the app makes by itself outside any run is counted
+  in the same hour (`upkeep_requests`): today that is the memory upkeep's one request a day, where the user turned
+  it on ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)). It is not started while the hour is full or that work is paused.
 - **Pause.** `autonomyPaused` in `harnessSettings`. Nothing of that work starts until it is resumed: a due task and a
   requested run wait. A run that is going is not stopped by a pause.
 - **Its requests wait behind the user's.** Where requests to a model server wait for a place (a local server answers
@@ -609,6 +791,11 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
   file, while a run that holds the folder and a specialist's write still wait for each other, and one file still has
   one writer. The operation is recorded under the folder as before, so the rule against replaying an action with an
   unknown outcome is unchanged.
+- One file is one lease by any spelling of its name, on every system: the path below the folder is compared without
+  its case and its Unicode form (`fileSpelling`). A Mac's usual file system tells neither apart, and until
+  2026-12-18 only Windows compared without case, so on a Mac specialists of two chats could hold `Notes.md` and
+  `notes.md`, one file, at the same time. Where the file system does tell such names apart, two files that differ
+  only so take turns. Two spellings of the folder itself are not joined beyond what resolving links gives.
 
 ## 9. What survives a restart
 
@@ -635,8 +822,8 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Routing a new request | `lib/team/taskRouting.ts`, `lib/team/botRouting.ts`, `lib/team/currentModelRouting.ts` |
 | Handoff, delegation, roles | `lib/agent/runLoopHandoff.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` |
 | Approvals | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts`, `lib/security/commandSafety.ts` |
-| Untrusted content | `lib/tools/untrustedContent.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
-| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts` and `lib/team/pageTrigger.ts` (a task's condition), `lib/team/lastReport.ts` (what a run is told of the last one) |
+| Untrusted content | `lib/tools/untrustedContent.ts`, `lib/tools/taskCommands.ts`, `lib/integrations/googleWorkspacePolicy.ts` |
+| Schedules | `lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`, `lib/team/agentScheduling.ts`, `lib/team/taskTrigger.ts`, `lib/team/pageTrigger.ts` and `lib/team/mailTrigger.ts` (a task's condition), `lib/team/lastReport.ts` (what a run is told of the last one) |
 | Budgets, Stop, writer lease | `lib/team/taskCoordinator.ts`, `lib/agent/runBudget.ts`, `lib/agent/runs.ts`, `lib/agent/runLifecycle.ts`, `lib/tools/toolOperations.ts` |
 | Changes the app makes by itself | `lib/review/selfAdjust.ts`, `lib/storage/selfAdjustments.ts` ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 

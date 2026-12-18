@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { resolveInside, startWorkspaceCommand } from "../tools/workspace";
 import { findDevelopmentExecutable, findNpmCli } from "../tools/runtimePaths";
+import { runtimeNotSetUp } from "../tools/missingRuntime";
 import { excerpt } from "../platform/limits";
 import type { AcceptanceCheck, CheckResult, Emit } from "../types";
 
@@ -26,6 +27,31 @@ export const isCodeArtifact = (path: string) => codeExtensions.has(extname(path)
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const quote = (value: string) => process.platform === "win32" ? `'${value.replace(/'/g, "''")}'` : `'${value.replace(/'/g, `'"'"'`)}'`;
 const invoke = (exe: string, args: string[]) => `${process.platform === "win32" ? "& " : ""}${quote(exe)} ${args.map(quote).join(" ")}`;
+
+/** A note of a plan that says why a project's script was not selected, or why no project was looked at. */
+const SCRIPT_LEFT_OUT = new RegExp([" / (?:typecheck|test|build): ", "no existing test, typecheck or build script", "existing project scripts not run",
+  "extra project checks omitted", "project discovery unavailable", "^No worker handoff yet"].join("|"));
+
+/**
+ * What a model is told when it links a project check the workspace does not have (projectNames in
+ * lib/harness/contract.ts): why discovery left a script out, and what a project check is.
+ *
+ * Until 2026-12-18 the refusal ended "available: none in this workspace yet". For a behavior that is not a page's, a
+ * coding coordinator has one proof, a project test: it may not write a command check (docs/CODING-ORCHESTRATION.md).
+ * Nothing told it that a project test is the project's own test script, or that one was left out because the
+ * project's dependencies were not installed, so the requirement stayed unproven and the task ended for review. The
+ * owner's bot reported it as a deadlock (finding 2 of its report of 2026-12-17). The notes were always in the plan;
+ * they reached the model only with a verification's result.
+ */
+export function projectCheckHelp(plan: Pick<ProjectCheckPlan, "notes">, coding: boolean): string {
+  const leftOut = plan.notes.filter(note => SCRIPT_LEFT_OUT.test(note)).slice(0, 4).map(note => note.slice(0, 240).replace(/\.$/, ""));
+  return (leftOut.length ? `Left out: ${leftOut.join(" | ")}. ` : "")
+    + "A project check is the typecheck, test or build script of the package.json nearest to the task's code files, in their folder or above it, "
+    + "which the harness runs with npm; only a test proves a behavior. It can be linked once the script exists, Node.js with npm is set up and the "
+    + "project's dependencies are installed."
+    + (coding ? " In a coding task the scripts are looked for again at each worker handback: have the worker add or repair what is missing, "
+      + "then link the check." : "");
+}
 
 /** These are applicability filters, not an OS sandbox or a safety proof of project scripts. */
 function skipScript(script: string): string | null {
@@ -115,7 +141,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       if (contractCommands.some(command => command.trim() === script.trim() || new RegExp(`\\b(?:npm(?:\\.cmd)?|pnpm|yarn|bun)\\s+(?:run\\s+)?${name}\\b`).test(command) && (cwd === "." || command.includes(cwd)))) {
         plan.notes.push(`${cwd} / ${name}: covered by the task's explicit command checks.`); continue;
       }
-      if (!node || !npm || !existsSync(npm)) { plan.notes.push(`${cwd} / ${name}: not run — a configured Node.js installation with npm is required; nothing was installed.`); continue; }
+      if (!node || !npm || !existsSync(npm)) { plan.notes.push(`${cwd} / ${name}: not run — ${runtimeNotSetUp("Node.js with npm")}`); continue; }
       if (project.hasDependencies && !existsSync(join(directory, "node_modules"))) { plan.notes.push(`${cwd} / ${name}: not run — project dependencies are missing; nothing was installed.`); continue; }
       if (plan.checks.length >= MAX_CHECKS) { plan.notes.push(`${cwd} / ${name}: not run — automatic check count limit reached.`); continue; }
       // Pin directly named script entries, in addition to the manifest. This is not a recursive dependency scanner.
@@ -138,7 +164,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
     if (![".js", ".mjs", ".cjs", ".py", ".pyw"].includes(ext)) continue;
     if (!inspectable.has(path)) { plan.notes.push(`${path}: syntax check not run — the source could not be pinned within the inspection limits.`); continue; }
     if (plan.checks.length >= MAX_CHECKS) { plan.notes.push(`${path}: syntax check not run — automatic check count limit reached.`); continue; }
-    if (!exe) { plan.notes.push(`${path}: syntax check not run — ${ext.startsWith(".py") ? "Python" : "Node.js"} is unavailable; nothing was installed.`); continue; }
+    if (!exe) { plan.notes.push(`${path}: syntax check not run — ${runtimeNotSetUp(ext.startsWith(".py") ? "Python" : "Node.js")}`); continue; }
     const file = resolveInside(path, root);
     const args = ext.startsWith(".py") ? ["-I", "-c", "import ast,sys,tokenize; p=sys.argv[1]; f=tokenize.open(p); s=f.read(); f.close(); ast.parse(s,filename=p)", file] : ["--check", file];
     plan.checks.push({ check: { kind: "command", target: invoke(exe, args), description: `Syntax only: ${path}` }, cwd: ".", timeoutMs: 10_000, kind: "syntax" });

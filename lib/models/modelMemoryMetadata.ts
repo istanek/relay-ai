@@ -22,6 +22,8 @@ export function ggufMemoryMetadata(buffer: Buffer): ModelMemoryMetadata {
       // Any ssm.* key means the model keeps a recurrent state; four of them give its size.
       if (/^[^.]+\.ssm\./.test(key)) recurrent.add(key.slice(0, key.indexOf(".")));
       if (key === "general.architecture" && type === 8) result.architecture = str().slice(0, 100);
+      // A decision model names its type under its own architecture; llama.cpp has several such types.
+      else if (key.endsWith(".decision.type") && type === 8) result.decisionType = str().slice(0, 100);
       else if (/\.(?:block_count|embedding_length|context_length|full_attention_interval|attention\.(?:head_count|head_count_kv|key_length|value_length|sliding_window)|ssm\.(?:conv_kernel|state_size|group_count|inner_size))$/.test(key) && [4, 5, 10, 11].includes(type)) {
         const value = type === 4 ? u32() : type === 5 ? buffer.readInt32LE(take(4)) : type === 10 ? u64() : Number(buffer.readBigInt64LE(take(8)));
         if (Number.isSafeInteger(value) && value > 0) values.set(key, value);

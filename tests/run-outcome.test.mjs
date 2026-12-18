@@ -104,7 +104,9 @@ function streamedTurn(events) {
   return state.turns[0];
 }
 
-test("abstention: Jev without a clear judgment completes the run, visibly not verified, and no lesson is taken from it", async () => {
+// Until 2026-12-18 this case ended "and no lesson is taken from it". The owner decided that day that a run Jev was
+// undecided about is learned from, as a run without Jev is; a run Jev found a problem in still teaches nothing.
+test("abstention: Jev without a clear judgment completes the run, visibly not verified, and it is learned from", async () => {
   const learning = [];
   const { temp, jev, judge } = await setup((body, response) => {
     if (!body.stream) { learning.push(body); return response.end(JSON.stringify({ choices: [{ message: { content: '{"lessons":[],"retire":[]}' } }] })); }
@@ -123,14 +125,15 @@ test("abstention: Jev without a clear judgment completes the run, visibly not ve
   assert.equal(runNotice(run), null, "No banner: the badge on the run says it was not verified.");
   assert.deepEqual([rows.find(row => row.name === "review_answer").state, rows.find(row => row.name === "review_answer").detail],
     ["unverified", "No clear judgment on: Possible unsupported completion claim. This is neither a verification pass nor a confirmed error."], "The review step says why with a neutral mark: no ✓ for an answer Jev did not verify, no warning for an abstention.");
-  assert.equal(learning.length, 0, "Lessons never come from an answer Jev could not verify.");
-  assert.ok(!rows.some(row => row.name === "learn_run"));
-  // Control: the same task with favorable judgments completes verified and learns, so only the review made the difference.
+  await settleRunLearning(run.id);
+  assert.equal(learning.length, 1, "An undecided review admits the lesson check.");
+  assert.ok(listMessages(run.conversation_id).some(row => row.run_id === run.id && row.name === "learn_run"));
+  // The same task with favorable judgments completes verified and learns as it always did.
   judge.values = {};
   const verified = await task();
   await settleRunLearning(verified.run.id);
   assert.equal(verified.run.status, "completed"); assert.equal(reviewRoute(runReview(verified.run)), "supported");
-  assert.equal(learning.length, 1); assert.ok(listMessages(verified.run.conversation_id).some(row => row.run_id === verified.run.id && row.name === "learn_run"));
+  assert.equal(learning.length, 2); assert.ok(listMessages(verified.run.conversation_id).some(row => row.run_id === verified.run.id && row.name === "learn_run"));
   const finished = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(line => line.event === "run.finished");
   assert.deepEqual(finished.map(line => [line.status, line.review]), [["completed", "not_verified"], ["completed", "supported"]], "run.finished tells a verified completion from a not verified one.");
 });

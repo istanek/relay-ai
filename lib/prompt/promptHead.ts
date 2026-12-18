@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { db, getHeadSnapshot, runContextBlocks, saveHeadSnapshot, saveRunContextBlock } from "../storage/db";
-import { agentDocument, agentSnapshot, listAgentMemories, memorySafeText } from "../memory/agentMemory";
+import { db, getHeadSnapshot, getRun, runContextBlocks, saveHeadSnapshot, saveMemoryExcerpts, saveRunContextBlock } from "../storage/db";
+import { agentDocument, agentSnapshot, JOURNAL_EXCERPTS, journalExcerpts, listAgentMemories, memorySafeText } from "../memory/agentMemory";
+import { unattendedRun, untrustedResultInRun } from "../tools/untrustedContent";
 import { withoutMemoryChanges } from "./runContext";
 import { currentMemoryRequest, localMemorySelection, procedureReference, recordMemoryRecall, type MemorySelection } from "../memory/memoryRecall";
 import { applicableProcedure, listLearnedProcedures } from "../memory/learnedProcedures";
@@ -19,10 +20,25 @@ import { listProjectKnowledge, projectKnowledgeReference } from "../memory/proje
  * memory part and the new run's block tells the remaining changes again. A
  * rebuilt snapshot does the same to every block told against the old one,
  * whose "newer than the snapshot" notes it would otherwise contradict.
+ *
+ * The snapshot's memory ends with excerpts of the bot's two most relevant journal entries: an earlier run's request
+ * and answers. An answer can repeat what its run read, so the entry keeps whose excerpts those are (journal) and
+ * whether one of those runs had read outside content (outside), and each run that is handed the head is recorded
+ * with that mark (memory_excerpts, saveMemoryExcerpts in lib/storage/db.ts). Nothing of the head's text changes by
+ * it. What follows from the mark is lib/tools/untrustedContent.ts.
+ *
+ * Owner's decision of 2026-12-18 ("ano, nedavat, je to riziko kvuli prompt injection"): a run nobody watches, one a
+ * schedule started or a worker below one, is not handed an excerpt that can repeat outside text. Its excerpts are the
+ * two most relevant of the runs that cannot (repeatsNothingOutside), so it is not held for what its memory put before
+ * it. A snapshot it takes is stored with those; one a watched run stored keeps its bytes, and the unattended run reads
+ * it with other excerpts in their line. Notes and learned procedures are handed as before.
  */
 /** told: run id → ids of the notes that run's block told as changed since this snapshot. */
 type HeadEntry = { documents: string; workspace: string; takenAt: number; identity: string; memory: string; notes: string[]; told?: Record<string, string[]>;
-  memoryProjection?: { sha256: string; limit: number } };
+  memoryProjection?: { sha256: string; limit: number };
+  /** The runs whose journal excerpts the memory holds, and whether one of them had read outside content when the
+   * snapshot was taken: a run deleted since leaves nothing to ask. An entry stored before 2026-12-18 has neither. */
+  journal?: string[]; outside?: boolean };
 export type ConversationHead = { identity: string; memory: string; changes: string };
 
 /** Only historical notes/journal excerpts can be deferred. Identity, permissions and current user input stay whole. */
@@ -76,6 +92,52 @@ function missingIds(ids: string[], workspace: string): Set<string> {
   return new Set(unique.filter(id => !found.has(id)));
 }
 
+/** A run whose journal entry can repeat outside text: it read some itself, or was given some (untrustedResultInRun). */
+const readOutside = (runId: string) => untrustedResultInRun(runId) !== null;
+
+/**
+ * Whether a run's journal entry cannot repeat outside text, asked for a run nobody watches and more strictly than the
+ * mark asks. The run is still stored, and neither it nor a run that worked in its chat before it read outside content
+ * or is recorded as given an excerpt of a run that had: a later answer in a chat can repeat what an earlier run of it
+ * read or was given, whoever started those runs. Nothing is guessed about a run that is gone.
+ */
+function repeatsNothingOutside(runId: string): boolean {
+  const runs = db().prepare(`SELECT r.id, (SELECT e.outside FROM memory_excerpts e WHERE e.run_id=r.id) AS given
+    FROM runs mine JOIN runs r ON r.conversation_id=mine.conversation_id AND r.rowid<=mine.rowid WHERE mine.id=?`)
+    .all(runId) as { id: string; given: number | null }[];
+  return runs.length > 0 && runs.every(run => run.given !== 1 && !readOutside(run.id));
+}
+
+/** Whether an earlier run of this run's chat is recorded as given an excerpt of a run that had read outside content. */
+function earlierRunGivenOutside(runId: string): boolean {
+  return Boolean(db().prepare(`SELECT 1 FROM runs mine JOIN runs earlier ON earlier.conversation_id=mine.conversation_id AND earlier.rowid<mine.rowid
+    JOIN memory_excerpts e ON e.run_id=earlier.id WHERE mine.id=? AND e.outside=1 LIMIT 1`).get(runId));
+}
+
+/** A memory with other journal excerpts: the JSON line after JOURNAL_EXCERPTS is replaced, the rest keeps its bytes. */
+function withJournal(memory: string, text: string): string {
+  const at = memory.indexOf(JOURNAL_EXCERPTS);
+  if (at < 0) return memory;
+  const from = at + JOURNAL_EXCERPTS.length, end = memory.indexOf("\n", from);
+  return memory.slice(0, from) + text + (end < 0 ? "" : memory.slice(end));
+}
+
+/**
+ * The runs whose excerpts a stored memory holds, read back from its own journal line, for an entry stored before the
+ * entry kept them. Null when the line cannot be read or one of its runs is gone: nothing is guessed, and the caller
+ * rebuilds the snapshot as it does a stale one.
+ */
+function excerptRuns(memory: unknown): string[] | null {
+  const line = typeof memory === "string" ? memory.split(JOURNAL_EXCERPTS)[1]?.split("\n")[0] : undefined;
+  if (line === undefined) return null;
+  try {
+    const rows: unknown = JSON.parse(line);
+    if (!Array.isArray(rows)) return null;
+    const runs = rows.map(row => (row as { run_id?: unknown } | null)?.run_id);
+    return runs.every((run): run is string => typeof run === "string" && Boolean(getRun(run))) ? runs : null;
+  } catch { return null; }
+}
+
 /** Removes the memory part from the stored blocks of these runs; the rest of each block keeps its bytes. */
 function dropToldMemory(conversationId: string, runIds: string[]) {
   if (!runIds.length) return;
@@ -117,9 +179,35 @@ const save = (conversationId: string, entries: Record<string, HeadEntry>) => sav
 export function conversationHead(conversationId: string, workspace: string, botId: string, maxChanges = MAX_MEMORY_CHANGE_CHARS, runId?: string, recalled?: MemorySelection): ConversationHead {
   const entries = storedEntries(conversationId), documents = documentsHash(), key = workspaceKey(workspace);
   const request = currentMemoryRequest(conversationId), selection = recalled ?? localMemorySelection(workspace, botId, request);
+  // An entry from before the entry kept its excerpts' runs gets them from its own text, so the head keeps its bytes.
+  const earlier = entries[botId], runs = earlier && !Array.isArray(earlier.journal) ? excerptRuns(earlier.memory) : null;
+  if (earlier && runs) { entries[botId] = { ...earlier, journal: runs, outside: runs.some(readOutside) }; save(conversationId, entries); }
   const stored = entries[botId];
+  // The run is recorded as given these excerpts, marked when one of their runs had read outside content.
+  const given = (entry: HeadEntry) => {
+    if (runId && entry.journal?.length) saveMemoryExcerpts(runId, entry.outside === true || entry.journal.some(readOutside));
+  };
+  // A run nobody watches is handed excerpts only of runs whose answer cannot repeat outside text (see the top).
+  const unattended = unattendedRun(runId), asked = new Map<string, boolean>();
+  const plain = (run: string) => { if (!asked.has(run)) asked.set(run, repeatsNothingOutside(run)); return asked.get(run) === true; };
+  /**
+   * The memory this run is handed, recorded with it. A watched run is handed the entry's own. An unattended run is
+   * handed it with other excerpts where one of the entry's can repeat outside text; the stored entry is not changed.
+   * The mark stays where the chat already holds what a marked excerpt said: the entry has one, so an earlier run of the
+   * chat was handed it, or an earlier run of the chat is recorded with one. Such a run is held as it was until now.
+   */
+  const handed = (entry: HeadEntry): string => {
+    if (!unattended || !runId) { given(entry); return entry.memory; }
+    const runs = entry.journal ?? [], outside = entry.outside === true || runs.some(readOutside);
+    const other = outside || runs.some(run => !plain(run));
+    const excerpts = other ? journalExcerpts(workspace, request, botId, { excludeConversation: conversationId, only: plain }) : null;
+    const marked = outside || earlierRunGivenOutside(runId);
+    if (marked || (excerpts ? excerpts.runs : runs).length) saveMemoryExcerpts(runId, marked);
+    return excerpts ? withJournal(entry.memory, excerpts.text) : entry.memory;
+  };
   const told: Record<string, string[]> = Object.fromEntries(Object.entries(stored?.told && typeof stored.told === "object" ? stored.told : {}).filter(([, ids]) => Array.isArray(ids)));
-  if (stored && stored.documents === documents && stored.workspace === key && Array.isArray(stored.notes) && !missingIds(stored.notes, workspace).size) {
+  if (stored && Array.isArray(stored.journal) && stored.documents === documents && stored.workspace === key && Array.isArray(stored.notes)
+    && !missingIds(stored.notes, workspace).size) {
     const forgotten = missingIds(Object.values(told).flat(), workspace);
     const stale = Object.keys(told).filter(run => told[run].some(id => forgotten.has(id)));
     dropToldMemory(conversationId, stale);
@@ -129,15 +217,16 @@ export function conversationHead(conversationId: string, workspace: string, botI
       if (runId && changes.ids.length) rest[runId] = changes.ids; else if (runId) delete rest[runId];
       if (JSON.stringify(rest) !== JSON.stringify(told)) { entries[botId] = { ...stored, told: rest }; save(conversationId, entries); }
       recordRecall(stored.notes, changes.ids);
-      return { identity: stored.identity, memory: stored.memory, changes: changes.text };
+      return { identity: stored.identity, memory: handed(stored), changes: changes.text };
     }
   }
   // The new snapshot has current memory, so the blocks told against the old one lose their memory part.
   dropToldMemory(conversationId, Object.keys(told));
   // Rebuilt heads use the current task. Later retrieval lives in the run block and keeps the cached prefix stable.
   const takenAt = Date.now();
-  const snapshot = agentSnapshot(workspace, request, botId, { excludeConversation: conversationId });
-  entries[botId] = { documents, workspace: key, takenAt, identity: snapshot.identity, memory: snapshot.memory, notes: snapshot.included, told: {} };
+  const snapshot = agentSnapshot(workspace, request, botId, { excludeConversation: conversationId, ...(unattended ? { journalOnly: plain } : {}) });
+  entries[botId] = { documents, workspace: key, takenAt, identity: snapshot.identity, memory: snapshot.memory, notes: snapshot.included, told: {},
+    journal: snapshot.journal, outside: snapshot.journal.some(readOutside) };
   const extra = memoryChanges(entries[botId], workspace, botId, selection, maxChanges === 0 ? MAX_MEMORY_CHANGE_CHARS : Math.max(0, maxChanges));
   // A newly joining bot has no unsent run block; its freshly built head carries this bounded selection.
   if (maxChanges === 0 && extra.text) {
@@ -146,7 +235,7 @@ export function conversationHead(conversationId: string, workspace: string, botI
   } else if (runId && extra.ids.length) entries[botId].told = { [runId]: extra.ids };
   save(conversationId, entries);
   recordRecall(entries[botId].notes, extra.ids);
-  return { identity: entries[botId].identity, memory: entries[botId].memory, changes: maxChanges === 0 ? "" : extra.text };
+  return { identity: entries[botId].identity, memory: handed(entries[botId]), changes: maxChanges === 0 ? "" : extra.text };
 
   function recordRecall(headIds: string[], extraIds: string[]) {
     const ids = new Set([...headIds, ...extraIds]);

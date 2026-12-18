@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { bots, writeBotProfiles } from "./bots";
-import { db, dbPath, getSetting } from "../storage/db";
+import { db, dbPath, forgetTaskCommands, getSetting, releaseTaskCommands } from "../storage/db";
 import { scheduledTasks } from "./scheduledTasks";
 import { readConfig, resolveEndpoint } from "../models/provider";
 import { listModels } from "../models/modelDiscovery";
@@ -165,7 +165,10 @@ export async function importBotBundle(token: string, signal?: AbortSignal) {
       ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id,name=excluded.name,prompt=excluded.prompt,workspace=excluded.workspace,endpoint=excluded.endpoint,model=excluded.model,enabled=0,next_run=excluded.next_run,interval_minutes=excluded.interval_minutes,cron=excluded.cron,timezone=excluded.timezone,run_requested=0,last_error='',unattended_commands=0`);
     for (const task of bundle.tasks) {
       const model = mappedModel(options, task.endpoint, task.model), workspace = options.workspaces.find(w => w.from === task.workspace)?.to || task.workspace;
-      insert.run(options.mode === "copy" ? randomUUID() : task.id, botIds.get(task.bot_id)!, task.name, task.prompt, workspace, model.endpoint, model.model, task.next_run, task.interval_minutes, task.cron, task.timezone, Date.now());
+      const id = options.mode === "copy" ? randomUUID() : task.id;
+      insert.run(id, botIds.get(task.bot_id)!, task.name, task.prompt, workspace, model.endpoint, model.model, task.next_run, task.interval_minutes, task.cron, task.timezone, Date.now());
+      // An import brings no allowed commands, and a task it replaces keeps none: they were allowed for what it was.
+      forgetTaskCommands(id); releaseTaskCommands(id);
     }
     db().exec("COMMIT"); return { bots: bots(), importedBots: mappedBots.length, importedTasks: bundle.tasks.length, issues: current.issues };
   } catch (error) { db().exec("ROLLBACK"); throw error; }

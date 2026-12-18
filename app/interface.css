@@ -7,6 +7,8 @@
   --sp-accent: #7552dd; --sp-accent-hover: #6140c6; --sp-selected: #f0ebfc;
   --sp-said: #f4f3f7; --sp-lift: 0 12px 36px #25203918;
   --sp-warning: #8f5500; --sp-warning-bg: #fcf5e8;
+  /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
+  --sp-code-ink: #b3470a;
   --sp-danger: #b03636; --sp-danger-bg: #fceeee;
   --sp-selection-bg: #5b3cba; --sp-selection-ink: #fff;
   --sp-success: #167447; --sp-success-bg: #def4e7;
@@ -22,6 +24,8 @@
   --sp-accent: #b49aff; --sp-accent-hover: #c7b3ff; --sp-selected: #30273f;
   --sp-said: #27272f; --sp-lift: 0 16px 40px #0005;
   --sp-warning: #f3c16c; --sp-warning-bg: #342d22;
+  /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
+  --sp-code-ink: #e8912d;
   --sp-danger: #ffaaaa; --sp-danger-bg: #3a252b;
   --sp-selection-bg: #bea5ff; --sp-selection-ink: #171021;
   --sp-success: #78dfa9; --sp-success-bg: #153d2b;
@@ -36,6 +40,8 @@
   --sp-accent: #b49aff; --sp-accent-hover: #c7b3ff; --sp-selected: #1c1c1c;
   --sp-said: #171717; --sp-lift: 0 16px 40px #000a;
   --sp-warning: #f3c16c; --sp-warning-bg: #2a2418;
+  /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
+  --sp-code-ink: #e8912d;
   --sp-danger: #ffaaaa; --sp-danger-bg: #2e1a1c;
   --sp-selection-bg: #bea5ff; --sp-selection-ink: #120d1a;
   --sp-success: #78dfa9; --sp-success-bg: #10301f;
@@ -50,6 +56,8 @@
     --sp-accent: #b49aff; --sp-accent-hover: #c7b3ff; --sp-selected: #30273f;
     --sp-said: #27272f; --sp-lift: 0 16px 40px #0005;
     --sp-warning: #f3c16c; --sp-warning-bg: #342d22;
+    /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
+    --sp-code-ink: #e8912d;
     --sp-danger: #ffaaaa; --sp-danger-bg: #3a252b;
     --sp-selection-bg: #bea5ff; --sp-selection-ink: #171021;
     --sp-success: #78dfa9; --sp-success-bg: #153d2b;
@@ -182,6 +190,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-reply table { display: block; max-width: 100%; overflow-x: auto; font-size: 13px; }
 .sp-reply img { max-width: 100%; height: auto; border-radius: 10px; }
 .sp-reply pre, .sp-reply code { background: var(--sp-inset); }
+/* A file name or an identifier in a sentence (owner, 2026-12-18: "jak to ma treba slack oranzove"): tinted and
+   outlined. A code block keeps its own colours. */
+.sp-reply :not(pre) > code { padding: 1px 5px; border: 1px solid var(--sp-line); border-radius: 4px; color: var(--sp-code-ink); }
 .sp-thinking { border: 0; border-radius: 0; background: none; }
 .sp-thinking summary { padding: 0 0 8px; font-size: 11px; }
 .sp-intro { max-width: 780px; margin: auto; align-items: center; text-align: center; padding: 30px; }
@@ -631,6 +642,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-approval-arguments { max-height: min(32vh, 280px); overflow: auto; margin: 12px 0; }
 .sp-approval-arguments > div { margin-bottom: 12px; }
 .sp-approval-arguments pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 Consolas, monospace; margin: 4px 0; }
+.sp-approval-commands { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--sp-line); border-radius: 10px; }
+.sp-approval-commands legend { padding: 0 6px; font-weight: 600; }
+.sp-approval-commands label { display: flex; gap: 10px; align-items: baseline; margin: 6px 0; }
+.sp-approval-commands code { overflow-wrap: anywhere; }
 .sp-tool-approval footer { justify-content: flex-end; margin-top: 12px; position: sticky; bottom: -14px; padding: 10px 0 4px; background: var(--sp-surface); }
 .sp-tool-approval button { border: 1px solid var(--sp-line-strong); border-radius: 8px; padding: 8px 12px; background: var(--sp-surface); color: var(--sp-ink); cursor: pointer; }
 .sp-tool-approval .sp-approve-once { background: #7552dd; border-color: #7552dd; color: white; }

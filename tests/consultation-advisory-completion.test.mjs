@@ -112,8 +112,10 @@ test('fulfilled consultation survives an uncertain excerpted advisory while reta
   assert.doesNotMatch(returned.review, /not a concern/);
   assert.ok(s.events.some(event => event.type === 'stage' && event.id === s.worker.id && event.state === 'unverified'));
   assert.ok(!s.events.some(event => event.type === 'stage' && event.id === s.worker.id && event.state === 'warning'));
-  assert.equal(s.learning.status, 'history-only', 'Uncertain findings do not become verified lessons');
-  assert.equal(s.reviewerLearningRequests, 0, 'Automatic learning was enabled but this advisory did not admit a learning request');
+  // Owner's decision of 2026-12-18: a run Jev reached no conclusion about is learned from, as a run without Jev is.
+  // Until then it was kept as history only ("Uncertain findings do not become verified lessons").
+  assert.notEqual(s.learning.status, 'history-only');
+  assert.ok(s.reviewerLearningRequests > 0, 'An undecided review admits the learning request');
 });
 
 test('delivery distinction is about an uncertain judgment, not one recorded probability', { timeout: 30000 }, async () => {

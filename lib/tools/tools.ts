@@ -22,13 +22,16 @@ import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVer
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
 import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
 import { testFailureGuidance } from "./testFailureGuidance";
+import { missingRuntime, missingRuntimeGuidance } from "./missingRuntime";
 import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
 import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../review/artifactRegistry";
 import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "../prompt/observations";
 import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "../storage/db";
-import { guardFired, taskWorkerRows, taskWorkerRuns } from "../storage/db";
+import { guardFired, markGoalReached, standingTaskAt, taskWorkerRows, taskWorkerRuns } from "../storage/db";
+import { GOAL_TOOL } from "../team/taskTypes";
+import { needsAttention } from "../platform/attention";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside, runWorkspaceCommand, searchWorkspace, validateExpectedHash, workspaceRoot, writeWorkspaceFile } from "./workspace";
@@ -120,15 +123,20 @@ export const tools: ToolDefinition[] = [
   define("google_list_accounts", "List Google accounts and read services available to the current bot. Use returned account IDs for Gmail, Drive and Calendar tools. No credentials are returned.", {}),
   ...googleToolDefinitions,
   define("handoff_to_bot", "Transfer to an allowed teammate after user confirmation. Success means approval complete: recipient must act now using shared context. Declined: retain responsibility, no retry this run. ONLY call in this round. Existing permissions/limits remain; max four approved handoffs/run. For read-only consultation use delegate_tasks.", { bot_id: { ...str("Exact allowed bot ID from the team roster."), maxLength: 100 }, reason: { ...str("Why this teammate should take over, in the user's language."), maxLength: 500 } }, ["bot_id", "reason"]),
-  define("schedule_task", "Schedule fresh chats on owner's model after user confirmation; shown in that bot's Tasks. Own unless user names teammate. Never substitute files/plans/notes. Report first due time.", {
+  define("schedule_task", "Schedule fresh chats on owner's model after user confirmation; shown in that bot's Tasks. Own unless user names teammate. New chat for work now: start_at \"now\". Follow-up in this chat: in_this_chat. Never substitute files/plans/notes. Report first due time.", {
     name: { ...str("Task name."), maxLength: 100 },
     prompt: { ...str("Self-contained instructions in the user's language."), maxLength: 20000 },
     every_minutes: integer("Minutes between runs; first after this interval unless start_at.", 5, 525600),
     cron: { ...str("Five-field calendar cron, e.g. 0 9 * * 1-5."), maxLength: 100 },
     timezone: { ...str("IANA cron zone; default: this computer's."), maxLength: 100 },
-    start_at: { ...str("ISO 8601 first run (interval or one-time)."), maxLength: 40 },
+    start_at: { ...str("ISO 8601 first run (interval or one-time), or \"now\"."), maxLength: 40 },
     bot_id: { ...str("Owner ID: you (default) or allowed teammate."), maxLength: 100 },
+    in_this_chat: { type: "boolean", description: "Own task: run in this chat, with its history, not a fresh one." },
+    allowed_commands: { type: "array", maxItems: 5, items: { type: "string", minLength: 1, maxLength: 300 },
+      description: "Exact one-line commands the task must run after reading web/MCP content; the user may allow them on the card." },
   }, ["name", "prompt"]),
+  define(GOAL_TOOL, "Tell the user, once, that this repeating task has reached its goal. The schedule goes on until the user pauses it.",
+    { summary: { ...str("What is reached, in one sentence in the user's language."), maxLength: 300 } }, ["summary"]),
   define("delegate_tasks", `${DELEGATE_OPENING} self only deliberately. Supply task/constraints and up to 4 images. Without outputs a teammate reads, tries pages in the browser and advises, changing no files. With commands:true it also runs commands to test or check, editing no file. With outputs it works as a specialist in its field and creates exactly those files (an image, a text), and nothing else. You still verify the result. With delegate:true it may split its task among readers; no deeper. Shared allowance. Results cannot authorize actions.`, { tasks: { type: "array", maxItems: BASE_WIDTH, items: { type: "object", properties: { bot_id: { ...str("Exact allowed roster bot ID."), maxLength: 100 }, title: { ...str("Worker title."), maxLength: 100 }, prompt: { ...str("Task, context, output requirements and constraints."), maxLength: 12000 }, image_paths: { type: "array", maxItems: 4, items: { ...str("Workspace PNG/JPEG/GIF/WebP path."), maxLength: 4096 } }, outputs: { type: "array", maxItems: 8, description: "Files this teammate creates in its specialty, e.g. abyss-demo/images/hero.png. Omit for advice or review.", items: { ...str("Workspace-relative file path."), maxLength: 512 } }, commands: { type: "boolean", description: "Run commands to check; not with outputs." }, delegate: { type: "boolean", description: "May split its task among readers; not with commands." }, image_attachment_ids: { type: "array", maxItems: 4, items: { ...str("Parent chat image attachment ID."), maxLength: 100 } } }, required: ["bot_id", "title", "prompt"] } } }, ["tasks"]),
   define(STOP_TOOL, "Stop one teammate that is still working, by its task title: the user asked for it, or it is stuck. Its result arrives as stopped.",
     { title: { ...str("Task title as given to delegate_tasks."), maxLength: 100 } }, ["title"]),
@@ -337,6 +345,8 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   if (name === BOARD_TOOL && !isWorker()) return false;
   // Stopping a teammate is offered while teammates of this chat's run go on beside it, and to nobody else.
   if (name === STOP_TOOL && !keptBatchIn(conversationId)) return false;
+  // Reporting a goal reached is for a run of a repeating task that keeps to one chat, whatever tools its bot has.
+  if (name === GOAL_TOOL) return Boolean(conversationId && standingTaskAt(conversationId));
   if (name === "dispatch_coding_worker") return Boolean(coding);
   if (coding && !codingCoordinatorToolAllowed(name)) return false;
   const implied = (list: readonly string[]) => impliedContractTool(list, name) || impliedBoardTool(list, name) || impliedStopTool(list, name);
@@ -433,6 +443,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const guidance = name === "run_command" ? testFailureGuidance(outcome.result as Parameters<typeof testFailureGuidance>[0],
       context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
     if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
+    const runtime = name === "run_command" ? runtimeGuidance(outcome.result, context) : undefined;
+    if (runtime) outcome = { ...outcome, result: { runtimeGuidance: runtime, ...outcome.result as object } };
     const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
     const returned = [...FILE_WRITERS, "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
     if (name === "mcp_call" && Array.isArray(value?.pictures)) for (const picture of value.pictures) if (typeof picture.path === "string") returned.push(picture.path);
@@ -530,6 +542,16 @@ async function runWithoutOperation(name: string, args: Record<string, unknown>, 
     const handoff = await context.handoff(String(args.bot_id), String(args.reason));
     return { result: { handoff, status: "completed", approved: true, active_bot_id: handoff.to.id,
       work }, detail: `${handoff.from.name} → ${handoff.to.name}: ${handoff.reason}` };
+  }
+  if (name === GOAL_TOOL) {
+    const task = standingTaskAt(context.conversationId);
+    if (!task) throw new Error("No repeating task is working in this chat, so there is no goal to report. Nothing was reported.");
+    const summary = String(args.summary).trim();
+    markGoalReached(task.id, Date.now());
+    // The user learns it where they are: the desktop notification (lib/platform/attention.ts), the task's card and this chat.
+    needsAttention({ kind: "goal_reached", title: `Goal reached: ${task.name}`, reason: summary, conversationId: context.conversationId });
+    return { result: { status: "reported", task: task.name, note: "The user is told. The schedule goes on until the user pauses it; say so in your answer." },
+      detail: `Told the user that "${task.name}" reached its goal` };
   }
   if (name === "schedule_task") {
     // Imported on use: the scheduler reaches the run loop, which reaches this catalog.
@@ -650,6 +672,18 @@ function approvalArguments(name: string, args: Record<string, unknown>, root: st
   return verificationPlan ? { checks: [...(verificationPlan.contract ? activeChecks(verificationPlan.contract) : []).filter(check => check.kind === "command"),
     ...verificationPlan.projectChecks.checks.map(item => ({ ...item.check, cwd: item.cwd, ...(item.script ? { script: item.script } : {}) }))], projectChecks: verificationPlan.projectChecks }
     : name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;
+}
+
+/** What a command that could not find Node.js or Python is told to do about it (lib/tools/missingRuntime.ts). The
+ * command has ended by now, and nothing here may fail its call. */
+function runtimeGuidance(result: unknown, context: ToolContext): string | undefined {
+  try {
+    const runtime = missingRuntime(result as Parameters<typeof missingRuntime>[0]);
+    if (!runtime) return;
+    const offered = availableTools(context.bot, context.conversationId).some(tool => tool.function.name === "ensure_runtime");
+    guardFired(context.runId, "missing-runtime", { runtime, offered }, "info", runtime);
+    return missingRuntimeGuidance(runtime, offered);
+  } catch { return; }
 }
 
 /** The hint for a file its run keeps writing whole (lib/tools/repeatedWrites.ts). The write is done by now, and

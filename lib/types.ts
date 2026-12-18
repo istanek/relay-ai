@@ -170,6 +170,12 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
    */
   adjustFromExperience: boolean;
   /**
+   * The daily upkeep of memory may ask the bot's own model whether two notes that share most of their words say the
+   * same, and replace such a pair by one note made of their own sentences (lib/memory/memoryMerge.ts). The app sends a
+   * request to the user's model by itself with it, so it is off unless the user turns it on.
+   */
+  mergeSimilarNotes: boolean;
+  /**
    * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
    */
@@ -182,7 +188,16 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
 /** Why Auto mode paused for a command anyway; see lib/security/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command" | "host-persistence" | "untrusted-content"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
-export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
+export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string;
+  /** The task runs in the chat it is scheduled from, with that chat's history, and not in a chat of its own. */
+  sameChat?: true;
+  /**
+   * Commands the bot asks to have allowed for the task (lib/tools/untrustedContent.ts), each with the places in the
+   * workspace that it names as they were when the card was raised. The user allows them with the card's second
+   * answer, all or some; "Create task" alone allows none. commandsAfter: what the chat had read from outside before
+   * the bot asked, when it had (lib/tools/toolApprovals.ts offeredCommands).
+   */
+  commands?: { command: string; files: { path: string; sha256: string | null }[] }[]; commandsAfter?: string };
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
   /** A bot policy requiring individual consent even in Auto mode, independently of command risk. */
   requiredReason?: string;
@@ -191,7 +206,13 @@ export type ToolApprovalRequest = { id: string; conversationId: string; runId: s
   /** Server-verified relation to the run that delegated this one, for displaying its approval in the responsible parent's chat. */
   parentRunId?: string;
   /** The delegated run is a consultant or specialist rather than the coding worker. */
-  teammate?: boolean };
+  teammate?: boolean;
+  /**
+   * The scheduled task this command can be allowed for, with the places in the workspace that it names as they were
+   * when the card was raised (lib/tools/taskCommands.ts). Set by the server, only on a card that waits because of
+   * outside content in a scheduled run and for a command no other rule asks about (lib/tools/toolApprovals.ts).
+   */
+  taskAllow?: { taskId: string; taskName: string; files: { path: string; sha256: string | null }[] } };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
 /** What the review panel shows: a workspace file, a pasted snippet, a draft still being generated or a run's live browser view. */
 export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string; changeId?: string; view?: "changes" | "current" };
@@ -314,7 +335,7 @@ export type Verification = { passed: boolean; results: CheckResult[]; checkedAt:
 export type RunReceipt = {
   jevUsage?: import("./review/jevUsageTypes").JevUsageSummary;
   /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
-  jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" | "image_evidence" };
+  jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" | "image_evidence" | "scheduled_task" };
   /** Direct coding children of this attempt only; counts come from their saved receipts, never parent authorship. */
   codingWorkers?: { runId: string; conversationId: string; status: RunStatus; recordedChanges: number | null }[];
   task?: { taskId: string; attempt: number; ownerBotId: string; roundsUsed: number; roundLimit: number; roundsRemaining: number | null; contractVersion: number; state: string } | null;

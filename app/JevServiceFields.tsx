@@ -2,20 +2,22 @@
 import type { ReactNode } from "react";
 import type { HarnessSettings } from "@/lib/types";
 
-const LOCAL_NOTE = "A llama-server on this computer that serves a decision model at /v1/systemone, for example NVIDIA Nemotron 3.5 "
-  + "Decision. Jev asks it the same questions and reads the answers with the same thresholds, and sends it no key. With a "
+const LOCAL_NOTE = "A decision model on this computer, for example NVIDIA Nemotron 3.5 Decision. Leave the address empty to use the "
+  + "decision model in Local models: Relay starts it when Jev needs it. Or give the address of a llama-server you run yourself that "
+  + "serves one at /v1/systemone. Jev asks it the same questions and reads the answers with the same thresholds, and sends it no key. With a "
   + "TypeSafe key set below, a review goes to TypeSafe whenever this server does not answer; to keep everything on this "
   + "computer, remove the TypeSafe key.";
 
 /**
- * Which service answers Jev (lib/review/jevService.ts): TypeSafe, or a decision model's server on this computer at the
- * address given here. TypeSafe's key and model version, given as `typeSafe`, are shown for both.
+ * Which decision model answers Jev (lib/review/jevService.ts): TypeSafe's, or one served on this computer at the
+ * address given here. TypeSafe's key and model version, given as `typeSafe`, are shown for both. The field is called
+ * "Decision model" (owner, 2026-12-18): a model on this computer is not Jev, it answers Jev's questions.
  */
 export default function JevServiceFields({ settings, onChange, typeSafe }: {
   settings: HarnessSettings; onChange: (settings: HarnessSettings) => void; typeSafe: ReactNode;
 }) {
   return <>
-    <label className="sp-agent-field"><span>Jev service</span><select aria-label="Jev service" value={settings.jevService}
+    <label className="sp-agent-field"><span>Decision model</span><select aria-label="Decision model" value={settings.jevService}
       onChange={event => onChange({ ...settings, jevService: event.target.value === "local" ? "local" : "typesafe" })}>
       <option value="typesafe">TypeSafe</option><option value="local">This computer</option>
     </select></label>

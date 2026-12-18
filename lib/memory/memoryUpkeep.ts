@@ -22,9 +22,8 @@ import type { AgentMemoryEntry } from "../types";
  * note is moved to the archive (agent_memory_archive) as it was, and Settings > Identity & memory puts it back. At most
  * UPKEEP_CHANGES notes a pass, so that one pass cannot empty a memory.
  *
- * What it does not do, and a later step may: merge notes that say nearly the same in different words, or retire a
- * note that a newer one contradicts. Both need a model's reading, and a merged text that is provably made of the
- * notes' own words.
+ * Notes that say nearly the same in different words need a model's reading: that is the step after this pass, where
+ * the user turned it on (lib/memory/memoryMerge.ts). What neither does: retire a note that a newer one contradicts.
  */
 export const UPKEEP_FULL = 70, UPKEEP_UNUSED_DAYS = 60, UPKEEP_CHANGES = 5;
 export const UPKEEP_EVERY_MS = 24 * 3_600_000;
@@ -99,17 +98,19 @@ export function memoryUpkeep(now = Date.now()): UpkeepChange[] {
  * The scheduler's tick: once a day, in a quiet moment. Not in the first ten minutes of the app's run, not while the
  * user has the switch off (adjustFromExperience), not while work without the user is paused, and not while any run is
  * working; then it is asked again in a minute. A pass that fails changes nothing and is tried again the next day.
+ * Returns what a pass set aside, and null when no pass ran on this tick: the model step follows a pass
+ * (memoryMergeIfDue in lib/memory/memoryMerge.ts).
  */
-export function memoryUpkeepIfDue(now = Date.now(), options: { paused?: boolean } = {}) {
+export function memoryUpkeepIfDue(now = Date.now(), options: { paused?: boolean } = {}): UpkeepChange[] | null {
   const first = (shared.sparkMemoryUpkeepStart ??= now) + UPKEEP_FIRST_MS;
-  if (now < Math.max(first, shared.sparkMemoryUpkeepNext ?? 0)) return;
+  if (now < Math.max(first, shared.sparkMemoryUpkeepNext ?? 0)) return null;
   // The stored date is read once a process and then once a day, not on every tick.
   const dueAt = lastMemoryUpkeep() + UPKEEP_EVERY_MS;
-  if (dueAt > now) { shared.sparkMemoryUpkeepNext = dueAt; return; }
+  if (dueAt > now) { shared.sparkMemoryUpkeepNext = dueAt; return null; }
   // Due, but perhaps not now: asked again in a minute.
   shared.sparkMemoryUpkeepNext = now + 60_000;
-  if (options.paused || !harnessSettings().adjustFromExperience || anyRunWorking()) return;
+  if (options.paused || !harnessSettings().adjustFromExperience || anyRunWorking()) return null;
   shared.sparkMemoryUpkeepNext = now + UPKEEP_EVERY_MS;
-  try { memoryUpkeep(now); }
-  catch (error) { log("warn", "memory.upkeep_failed", { error: error instanceof Error ? error.message : String(error) }); }
+  try { return memoryUpkeep(now); }
+  catch (error) { log("warn", "memory.upkeep_failed", { error: error instanceof Error ? error.message : String(error) }); return null; }
 }

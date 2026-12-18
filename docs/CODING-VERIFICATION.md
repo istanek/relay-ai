@@ -39,6 +39,13 @@ scripts named `typecheck`, `test` and `build`. A script is left out, with a note
 - a command check in the contract already runs the same script;
 - Node.js with npm is not available, or the project declares dependencies and has no `node_modules`.
 
+A check that had no runtime says what prepares it (`runtimeNotSetUp` in `lib/tools/missingRuntime.ts`): on Windows
+`Node.js with npm is not set up for this app (the ensure_runtime tool prepares it); nothing was installed`, and where
+the app installs no runtime (macOS, Linux) that it is not installed on the computer's PATH. The same holds for a
+syntax check without Node.js or Python. Both are looked up in the app's own installation, which `ensure_runtime`
+records, and on PATH (`findDevelopmentExecutable` in `lib/tools/runtimePaths.ts`). The Node the app itself runs on
+is not used for a project's code: it is the app's, of the app's version, and has no npm.
+
 **Which projects.** A project's scripts are run for what the task changed (`projectCheckScope` in
 `lib/review/artifactVerification.ts`). A file counts as changed when one of the task's tools recorded writing it (a
 file writer, a command or connector with declared outputs, a specialist, a coding worker), or when it was modified
@@ -67,6 +74,20 @@ script checks by these names (`projectChecks`); an unknown name is refused with 
 (`projectCheckRunsBehavior` in `lib/harness/contract.ts`): only `Existing project test: ...` can prove a `behavior`
 requirement, because a build or a type check shows that the code compiles, not that it works. A syntax check
 proves no requirement.
+
+The refusal of an unknown name also says why the project has no such check and what one is (`projectCheckHelp` in
+`lib/review/projectChecks.ts`). It lists up to four of the plan's notes about scripts that were left out, for
+example `. / test: not run — project dependencies are missing; nothing was installed` or `.: no existing test,
+typecheck or build script was found; no tests were invented`, and then says that a project check is the
+`typecheck`, `test` or `build` script of the nearest `package.json`, that only a test proves a behavior, and that
+it can be linked once the script exists, Node.js with npm is set up and the dependencies are installed. A coding
+coordinator is also told that the scripts are looked for again at each worker handback. Until 2026-12-18 the
+refusal ended `available: none in this workspace yet`. For a behavior that is not a page's, a project test is the
+only proof a coding coordinator has, and nothing said what would make one, so such a task ended for review.
+
+What this does not give: a project that has no `package.json` (a Python project, for example) still has no project
+test, and in a coding task its behavior requirements cannot be proven. A test script that needs longer than the
+automatic limit (below) proves nothing either.
 
 **Limits.** At most `MAX_CHECKS` (8) commands per verification. A syntax check has 10 seconds, `typecheck` and
 `test` 45 seconds, `build` 60 seconds, and all of them together `MAX_TOTAL_MS` (two minutes); Stop cancels them.
@@ -166,6 +187,22 @@ or when no round, time or request is left ([HARNESS.md](HARNESS.md), section 8).
 project input is verified again. A coding worker is not sent back: its failed result ends its run as a handback.
 Continue reruns the saved checks first, under the usual approvals (`runResumeVerification`), and the model repairs
 from that result.
+
+**Outputs a call did not declare.** `run_command` and `mcp_call` take `outputs`: the files the call delivers, `[]`
+for none. A call without it leaves the run's output scope unknown (`noteArtifactScope`,
+`lib/review/artifactRegistry.ts`), which is not proof that no file was produced. The verification a final answer
+starts then fails its `Declared output scope` check, the answer is not accepted, and the model has to call
+`verify_task` with `outputs` and answer again. So that it need not answer twice, the result of such a call says so
+at once, in the field `undeclaredOutputs` (`UNDECLARED_OUTPUTS_HINT`; `undeclaredOutputsNote` in
+`lib/agent/runLoopDispatch.ts`): declare the outputs with `verify_task` before answering, do not repeat the call,
+and give `outputs` with later calls. It is said only where an answer would be held: the role verifies its files (the
+task owner, a coding worker), the scope is open, and `verify_task` is among the bot's tools. Every such call is
+told, since each one opens the scope again. While the scope stays open, the result of any other tool carries a
+shorter reminder in the same field (`UNDECLARED_OUTPUTS_REMINDER`): with two real models the note was followed in 8
+requests of 8 while it stood in the latest result, and the model answered at once in 1 to 3 of 8 once another
+result stood after it, in none of 8 with the reminder there. A command that gave its outputs and `verify_task`
+itself are not told. The check is unchanged, so a model that does not follow the hint is stopped as before. The log line `output_scope.hint` names the run and the tool, never the command, and counts how
+often outputs are left out.
 
 **A check that is wrong.** The requirements are fixed once work has started; the checks are not. The task owner
 replaces a wrong check with `revise_checks` and a reason. The old check stays in the contract, marked superseded,

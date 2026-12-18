@@ -1,8 +1,9 @@
 # Team activity panel
 
 The resizable side panel beside the chat has three tabs: **Team**, **Browser** and **Code & files**
-(`app/TaskPanel.tsx`, state in `lib/client/taskPanelState.ts`). Starting a task opens it on **Team**, which shows who
-is working on the task and how the runs relate. The chat's own Stop and approval controls are separate from this
+(`app/TaskPanel.tsx`, state in `lib/client/taskPanelState.ts`). Its **Team** tab shows who is working on the task
+and how the runs relate. A task that starts does not open the panel (owner's decision, 2026-12-18; until then every
+prompt opened it on Team): the header's **Team** button does. The chat's own Stop and approval controls are separate from this
 panel. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's decision: for the
 open chat it repeated what this panel and the session panel say). An action that waits for the user's approval has
 its card above the message box of the task's chat, a teammate's action included, so it needs no second sign. Other
@@ -11,10 +12,18 @@ for an approval is no longer said anywhere while it is not open.
 
 ## Interaction
 
-- Starting a new attempt, Continue included, opens the panel on Team once. When the server's run ID arrives, a tab
-  the user chose or a close made in the meantime is kept (`observeTaskPanel`).
-- While the panel is open, an automatic browser or file preview is stored for its tab without switching to it. After
-  the user closes the panel, previews are still stored but do not reopen it during that attempt.
+- A new attempt, Continue included, leaves the panel as the user left it: open, it stays open and shows Team for the
+  new attempt; closed, it stays closed. The same holds for a run the window did not start itself (a reload, a chat
+  opened while it works, a task that runs in the open chat). When the server's run ID arrives, a tab the user chose or
+  a close made in the meantime is kept (`observeTaskPanel`).
+- **Open this view when a task starts**, at the foot of the Team view, brings the earlier behaviour back: every new
+  attempt opens the panel on Team once. It is a stored preference, off unless turned on (`teamViewOnTask`,
+  `lib/storage/uiPreferences.ts`). The desktop checks that were written when every task opened the panel set it for
+  their own profile (`SPARK_TEAM_VIEW_ON_TASK=open`, which counts only while nothing is stored);
+  `scripts/ui-team-view-default.mjs` checks the app as a user gets it.
+- While the panel is open, an automatic browser or file preview is stored for its tab without switching to it. While
+  it is closed, by the user or because the task did not open it, previews are still stored but do not open it during
+  that attempt.
 - The **Team** button in the header reopens the panel. A file or browser link the user clicks selects the matching
   tab. The tabs support the arrow keys, Home and End; Escape closes the panel and returns focus to the control that
   opened it, or to the message box.

@@ -24,9 +24,18 @@ and a set of questions. A question is one of two types:
 The app turns these numbers into decisions in its own code. The key is `TYPESAFE_API_KEY`; another address can be
 set with `TYPESAFE_BASE_URL`, which must be HTTPS unless it is localhost.
 
-The service can instead be a decision model on this computer (Settings, Jev service: This computer; `jevService`
+The service can instead be a decision model on this computer (Settings, Decision model: This computer; `jevService`
 and `jevLocalUrl` in the harness settings, `lib/review/jevService.ts`). It is a llama-server that serves the same
-`/v1/systemone` request and answer: llama.cpp's decision models, for example NVIDIA Nemotron 3.5 Decision 8B. Its address must be on this computer. It gets no key and no pinned model: the server
+`/v1/systemone` request and answer: llama.cpp's decision models, for example NVIDIA Nemotron 3.5 Decision 8B. Its address must be on this computer.
+With no address given, the app runs the decision model it finds among the local model files itself
+(`lib/review/jevLocalServer.ts`): a GGUF whose header has a key ending in `.decision.type`. It is a second
+llama-server, never the chat model's, on a free port of this computer, started with the flags the model was measured
+with (`-ngl 99 -fa on -c 32768 -b 32768 -ub 32768 -np 1`: the model is not causal and reads a question's whole
+prompt in one batch). It is started by **Run** on the model's row in Local models, once after the app starts when
+Jev is on, and by a question that finds it not running, which waits for it within its own time limit; it is stopped
+after ten minutes without a question, by **Stop** and when the app quits. After a start the server must list the
+model, and where it says what it puts out, that must include `decisions`. A model that is not ready in time or
+cannot start is a local service that did not answer, with what follows from that below. It gets no key and no pinned model: the server
 answers with the model it loaded, and the review records that name. The questions, thresholds and routing are the
 same as for TypeSafe. When it does not answer and a TypeSafe key is set, TypeSafe is asked the same masked request
 with its pinned model, and the review's advisory says that TypeSafe reviewed it (the owner's choice of 2026-12-16); a
@@ -231,6 +240,15 @@ at 0.82, and the chat was marked "Review needed". Such a run now completes with 
 `image_evidence` on its receipt (`screen_evidence` for the screen). It is still reviewed when Jev has anything to
 read: a request that also carries a document, any other tool result, or a failed or stopped action. A picture of an
 earlier turn is not this run's request.
+
+**The notice of a scheduled task is not sent** (`scheduledTaskApplicability`, since 2026-12-18). The owner asked a bot
+to come back to the chat in two minutes; the bot scheduled the follow-up with `schedule_task`, the owner confirmed it
+on its card, and the answer said the run would start in two minutes. Jev read it as not addressing the request (0.86)
+and the chat was marked "Review needed". The request is not answered yet and is not meant to be: the work was put off
+with the user's own confirmation. A run in which `schedule_task` created a task, which happens only after that
+confirmation, completes with "Jev: Not checked" and the reason `scheduled_task` on its receipt, whatever else it
+did; the task's own run is reviewed when it runs. A schedule that was declined or failed creates nothing, and the
+answer is reviewed as any other.
 
 ## What Jev does not judge
 

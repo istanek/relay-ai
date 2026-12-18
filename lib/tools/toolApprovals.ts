@@ -2,8 +2,9 @@ import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { AsyncResource } from "node:async_hooks";
 import { db, delegatedParentRun, getAgentState, getRun } from "../storage/db";
+import { ALLOWED_TASK_COMMANDS, allowTaskCommand, allowedTaskCommands, holdTaskCommands, scheduledTaskOf, taskCommandHold } from "../storage/db";
 import { harnessSettings, saveHarnessSettings } from "../storage/harnessSettings";
-import { canStopAskingForApproval } from "./toolApprovalPolicy";
+import { canAllowForTask, canStopAskingForApproval } from "./toolApprovalPolicy";
 import { toolSpec } from "./toolRegistry";
 import { pauseRunForApproval, stopRun } from "../agent/runs";
 import type { ToolContext } from "./tools";
@@ -22,12 +23,14 @@ import { log } from "../platform/log";
 import { codingParentRun } from "../team/codingOrchestrationState";
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
-import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
+import { taskToAllowFor, unattendedRun, untrustedContentRisk, untrustedResultInRun } from "./untrustedContent";
+import { changedFile, commandFiles, sameFolder, steersCommands } from "./taskCommands";
 import { needsAttention } from "../platform/attention";
 import { isCodingWorker, isWorker } from "../team/workerPolicy";
 import { assertRunMayAct } from "../agent/runLifecycle";
 
-type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
+/** commands: what the user allowed with a schedule card's second answer (offeredCommands below); none for any other card. */
+type Pending = { request: ToolApprovalRequest; decide: (approved: boolean, commands?: readonly string[]) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
 const pending = () => shared.sparkToolApprovals ??= new Map();
 /**
@@ -113,11 +116,111 @@ export function pendingApprovals(conversationId: string) {
     (request.conversationId === conversationId || getRun(request.parentRunId ?? "")?.conversation_id === conversationId));
 }
 
-export function decideApproval(id: string, runId: string, approved: boolean, stopAsking = false) {
+/**
+ * The user's "Approve and allow for this task" (owner's decision of 2026-12-18; lib/tools/toolApprovalPolicy.ts says
+ * which card may be answered so, lib/tools/untrustedContent.ts what the list then does). Asked "Schvalujete, aby
+ * úloha po cizím obsahu směla bez čekání spustit příkazy ze svého seznamu?", the owner answered "Ano, schvaluji"; his
+ * exception to rule 3 of AGENTS.md, in a commit of its own.
+ *
+ * Written inside the decision's transaction, so a list that cannot be written leaves the action unapproved, and only
+ * with what the card showed: the task, the folder and the command are the request's, which the caller cannot edit,
+ * and the fingerprints are those taken when the card was raised. A file that changed while the card waited, a task
+ * that changed, a hold or a full list refuse the decision like any other change under a card: the run stops and
+ * nothing is executed.
+ */
+function allowForTask(request: ToolApprovalRequest) {
+  const offer = request.taskAllow!, task = scheduledTaskOf(request.runId), command = String(request.args.command);
+  const refuse = (what: string) => new Error(`${what} No action was executed and nothing was allowed.`);
+  if (!task?.own || task.id !== offer.taskId || !sameFolder(task.workspace, request.workspace)) throw refuse("This command's task changed while it waited.");
+  if (taskCommandHold(task.id)) throw refuse("The task's allowed commands were put on hold while this command waited.");
+  const rows = allowedTaskCommands(task.id);
+  if (rows.length >= ALLOWED_TASK_COMMANDS && !rows.some(row => row.command === command)) {
+    throw refuse(`This task already has ${ALLOWED_TASK_COMMANDS} allowed commands; remove one under the task in Tasks.`);
+  }
+  const changed = changedFile(offer.files, request.workspace, resolveInside, "when this card was raised");
+  if (changed) throw refuse(`While this command waited, a file it names changed: ${changed}.`);
+  allowTaskCommand(task, request.workspace, command, JSON.stringify(offer.files), Date.now());
+}
+
+/** How many commands one schedule card may offer, and how long one may be: what a run can be told (lib/team/scheduledTasks.ts). */
+export const SCHEDULE_COMMANDS = 5, SCHEDULE_COMMAND_CHARS = 300;
+type OfferedCommand = NonNullable<ScheduledTaskPreview["commands"]>[number];
+/**
+ * The commands a bot asks to have allowed for the task it schedules (schedule_task's allowed_commands), as the
+ * schedule card carries them: each with the places it names and their fingerprints as they are now.
+ *
+ * Owner's decision of 2026-12-18, his exception to rule 3 of AGENTS.md like the list itself. Asked "Smí bot navrhnout
+ * příkazy už na kartě plánu, kterou potvrzujete?", he answered "udelej oba dva body". It is a second way for a
+ * command to reach a task's list, and like the first it is the user's answer on a card: the card lists the commands,
+ * "Create task" allows none of them, and its second answer allows those the user left ticked. What a bot may ask for
+ * is what the other card may offer: not a command that asks in every run (lib/security/commandSafety.ts), not one
+ * whose files cannot be kept, one line of a length a run can be told, and few. A request that breaks one of these is
+ * refused whole, with the reason for the model, before the user is asked anything.
+ */
+export function offeredCommands(proposed: unknown, workspace: string): OfferedCommand[] {
+  if (proposed === undefined) return [];
+  if (!Array.isArray(proposed) || proposed.some(item => typeof item !== "string")) throw new Error("allowed_commands must be a list of command texts.");
+  const commands = [...new Set(proposed as string[])];
+  if (commands.length > SCHEDULE_COMMANDS) {
+    throw new Error(`allowed_commands takes at most ${SCHEDULE_COMMANDS} commands. Name only those the task cannot do without.`);
+  }
+  return commands.map(command => {
+    if (!command.trim() || command.length > SCHEDULE_COMMAND_CHARS || /[\u0000-\u001f\u007f]/.test(command)) {
+      throw new Error(`A command in allowed_commands must be one line of at most ${SCHEDULE_COMMAND_CHARS} characters.`);
+    }
+    const risk = destructiveCommand(command, workspace) ?? hostPersistenceRisk(command);
+    const refused = (why: string) => new Error(`This command cannot be allowed in advance: ${command} (${why}) Leave it out of allowed_commands.`);
+    if (risk) throw refused(`it asks the user in every run. ${risk.reason}`);
+    try { return { command, files: commandFiles(command, workspace, resolveInside) }; }
+    catch (error) { throw refused(error instanceof Error ? error.message : String(error)); }
+  });
+}
+/**
+ * The commands the user allowed on the schedule card, written to the list of the task that was just created. Only
+ * commands that card offered, only for a task in the folder the card's fingerprints were taken in, and not one whose
+ * file changed since: that one is left out and waits like any command. Returns what was written.
+ */
+export function allowOfferedCommands(task: { id: string; bot_id: string; workspace: string }, offers: readonly OfferedCommand[],
+  chosen: readonly string[], workspace: string): string[] {
+  if (!chosen.length || !sameFolder(task.workspace, workspace)) return [];
+  const written: string[] = [];
+  for (const offer of offers.slice(0, SCHEDULE_COMMANDS)) {
+    if (!chosen.includes(offer.command) || changedFile(offer.files, workspace, resolveInside)) continue;
+    allowTaskCommand(task, task.workspace, offer.command, JSON.stringify(offer.files), Date.now());
+    written.push(offer.command);
+  }
+  return written;
+}
+/** A file that changed while a schedule card waited refuses the answer that allows its command, as on the other card. */
+function assertOffersUnchanged(request: ToolApprovalRequest, commands: readonly string[]) {
+  for (const offer of request.schedule?.commands ?? []) {
+    const changed = commands.includes(offer.command) ? changedFile(offer.files, request.workspace, resolveInside, "when this card was raised") : null;
+    if (changed) {
+      throw new Error(`While this card waited, a file one of its commands names changed: ${changed}. Nothing was scheduled and nothing was allowed.`);
+    }
+  }
+}
+
+/**
+ * What the user's answer to a card carries beyond yes or no. stopAsking: "Approve and stop asking" (Auto mode from
+ * here on). forTask: "Approve and allow for this task". commands: those of a schedule card that "Create task and
+ * allow N commands" allows. Each is refused below unless the card is one that may be answered so.
+ */
+export type ApprovalAnswer = { stopAsking?: boolean; forTask?: boolean; commands?: readonly string[] };
+
+export function decideApproval(id: string, runId: string, approved: boolean, answer: ApprovalAnswer = {}) {
+  const { stopAsking = false, forTask = false, commands = [] } = answer;
   const entry = pending().get(id);
   if (!entry || entry.request.runId !== runId || getRun(runId)?.status !== "running") throw new Error("This approval request has expired or was already answered.");
   if (stopAsking && (!approved || !canStopAskingForApproval(entry.request))) {
     throw new Error("This action requires individual approval. Choose Approve once; Auto mode does not remove this requirement.");
+  }
+  if (forTask && (!approved || !canAllowForTask(entry.request))) {
+    throw new Error("This command cannot be allowed for a task. Choose Approve once.");
+  }
+  const offered: readonly OfferedCommand[] = entry.request.schedule?.commands ?? [];
+  if (commands.length && (!approved || commands.some(command => !offered.some(offer => offer.command === command)))) {
+    throw new Error("Only commands this card lists can be allowed with it, and only by creating the task.");
   }
   try {
     const currentBinding = approved ? entry.verify() : null;
@@ -128,6 +231,8 @@ export function decideApproval(id: string, runId: string, approved: boolean, sto
         .run(approved ? "consumed" : "denied", Date.now(), approved ? Date.now() : null, id);
       if (changed.changes !== 1) throw new Error("This approval was already consumed.");
       appendTaskEvent(db(), stored.task_id, runId, "approval_decided", { approvalId: id, approved, consumed: approved });
+      if (forTask) { allowForTask(entry.request); appendTaskEvent(db(), stored.task_id, runId, "command_allowed_for_task", { approvalId: id }); }
+      if (commands.length) assertOffersUnchanged(entry.request, commands);
       // The mode changes only with a valid decision, before the waiting action resumes. A stale or invalid card
       // must not change approvals for other bots, and a failed save must not leave the action approved.
       if (stopAsking) saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
@@ -139,13 +244,14 @@ export function decideApproval(id: string, runId: string, approved: boolean, sto
   }
   // Consume the exact pending request once; callers cannot edit its arguments.
   pending().delete(id);
-  log("info", "approval.decided", { runId, tool: entry.request.tool, approved, risk: entry.request.risk?.kind ?? null });
+  log("info", "approval.decided", { runId, tool: entry.request.tool, approved, risk: entry.request.risk?.kind ?? null, ...(forTask ? { forTask: true } : {}),
+    ...(commands.length ? { allowedCommands: commands.length } : {}) });
   // Declining a transfer, a schedule or a browser action is an answer the agent continues from; declining an action stops the run.
   if (!approved && !entry.request.handoff && !entry.request.schedule && !entry.request.browser) {
     stopRun(runId);
     const parent = codingParentRun(runId); if (parent) stopRun(parent);
   }
-  entry.decide(approved);
+  entry.decide(approved, commands);
 }
 
 /** Commands an action would run: the command itself, a fused verification, or the contract's command checks. */
@@ -199,18 +305,40 @@ function writtenText(tool: string, args: Record<string, unknown>, workspace: str
   return SCRIPT.test(path) || text.startsWith("#!") ? text : null;
 }
 
+/**
+ * A run of a scheduled task that has read outside content is about to write a script, or a file that steers commands
+ * (lib/tools/taskCommands.ts). From here on the commands the user allowed that task wait again, until the user lifts
+ * the hold under the task in Tasks: an allowed `node scripts/report.mjs` is bound to that one file and not to a module
+ * it loads, so a run that a page talked into it could otherwise write the module and then call the allowed command.
+ * A worker's write counts for its task. Recorded before the write is asked about or made, whether or not it then
+ * happens. A task with no allowed command has nothing to hold, and a write of a report, a table or notes holds nothing.
+ */
+function holdAllowedCommands(tool: string, args: Record<string, unknown>, context: ToolContext, runnable: boolean) {
+  if (!["write_file", "edit_file"].includes(tool) || typeof args.path !== "string" || !context.runId) return;
+  if (!runnable && !steersCommands(args.path)) return;
+  const task = scheduledTaskOf(context.runId);
+  if (!task || !allowedTaskCommands(task.id).length || taskCommandHold(task.id) || !untrustedResultInRun(context.runId)) return;
+  holdTaskCommands(task.id, args.path.trim().slice(0, 300), context.runId, Date.now());
+  log("info", "task.commands_held", { runId: context.runId, taskId: task.id, tool });
+}
+
 /** Responsibility changes always require consent, regardless of coding approval mode. */
 export async function approveBotHandoff(handoff: BotHandoff, context: ToolContext, workspace: string): Promise<boolean> {
   if (!context.runId) throw new Error("A bot transfer requires an active run and user confirmation.");
-  return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
-    tool: "handoff_to_bot", workspace, args: { bot_id: handoff.to.id, reason: handoff.reason }, handoff: structuredClone(handoff), created: Date.now() }, context);
+  return (await askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
+    tool: "handoff_to_bot", workspace, args: { bot_id: handoff.to.id, reason: handoff.reason }, handoff: structuredClone(handoff), created: Date.now() }, context)).approved;
 }
 
-/** A schedule outlives the run, so the user confirms it in Ask and Auto mode alike; a decline is an answer, not a stop. */
-export async function approveScheduledTask(schedule: ScheduledTaskPreview, context: ToolContext, workspace: string): Promise<boolean> {
+/**
+ * A schedule outlives the run, so the user confirms it in Ask and Auto mode alike; a decline is an answer, not a stop.
+ * allowed: the commands of the card that the user allowed with it (offeredCommands above); none with "Create task".
+ */
+export async function approveScheduledTask(schedule: ScheduledTaskPreview, context: ToolContext,
+  workspace: string): Promise<{ approved: boolean; allowed: readonly string[] }> {
   if (!context.runId) throw new Error("Scheduling a task requires an active run and user confirmation.");
-  return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
+  const answer = await askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
     tool: "schedule_task", workspace, args: { bot_id: schedule.bot.id, name: schedule.name, timing: schedule.timing, prompt: schedule.prompt }, schedule: structuredClone(schedule), created: Date.now() }, context);
+  return { approved: answer.approved, allowed: answer.approved ? answer.commands : [] };
 }
 
 /**
@@ -222,14 +350,14 @@ export async function approveScheduledTask(schedule: ScheduledTaskPreview, conte
 export async function approveBrowserAction(preview: BrowserApprovalPreview, context: ToolContext, workspace: string): Promise<boolean> {
   if (!context.runId) throw new Error("A request to an external site needs the user's approval, which is only possible during an agent run.");
   const { method, target, count, differ } = preview.request;
-  return askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId, tool: "browser", workspace,
+  return (await askConsent({ id: randomUUID(), runId: context.runId, conversationId: context.conversationId, tool: "browser", workspace,
     args: { action: preview.action, site: preview.site, element: `${preview.element.role}${preview.element.name ? `: ${preview.element.name}` : ""}`,
       request: `${method} ${target}${count && count > 1 ? ` (${count} requests${differ ? " with different contents" : ""})` : ""}`, ...(preview.text !== undefined ? { text: preview.text } : {}) },
-    browser: structuredClone(preview), created: Date.now() }, context);
+    browser: structuredClone(preview), created: Date.now() }, context)).approved;
 }
 
 /** Consent questions: the run pauses, the user answers once, and either answer is returned to the caller. */
-async function askConsent(request: ToolApprovalRequest, context: ToolContext): Promise<boolean> {
+async function askConsent(request: ToolApprovalRequest, context: ToolContext): Promise<{ approved: boolean; commands: readonly string[] }> {
   const { signal, resume } = pauseRunForApproval(request.runId);
   log("info", "approval.requested", { runId: request.runId, tool: request.tool, mode: "consent", risk: null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
@@ -237,11 +365,11 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
   try {
     abortSignal.throwIfAborted();
     const verify = persistApproval(request, context);
-    const approved = await new Promise<boolean>((resolve, reject) => {
+    const answer = await new Promise<{ approved: boolean; commands: readonly string[] }>((resolve, reject) => {
       const abort = () => { pending().delete(request.id); reject(abortSignal.reason); };
-      const decide = (value: boolean) => {
+      const decide = (approved: boolean, commands: readonly string[] = []) => {
         abortSignal.removeEventListener("abort", abort);
-        if (abortSignal.aborted) reject(abortSignal.reason); else resolve(value);
+        if (abortSignal.aborted) reject(abortSignal.reason); else resolve({ approved, commands });
       };
       pending().set(request.id, { request, decide, verify });
       announceApproval(request);
@@ -249,7 +377,7 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
       unanswered = armApprovalDeadline(request);
     });
     abortSignal.throwIfAborted();
-    return approved;
+    return answer;
   } finally { clearTimeout(unanswered); pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
 }
 
@@ -262,9 +390,10 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // workspace, power, disks or registry, host tasks/services, the app's saved keys, or an encoded command; and for
   // runnable script writes that reach for keys or change host tasks/services.
   const written = writtenText(tool, args, workspace), commands = actionCommands(tool, args, checks);
+  holdAllowedCommands(tool, args, context, written !== null);
   // After Gmail, Drive or Calendar content, or outside content in a scheduled run, some actions pause in Ask and Auto
   // mode alike, including fetch_page and the browser's open, which otherwise never ask (lib/tools/untrustedContent.ts).
-  const untrusted = untrustedContentRisk(tool, args, context, commands);
+  const untrusted = untrustedContentRisk(tool, args, context, commands, workspace);
   const server = serverRisk(tool, args, workspace);
   // Host mutations require individual consent in either mode; an Ask card must not offer "Stop asking" for them.
   const host = commands.map(command => hostPersistenceRisk(command)).find((item): item is CommandRisk => Boolean(item))
@@ -279,8 +408,10 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
+  const taskAllow = untrusted && risk === untrusted && !ask && !computerAccess ? taskAllowance(tool, args, context, workspace, commands) : null;
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
     tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}),
+    ...(taskAllow ? { taskAllow } : {}),
     ...(computerAccess ? { requiredReason: "This bot's computer access settings require approval for every repair command or installation, even in Auto mode." } : {}) };
   log("info", "approval.requested", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
@@ -303,6 +434,20 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
     abortSignal.throwIfAborted();
     assertComputerToolAccess(tool, context);
   } finally { clearTimeout(unanswered); pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
+}
+
+/**
+ * What a card carries when its command can be allowed for the scheduled task (lib/tools/toolApprovalPolicy.ts): the
+ * task, and the places the command names with their fingerprints as they are now. Only in Auto mode, where the card
+ * waits for nothing but the outside content: in Ask mode the next run would ask for the command all the same. Never
+ * for a command that asks in every run (lib/security/commandSafety.ts), which Ask mode does not judge above, and not
+ * for one whose files cannot be kept (too many, or one too large).
+ */
+function taskAllowance(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string,
+  commands: string[]): ToolApprovalRequest["taskAllow"] | null {
+  const task = taskToAllowFor(tool, args, context, workspace);
+  if (!task || commands.some(command => destructiveCommand(command, workspace) || hostPersistenceRisk(command))) return null;
+  try { return { taskId: task.id, taskName: task.name, files: commandFiles(String(args.command), workspace, resolveInside) }; } catch { return null; }
 }
 
 /**

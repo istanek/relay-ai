@@ -113,7 +113,9 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   tool's own work, inside `runToolOperation` (`lib/tools/toolOperations.ts`: one writer at a time, an operation
   journal for outcomes that may be unknown). From the third time a run writes one file whole, the result of that
   `write_file` carries a hint (`lib/tools/repeatedWrites.ts`, counted from the run's rows in
-  `lib/tools/fileChanges.ts`); the write is never refused.
+  `lib/tools/fileChanges.ts`); the write is never refused. A `run_command` whose shell could not find Node.js or
+  Python carries what to do about it (`lib/tools/missingRuntime.ts`): `ensure_runtime` for a run that has it, a
+  sentence for its answer for one that has not. Nothing is installed by it, and the run counts it as a guard.
 - **Registry.** `lib/tools/toolRegistry.ts` has one entry per tool with its answer to every question a rule asks:
   its group, stage label and icon (presented by `lib/tools/toolMetadata.ts`), its execution policy (an effect, `read`,
   `write`, `mixed`, `control` or `unknown`, and whether it tracks workspace operations or invalidates verification;
@@ -155,7 +157,8 @@ Known debt: some evidence rules still name the tools whose results they read (se
 
   Both can read the **team board** (`team_board`, `lib/team/teamBoard.ts`): what the other delegated runs of the task
   noted, read and answered, read from the rows the app already keeps. [AUTONOMY.md](AUTONOMY.md), section 3, says what
-  it shows and what it withholds.
+  it shows and what it withholds. A teammate that gives no sign of life is stopped and its task handed back to the
+  owner as stalled (`lib/team/stalledTeammate.ts`; [AUTONOMY.md](AUTONOMY.md), section 3).
 - **Coding orchestration.** With coding enabled, a coordinator bot plans, defines the contract and reviews, and a
   coding worker implements (`dispatch_coding_worker`, `lib/team/codingOrchestration.ts`, child runs under
   `asCodingWorker`). Ownership:
@@ -223,6 +226,9 @@ and only a confirmed concern blocks. It does not review coding-orchestration run
 coordinator and tests. Its questions are answered by TypeSafe or, when the user chooses this computer, by a decision
 model behind a local llama-server's `/v1/systemone`, with TypeSafe answering when that server does not;
 `lib/review/jevService.ts` is the one place that decides which, and everything else about Jev is the same for both.
+That server is the user's own, at an address they give, or one the app runs itself for a decision model among the
+local files (`lib/review/jevLocalServer.ts`, a process apart from the chat model's server; the modules that ask Jev
+reach it through `lib/review/jevManaged.ts`, which imports nothing).
 
 [HARNESS.md](HARNESS.md) describes the harness end to end: the contract and its check ledger, every check kind,
 the roles, the run loop and its recoveries, completion, verification, the coding review gate and Jev. The design
@@ -243,6 +249,9 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   keys are in `config.env` and the encrypted secret store; UI preferences in `lib/storage/uiPreferences.ts`. The changes
   the app made by itself are records laid over those settings, never rewrites of them (`lib/storage/selfAdjustments.ts`).
   A note its daily upkeep of memory sets aside is moved to `agent_memory_archive`, never deleted (`lib/memory/memoryUpkeep.ts`).
+  Where the user turned it on, the upkeep also asks a bot's own model whether two notes say the same and replaces such a pair
+  by one note of their own sentences (`lib/memory/memoryMerge.ts`): the one model request the app makes outside a run,
+  recorded in `upkeep_requests` and counted in the hour of work without the user.
 - **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON
@@ -326,6 +335,7 @@ Default deny; these modules may be moved, but changing what they allow needs the
 | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts` | Approval requests and their scope |
 | `lib/security/secretStore.ts`, `lib/security/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
 | `lib/tools/untrustedContent.ts` | After Google content, or outside text in a scheduled run, calls that run a command or reach a new address ask first |
+| `lib/tools/taskCommands.ts` | What is kept with a command the user allowed a scheduled task: the files it names and their fingerprints |
 | `lib/integrations/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
 | `lib/team/workerPolicy.ts`, `lib/team/codingCapabilities.ts` | What each delegated role may do |
 | `lib/tools/toolRegistry.ts` | Each tool's answers to the rules above; a property an entry leaves out is the most restrictive |
@@ -343,7 +353,7 @@ in its root. The modules to open first in each area:
 | `lib/harness/` | The pure rules of the harness (section 6) | `contract.ts`, `checks.ts`, `completion.ts`, `codingDeadEnd.ts`, `tokenBudget.ts`, `arguments.ts` |
 | `lib/review/` | Verification of the contract's checks, and the reviewer Jev | `taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts`; `typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts`; `experienceBook.ts` (what the recorded runs came to and met, [EXPERIENCE-BOOK.md](EXPERIENCE-BOOK.md)); `selfAdjust.ts` (what the app changes by itself from it, and takes back, [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 | `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `teamCard.ts`, `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `delegationWidth.ts`, `teamBoard.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
-| `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolRegistry.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
+| `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolRegistry.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `taskCommands.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
 | `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |
 | `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelAvailability.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | `lib/memory/` | What the agent remembers between runs | `agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |

@@ -14,9 +14,12 @@ import { pinWorkerProjectChecks } from "../review/codingVerification";
 import { artifactPaths } from "../review/artifactVerification";
 import { FILE_WRITERS } from "../tools/toolRegistry";
 
-/** Why the run's completion did not send its answer to Jev, where that was because it rests on pixels Jev never receives. */
+/**
+ * Why the run's completion did not send its answer to Jev: it rests on pixels Jev never receives, or it is the notice
+ * of a task the user confirmed (lib/review/reviewApplicability.ts).
+ */
 function picturesOnly(reason: string): RunReceipt["jevReview"] {
-  return reason === "screen_evidence" || reason === "image_evidence" ? { applicability: "not_applicable", reason } : undefined;
+  return reason === "screen_evidence" || reason === "image_evidence" || reason === "scheduled_task" ? { applicability: "not_applicable", reason } : undefined;
 }
 const artifactKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
 
