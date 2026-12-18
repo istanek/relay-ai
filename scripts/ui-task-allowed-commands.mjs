@@ -11,7 +11,8 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
  * - a scheduled run that searched the web waits before its command, and the card offers "Approve and allow for this task";
  * - the task's next run is told the command in its instruction and runs it without a card;
  * - Tasks lists the command under the task, and Remove takes it off the list;
- * - the run after that waits again.
+ * - the run after that waits again;
+ * - a bot that schedules a task asks for a command on the schedule card, whose second answer allows it.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-task-allowed-commands.mjs
  */
@@ -29,6 +30,14 @@ await new Promise(resolve => search.listen(0, "127.0.0.1", resolve));
 const provider = await fakeProvider((body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Allowed commands fixture" }, finish_reason: "stop" }] }));
+  // The chat a person started: its bot schedules a check for tomorrow and asks for the command to be allowed with it.
+  const said = body.messages.filter(message => message.role === "user").map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content));
+  if (said.some(text => text.includes("build output"))) {
+    const results = body.messages.filter(message => message.role === "tool").map(message => message.content).join("\n");
+    if (/"status":"created"/.test(results)) return reply(response, { content: "Scheduled the build check." });
+    return reply(response, { content: "I will check it tomorrow.", calls: [{ name: "schedule_task", args: { name: "Build check",
+      prompt: "Check the build output and print the fixture line.", start_at: new Date(Date.now() + 86_400_000).toISOString(), allowed_commands: [command] } }] });
+  }
   // Each occurrence has a chat of its own, so its tool results are all this request holds.
   const tools = body.messages.filter(message => message.role === "tool").length;
   // Whether this request tells the run its task's allowed commands (lib/prompt/prompts.ts).
@@ -123,11 +132,36 @@ try {
   await post({ action: "run", id: now.id });
   await until("a third run that waits again", item => item.waiting === true);
   assert.deepEqual(told.slice(6), [false, false], "Once removed, the command is no longer told");
+
+  // A bot that schedules a task asks for a command on the same card. Create task alone would allow none.
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Remind me tomorrow to check the build output.");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByRole("button", { name: "Continue with Spark", exact: true }).click({ timeout: 4000 }).catch(() => {});
+  const both = card.getByRole("button", { name: "Create task and allow 1 command", exact: true });
+  await both.waitFor();
+  const planned = await card.innerText();
+  assert.match(planned, /Schedule this task\?/);
+  assert.match(planned, /Commands Spark asks to run without waiting/);
+  assert.match(planned, /echo allowed-fixture/);
+  assert.match(planned, /Create task alone allows none/);
+  assert.doesNotMatch(planned, /has\s+read outside content/, "This chat read nothing from outside");
+  const box = card.getByRole("checkbox");
+  assert.equal(await box.isChecked(), true);
+  await capture("schedule-card.png");
+  await box.uncheck();
+  assert.equal(await card.getByRole("button", { name: "Create task and allow 0 commands", exact: true }).isDisabled(), true, "Nothing ticked, nothing to allow");
+  await box.check();
+  await both.click();
+  await page.getByText("Scheduled the build check.", { exact: true }).waitFor();
+  const check = (await get("/api/tasks")).tasks.find(item => item.name === "Build check");
+  assert.deepEqual(check.allowed_commands.map(item => item.command), [command], "The task starts with the command the user allowed on the card");
   await post({ action: "stop", id: now.id });
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ cardOffersTheList: true, nextRunIsToldAndDoesNotWait: true, listedUnderTheTask: true, removedWaitsAgain: true,
-    errors }, null, 2));
-  console.log("Allowed commands UI passed: the card offers the task's list, the next run is told the command and does not wait, Tasks lists and removes it, and then it waits again.");
+    scheduleCardAllows: true, errors }, null, 2));
+  console.log("Allowed commands UI passed: the card offers the task's list, the next run is told the command and does not wait, Tasks lists and removes it, then it waits again, and a bot's schedule card allows the command it asks for.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close(); await new Promise(resolve => search.close(resolve)); temp.cleanup();

@@ -10,6 +10,8 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const [request, setRequest] = useState<ToolApprovalRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The commands of a schedule card that the user unticked; they belong to one card and are forgotten with it.
+  const [unticked, setUnticked] = useState<{ id: string; commands: string[] }>({ id: "", commands: [] });
   useEffect(() => {
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -24,11 +26,12 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [conversationId, runId]);
-  const decide = async (approved: boolean, stopAsking = false, forTask = false) => {
+  const decide = async (approved: boolean, stopAsking = false, forTask = false, allowCommands: string[] = []) => {
     if (!request || busy) return;
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId: request.runId, approved, ...(stopAsking ? { stopAsking: true } : {}), ...(forTask ? { forTask: true } : {}) }) });
+      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId: request.runId, approved, ...(stopAsking ? { stopAsking: true } : {}), ...(forTask ? { forTask: true } : {}),
+          ...(allowCommands.length ? { allowCommands } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save this decision.");
       setRequest(current => current?.id === request.id ? null : current);
@@ -48,6 +51,12 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   // A command that waits only because a scheduled run read outside content can be allowed for its task: its later
   // runs then run this exact command without waiting. The server says which card that is (lib/tools/toolApprovalPolicy.ts).
   const canAllow = canAllowForTask(request);
+  // What a bot asks to have allowed for the task it schedules. "Create task" allows none of it; the card's second
+  // answer allows what is left ticked (lib/tools/toolApprovals.ts offeredCommands).
+  const offered = schedule?.commands ?? [], skipped = unticked.id === request.id ? unticked.commands : [];
+  const chosen = offered.map(item => item.command).filter(command => !skipped.includes(command));
+  const tick = (command: string, on: boolean) => setUnticked({ id: request.id,
+    commands: on ? skipped.filter(item => item !== command) : [...skipped, command] });
   const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk || request.requiredReason ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
@@ -58,7 +67,19 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}{schedule.sameChat && " · in this chat"}</p></div></div>
       <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. {schedule.sameChat ? "It runs in this chat, with what was said here before it"
         : `Each run opens a fresh chat with ${schedule.bot.name}`}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>
-      <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details></>
+      <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details>
+      {offered.length > 0 && <fieldset className="sp-approval-commands">
+        <legend>Commands {schedule.requestedBy.name} asks to run without waiting</legend>
+        <p className="sp-modal-note">Once a run of this task has read a web page, search results or an MCP result, its commands wait for
+          you. The ones you allow here run without waiting, written exactly so. Create task alone allows none, and you can remove an
+          allowed command under the task in Tasks.</p>
+        {schedule.commandsAfter && <p role="note" className="sp-modal-warn">{schedule.requestedBy.name} asks for them in a chat that has
+          read outside content ({schedule.commandsAfter}). Allow only commands you recognise.</p>}
+        {offered.map(item => <label className="sp-bot-check" key={item.command}>
+          <input type="checkbox" checked={!skipped.includes(item.command)} onChange={event => tick(item.command, event.target.checked)} />
+          <span><code>{item.command}</code>{commandNote(item)}</span>
+        </label>)}
+      </fieldset>}</>
     : browser ? <><p>{browser.bot.name} {browserDone(browser)}. The page now wants to send {browserSends(browser)} to <strong>{site}</strong> (external site).</p>
       <p role="note"><strong>Why this pauses:</strong> {browser.reason}</p>
       <small>Page: {browser.page} · Request: {browser.request.method} {browser.request.target}{(browser.request.count ?? 1) > 1 && ` · ${browser.request.count} requests${browser.request.differ ? " with different contents" : ", all the same"}`}</small>
@@ -76,8 +97,17 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
       {canStopAsking && <button type="button" disabled={busy} onClick={() => void decide(true, true)}>Approve and stop asking</button>}
       {canAllow && <button type="button" disabled={busy} onClick={() => void decide(true, false, true)}>Approve and allow for this task</button>}
+      {offered.length > 0 && <button type="button" disabled={busy || !chosen.length} onClick={() => void decide(true, false, false, chosen)}>
+        {`Create task and allow ${chosen.length} command${chosen.length === 1 ? "" : "s"}`}</button>}
       <button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
   </section>;
+}
+
+/** What an offered command stays bound to, and that one which downloads brings something else on every run. */
+function commandNote(item: { command: string; files: { path: string; sha256: string | null }[] }): string {
+  const files = item.files.filter(file => file.sha256 !== null).map(file => file.path);
+  return `${files.length ? ` · waits again when ${files.join(", ")} ${files.length > 1 ? "change" : "changes"}` : ""}`
+    + `${commandDownloads(item.command) ? " · downloads, so it brings something else on every run" : ""}`;
 }
 
 /** What "Approve and allow for this task" does, which files the allowance stays bound to, and what it cannot promise. */
