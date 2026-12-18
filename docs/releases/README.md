@@ -95,6 +95,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   names the lowest effort beside the switch for that model from then on, and asks once more for an answer that was
   cut with nothing said. On that server thinking fell from 97 to 241 tokens a request to 20 to 75, and eleven of
   twelve lesson requests were answered. A server that honours the switch is asked as before.
+- **Relay runs a decision model itself.** Until now Jev could be answered on this computer only by a llama-server
+  you started yourself and whose address you gave. A decision model, such as NVIDIA Nemotron 3.5 Decision, is now
+  downloaded or imported in Local models like any model, shown there as a **Decision model**, and started with
+  **Run** in a server of its own beside the chat model. With **Decision model** set to **This computer** and no
+  address, Jev uses it: Relay starts it when Jev needs it and stops it after ten minutes without a question. A
+  question that finds it still loading waits for it; when it is not ready in time or cannot start, the review goes
+  to TypeSafe if its key is set, as for any local service that does not answer. It needs llama.cpp b13335 or newer
+  and about 9 GB of memory next to the chat model, which Relay does not check before starting it.
 
 ## Published releases
 

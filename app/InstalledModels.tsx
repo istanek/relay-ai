@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import type { OfflineModel } from "@/lib/models/offlineModels";
+import DecisionModelControl from "./DecisionModelControl";
 import { requestedWindow, type LocalWindowFacts } from "@/lib/models/localWindow";
 import LocalModelImageSupport, { imageChip } from "./LocalModels";
 
@@ -17,6 +18,9 @@ function loadsAt(model: OfflineModel, facts: LocalWindowFacts | null): string {
     ? `Loads with ${model.trainedContext.toLocaleString("en-US")} tokens (the model's maximum)`
     : `Loads with ${requested.tokens.toLocaleString("en-US")} tokens (${SOURCE[requested.source]})`;
 }
+
+const DECISION_NOTE = "It answers Jev's questions and cannot chat. Run starts it beside the chat model. Jev asks it when Settings > Jev, X & search "
+  + "has Decision model set to This computer and no address is given. It stops after ten minutes without a question and starts again when one comes.";
 
 /**
  * Installed models, one row each: what it is, at most two chips, one primary action and one Details
@@ -59,23 +63,26 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
               : chip && (chip.actionable ? <button type="button" className={`sp-lm-chip is-${chip.tone}`} onClick={openImages}>{chip.label}</button>
                 : <span className={`sp-lm-chip is-${chip.tone}`}>{chip.label}</span>)}
             {place && <span className={place === "Incomplete download" ? "sp-lm-chip is-warn" : "sp-lm-chip"}>{place}</span>}
+            {model.decision && <span className="sp-lm-chip">Decision model</span>}
           </div>
           <div className="sp-lm-slot">
-            {gguf && (loading ? <button type="button" disabled>Loading…</button>
+            {gguf && (model.decision ? <DecisionModelControl file={model.file} name={model.name} />
+              : loading ? <button type="button" disabled>Loading…</button>
               : model.loaded ? <span className="sp-lm-chip is-running">Running</span>
               : <button type="button" disabled={Boolean(changeReason)} onClick={() => onLoad(model)}>Load</button>)}
           </div>
           <button type="button" className="sp-lm-details-toggle" aria-expanded={expanded} aria-controls={id} aria-label={`Details for ${model.name}`} onClick={() => toggle(model.file)}>Details{chevron}</button>
         </div>
         <div className="sp-lm-row-details" id={id} hidden={!expanded}>
-          {gguf && <section className="sp-lm-kv" aria-label="Image support"><span>Image support</span>
+          {model.decision && <div className="sp-lm-kv"><span>Decision model</span><p>{DECISION_NOTE}</p></div>}
+          {gguf && !model.decision && <section className="sp-lm-kv" aria-label="Image support"><span>Image support</span>
             <LocalModelImageSupport model={model} disabled={libraryDisabled} supportsImages={model.loaded ? serverImages : undefined} onPrepared={onPrepared} onProgress={share => reportProgress(model.file, share)} /></section>}
           {!gguf && <div className="sp-lm-kv"><span>Serving</span><p>{model.reason}</p>
             {model.requestedRuntime && <p>Selected server: {model.requestedRuntime === "vllm" ? "vLLM" : "SGLang"}. Check its support for this model before serving.</p>}</div>}
           <div className="sp-lm-kv"><span>File</span><p>{model.external ? "External file · the original stays where it is" : "In the app's model library"}</p><code>{model.file}</code></div>
           <div className="sp-lm-row-foot">
             {model.repo && <a href={`https://huggingface.co/${model.repo}`} target="_blank" rel="noreferrer">{gguf ? "Model card ↗" : "Model card and serving instructions ↗"}</a>}
-            {gguf && <span>{loadsAt(model, facts)}</span>}
+            {gguf && !model.decision && <span>{loadsAt(model, facts)}</span>}
             {(model.deleteDirectory || model.external) && (model.loaded ? <span className="sp-lm-note">Stop the model to {model.external ? "hide" : "delete"} it.</span>
               : <button type="button" className="sp-lm-danger" disabled={Boolean(changeReason)}
                 aria-label={model.external ? `Hide ${model.name} from the list` : `Delete ${model.name} from library`} onClick={() => onDelete(model)}>{model.external ? "Hide from list…" : "Delete from library…"}</button>)}

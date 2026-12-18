@@ -16,6 +16,12 @@ export type ModelMemoryMetadata = {
   slidingWindow?: number;
   /** The file has ssm.* keys: a recurrent state that llama.cpp cannot roll back to an earlier position. */
   recurrent?: boolean;
+  /**
+   * The value of the file's `<architecture>.decision.type` key (llama.cpp's decision models, for example
+   * "nvidia-nemotron-decision"): the model answers questions about a state at /v1/systemone and cannot chat, although
+   * the file may carry an ordinary chat template too.
+   */
+  decisionType?: string;
   /** Its sizes (ssm.conv_kernel, state_size, group_count, inner_size): the state llama.cpp keeps per sequence and copies into each prompt checkpoint. */
   ssmConvKernel?: number; ssmStateSize?: number; ssmGroupCount?: number; ssmInnerSize?: number;
 };

@@ -21,6 +21,7 @@ import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTr
 import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
 import { jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
+import { managedJevAddress, managedJevAvailable } from "./jevManaged";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 type ChoiceQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> };
@@ -144,9 +145,15 @@ type AskOptions = { model: string; purpose: string; rejectedEvent: string; timeo
  * TypeSafe key is set, TypeSafe is asked the same masked request with its pinned model (the owner's choice of
  * 2026-12-16); the answer is marked `localFallback` so a review can say who judged it. A stopped run or a spent task
  * allowance is not handed on.
+ *
+ * "This computer" without an address is the decision model the app runs itself (lib/review/jevLocalServer.ts): it is
+ * started when it is not running and waited for within this question's own time. Not ready by then, it is a local
+ * service that did not answer, with what follows from that above.
  */
 async function askTypeSafe(request: Record<string, unknown>, options: AskOptions) {
-  const settings = harnessSettings();
+  const saved = harnessSettings();
+  const settings = saved.jevService === "local" && !saved.jevLocalUrl.trim()
+    ? { ...saved, jevLocalUrl: await managedJevAddress(options.timeoutMs, options.signal) } : saved;
   try { return await sendJev(jevRequestTarget(settings), request, options); } catch (error) {
     const typeSafe = options.signal?.aborted || isTaskBudgetError(error) ? null : typeSafeFallback(settings);
     if (!typeSafe) throw error;
@@ -296,7 +303,7 @@ export async function judgeStart(input: {
     return null;
   }
   try {
-    const service = jevService(settings);
+    const service = jevService(settings, managedJevAvailable());
     const request = JSON.parse(JSON.stringify({ state, model: service.model, questions: input.questions },
       (_key, value) => typeof value === "string" ? mask(value) : value));
     const data = await askTypeSafe(request, { model: service.label, purpose: input.purpose, timeoutMs: START_TIMEOUT_MS,
@@ -476,7 +483,7 @@ export type ReviewRecoveryContext = { previousCandidate: string; previousCandida
 export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal, recovery?: ReviewRecoveryContext): Promise<SemanticReview> {
   signal?.throwIfAborted();
   const started = Date.now();
-  const service = jevService(harnessSettings());
+  const service = jevService(harnessSettings(), managedJevAvailable());
   if (hasGoogleSources(conversationId)) {
     log("info", "review.finished", { runId, status: "unavailable", skipped: "connected_account", ms: 0 });
     return { status: "unavailable", model: service.label, probabilities: {}, coverage: "excerpted",

@@ -1,0 +1,248 @@
+// The decision model the app runs itself for Jev (lib/review/jevLocalServer.ts; the owner's word of 2026-12-18): a
+// GGUF that names a decision type is listed apart from chat models, runs in a llama-server of its own beside the chat
+// model's, and is what "This computer" means when no address is given. Every process and request here is simulated.
+import test, { afterEach, mock } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { closeDb, setSetting } from "../lib/storage/db.ts";
+import * as local from "../lib/models/localModels.ts";
+import { ggufMemoryMetadata } from "../lib/models/modelMemoryMetadata.ts";
+import { decisionModels, decisionServerState, keepDecisionServer, startDecisionServer, stopDecisionServer } from "../lib/review/jevLocalServer.ts";
+import { managedJevAddress, managedJevAvailable } from "../lib/review/jevManaged.ts";
+import { jevService } from "../lib/review/jevService.ts";
+import { harnessSettings } from "../lib/storage/harnessSettings.ts";
+import { judgeStart } from "../lib/review/typesafe.ts";
+import { GET as readModels, POST as changeModels } from "../app/api/local-models/route.ts";
+import { POST as saveSettings } from "../app/api/agent-settings/route.ts";
+import { withSettingsRevision } from "./settings-request.mjs";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { ggufHeader, ggufModel } from "./ggufFixture.mjs";
+import { llamaOnly } from "./llamaRuntime.mjs";
+
+// The keys of NVIDIA-Nemotron-3.5-Decision-8B-Q8_0.gguf that matter (read from its header on 2026-12-18): the decision
+// type stands under the file's own architecture, and the file carries an ordinary chat template as well.
+const DECISION = [["general.architecture", "mistral3"], ["mistral3.context_length", 131072], ["mistral3.decision.type", "nvidia-nemotron-decision"],
+  ["tokenizer.chat_template", "{{ messages }}"]];
+const CHAT = [["general.architecture", "llama"], ["llama.context_length", 8192], ["tokenizer.chat_template", "{{ messages }}"]];
+
+const initial = { ...process.env };
+let temp;
+afterEach(async () => {
+  await stopDecisionServer().catch(() => {});
+  mock.restoreAll();
+  syncBuiltinESMExports();
+  closeDb();
+  for (const name of ["sparkDecisionServer", "sparkChatLlama", "sparkLocalModelChanging", "sparkNativeRuntime", "sparkLlamaHelp"]) delete globalThis[name];
+  temp?.cleanup(); temp = undefined;
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
+  Object.assign(process.env, initial);
+});
+
+/** A model folder with one chat model and `decisions` decision models; spawn, kill and fetch are simulated. */
+function setup({ decisions = 1, settings = {} } = {}) {
+  temp = tempWorkspace();
+  for (const key of Object.keys(process.env)) if (/^(LLM_|LLAMA_|SPARK_|JEV_)/.test(key)) delete process.env[key];
+  useProvider("https://cloud.example/v1");
+  Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"),
+    LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18080", LLAMA_SERVER_EXE: process.execPath, LLAMA_STOP_TIMEOUT_MS: "30", JEV_LOCAL_LOAD_TIMEOUT_MS: "400" });
+  delete process.env.TYPESAFE_API_KEY;
+  setSetting("harness.settings", JSON.stringify({ typeSafeEnabled: true, jevService: "local", jevLocalUrl: "", ...settings }));
+  const folder = join(process.env.SPARK_AGENT_HOME, "models"); mkdirSync(folder, { recursive: true });
+  const chat = join(folder, "chat-fixture.gguf"), files = Array.from({ length: decisions }, (_item, index) => join(folder, `decision-${index + 1}.gguf`));
+  writeFileSync(chat, ggufModel(CHAT));
+  for (const file of files) writeFileSync(file, ggufModel(DECISION));
+  const h = { chat, files, children: [], kills: [], asked: [], ready: true, outputs: ["decisions"], listsOutputs: true };
+  h.exit = (child, code = 1) => { child.alive = false; child.emit("exit", code, null); };
+  mock.method(process, "kill", (pid, signal) => {
+    const child = h.children.find(item => item.pid === pid);
+    assert.ok(child, `Refusing to address a real process (${pid}).`);
+    if (!child.alive) throw Object.assign(new Error("No such mocked process"), { code: "ESRCH" });
+    if (signal !== 0) { h.kills.push(pid); h.exit(child, null); }
+    return true;
+  });
+  mock.method(childProcess, "spawn", (exe, args) => {
+    assert.equal(exe, process.execPath, "Only the configured mock runtime may be launched.");
+    const child = new EventEmitter(); child.stderr = new EventEmitter();
+    Object.assign(child, { pid: 910000 + h.children.length, alive: true, args, model: args[args.indexOf("--alias") + 1], port: Number(args[args.indexOf("--port") + 1]) });
+    h.children.push(child);
+    h.onSpawn?.(child);
+    return child;
+  });
+  syncBuiltinESMExports();
+  mock.method(globalThis, "fetch", async (url, init) => {
+    const child = h.children.findLast(item => item.alive);
+    // A question of Jev's to the running server, answered as llama-server answers one (tests/jev-service.test.mjs).
+    if (child && h.ready && String(url) === `http://127.0.0.1:${child.port}/v1/systemone`) {
+      h.asked.push({ url: String(url), headers: Object.fromEntries(new Headers(init.headers)), body: JSON.parse(init.body) });
+      return Response.json({ model: child.model, answers: { angry: { type: "noul", noul: 0.97 } }, usage: { input_tokens: 90, output_tokens: 0 } });
+    }
+    if (h.typeSafe && String(url).startsWith("https://typesafe.example/")) { h.asked.push({ url: String(url) }); return h.typeSafe(); }
+    assert.ok(child && String(url) === `http://127.0.0.1:${child.port}/v1/models`, `Only the decision server's own model list may be asked (${url}).`);
+    if (!h.ready) return Response.json({ error: "loading" }, { status: 503 });
+    return Response.json({ data: [{ id: child.model, ...(h.listsOutputs ? { architecture: { output_modalities: h.outputs } } : {}) }] });
+  });
+  return h;
+}
+const post = (body, origin = "http://localhost") => new Request("http://localhost/api/local-models", { method: "POST", body: JSON.stringify(body),
+  headers: { "content-type": "application/json", origin, host: "localhost", "sec-fetch-site": "same-origin" } });
+
+test("a file's header says that it is a decision model, wherever its architecture puts the key", () => {
+  assert.equal(ggufMemoryMetadata(ggufHeader(DECISION)).decisionType, "nvidia-nemotron-decision");
+  assert.equal(ggufMemoryMetadata(ggufHeader(DECISION)).architecture, "mistral3");
+  assert.equal(ggufMemoryMetadata(ggufHeader([["general.architecture", "lfm2"], ["lfm2.decision.type", "lfm2-d1-omni"]])).decisionType, "lfm2-d1-omni");
+  // A chat template does not make a decision model, and a model without the key is none.
+  assert.equal(ggufMemoryMetadata(ggufHeader(CHAT)).decisionType, undefined);
+  // The key must hold text: a number under that name is not a type.
+  assert.equal(ggufMemoryMetadata(ggufHeader([["general.architecture", "x"], ["x.decision.type", 7]])).decisionType, undefined);
+});
+
+test("a decision model is listed with its type and is never loaded as the chat model", llamaOnly, async () => {
+  const h = setup();
+  const listed = local.listLocalModels();
+  assert.deepEqual(listed.map(model => [model.name, model.decision]), [["chat-fixture", undefined], ["decision-1", "nvidia-nemotron-decision"]]);
+  assert.deepEqual(decisionModels(true).map(model => model.file), h.files);
+  await assert.rejects(local.loadLocalModel(h.files[0]), new RegExp(local.DECISION_NOT_CHAT.slice(0, 40)));
+  const refused = await changeModels(post({ file: h.files[0] }));
+  assert.equal(refused.status, 409); assert.equal((await refused.json()).error, local.DECISION_NOT_CHAT);
+  assert.equal(h.children.length, 0, "nothing was started for it");
+});
+
+test("Run starts it in a process of its own on a free port of this computer, with the flags it was measured with", llamaOnly, async () => {
+  const h = setup();
+  const url = await startDecisionServer(h.files[0]);
+  const [child] = h.children;
+  assert.equal(url, `http://127.0.0.1:${child.port}/v1`); assert.notEqual(child.port, 18080, "never the chat server's port");
+  assert.deepEqual(child.args, ["--model", h.files[0], "--alias", "decision-1", "--host", "127.0.0.1", "--port", String(child.port),
+    "-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "32768", "-np", "1"]);
+  const state = decisionServerState();
+  assert.deepEqual([state.running, state.starting, state.file, state.model, state.url, state.error], [true, false, h.files[0], "decision-1", url, null]);
+  assert.deepEqual(state.models.map(model => model.name), ["decision-1"]);
+  // A second Run of the same model joins the server that runs; the chat model's server was never touched.
+  assert.equal(await startDecisionServer(h.files[0]), url); assert.equal(h.children.length, 1);
+  assert.equal(globalThis.sparkChatLlama?.pid ?? null, null);
+  // Stop ends that process and nothing else.
+  assert.deepEqual(await stopDecisionServer(), { stopped: true });
+  assert.deepEqual(h.kills, [child.pid]); assert.equal(decisionServerState().running, false);
+  assert.deepEqual(await stopDecisionServer(), { stopped: false });
+});
+
+test("the route starts and stops it, says its state, and refuses anything else", llamaOnly, async () => {
+  const h = setup();
+  const idle = await (await readModels(new Request("http://localhost/api/local-models?decision=1"))).json();
+  assert.deepEqual([idle.decision.running, idle.decision.models.map(model => model.name)], [false, ["decision-1"]]);
+  const started = await changeModels(post({ action: "decision_start", file: h.files[0] }));
+  assert.equal(started.status, 200); assert.equal((await started.json()).decision.running, true);
+  assert.equal((await changeModels(post({ action: "decision_start", file: h.chat }))).status, 409, "a chat model is not a decision model");
+  assert.equal(decisionServerState().running, false, "the refused start stopped what ran");
+  assert.equal((await changeModels(post({ action: "decision_stop", extra: 1 }))).status, 400);
+  assert.equal((await changeModels(post({ action: "decision_stop" }, "https://foreign.example"))).status, 403);
+  const stopped = await changeModels(post({ action: "decision_stop" }));
+  assert.equal(stopped.status, 200); assert.equal((await stopped.json()).decision.running, false);
+});
+
+test("a llama.cpp that does not serve decisions, or that gives the file up, is said so and leaves nothing running", llamaOnly, async () => {
+  const h = setup();
+  // An older build loads the file as a text model and says so in its list.
+  h.outputs = ["text"];
+  await assert.rejects(startDecisionServer(), /does not serve decision models[\s\S]*b13335/);
+  assert.equal(h.kills.length, 1); assert.equal(decisionServerState().running, false);
+  assert.match(decisionServerState().error, /does not serve decision models/); assert.equal(decisionServerState().file, h.files[0], "the row can say why");
+  // A build that refuses the file never lists it and ends: its last words are passed on.
+  h.outputs = ["decisions"]; h.ready = false;
+  h.onSpawn = child => setTimeout(() => { child.stderr.emit("data", "llama_model_load: error loading model\nunknown decision type 'nvidia-nemotron-decision'\n"); h.exit(child); }, 5);
+  await assert.rejects(startDecisionServer(), /could not start the decision model \(unknown decision type 'nvidia-nemotron-decision'\)[\s\S]*b13335/);
+  // A server that says nothing about what it puts out is taken at its word once it lists the model.
+  h.onSpawn = undefined; h.ready = true; h.listsOutputs = false;
+  assert.match(await startDecisionServer(), /^http:\/\/127\.0\.0\.1:\d+\/v1$/); assert.equal(decisionServerState().error, null);
+});
+
+test("without an address, This computer is the installed decision model: started for a question and waited for within its time", llamaOnly, async () => {
+  const h = setup();
+  const settings = harnessSettings();
+  assert.equal(managedJevAvailable(), true);
+  assert.equal(jevService(settings, managedJevAvailable()).missing, null, "Jev can be asked");
+  assert.equal(jevService(settings, false).missing, "local_service_missing", "without a model it cannot, as before");
+  // The first question finds nothing running: the server is started and the question waits for it.
+  const first = await managedJevAddress(1000);
+  assert.equal(first, `http://127.0.0.1:${h.children[0].port}/v1`); assert.equal(h.children.length, 1);
+  assert.equal(await managedJevAddress(1000), first, "the next question finds it running");
+  assert.equal(h.children.length, 1);
+  // A server still loading when the question's time is up gives no address, and goes on loading for the next one.
+  await stopDecisionServer(); h.ready = false;
+  assert.equal(await managedJevAddress(40), "");
+  assert.equal(decisionServerState().starting, true); assert.equal(h.children.length, 2);
+  h.ready = true;
+  assert.equal(await managedJevAddress(1000), `http://127.0.0.1:${h.children[1].port}/v1`); assert.equal(h.children.length, 2, "the same start was joined");
+});
+
+const ANGRY = { purpose: "start_task_route", request: "I was charged twice and nobody replied.",
+  questions: { angry: { type: "noul", instructions: "Is the customer angry?", criteria: { true: "Angry.", false: "Not angry." } } } };
+
+test("a question of Jev's goes to the decision model the app runs, with no key and no pinned model", llamaOnly, async () => {
+  const h = setup();
+  process.env.TYPESAFE_API_KEY = "typesafe-key-never-sent-locally";
+  assert.deepEqual(await judgeStart(ANGRY), { angry: { kind: "noul", value: 0.97 } });
+  assert.equal(h.children.length, 1, "the question started the server");
+  assert.deepEqual(h.asked.map(item => item.url), [`http://127.0.0.1:${h.children[0].port}/v1/systemone`]);
+  assert.equal(h.asked[0].headers.authorization, undefined); assert.ok(!("model" in h.asked[0].body));
+  assert.ok(!JSON.stringify(h.asked[0]).includes("typesafe-key-never-sent-locally"));
+});
+
+test("a question that comes while the model cannot start goes to TypeSafe when its key is set, as for any local service that does not answer", llamaOnly, async () => {
+  const h = setup();
+  Object.assign(process.env, { TYPESAFE_API_KEY: "typesafe-key", TYPESAFE_BASE_URL: "https://typesafe.example/v1" });
+  h.outputs = ["text"];
+  h.typeSafe = () => Response.json({ model: "jev-1.13.0", answers: { angry: { type: "noul", noul: 0.4 } }, usage: { input_tokens: 90, output_tokens: 0 } });
+  assert.deepEqual(await judgeStart(ANGRY), { angry: { kind: "noul", value: 0.4 } });
+  assert.deepEqual(h.asked.map(item => item.url), ["https://typesafe.example/v1/systemone"]);
+  // Without a key there is nobody to ask: the judgment is unavailable, which judgeStart reports as no answers.
+  delete process.env.TYPESAFE_API_KEY; h.asked.length = 0;
+  assert.equal(await judgeStart(ANGRY), null);
+  assert.deepEqual(h.asked, []);
+});
+
+test("Settings takes This computer without an address once a decision model is installed", llamaOnly, async () => {
+  setup();
+  const save = async body => {
+    const request = await withSettingsRevision(new Request("http://localhost/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    const response = await saveSettings(request);
+    return { status: response.status, body: await response.json() };
+  };
+  const saved = await save({ ...harnessSettings(), maxOutputTokens: 512, typeSafeEnabled: true, jevService: "local", jevLocalUrl: "" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual([harnessSettings().jevService, harnessSettings().jevLocalUrl, harnessSettings().typeSafeEnabled], ["local", "", true]);
+});
+
+test("no decision model, no managed service: nothing is started and Jev is as it was", llamaOnly, async () => {
+  const h = setup({ decisions: 0 });
+  assert.equal(managedJevAvailable(), false);
+  assert.equal(await managedJevAddress(50), ""); assert.equal(h.children.length, 0);
+  await assert.rejects(startDecisionServer(), /No decision model is installed/);
+  assert.equal(jevService(harnessSettings(), managedJevAvailable()).missing, "local_service_missing");
+});
+
+test("the tick warms the server once when the settings ask for it and stops one no question reached for ten minutes", llamaOnly, async () => {
+  const h = setup();
+  keepDecisionServer();
+  await decisionServerState(); await startDecisionServer();
+  assert.equal(h.children.length, 1, "warmed once: Jev is on, its service is this computer and no address is given");
+  keepDecisionServer(); assert.equal(h.children.length, 1);
+  // Nine minutes without a question keep it; eleven stop it.
+  keepDecisionServer(Date.now() + 9 * 60_000); await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(decisionServerState().running, true);
+  keepDecisionServer(Date.now() + 11 * 60_000); await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(decisionServerState().running, false); assert.deepEqual(h.kills, [h.children[0].pid]);
+});
+
+test("the tick warms nothing for TypeSafe, for an address of the user's own, or with Jev off", llamaOnly, async () => {
+  for (const settings of [{ jevService: "typesafe" }, { jevLocalUrl: "http://127.0.0.1:8091/v1" }, { typeSafeEnabled: false }]) {
+    const h = setup({ settings });
+    keepDecisionServer(); await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(h.children.length, 0, JSON.stringify(settings));
+    mock.restoreAll(); syncBuiltinESMExports(); closeDb(); delete globalThis.sparkDecisionServer; temp.cleanup(); temp = undefined;
+  }
+});

@@ -683,7 +683,7 @@ app.on("before-quit", (event) => {
   spectreSupervisor?.stop(); spectreSupervisor = undefined;
   globalThis.__sparkSpectreObservation = undefined;
   if (portable) lockPortableSession();
-  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser || globalThis.__sparkShutdownPortableExport)) {
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopDecisionModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser || globalThis.__sparkShutdownPortableExport)) {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
@@ -700,7 +700,7 @@ app.on("before-quit", (event) => {
         desktopLog("warn", "app.portable_shutdown_timeout", {});
         finish();
       }, 12000) : null;
-      const stops = [globalThis.__sparkChatShutdown, globalThis.__sparkChatStopDownloads, globalThis.__sparkChatStopRuntime, globalThis.__sparkChatStopMcp, globalThis.__sparkChatStopDevelopment, globalThis.__sparkChatStopLocalModel, globalThis.__sparkChatStopGoogle, globalThis.__sparkChatStopBrowser, globalThis.__sparkShutdownPortableExport];
+      const stops = [globalThis.__sparkChatShutdown, globalThis.__sparkChatStopDownloads, globalThis.__sparkChatStopRuntime, globalThis.__sparkChatStopMcp, globalThis.__sparkChatStopDevelopment, globalThis.__sparkChatStopLocalModel, globalThis.__sparkChatStopDecisionModel, globalThis.__sparkChatStopGoogle, globalThis.__sparkChatStopBrowser, globalThis.__sparkShutdownPortableExport];
       const cleanup = stops.map(stop => Promise.resolve().then(() => stop?.()));
       // Portable cleanup runs every hook even if one throws synchronously.
       (portable ? Promise.allSettled(cleanup) : Promise.all(cleanup)).catch(() => {}).finally(finish);

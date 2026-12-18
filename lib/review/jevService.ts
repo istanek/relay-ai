@@ -30,11 +30,15 @@ const TYPESAFE_URL = "https://api.typesafe.ai/v1";
 export const LOCAL_LABEL = "local decision model";
 const NOT_LOCAL = "Jev's local service must be an http address on this computer (127.0.0.1 or localhost).";
 
-export function jevService(settings: JevSettings): JevService {
+/**
+ * `managed`: a decision model is installed that the app runs itself (lib/review/jevManaged.ts), which stands for an
+ * address that was left empty.
+ */
+export function jevService(settings: JevSettings, managed = false): JevService {
   const key = Boolean(process.env.TYPESAFE_API_KEY?.trim());
   // A local service without an address can still be answered for by TypeSafe (typeSafeFallback).
   if (settings.jevService === "local") {
-    return { kind: "local", missing: settings.jevLocalUrl.trim() || key ? null : "local_service_missing", label: LOCAL_LABEL };
+    return { kind: "local", missing: settings.jevLocalUrl.trim() || managed || key ? null : "local_service_missing", label: LOCAL_LABEL };
   }
   return { kind: "typesafe", missing: key ? null : "api_key_missing", model: settings.typeSafeModel, label: settings.typeSafeModel };
 }

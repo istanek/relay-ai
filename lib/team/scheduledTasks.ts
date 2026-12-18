@@ -25,6 +25,7 @@ import { autonomyState } from "./autonomy";
 import { reviewSelfAdjustmentsIfDue } from "../review/selfAdjust";
 import { memoryUpkeepIfDue } from "../memory/memoryUpkeep";
 import { memoryMergeIfDue } from "../memory/memoryMerge";
+import { keepDecisionServer } from "../review/jevLocalServer";
 import { expirePendingApprovals } from "../tools/toolApprovals";
 import { checkTrigger, folderState, triggerFolder, triggerInput, type TriggerCheck } from "./taskTrigger";
 import { lastReport } from "./lastReport";
@@ -424,6 +425,8 @@ export function tickTasks(now = Date.now()) {
   void drainQueuedContinuations().catch(error => log("warn", "steering.tick_failed", describeError(error)));
   refreshLocalServer(now);
   refreshEngineBuild(now);
+  // The decision model the app runs for Jev: warmed once after the start, stopped when no question came for a while.
+  keepDecisionServer(now);
   // Work without the user starts only while autonomy is not paused and its hour has room (lib/team/autonomy.ts). The
   // housekeeping above goes on either way; a due task keeps its date and its requested run, and starts afterwards.
   const autonomy = autonomyState(now);

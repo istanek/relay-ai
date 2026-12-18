@@ -3,6 +3,7 @@ import { cancelDownload, checkModelDownload, checkModelImageSupport, prepareMode
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/models/localModels";
 import { deleteOfflineModel, setExternalModelVisible } from "@/lib/models/offlineModels";
 import { sameOriginJson } from "@/lib/security/http";
+import { decisionServerState } from "@/lib/review/jevLocalServer";
 import { cancelRuntimeSetup, runtimeUpdateStatus, startRuntimeSetup, startRuntimeUpdate } from "@/lib/models/nativeRuntime";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,12 @@ export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
   try {
     const body = await request.json();
-    if (body.action === "delete-model") return Response.json(await changeLocalModel(() => deleteOfflineModel(String(body.file || ""))));
+    if (body.action === "delete-model") {
+      const decision = decisionServerState();
+      const used = decision.file === String(body.file || "") && (decision.running || decision.starting);
+      if (used) throw new Error("Stop the decision model before deleting its files.");
+      return Response.json(await changeLocalModel(() => deleteOfflineModel(String(body.file || ""))));
+    }
     if (body.action === "hide-model" || body.action === "show-model") return Response.json(await changeLocalModel(() => setExternalModelVisible(String(body.file || ""), body.action === "show-model")));
     if (body.action === "install-runtime") return Response.json({ native: startRuntimeSetup() });
     if (body.action === "cancel-runtime") return Response.json({ native: cancelRuntimeSetup() });

@@ -1,5 +1,6 @@
 import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, settingsFilesHeld, SettingsConflict } from "@/lib/storage/settingsRevision";
 import { harnessSettings, saveHarnessSettings } from "@/lib/storage/harnessSettings";
+import { decisionModels } from "@/lib/review/jevLocalServer";
 import { resolveEndpoint, type Endpoint } from "@/lib/models/provider";
 import { legacyRequested, localServerConnection } from "@/lib/models/localModelConnection";
 import { minimumLocalWindow, reservedInputTokens } from "@/lib/models/localWindowMinimum";
@@ -69,8 +70,8 @@ export async function POST(request: Request) {
     // Only the service Jev uses needs its key or address (lib/review/jevService.ts).
     const jevChoice = jevServiceSettings(body, harnessSettings());
     if (typeSafeEnabled && jevChoice.jevService === "typesafe" && (body.removeTypeSafeKey === true || (!newKey && !typeSafeKeyConfigured() && !savedKeyUnopened("TYPESAFE_API_KEY")))) throw new Error("Enter the TypeSafe API key before enabling Jev, or turn Jev off.");
-    if (typeSafeEnabled && jevChoice.jevService === "local" && !jevChoice.jevLocalUrl) {
-      throw new Error("Enter the address of Jev's local service before enabling Jev, or turn Jev off.");
+    if (typeSafeEnabled && jevChoice.jevService === "local" && !jevChoice.jevLocalUrl && !decisionModels(true).length) {
+      throw new Error("Enter the address of Jev's local service, or get a decision model in Local models, before enabling Jev, or turn Jev off.");
     }
     if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
     // An older client that does not send the switch keeps the saved choice.

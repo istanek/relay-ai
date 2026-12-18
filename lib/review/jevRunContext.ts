@@ -3,12 +3,13 @@ import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "./reviewApplicability";
 import { jevService } from "./jevService";
+import { managedJevAvailable } from "./jevManaged";
 
 /** Facts known before the acting model answers; configuration is not a review result. */
 export function jevRunState(runId: string) {
   const settings = harnessSettings(), run = getRun(runId);
   // TypeSafe needs its key for every endpoint, including localhost; a local service needs its address (lib/review/jevService.ts).
-  const missing = jevService(settings).missing, configured = !missing;
+  const missing = jevService(settings, managedJevAvailable()).missing, configured = !missing;
   const finalAnswerReview = codingReviewApplicability(runId)
     ? { status: "not_applicable", reason: "coding_orchestration" }
     : run && hasGoogleSources(run.conversation_id)
