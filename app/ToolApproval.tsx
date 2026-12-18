@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
 import type { BrowserApprovalPreview } from "@/lib/integrations/browserTypes";
 import { STAGE_LABELS } from "@/lib/tools/toolMetadata";
-import { canStopAskingForApproval } from "@/lib/tools/toolApprovalPolicy";
+import { canAllowForTask, canStopAskingForApproval, commandDownloads } from "@/lib/tools/toolApprovalPolicy";
 import BotAvatar from "./BotAvatar";
 
 export default function ToolApproval({ conversationId, runId }: { conversationId: string; runId: string }) {
@@ -24,11 +24,11 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [conversationId, runId]);
-  const decide = async (approved: boolean, stopAsking = false) => {
+  const decide = async (approved: boolean, stopAsking = false, forTask = false) => {
     if (!request || busy) return;
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId: request.runId, approved, ...(stopAsking ? { stopAsking: true } : {}) }) });
+      const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId: request.runId, approved, ...(stopAsking ? { stopAsking: true } : {}), ...(forTask ? { forTask: true } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save this decision.");
       setRequest(current => current?.id === request.id ? null : current);
@@ -45,6 +45,9 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   // as well, so turning the mode off would not stop it and the button would be a lie. Computer repair bots also
   // require individual consent; the server supplies that reason even for an ordinary command.
   const canStopAsking = canStopAskingForApproval(request);
+  // A command that waits only because a scheduled run read outside content can be allowed for its task: its later
+  // runs then run this exact command without waiting. The server says which card that is (lib/tools/toolApprovalPolicy.ts).
+  const canAllow = canAllowForTask(request);
   const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk || request.requiredReason ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
@@ -69,10 +72,21 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     </div></details></>}
     {error && <p role="alert">{error}</p>}
     {canStopAsking && <p className="sp-modal-note">Auto approval runs file writes, edits and commands directly. A command that reaches beyond the workspace still pauses. The Approvals switch under the message box, or Settings &rarr; Agent &rarr; Approvals, changes it back.</p>}
+    {canAllow && <p className="sp-modal-note">{allowNote(request)}</p>}
     <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
       {canStopAsking && <button type="button" disabled={busy} onClick={() => void decide(true, true)}>Approve and stop asking</button>}
+      {canAllow && <button type="button" disabled={busy} onClick={() => void decide(true, false, true)}>Approve and allow for this task</button>}
       <button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
   </section>;
+}
+
+/** What "Approve and allow for this task" does, which files the allowance stays bound to, and what it cannot promise. */
+function allowNote(request: ToolApprovalRequest): string {
+  const files = request.taskAllow?.files.filter(file => file.sha256 !== null).map(file => file.path) ?? [];
+  return `Allowing it for the task lets later runs of ${request.taskAllow?.taskName ?? "this task"} run this exact command without waiting after they`
+    + ` read outside content.${files.length ? ` It waits again when ${files.join(", ")} ${files.length > 1 ? "change" : "changes"}.` : ""}`
+    + `${commandDownloads(String(request.args.command)) ? " This command downloads, and what it brings can differ on every run." : ""}`
+    + " You can remove it under the task in Tasks.";
 }
 
 /** The site as people read it: the host name, with the scheme only when it is not https. */

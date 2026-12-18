@@ -21,3 +21,6 @@
 .sp-task-prompt { white-space:pre-wrap; overflow-wrap:anywhere; }.sp-task-workspace { display:block; overflow-wrap:anywhere; opacity:.7; }.sp-task-actions { display:flex; flex-wrap:wrap; gap:8px; margin:18px 0; }.sp-task-card li { margin:8px 0; }
 .sp-workers { margin:16px 0; padding:12px; border:1px solid #8884; border-radius:8px; }.sp-workers details { margin:12px 0; }.sp-workers pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:400px; overflow:auto; font:inherit; }
 @media(max-width:700px) { .sp-tasks { padding:18px; }.sp-task-fields { grid-template-columns:1fr; }.sp-tasks > header { align-items:flex-start; } }
+.sp-task-commands { margin:0 0 14px; }.sp-task-commands li { display:grid; grid-template-columns:1fr auto; gap:4px 12px; align-items:center; }
+.sp-task-commands code { overflow-wrap:anywhere; }.sp-task-commands small { grid-column:1; opacity:.7; overflow-wrap:anywhere; }
+.sp-task-commands li button { grid-column:2; grid-row:1 / span 2; }
