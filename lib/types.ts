@@ -199,7 +199,13 @@ export type ToolApprovalRequest = { id: string; conversationId: string; runId: s
   /** Server-verified relation to the run that delegated this one, for displaying its approval in the responsible parent's chat. */
   parentRunId?: string;
   /** The delegated run is a consultant or specialist rather than the coding worker. */
-  teammate?: boolean };
+  teammate?: boolean;
+  /**
+   * The scheduled task this command can be allowed for, with the places in the workspace that it names as they were
+   * when the card was raised (lib/tools/taskCommands.ts). Set by the server, only on a card that waits because of
+   * outside content in a scheduled run and for a command no other rule asks about (lib/tools/toolApprovals.ts).
+   */
+  taskAllow?: { taskId: string; taskName: string; files: { path: string; sha256: string | null }[] } };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
 /** What the review panel shows: a workspace file, a pasted snippet, a draft still being generated or a run's live browser view. */
 export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string; changeId?: string; view?: "changes" | "current" };
