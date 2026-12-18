@@ -1121,7 +1121,8 @@ export function saveCarriedReport(runId: string, fromRun: string, outside: boole
  * read outside content, so an excerpt can repeat what a page said. The record the outside-content rule reads
  * (lib/tools/untrustedContent.ts); whose excerpts a head holds, and the mark, are decided in lib/prompt/promptHead.ts.
  * A run is given its head more than once (again after the memory recall): the mark is never taken back. A run that is
- * not stored has no record.
+ * not stored has no record. A run nobody watches is handed no such excerpt; its mark says that its chat already holds
+ * what one said, because an earlier run of the chat was given it.
  */
 export function saveMemoryExcerpts(runId: string, outside: boolean) {
   db().prepare(`INSERT INTO memory_excerpts (run_id, outside) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM runs WHERE id=?)
