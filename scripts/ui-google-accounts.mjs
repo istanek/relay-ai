@@ -110,6 +110,20 @@ try {
   await accounts().getByRole("button", { name: "Save Google setup", exact: true }).click();
   await accounts().getByRole("status").filter({ hasText: "Google connection setup saved." }).waitFor();
   assert.equal(await accounts().getByLabel("Client secret (if provided by Google)", { exact: true }).inputValue(), "");
+  // The client ID saved here is what its field is filled from. Saved elsewhere while MCP servers is shown, the new one
+  // is in the field on return and the section has no unsaved change: compared with what was saved before its own
+  // save, the field counted as typed, kept the old client ID and offered it to Save settings.
+  const clientIdField = accounts().getByLabel("Desktop OAuth client ID", { exact: true });
+  data.configuration.clientId = "elsewhere.apps.googleusercontent.com";
+  await openSection("MCP servers"); await settings().getByRole("button", { name: "Add MCP server", exact: true }).waitFor();
+  await openSection("Google Workspace");
+  for (let attempt = 0; attempt < 50 && await clientIdField.inputValue() !== "elsewhere.apps.googleusercontent.com"; attempt++) await page.waitForTimeout(100);
+  assert.equal(await clientIdField.inputValue(), "elsewhere.apps.googleusercontent.com", "A client ID nobody typed since its save follows the one saved now");
+  assert.equal(await settings().getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Google Workspace", exact: true }).count(), 1,
+    "A client ID saved elsewhere is not an unsaved change of this section");
+  if (!await setup.evaluate(element => element.open)) await setup.locator(":scope > summary").click();
+  await clientIdField.scrollIntoViewIfNeeded(); await capture("client-id-saved-elsewhere.png");
+  data.configuration.clientId = "fixture-desktop.apps.googleusercontent.com";
   // The connect form exists now. Secure storage that is not available keeps it disabled, as before the client was saved on main.
   await settings().getByRole("button", { name: "Done", exact: true }).click(); data.configuration.secureStorageAvailable = false; await openSettings();
   assert.equal(await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).isDisabled(), true);

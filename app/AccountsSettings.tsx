@@ -180,6 +180,9 @@ function useAccountConnection(active: boolean) {
       if (body.action === "update-access" && typeof body.revision === "string") {
         for (const advance of accessSaved) advance(body.revision, result);
       }
+      // A client ID saved here is what its field was filled from: left on the one saved before, the field counted as
+      // changed, and a client ID saved elsewhere later was an unsaved change of this section on return.
+      if (body.action === "save-client") setClient({ text: result.configuration.clientId, saved: result.configuration.clientId });
       setData(result); setNotice(result.warning || (result.testResults ? result.testResults.map((item: NonNullable<ActionResult["testResults"]>[number]) => `${serviceChoices.find(service => service.id === item.service)?.label}: ${item.connected ? "Connected" : item.error || "Check failed"}`).join(" · ") : successNotice || ""));
       return result;
     } catch (error) { if (mounted.current && !controller.signal.aborted) setError((error as Error).message); return null; }
@@ -216,7 +219,7 @@ export default function AccountsSettings({ active = true }: { active?: boolean }
     const saved = await action({
       action: "save-client", clientId: clientId.trim(), ...(clientSecret ? { clientSecret } : {}), removeClientSecret: removeSecret
     }, "Google connection setup saved.");
-    if (saved) { setClientSecret(""); setRemoveSecret(false); setClientId(saved.configuration.clientId); }
+    if (saved) { setClientSecret(""); setRemoveSecret(false); }
     return Boolean(saved);
   }
   useSectionDraft("google", "Google connection", changedClient, saveClient);

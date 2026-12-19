@@ -109,6 +109,9 @@ test("Google Workspace reads its accounts each time it is shown, and the read le
   assert.doesNotMatch(accounts, /if \(!active \|\| loaded\) return;/, "not only until a read has succeeded");
   // Every read that is applied, the sign-in poll's too, moves the client ID field by the rule.
   assert.match(accounts, /setData\(value\); setClient\(field => \(\{ text: followRead\(field\.text, field\.saved, saved\), saved \}\)\);/);
+  // The saved value the field is compared with moves with the field's own save as well: a client ID saved here is not
+  // a typed one afterwards, so one saved elsewhere later is followed and is no unsaved change of this section.
+  assert.match(accounts, /if \(body\.action === "save-client"\) setClient\(\{ text: result\.configuration\.clientId, saved: result\.configuration\.clientId \}\);/);
   assert.match(accounts, /if \(signal\.aborted \|\| version !== mutationVersion\.current\) return;/, "a read asked before a save answered is dropped");
   assert.match(accounts, /if \(!keepMessage\) setError\(""\);/, "the read on return does not take down a message when it answers");
   // An access selection survives a read because the card keeps it against what is saved (app/AccountsSettings.tsx AccountCard).
