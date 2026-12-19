@@ -603,9 +603,9 @@ watching a scheduled run. Commands that always ask, and a chat with Gmail, Drive
 content, still wait for you.
 
 Between the two you can allow a task single commands. When a scheduled run waits before a command
-only because it has read outside content, and you use Auto mode, the card has a third answer under
-**Allow this command for future runs of this task…**: **Approve and allow for this task**. From then
-on that task's runs run that exact command without
+only because it has read outside content, and you use Auto mode, the card has one more answer, the
+button **Approve and allow for this task**, with a sentence beside it that says what it does. From
+then on that task's runs run that exact command without
 waiting after they read outside content. Any other command, and the same command written
 differently, still waits. So that the bot does write it the same way, each run of the task is told
 which commands it may run like this. The task's card in Tasks lists them under **More**, in

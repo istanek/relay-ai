@@ -180,9 +180,9 @@ sign-off of 2026-12-10, which loosens that module on purpose). The owner of the 
   delegate, and has no file tool, MCP call, memory, runtime setup or `verify_task`. A task cannot have both
   `outputs` and `commands`.
 - Approvals are the owner's own gate, unchanged (`approveCodingAction`): in Auto mode a command runs; in Ask mode,
-  and for a command that always asks, a card waits in the task's own chat, in place of the conversation and the
-  message box until it is answered, saying that a
-  teammate asks; the teammate's card in the Team view and its line in the session panel say that it waits.
+  and for a command that always asks, a card waits in the task's own chat, between the conversation and the message
+  box, until it is answered, saying that a teammate asks; the teammate's card in the Team view and its line in the
+  session panel say that it waits.
   After Google content, or outside content in a scheduled run, the command is refused and goes back to the parent.
 - The teammate's own tool list and computer access still decide: a bot without `run_command`, or a protected
   profile, gets none as a worker.
@@ -450,8 +450,8 @@ without waiting when the user has allowed that exact command for its task (`task
 gives the rule up for a whole task; this gives it up for one command at a time, and only as far as this holds:
 
 - **Only the user's answer on a card adds a command.** In Auto mode a card that waits for this reason has a further
-  answer, **Approve and allow for this task**, under **Allow this command for future runs of this task…**
-  (`canAllowForTask` in `lib/tools/toolApprovalPolicy.ts`).
+  answer, the button **Approve and allow for this task**, in a row of its own on the card, above its other answers,
+  with what it does beside it (`canAllowForTask` in `lib/tools/toolApprovalPolicy.ts`).
   A bot can ask for commands when it schedules a task, and the card that confirms the task is the other place where
   the user allows them (below); the tool itself allows none. An import brings none and clears those of a task it
   replaces, and a task that goes to another bot starts with none. The user removes a command under the task in Tasks (**More**,

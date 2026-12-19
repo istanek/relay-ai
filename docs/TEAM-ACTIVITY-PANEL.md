@@ -5,10 +5,11 @@ The resizable side panel beside the chat has three tabs: **Team**, **Browser** a
 and how the runs relate. A task that starts does not open the panel (owner's decision, 2026-12-18; until then every
 prompt opened it on Team): the header's **Team** button does. The chat's own Stop and approval controls are separate from this
 panel; only in a narrow window, where the panel takes the chat's place, does the panel's header carry the chat's Stop,
-and a waiting approval card is shown in the panel's place. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's decision: for the
-open chat it repeated what this panel and the session panel say). An action that waits for the user's approval has
-its card in the task's chat, a teammate's action included, so it needs no second sign; while it waits, the card stands
-in place of the conversation and the message box (`app/relay.css`). Other
+and while an approval card waits, the chat, with its conversation, the card and the message box, is shown in
+the panel's place. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's
+decision: for the open chat it repeated what this panel and the session panel say). An action that waits for the
+user's approval has its card in the task's chat, a teammate's action included, so it needs no second sign; while it
+waits, the card stands between the conversation and the message box, which both stay in use (`app/relay.css`). Other
 chats show a dot in the chat list while they work and a dot of another colour while one waits for the user's approval
 or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 
