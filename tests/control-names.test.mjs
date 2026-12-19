@@ -60,11 +60,26 @@ test("an approval card says where an allowed command is removed as the Tasks pan
   // Both cards that allow a command say it: the schedule card, and "Approve and allow for this task".
   const places = [...said("app/ToolApproval.tsx").matchAll(/remove (?:it|an allowed command) (under [^.<]+)\./g)].map(match => match[1]);
   assert.deepEqual(places, [`under ${opens} on the task in Tasks`, `under ${opens} on the task in Tasks`]);
-  // A run is sent to the same place twice: by the refusal when the task's list is full, and by the reason an allowed
-  // command waits while the list is on hold. The hold is lifted where the commands are removed.
+  // The user is sent to the same place twice more, from a card: by the refusal it shows when the task's list is full,
+  // and by the reason it gives when an allowed command waits while the list is on hold. The hold is lifted where the
+  // commands are removed.
   assert.ok(said("lib/tools/toolApprovals.ts").includes(`allowed commands; remove one under ${opens} on the task in Tasks.`), "the full list");
   assert.ok(said("lib/tools/untrustedContent.ts").includes(`then lift the hold under ${opens} on the task in Tasks.`), "the hold");
   assert.ok(read("app/TaskAllowedCommands.tsx").includes(">Lift the hold</button>"), "the button that lifts the hold stands among the commands");
+});
+
+test("the head's Google sentence names the controls of the account's card", () => {
+  // Settings > Google Workspace shows a card for each account: the disclosure that gives a bot its services, and the
+  // buttons that save that choice and sign in again. The prompt head tells a model to send its user there by those
+  // names; tests/settings-section-names.test.mjs reads the section, and nothing else read the card.
+  const card = read("app/AccountsSettings.tsx");
+  const access = /<summary>([A-Z][a-z]+ [a-z]+) <span>\{value\.grants\.length/.exec(card)?.[1];
+  const save = /onClick=\{\(\) => void saveAccess\(\)\}>([^<]+)<\/button>/.exec(card)?.[1];
+  const reconnect = /onClick=\{\(\) => void connect\(access, account\.id, draftRevision\.current\)\}>([^<]+)<\/button>/.exec(card)?.[1];
+  assert.ok(access && save && reconnect, `the card's controls were not read from app/AccountsSettings.tsx: ${[access, save, reconnect]}`);
+  const sentence = `direct the user to Settings > Google Workspace > ${access}: select the service for this bot and click ${save}. `
+    + `${reconnect} only if consent or sign-in needs renewal.`;
+  assert.ok(said("lib/integrations/googleWorkspacePolicy.ts").includes(sentence), sentence);
 });
 
 test("a sentence that asks for Chrome to be paired again names the way to it", async () => {
