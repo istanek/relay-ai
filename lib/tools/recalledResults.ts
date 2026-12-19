@@ -69,7 +69,10 @@ function recallOnly(row: HistoryMessage): boolean {
  */
 export function historyListing(messages: readonly HistoryMessage[], attached: (messageIds: string[]) => readonly HistoryFile[],
   query: string): ListedMessage[] {
-  const rows = messages.map(row => ({ ...row, content: botToolText(row.name, row.content) }));
+  // Of a stored message, the five fields a listing reads. A copy of the whole row for every message was most of a
+  // listing's work in a long chat, and the lesson check lists a chat again for each search a run made of it.
+  const rows = messages.map(({ id, role, name, content, tool_calls }): HistoryMessage =>
+    ({ id, role, name, content: botToolText(name, content), tool_calls }));
   const files = attached(rows.filter(row => row.role === "user").map(row => row.id));
   const of = (row: HistoryMessage) => files.filter(file => file.message_id === row.id);
   const exact = query ? rows.find(row => row.id.toLowerCase() === query) : undefined;
