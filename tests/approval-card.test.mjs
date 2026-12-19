@@ -99,6 +99,11 @@ test("Approve and allow for this task is a button of the card beside what it doe
   for (const rule of styled) assert.doesNotMatch(rule.body, /--sp-accent|--sp-on-accent/, rule.selectors.join(", "));
   assert.ok(rules.some(rule => rule.selectors.includes(".sp-tool-approval > .rs-allow-task") && /(?:^|;)\s*border-top:/.test(rule.body)),
     "the group is a part of the card of its own, like the footer");
+  // The sentence names the task and the files the allowance stays bound to. A name with no place to break wraps inside
+  // it, as it did while the sentence stood in the details, which wrap so; a text that scrolls would otherwise scroll
+  // sideways as well.
+  assert.equal(declared(".sp-tool-approval > .rs-decision", "overflow-wrap"), "anywhere", "the details wrap a long name");
+  assert.equal(declared(".rs-allow-task p", "overflow-wrap"), "anywhere", "and so does the sentence outside them");
 });
 
 test("the sentence beside Approve and allow for this task keeps its height while the card's details can still give way", () => {

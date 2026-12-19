@@ -251,7 +251,9 @@
 .sp-tool-approval > .rs-allow-task {
   display: flex; align-items: center; gap: 8px 14px; min-height: 76px; padding: 10px 18px; border-top: 1px solid var(--sp-line);
 }
-.rs-allow-task p { flex: 1 1 auto; align-self: stretch; min-width: 0; min-height: 0; margin: 0; overflow-y: auto; font-size: 13px; }
+.rs-allow-task p {
+  flex: 1 1 auto; align-self: stretch; min-width: 0; min-height: 0; margin: 0; overflow-y: auto; overflow-wrap: anywhere; font-size: 13px;
+}
 .rs-allow-task button { flex: none; }
 .sp-tool-approval > p[role=alert] { margin: 4px 14px; color: var(--sp-danger); overflow: auto; max-height: 16%; }
 .sp-tool-approval > footer { flex-wrap: wrap; gap: 6px; padding: 12px; border-top: 1px solid var(--sp-line); margin: 0; position: sticky; bottom: 0; }
