@@ -93,6 +93,28 @@ try {
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await page.getByRole("button", { name: "Review approval", exact: true }).click();
   const card = page.getByRole("region", { name: "Approval required" });
+  // 2026-12-19, the owner's word ("Karta schválení zakrývá konverzaci i pole zprávy … tohle bych potreboval opravit"):
+  // a waiting card stands between the conversation and the message box, as before the redesign, which had given it the
+  // whole chat panel (app/relay.css). What the run was asked stays readable above the card, the message box stays under
+  // it with the chat's Stop, and the card with its answers is in the window without scrolling.
+  await card.waitFor();
+  await page.locator(".sp-stream").getByText(prompt).first().waitFor();
+  const stands = await page.evaluate(() => {
+    const box = selector => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      return rect ? { top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) } : null;
+    };
+    return { conversation: box(".sp-panel > .sp-stream"), card: box(".sp-panel .sp-tool-approval"), answers: box(".sp-tool-approval > footer"),
+      messageBox: box(".sp-panel .sp-composer"), window: window.innerHeight };
+  });
+  assert.ok(stands.conversation && stands.card && stands.answers && stands.messageBox, JSON.stringify(stands));
+  assert.ok(stands.conversation.height >= 60, `The conversation keeps room to be read above the card: ${JSON.stringify(stands)}`);
+  assert.ok(stands.conversation.bottom <= stands.card.top + 1 && stands.card.bottom <= stands.messageBox.top + 1,
+    `The card stands under the conversation and above the message box: ${JSON.stringify(stands)}`);
+  assert.ok(stands.card.top >= 0 && stands.answers.bottom <= stands.card.bottom + 1 && stands.messageBox.bottom <= stands.window + 1,
+    `The card, its answers and the message box are in the window without scrolling: ${JSON.stringify(stands)}`);
+  assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), true, "The message box stays usable while a card waits");
+  assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).isVisible(), true, "The message box keeps the chat's Stop");
   const allow = card.getByRole("button", { name: "Approve and allow for this task", exact: true });
   // Standing permission is a separate choice in the redesigned approval, outside the one-time actions.
   await card.getByText("Allow this command for future runs of this task…", { exact: true }).click();
