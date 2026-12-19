@@ -226,7 +226,9 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       ...reasoningFields(reasoning, known),
     };
     // The body as it goes over the wire, said once: a run's chat request is also held for the record of a moment a
-    // guard acts on (./sentRequest).
+    // guard acts on (./sentRequest), while the user lets Relay keep such requests. Their choice is the one in force as
+    // the request goes out: one sent while the switch is off is not held, whatever the switch says afterwards. It is
+    // held under the caller's telemetry record, which is of this one call, so a guard finds it only by that call.
     const url = `${cfg.endpoint.baseUrl}/chat/completions`, wire = JSON.stringify(body);
     let response: Response;
     log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), reasoningSource: cfg.reasoningSource, maxTokens: cfg.maxTokens });
@@ -235,7 +237,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
         body: wire, signal,
       }, () => {
-        if (stream) noteSentRequest(taskUsageRunId(), url, wire);
+        if (stream && harnessSettings().adjustFromExperience) noteSentRequest(taskUsageRunId(), url, wire, Date.now(), telemetry);
         if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens, body.reasoning_budget_message); }
       });
     } catch (error) {
@@ -294,7 +296,9 @@ export type TurnResult = {
 };
 
 /** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries).
- * `telemetry` is caller-owned and filled in place, so the timings of a request that throws survive. */
+ * `telemetry` is caller-owned and filled in place, so the timings of a request that throws survive. Being the caller's
+ * record of this one call, it is also what names the call: the request is held under it for a recorded moment, and a
+ * guard that acts on the response names it to find that request (./sentRequest ModelCall). */
 export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[]; telemetry?: TurnTelemetry;
   /** Deliberate pre-stream cooldown; not output or evidence of task progress. */
   onRetryWait?: ProviderRetryObserver;

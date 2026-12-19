@@ -22,7 +22,7 @@ import { writtenByRun } from "../review/artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
-import { markGuardMoment } from "../models/sentRequest";
+import { markGuardMoment, type ModelCall } from "../models/sentRequest";
 import { usableRequests } from "../team/taskCoordinator";
 import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
@@ -41,7 +41,9 @@ export type CompletionDeps = { ctx: RunContext; speaker: Speaker; guard: Handoff
 export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: (reason?: string) => void;
   markCorrected: (reason: string, reviewCorrection?: ReviewCorrection) => void; markRevision?: (revision: ReviewRevision) => void;
   /** A closing summary: judged on current recorded evidence only; no new checks, reviews or recovery rounds. */
-  recordedOnly?: boolean };
+  recordedOnly?: boolean;
+  /** The model call the answer is the response of, which is how its request is found for a recorded moment. */
+  call?: ModelCall };
 const inspectedVerifications = new WeakMap<RunContext, Set<string>>();
 /** What each explicit verify_task of a worker's batch found, oldest first (closeVerifiedWorkerBatch). */
 const batchOutcomes = new WeakMap<RunContext, VerificationOutcome[]>();
@@ -229,9 +231,10 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
     appendRuntimeNote(round.storedId, `TASK NOT FINISHED. ${decision.reason}\nWhat you can do:\n${decision.actions.map(action => `- ${action}`).join("\n")}`);
     ctx.emit({ type: "stage", id: `completion_blocked_${round.storedId}`, label: "Task not finished yet", icon: "chart", state: "warning", detail: decision.reason });
     guardFired(ctx.runId, "completion-blocked", { repeat: count + 1 });
-    // The request the held answer came from is marked for a recorded moment (lib/review/recordedMoments.ts).
+    // The request the held answer came from is marked for a recorded moment (lib/review/recordedMoments.ts). It is
+    // found by the answer's call, so an answer whose request is not held marks nothing.
     markGuardMoment(ctx.runId, { conversationId: ctx.conversationId, botId: deps.speaker.bot.id, endpoint: deps.speaker.endpoint.id,
-      model: deps.speaker.model, guard: "completion-blocked", variant: "" });
+      model: deps.speaker.model, guard: "completion-blocked", variant: "" }, round.call);
     return "continue";
   }
   endRun(verdict, "needs_review",

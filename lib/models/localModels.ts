@@ -14,6 +14,7 @@ import { ggufModelName, isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
 import { forgetBuild, rememberBuild } from "./reasoning";
+import { endProcess, isAlive } from "./serverProcess";
 import { log } from "../platform/log";
 import { usesVllm } from "./vllmSettings";
 import { vllmChanging, vllmServerState, stopVllm, restoreVllm } from "./vllmRuntime";
@@ -254,16 +255,6 @@ export function listLocalModels({ includeHiddenExternal = false } = {}): LocalMo
   return found.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function isAlive(pid: number | null): boolean {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function portAnswers(signal?: AbortSignal): Promise<{ up: boolean; model: string | null }> {
   try {
     const response = await fetch(`${llamaBaseUrl()}/models`, { redirect: "error", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(2500)]) : AbortSignal.timeout(2500) });
@@ -449,11 +440,7 @@ export function stopLocalServer({ preserveSelection = false }: { preserveSelecti
   current.loading = null;
   const stop = async () => {
     if (!isAlive(pid)) { current.pid = null; current.file = null; return { stopped: false, reason: "Nothing this app started is running." }; }
-    try { process.kill(pid!); } catch { /* Verify exit below, including kill failures. */ }
-    const timeout = Math.max(10, Math.min(30000, Number(process.env.LLAMA_STOP_TIMEOUT_MS) || 10000));
-    const deadline = Date.now() + timeout;
-    while (isAlive(pid) && Date.now() < deadline) await delay(50);
-    if (isAlive(pid)) {
+    if (!(await endProcess(pid!))) {
       const message = "The previous local model server has not stopped. A replacement was not started. Retry Stop before loading another model.";
       reportFailure(message, false); throw new Error(message);
     }

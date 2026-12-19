@@ -762,7 +762,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (judgedClosing() && !partial && content.trim() && !turn.toolCalls.length) {
           const candidate: LoopVerdict = { ...verdict, status: "completed" };
           const decision = await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict: candidate, ledger, identity },
-            { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision, recordedOnly: true });
+            { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision, recordedOnly: true, call: callbacks.telemetry });
           options.signal?.throwIfAborted();
           expireRecordedClosing();
           if (judgedClosing() && decision === "break") {
@@ -779,7 +779,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
       if (turn.finishReason === "length") {
-        const cutoff = { ...outputCutoff(content, cutOff), ...(turn.thinkingLimit ? { thinkingLimit: turn.thinkingLimit } : {}) };
+        const cutoff = { ...outputCutoff(content, cutOff), call: callbacks.telemetry, ...(turn.thinkingLimit ? { thinkingLimit: turn.thinkingLimit } : {}) };
         const episode = recoveryEpisode.at(progress.revision());
         if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, round, maxRounds })) {
           const strict = episode.outputRecoveries === 1 && episode.lastRecoveryRound === round - 1;
@@ -816,7 +816,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           if (collected.state === "error") await abandonDetachedBatch(options.runId, new Error("The teammates' results could not be collected."));
           continue;
         }
-        if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision }) === "continue") continue;
+        const answer = { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision, call: callbacks.telemetry };
+        if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, answer) === "continue") continue;
         break;
       }
 

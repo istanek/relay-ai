@@ -722,9 +722,22 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   A lesson about how to work is kept with the situation it applies to (the line **Applies when:**
   in the note) and is not kept without one. A way of working of several steps is kept as a
   learned procedure, which a later task reads when its situation arises, not as one more note.
+  A lesson that a note of the bot already says is not kept again. One that corrects a note is:
+  it names another number or version, or denies what the note says. When the lesson check also
+  retires the old note, the new one takes its place in one step, whatever its words, and the old
+  one is set aside, where **Restore** puts it back. That step is the whole of the check's answer
+  or none of it: if any lesson of the answer cannot be written, because the bot's memory is
+  full, nothing is retired, and the line in the chat says how many
+  lessons were not written and how many notes were not retired for it. If the check does not
+  keep the new one at all, for example because its quote is not in the run's results or its
+  text is one a note cannot hold, the old note is still set aside,
+  because the run contradicted it, and the line in the chat says both.
   What a bot read on the web, in a search or from an MCP server is not learned from: such results
-  are not shown to the lesson check. Its line in the chat says how many results it was not shown
-  and how many lessons the model proposed that did not become a note, and why.
+  are not shown to the lesson check, and neither is such a result when the bot reads it again from
+  the chat's records or from a past chat. Where the app's records do not say what such a second
+  reading returned, as after the fourth reading in a row or when a message of the chat was
+  changed since, it is left out as well. Its line in the chat says how many results it was not shown and how many lessons the
+  model proposed that did not become a note, and why.
 - **Conversation memory** — when a chat outgrows the model's context window, the app summarises
   what it had to drop rather than silently forgetting it, and the full history stays searchable
   (`history_recall`). Evidence from tools is kept whole in the database even when a summary of it
@@ -748,6 +761,16 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   nothing. It never touches a note you wrote, asks about at most five pairs a day, counts toward
   the hourly limit of work without you, waits behind your chats, does not run while that work is
   paused, and never asks a model that a server on your machines would have to load first.
+  A note made of two belongs to every chat its sentences came from. Deleting any of those chats
+  with **Also forget what was learned here** removes it, also from the backups if you remove the
+  chat from them, and what the other chats taught returns from that list to the bot's notes, or
+  stays in the list while a note of the same name exists or the memory is full. What returns is
+  each note as it was before the merge. If the merged note was changed after the merge, by you
+  or by a later run, the notes behind it stay in the list instead, so that a sentence the change
+  corrected does not come back by itself; **Restore** still puts each back. A note you rewrote
+  yourself with **Edit** still goes with any of those chats: Relay cannot tell how much of the
+  merged text your words keep. The delete dialog counts the notes that came from the chat and
+  names the first five before anything is removed.
 
 If historical notes and task journals prevent the current request from fitting,
 the app leaves those excerpts out of the prompt and tells the agent how to retrieve
@@ -793,7 +816,10 @@ pause, end or widen its own task.
 tomorrow whether they replied". It schedules a task for this chat: the card you confirm says **in
 this chat**, and at that time the run starts here by itself, with the conversation above it. Only
 the bot's own task can run in its chat, not a teammate's. It is a scheduled run like any other:
-nobody is watching it and an approval waits 15 minutes.
+nobody is watching it and an approval waits 15 minutes. Like each run of a task that continues in
+one chat, it is a task of its own, as a new message of yours is: a task that was left unfinished
+in the chat is over when the run starts, and **Continue** then continues the scheduled run. To
+take the earlier task up again, ask for it in a new message.
 
 In a chat that continues, a run has everything above it before it. If an earlier run in that chat
 read a web page, search results or an MCP result, the run counts as having read them too, so its
@@ -867,7 +893,9 @@ settings**; it is off unless you turn it on), a run that the app's end interrupt
 needing attention, goes on in the same chat as if you had pressed Continue, once for each
 occurrence. It never continues after an action whose outcome is unknown, never a run that was
 stopped, failed or ran out of its limits, and not while work without you is paused or its hour is
-full. The continuation draws on the same request allowance as the run it continues, and the Tasks
+full. It also does not continue once something else has started in that chat, a message or a
+**Continue** of yours or another task's run: the chat has then gone on, and the run stays as it
+ended. The continuation draws on the same request allowance as the run it continues, and the Tasks
 panel says **Waiting to continue** while it waits for a local model that is still loading.
 
 Unless a task continues in one chat, every run opens a chat of its own, and the chat list shows one
@@ -981,7 +1009,9 @@ sent, with the keys Relay knows masked, as a
 file in its own folder on this computer. It keeps the newest 40 and none longer than 30 days. A
 deleted chat takes its own with it, and none is kept of a chat that used Google sources. Keeping
 one sends nothing anywhere. They are the cases on which a change can later be tried before Relay
-makes it. Turning the switch off removes them within a day.
+makes it. A request sent while the switch is off is never kept, also when you turn the switch on
+again right after the run. Turning the switch off drops at once what Relay holds for this in
+memory and removes the kept requests within a day, also when you turn it back on right away.
 
 **Run details > Jev usage** shows actual Jev requests across the task, including its workers and
 Continue attempts, grouped by purpose. It includes startup routing, retries, provider-reported
@@ -1004,11 +1034,24 @@ Point the app at whatever you have:
   **Decision model**. Its row has **Run** and **Stop** instead of **Load**: it runs in a server of
   its own beside the chat model. With **Decision model** set to **This computer** and no address
   given, Relay starts it when Jev is turned on, once after the app starts, and whenever a question
-  comes and it is not running; it stops after ten minutes without a question. A question that comes
-  while it is still loading waits for it as long as that question may take. When it is not ready
-  by then or cannot start (a llama.cpp older than b13335, not enough memory), the review goes to
-  TypeSafe if its key is set, and Jev is unavailable without one. Relay does not check memory
-  before starting it: the model takes about 9 GB next to the chat model.
+  comes and it is not running; it stops after ten minutes without a question. The row says
+  **Starting…** from the first moment of a start, also one Relay began by itself, and **Run** on
+  that model then joins the start. **Stop** waits until the model's server has really ended, and
+  the row says **Stopping…** meanwhile, whoever stops it. If the server has not ended in time, the
+  row says so and still shows the model as running, with **Stop** to press again; the note stays
+  on that row, whatever else was asked meanwhile, and goes once that server has ended. Relay
+  starts no second server beside one that has not ended: a question that comes then is answered
+  by the model that is still running, and **Run** on another decision model says on its own row
+  that it was not started. Why a start failed is shown on the row of the model that was to run.
+  The note goes when a decision model is next started or stopped, by you or by Relay itself, and
+  one about a server that had not ended goes with that server at the latest. With several decision
+  models, a question that starts one therefore ends the note on the row of another. A model's file
+  cannot be deleted while its server is starting, running or still ending. Once Relay has begun to
+  close, it starts no decision model. A question that comes while it is still loading waits for it
+  as long as that question may take. When it is not ready by then or cannot start (a llama.cpp
+  older than b13335, not enough memory), the review goes to TypeSafe if its key is set, and Jev is
+  unavailable without one. Relay does not check memory before starting it: the model takes about
+  9 GB next to the chat model.
 - **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >

@@ -65,8 +65,9 @@ sequenceDiagram
    dropped stream does not stop the run: the client recovers it by the command id.
 2. `proxy.ts` runs `checkHttpRequest` (`lib/security/httpPerimeter.ts`) on every request, pages and APIs alike.
 3. `POST` in `app/api/chat/route.ts` validates the request (each command id runs once), applies the coding route
-   bound earlier, calls `beginRun` (`lib/agent/runs.ts`) and stores the user message in one transaction, and streams events
-   (SSE) while `executeRun` works.
+   bound earlier, calls `beginRun` (`lib/agent/runs.ts`), begins a new task in the chat unless the message continues
+   one (`beginTaskInChat`, `lib/team/taskCoordinator.ts`) and stores the user message, all in one transaction, and
+   streams events (SSE) while `executeRun` works.
 4. `executeRun` (`lib/agent/execution.ts`) is the one lifecycle for interactive, scheduled and delegated runs. Around
    `runChat` it settles processes the run started (`quiesceRunResources`), applies the final verification freshness
    check, writes the receipt (`lib/storage/receipts.ts`) and starts background learning (`lib/memory/runLearning.ts`).
@@ -181,7 +182,11 @@ Known debt: some evidence rules still name the tools whose results they read (se
 - **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
   `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
   A lesson about how to work is kept with the situation it applies to, and gives way to a
-  procedure that says the same (`lib/memory/lessonShape.ts`; [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
+  procedure that says the same. A lesson that a note already says is not kept again, while one that corrects a note's
+  value is, in the place of the note its answer retires (`lib/memory/lessonShape.ts`; [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
+  Text from outside the conversation is no evidence of a lesson, whether a tool returned it or a recall returned it
+  again (`lib/memory/learningEvidence.ts`); how `history_recall` lists a chat and what a recall's result says it
+  returned are beside the tools (`lib/tools/recalledResults.ts`).
 
 ## 6. The harness core
 
@@ -253,7 +258,11 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   A note its daily upkeep of memory sets aside is moved to `agent_memory_archive`, never deleted (`lib/memory/memoryUpkeep.ts`).
   Where the user turned it on, the upkeep also asks a bot's own model whether two notes say the same and replaces such a pair
   by one note of their own sentences (`lib/memory/memoryMerge.ts`): the one model request the app makes outside a run,
-  recorded in `upkeep_requests` and counted in the hour of work without the user.
+  recorded in `upkeep_requests` and counted in the hour of work without the user. Such a note has every chat it was
+  merged from on record (`agent_memory_sources`). What a chat taught, and what "Delete and forget" removes, is read
+  and written in one place for the database and for a backup being cleaned (`conversationLessons` and `lessonForgets`
+  in `lib/storage/db.ts`): a merged note goes with any of its chats, and the other chats' own notes return from the
+  archive while the merged note is as the merge wrote it.
 - **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON
@@ -262,7 +271,10 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   response, an answer held back as unfinished) is kept as a
   file in the folder `moments` of the agent's home, not in the database: the newest 40, for 30 days, gone with their
   chat (`lib/review/recordedMoments.ts`, written on the scheduler's tick). The provider and the run loop only hand the
-  request over (`lib/models/sentRequest.ts`). [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md), "Recorded moments".
+  request over (`lib/models/sentRequest.ts`): the provider only while **Let Relay adjust itself from experience** is
+  on as the request goes out, under its caller's record of that one call, and a guard by naming the call whose
+  response it acted on. Saving that switch off lets go of what is held (`lib/storage/harnessSettings.ts`).
+  [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md), "Recorded moments".
 
 Known debt: many modules run SQL themselves and some create tables lazily (section 13).
 
@@ -329,7 +341,12 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   runs with and a larger one it was trained for, the one it runs with is the limit.
 - **Local models.** `lib/models/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
   context window (the local connection's setting overrides the agent setting), restore at start.
-  `lib/models/nativeRuntime.ts` and `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
+  `lib/models/serverProcess.ts` says whether a server process the app started still exists, and ends one and
+  confirms that it is gone; the chat model's server and the decision model's (`lib/review/jevLocalServer.ts`) both
+  stop through it, and neither forgets a process that has not ended. The decision server's state says what a row in
+  Local models shows, including why a start or a stop failed and for which model; `lib/client/decisionModelRow.ts`
+  turns that state into the row's control and reason. `lib/models/nativeRuntime.ts` and
+  `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
 
 ## 9. The security perimeter
 

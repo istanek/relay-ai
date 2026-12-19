@@ -86,6 +86,20 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   of the two, and both go to Settings → Identity & memory, where Restore puts them back. It is the first request
   Relay sends to a model by itself: it counts toward the hourly limit of work without you, waits behind your chats,
   and never asks a model that would have to load first. How well a given model does this has not been measured.
+- **Forgetting a chat also forgets a note merged from its notes.** A note made of two notes from different chats
+  kept only the newer chat as its source. Deleting the other chat with **Also forget what was learned here** removed
+  that chat's own note and left its sentences in the merged one: in the bot's memory, in the memory files, in a copy
+  in the project's shared knowledge and in the backups. A merged note now has every chat it came from on record,
+  and forgetting any of them removes it, also from the backups when you remove the chat from them. That holds after
+  the note was rewritten too, also by you in Settings → Identity & memory, because nothing says how much of the
+  merged text the new words keep; the delete dialog counts the note before anything is removed. What the other
+  chats taught is not lost with it: their own notes return from Settings → Identity & memory to the bot's notes, or
+  stay in that list while a note of the same name exists or the memory is full. They also stay there when the
+  merged note was changed after the merge, by you or by a later run: returned by themselves they would bring back
+  a sentence the change had corrected, and **Restore** puts each back when you want it. A note merged before this
+  change is found through the notes that were set aside for it; where one of them was restored, deleted from the
+  list or already forgotten, the merged note is not found by that note's chat. The details are in
+  [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
 - **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
   A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
   **This computer**) and what they do are unchanged.
@@ -158,6 +172,47 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   output has an escape, another result of the run than the one named, and, for a lesson in the model's own words,
   two exact parts joined by "...". All of this comes from a trial of the lesson check on a real model, described in
   [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **A corrected fact is no longer lost as a repeat.** When a run found that something a bot had noted had changed,
+  say the development server's port from 3210 to 3211, the lesson check left the new note out, because it shared
+  nearly all its words with the old one, and set the old note aside, because the run contradicted it. The bot was
+  left with neither, and the line in the chat still said that the check had saved something. A lesson that names
+  another number or version than a note, or denies what the note says, is now kept. When the check also retires the
+  old note, the new one takes its place in one step, whatever its words, and the old one can be restored in
+  Settings → Identity & memory. In a full memory the retired note makes the room for it. That step is the whole of
+  the check's answer or none of it: when any lesson of the answer cannot be written, because the bot's memory is
+  full, nothing is retired, and the line in the chat says so, for example
+  "1 contradicted note not retired, because a lesson could not be written; 2 proposed lessons left out (2 not
+  written: memory is full)". A corrected note is then written beside the old one where
+  there is room, or counted as not written; it is never called already known by the note it corrects. A lesson
+  whose name a note already has that says something else, as when the bot rewrote a learned note, is written
+  beside it under another name and holds nothing back. When the check does not keep the new note at all, for
+  example because its quote is not in the run's results or its text is one a note cannot hold, the old note is
+  still set aside, because the run contradicted it, and the line in the chat counts both. A note that the check
+  retires and proposes again in the same words stays as it was, whatever the note is called. A real repeat is still
+  left out. An opposite said with another word, such as "enabled" and "disabled", and a number or a denial that the
+  old note also has at another place, are kept only when the check also retires the old note.
+- **The lesson check counts what it saved when the memory file cannot be written.** A bot's notes are also written
+  to the file `MEMORY.md`. When that file could not be written after a lesson was saved, the lesson check's line in
+  the chat said that nothing was saved, although the note was in the bot's memory. The line now counts what was
+  saved and retired, and the file is written again with the next change of memory.
+- **A quote that says nothing supports no lesson.** A lesson, and a note the lesson check retires, each rest on an
+  exact quote of at least eight characters from a result of the run. The length was counted on the quote as the model
+  wrote it. A quote made only of the signs for line breaks reads as nothing and was found in any result, so the check
+  could keep a lesson and set a note aside with no evidence at all. Such a quote is also refused where a result is
+  written with the same signs in a row, as a command's output with blank lines is, and where a result holds another
+  result and so writes the signs of those signs, as one that is read again from the chat's records does: the length
+  is now counted on the quote as it reads, with those signs read as the spacing they stand for until none is left
+  to read, before anything is
+  compared, for a whole quote and for each part of a quote with "...".
+- **A page read again from the chat's records is not learned from either.** What a bot read on the web, in a search
+  or from an MCP server is not shown to the lesson check. When the bot read such a result a second time, from the
+  record the app keeps of it (`obs_recall`), from the chat's history or from a search of past chats, the same words
+  were shown and could become a note. Such a recall is now left out and counted with the results from outside,
+  also when it was made in another chat or is a recall of a recall. A recall of a command's output or of a file is
+  learned from as before, on every page of a search of the chat's history: which messages a page shows is read from
+  the chat's record. Where the app's records do not say what a recall returned, it is left out as well: a recall of
+  a recall past the fourth in a row, a recall whose earlier record was deleted, and a page of the chat's history
+  after one of its messages was changed.
 - **Relay keeps the request at which a response went wrong.** When a model spends its whole response limit on
   thinking, an answer or a tool call is cut off at the limit, or an answer is held back because the task was not
   finished, the run goes on as before. Relay now also keeps
@@ -167,6 +222,63 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   which a change of the app's own settings can later be tried before it is made, and a developer can send one again
   with `scripts/request-replay.mjs`. Turning off **Let Relay adjust itself from experience** removes them within a
   day. The details are in [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **A request sent while the switch is off is never kept.** Whether Relay may keep such a request was asked only
+  when the file was written, seconds after the response. A request sent while **Let Relay adjust itself from
+  experience** was off was therefore kept when you turned the switch on before that, and turning the switch off and
+  on again within a day left the requests kept before in place. The switch is now asked when the request is sent.
+  Turning it off drops at once what Relay holds in memory for this, and the requests kept until then are removed
+  within a day, also when the switch is on again by then. The switch's description in Settings says so.
+- **A kept request is the one the response answered.** After a bot on an OpenAI-compatible connection handed a task
+  to a bot on Anthropic or native Ollama, a response of the second bot that was lost, cut off or held back as
+  unfinished kept a file that named that bot and its model and held the first bot's request. Requests to Anthropic
+  and native Ollama are not kept, so no file is written there now, and a kept request always carries the bot,
+  connection and model it was sent for.
+- **A scheduled run in a chat that exists is not held to the task before it.** A bot's follow-up in its own chat,
+  and each run of a task that continues in one chat, is a task of its own. It was still checked against what the
+  chat's earlier task had to deliver: where that task had been left unfinished, a follow-up that only asked a
+  question was told twice that the task was not finished and ended as **Review needed**, with the earlier task's
+  requirements and plan shown as its own. Such a run now starts as a new message of yours does: with the whole
+  conversation above it, and without the earlier task's plan, requirements and check results. Continue, pressed by
+  you or made by the scheduler for a run that ended unfinished, still continues the chat's last run and checks it
+  against that task's original requirements. A task that was left unfinished in the chat is therefore over once a
+  scheduled run starts there: the chat no longer shows its plan and requirements, and Continue then continues the
+  scheduled run. To take the earlier task up again, ask for it in a new message.
+- **A scheduled run does not continue by itself in a chat that has gone on.** With **Let a scheduled run continue
+  once by itself** on, a run that ended unfinished went on in its chat even when something else had started there
+  since. After a message of yours it ran, with nobody watching, as a continuation of your request; where another
+  task had run in the chat meanwhile it continued that task instead of its own; and after your own Continue it
+  continued the task once more. Such a run now stays as it ended, and Tasks counts it so. Continue in the chat is
+  unchanged.
+- **Relay does not lose a decision model it started.** This entry and the two after it are about the decision
+  model Relay runs itself, which is new since 3.2.0 (above): what they tell as earlier was in the source and in no
+  release. A decision model stopped in the first moments of its start, while its engine was still being set up or
+  a port found, by **Run** on another one or by closing the app, was started all the same and then ran with
+  nothing in Relay knowing of it. And a **Stop** the model's server did not obey in time was taken as done. Either
+  way the next **Run** started a second server beside the first, and both held the model in memory. A stop now
+  reaches a start wherever it waits, and waits until the server has really ended; the row says **Stopping…**
+  meanwhile, whoever stops the model: you, the ten minutes without a question, or **Run** on another decision
+  model. When the server of a running model has not ended in time, the model is still shown as running and Relay
+  starts no second one beside it. After **Stop**, or the ten minutes, its row says that it did not stop, with
+  **Stop** to press again, until the server has ended; **Run** on another decision model says on its own row that
+  it was not started; and a question that comes then is answered by the model that still runs. This was tried
+  with simulated servers only, not with a real model.
+- **Closing Relay no longer starts a decision model.** While Relay closes, a run that is still finishing may ask
+  Jev once more. With **Decision model** set to **This computer**, that question started the decision model's
+  server again right after Relay had stopped it, and the server then outlived the app: it kept the model in memory,
+  and the next launch of Relay started a second one beside it. Once Relay has begun to close it starts no decision
+  model: not for a question, not for **Run**, not by itself. Such a question is treated as one the local model did
+  not answer. Tried with simulated servers only.
+- **A decision model's row says what is being done, and a reason stands where it belongs.** While Relay started a
+  decision model by itself and the engine was still being set up, the model's row showed **Run**, and pressing it
+  began the start again instead of joining the one under way. The row now says **Starting…** from the first
+  moment of a start, and **Run** on a model that is already being started joins that start. Why a start failed
+  is shown on the row of the model that was to run: when **Run** on one model failed before its server was
+  started, the reason also appeared on the row of the model that had run before. The reason now goes when a
+  decision model is next started or stopped, by you or by Relay itself, and one about a server that had not ended
+  goes with that server at the latest; the row used to keep it until its button was pressed again. With several
+  decision models, a question that starts one therefore ends the note on the row of another. And a model's file
+  can no longer be deleted in the first moments of its start, or while its server is still ending. Tried with
+  simulated servers only; the row was not looked at in the running app.
 
 ## Published releases
 
