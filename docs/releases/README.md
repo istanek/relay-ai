@@ -167,6 +167,17 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   which a change of the app's own settings can later be tried before it is made, and a developer can send one again
   with `scripts/request-replay.mjs`. Turning off **Let Relay adjust itself from experience** removes them within a
   day. The details are in [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **A request sent while the switch is off is never kept.** Whether Relay may keep such a request was asked only
+  when the file was written, seconds after the response. A request sent while **Let Relay adjust itself from
+  experience** was off was therefore kept when you turned the switch on before that, and turning the switch off and
+  on again within a day left the requests kept before in place. The switch is now asked when the request is sent.
+  Turning it off drops at once what Relay holds in memory for this, and the requests kept until then are removed
+  within a day, also when the switch is on again by then. The switch's description in Settings says so.
+- **A kept request is the one the response answered.** After a bot on an OpenAI-compatible connection handed a task
+  to a bot on Anthropic or native Ollama, a response of the second bot that was lost, cut off or held back as
+  unfinished kept a file that named that bot and its model and held the first bot's request. Requests to Anthropic
+  and native Ollama are not kept, so no file is written there now, and a kept request always carries the bot,
+  connection and model it was sent for.
 
 ## Published releases
 

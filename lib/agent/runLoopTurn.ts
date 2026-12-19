@@ -2,7 +2,7 @@ import { addMessage, guardFired, updateMessage } from "../storage/db";
 import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT, THINKING_LIMIT_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
-import { markGuardMoment } from "../models/sentRequest";
+import { markGuardMoment, type ModelCall } from "../models/sentRequest";
 import { providerWords } from "../models/modelEndpointError";
 import { reasoningFamily } from "../models/reasoning";
 import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
@@ -160,8 +160,11 @@ export const canRecoverOutput = (gate: { outputRecoveries: number; round: number
   gate.outputRecoveries < OUTPUT_RECOVERY_LIMIT && gate.round + 1 < gate.maxRounds
   && (gate.lastRecoveryRound !== gate.round - 1 || (gate.outputRecoveries === 1 && gate.lastOutputKind === "tool" && gate.currentKind === "tool"));
 
-/** thinkingLimit: the app ended the request when the thinking passed this many tokens (TurnResult.thinkingLimit). */
-export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentChars: number }[]; thinkingLimit?: number };
+/**
+ * thinkingLimit: the app ended the request when the thinking passed this many tokens (TurnResult.thinkingLimit).
+ * call: the model call whose response was cut off, which is how its request is found for a recorded moment.
+ */
+export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentChars: number }[]; thinkingLimit?: number; call?: ModelCall };
 export const outputCutoff = (content: string, cutOff: { name: string; argumentChars: number }[] = []): OutputCutoff =>
   ({ kind: cutOff.length ? "tool" : content.trim() ? "prose" : "reasoning", tools: cutOff });
 
@@ -174,9 +177,10 @@ export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId:
   const variant = cutoff.thinkingLimit ? "thinking-limit" : cutoff.kind;
   guardFired(ctx.runId, "output-recovery", { kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
     ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) }, "info", variant);
-  // The request that led here is marked; the app's tick keeps it as a recorded moment (lib/review/recordedMoments.ts).
+  // The request the cut-off response answered is marked; the app's tick keeps it as a recorded moment
+  // (lib/review/recordedMoments.ts). It is found by its call, so a response whose request is not held marks nothing.
   markGuardMoment(ctx.runId, { conversationId: ctx.conversationId, botId: speaker.bot.id, endpoint: cfg.endpoint.id, model: cfg.model,
-    guard: "output-recovery", variant });
+    guard: "output-recovery", variant }, cutoff.call);
   const reasoningChange = reduceOutputReasoning(cfg);
   const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
   const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);

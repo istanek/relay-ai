@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readSync, openSync, closeSync, renameSync, unli
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentHome } from "../memory/agentMemory";
-import { harnessSettings } from "../storage/harnessSettings";
+import { adjustFromExperienceOffAt, harnessSettings } from "../storage/harnessSettings";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { maskKnownSecrets } from "../security/secretValues";
 import { describeError, log } from "../platform/log";
@@ -28,9 +28,15 @@ import { takePendingMoments, type MomentOrigin, type PendingMoment } from "../mo
  *   seconds; a moment marked just before the app closes is lost, which costs nothing.
  * - **Bounds.** The newest MOMENTS_KEPT, none older than MOMENT_DAYS days, and none whose run is gone: a moment goes
  *   with its chat when the chat is deleted, and with its run when an exchange is taken back.
- * - **When nothing is kept.** While the user has "Let Relay adjust itself from experience" off, for a chat with
- *   Google sources, and for a request over the size sentRequest.ts holds. Turning the switch off also removes the
- *   moments kept so far, at the next daily pass.
+ * - **When nothing is kept.** For a chat with Google sources, for a request over the size sentRequest.ts holds, and
+ *   of a request sent while the user has "Let Relay adjust itself from experience" off. The choice is the one in
+ *   force when the request is sent: the provider does not hand over a request that goes out while the switch is off,
+ *   so no later tick can write it, whatever the switch says by then.
+ * - **Turning the switch off.** What is held in memory goes at once (lib/storage/harnessSettings.ts
+ *   saveHarnessSettings), and the time is stored. The moments kept so far go at the next daily pass at the latest,
+ *   which is also the first tick after a start: all of them while the switch is off, and those of a request sent up
+ *   to that time when it is on again, so that the removal does not depend on a pass falling into the time the switch
+ *   was off.
  *
  * Nothing here sends a request to a model. This module is called by the scheduler's tick and by the route that deletes
  * a chat, and by nothing the run loop imports.
@@ -90,12 +96,13 @@ const remove = (file: string): boolean => { try { unlinkSync(file); return true;
 
 /**
  * Removes the moments that are over the bounds: older than MOMENT_DAYS, beyond the newest MOMENTS_KEPT, and those
- * whose run `runExists` says is gone. Returns how many went. Pure but for the folder.
+ * whose run `runExists` says is gone. forgotten: a moment of a request sent up to then goes too, which is how turning
+ * the switch off is kept to (keepRecordedMoments). Returns how many went. Pure but for the folder.
  */
-export function pruneMoments(dir: string, now: number, runExists: (runId: string) => boolean = () => true): number {
+export function pruneMoments(dir: string, now: number, runExists: (runId: string) => boolean = () => true, forgotten = 0): number {
   let kept = 0, removed = 0;
   for (const moment of listMoments(dir)) {
-    if (moment.at >= now - MOMENT_DAYS * DAY_MS && kept < MOMENTS_KEPT && runExists(moment.runId)) kept++;
+    if (moment.at > forgotten && moment.at >= now - MOMENT_DAYS * DAY_MS && kept < MOMENTS_KEPT && runExists(moment.runId)) kept++;
     else if (remove(moment.file)) removed++;
   }
   return removed;
@@ -128,19 +135,17 @@ export function keepRecordedMoments(now: number, runExists: (runId: string) => b
     const dir = momentsDir();
     if (!dir) return written;
     if (daily) shared.sparkMomentPassNext = now + DAY_MS;
-    if (!harnessSettings().adjustFromExperience) {
-      // Off: nothing is kept, and what was kept goes at the daily pass.
-      if (daily) for (const moment of listMoments(dir)) remove(moment.file);
-      return written;
-    }
+    // What the user said not to keep: every request while the switch is off, and those sent up to the last time it
+    // was off once it is on again. None of them is written, and the kept ones go at the daily pass.
+    const forgotten = harnessSettings().adjustFromExperience ? adjustFromExperienceOffAt() : Infinity;
     for (const moment of marked) {
-      if (!runExists(moment.origin.runId) || hasGoogleSources(moment.origin.conversationId)) continue;
+      if (moment.at <= forgotten || !runExists(moment.origin.runId) || hasGoogleSources(moment.origin.conversationId)) continue;
       const file = keepMoment(dir, { ...moment, body: maskKnownSecrets(moment.body) });
       if (!file) continue;
       written.push(file);
       log("info", "moment.kept", { runId: moment.origin.runId, guard: moment.origin.guard, variant: moment.origin.variant, chars: moment.body.length });
     }
-    if (written.length || daily) pruneMoments(dir, now, runExists);
+    if (written.length || daily) pruneMoments(dir, now, runExists, forgotten);
   } catch (error) { log("warn", "moment.keep_failed", describeError(error)); }
   return written;
 }
