@@ -250,6 +250,8 @@ The final review is skipped, and the run's outcome rests on the harness alone, w
   judgments before and during the work are skipped for that chat as well;
 - the run's only evidence is what it saw on a shared screen or in a Chrome tab, or pictures: ones attached to its
   request or opened with `view_image` (`screenReviewApplicability`). Jev reads text, and the pixels are not sent;
+- the run did nothing but schedule a task, which the user confirmed on its card (`scheduledTaskApplicability`): its
+  answer is the notice of work that was put off, and that work is reviewed when the task runs;
 - the answer is the closing turn of a run that reached a limit or stopped making progress. On verified work the
   run completes without a review; otherwise it ends as `needs_review`;
 - the harness did not accept the answer in the first place.
@@ -278,8 +280,9 @@ the owner's decision): a search, a file read or written, a command, or an action
 Jev can read, and until then the notice excused all of it. Only what is no work of the run may stand beside
 `schedule_task`: its own bookkeeping, such as its plan, and the frame the app itself takes at the start of every turn
 in a chat that shares a screen or a Chrome tab, which the bot did not ask for (with it counted, no notice in such a
-chat would be excused). A look at the screen the bot takes itself is other work, and so is a frame that failed. What
-an answer says beyond the notice without calling a tool is not seen by this rule.
+chat would be excused). A look at the screen the bot takes itself is other work, and so is a frame that failed. A
+schedule of the same run that was declined or refused, beside the one that was confirmed, changes nothing. What an
+answer says beyond the notice without calling a tool is not seen by this rule.
 
 ## What Jev does not judge
 
