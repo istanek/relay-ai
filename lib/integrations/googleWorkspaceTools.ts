@@ -256,13 +256,13 @@ export function createGoogleToolRunner(dependencies: Dependencies) {
     const acceptsImages = () => imageInput ??= Promise.resolve(caller.acceptsImages?.() ?? true);
     const attachmentNote = () => caller.offers?.("gmail_read_attachment") === false ? ATTACHMENTS_UNREADABLE : ATTACHMENT_NOTE;
     const service = googleToolService(name)!, accountId = args.account_id as string, connected = dependencies.account(accountId);
-    if (!connected) throw new Error("Google account is no longer connected. Check Accounts and MCP.");
+    if (!connected) throw new Error("Google account is no longer connected. Check Settings > Google Workspace.");
     const timeout = AbortSignal.timeout(60_000), active = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const request = async (url: string) => {
       active.throwIfAborted();
       let response: Response;
       try { response = await dependencies.request(accountId, url, { method: "GET", signal: active }); }
-      catch { active.throwIfAborted(); throw new Error(`${labels[service]} request failed. Check this account's connection and service access in Accounts and MCP.`); }
+      catch { active.throwIfAborted(); throw new Error(`${labels[service]} request failed. Check this account's connection and service access in Settings > Google Workspace.`); }
       active.throwIfAborted();
       if (!response.ok) {
         throw new Error(await googleResponseError(service, response));
@@ -388,7 +388,7 @@ export function createGoogleToolRunner(dependencies: Dependencies) {
     if (name === "calendar_list_events") {
       const requestedCalendar = (args.calendar_id as string | undefined) ?? "primary";
       const calendarId = requestedCalendar === connected.email && connected.calendarIds.includes("primary") && !connected.calendarIds.includes(requestedCalendar) ? "primary" : requestedCalendar;
-      if (!connected.calendarIds.includes(calendarId)) throw new Error("Google Calendar: this calendar is not enabled for agents. Enable it in Accounts and MCP first.");
+      if (!connected.calendarIds.includes(calendarId)) throw new Error("Google Calendar: this calendar is not enabled for agents. Enable it in Settings > Google Workspace first.");
       const min = dateTime(args.time_min as string, "time_min"), max = dateTime(args.time_max as string, "time_max");
       if (max <= min || max - min > 366 * 24 * 60 * 60 * 1000) throw new Error("Google Calendar time range must be positive and at most 366 days.");
       const data = await json(endpoint(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`, { timeMin: args.time_min as string, timeMax: args.time_max as string, maxResults: String(count), pageToken, singleEvents: "true", orderBy: "startTime", showDeleted: "false", fields: "summary,timeZone,nextPageToken,items(id,summary,description,location,start,end,status,htmlLink,organizer,attendees(displayName,email,responseStatus,self),recurringEventId)" }));

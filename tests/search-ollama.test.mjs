@@ -158,7 +158,7 @@ test("a refused search key answers from DuckDuckGo with a note, is shown in capa
   assert.deepEqual(calls, ["https://ollama.com/api/web_search", "https://lite.duckduckgo.com/lite/"], "the refusal costs no round: the same call falls back");
   assert.equal(first.result.provider, "duckduckgo");
   assert.deepEqual(first.result.results.map(result => result.url), ["https://example.com/fallback"]);
-  assert.match(first.result.note, /rejected the API key[\s\S]*DuckDuckGo instead[\s\S]*Settings > Jev, X & search; do not retry ollama/);
+  assert.match(first.result.note, /rejected the API key[\s\S]*DuckDuckGo instead[\s\S]*Settings > Search; do not retry ollama/);
   assert.match(first.detail, /DuckDuckGo fallback: search key rejected/);
   await executeTool("web_search", { query: "More research" }, { conversationId });
   assert.equal(calls.filter(url => url.includes("ollama.com")).length, 1, "remembered: Ollama is not asked again with the same key");
