@@ -782,3 +782,166 @@ test("the idle stop of a server that does not end keeps it, and a later tick tri
   assert.equal(decisionServerState().running, false); assert.equal(ownedPid(), null);
   assert.deepEqual(h.kills, [h.children[0].pid, h.children[0].pid]); assert.equal(h.children.length, 1);
 });
+
+// A stop that fails while something else waits for it (defect 1 of the second review of this branch). What is said of
+// a server that did not stop is kept apart from why a start failed, and a Stop is answered with what is true.
+const STOPPED = "The decision model was stopped while it was starting.";
+/**
+ * Stop pressed on the row of a server that ignores being told to end. It resolves once the stop has begun, which is
+ * when the process was told, with the answer that is still on its way: the stop waits for the process's end for a
+ * fifth of a second, and what is called meanwhile finds it under way.
+ */
+async function stopOfAServerThatIgnoresIt(h) {
+  h.autoExit = false; process.env.LLAMA_STOP_TIMEOUT_MS = "200";
+  const told = h.kills.length, answer = changeModels(post({ action: "decision_stop" }));
+  await until(() => h.kills.length > told);
+  return { answer };
+}
+
+for (const decisions of [1, 2]) {
+  test(`a Stop that fails while a question of Jev's waits for it says so on the stopped model's row, and the question is given that server (${decisions} of ${decisions} models runs)`,
+    llamaOnly, async () => {
+      // With two models the second one runs: a question names no model, and the start it asks for is for the first.
+      const h = setup({ decisions }), file = h.files.at(-1), others = h.files.slice(0, -1);
+      const url = await startDecisionServer(file);
+      const stop = await stopOfAServerThatIgnoresIt(h);
+      // A run that is still active asks Jev. Nothing serves while the stop is under way: the question waits behind it.
+      const question = managedJevAddress(3000);
+      const refused = await stop.answer;
+      assert.equal(refused.status, 409);
+      const said = await refused.json();
+      assert.equal(said.error, NOT_STOPPED);
+      assert.deepEqual([said.decision.running, said.decision.starting, said.decision.file], [true, false, file],
+        "Stop was answered while the start that waited behind it still counted as one");
+      assert.deepEqual(answered(file, "decision_stop", refused, said).row, { control: "running", problem: NOT_STOPPED });
+      for (const other of others) assert.deepEqual(decisionRow(other, said.decision, "", ""), { control: "idle", problem: "" });
+      // The server did not stop, so it serves: the question is given it, as the next question would be.
+      assert.equal(await question, url, "the question was refused beside a server that serves");
+      // The row's next read says the same, for as long as that server is there.
+      const state = await polled();
+      assert.deepEqual(decisionRow(file, state, "", ""), { control: "running", problem: NOT_STOPPED }, "the reason of the Stop was replaced by that of the question's start");
+      for (const other of others) assert.deepEqual(decisionRow(other, state, "", ""), { control: "idle", problem: "" }, "a row nobody pressed says why a start was refused");
+      assert.deepEqual([state.stopError, state.error, state.errorFile], [NOT_STOPPED, NOT_STOPPED, file]);
+      assert.equal(h.children.length, 1, "nothing was started beside it"); assert.equal(ownedPid(), h.children[0].pid);
+      // It ends with the server, in the state too: a later process must not inherit it with a process id used again.
+      h.exit(h.children[0]);
+      assert.deepEqual(decisionRow(file, await polled(), "", ""), { control: "idle", problem: "" });
+      assert.equal(globalThis.sparkDecisionServer.unstopped, undefined);
+    });
+}
+
+test("a Stop that fails while Run of another decision model waits for it: each row says its own, and neither reason takes the other's place", llamaOnly, async () => {
+  const h = setup({ decisions: 2 }), [first, second] = h.files;
+  await startDecisionServer(first);
+  const pressed = await stopOfAServerThatIgnoresIt(h);
+  // The second model's row offers Run while the first shows Stopping…
+  assert.equal(decisionRow(second, await polled(), "", "").control, "idle");
+  const running = changeModels(post({ action: "decision_start", file: second }));
+  const [stop, run] = [await pressed.answer, await running];
+  assert.deepEqual([stop.status, run.status], [409, 409]);
+  const stopSaid = await stop.json(), runSaid = await run.json();
+  assert.deepEqual([stopSaid.error, runSaid.error], [NOT_STOPPED, NOT_REPLACED]);
+  // Both answers bring the same state. The server's row says that it did not stop, under Running and Stop; the row
+  // of the model that was to run says that it was not started, under Run.
+  for (const said of [stopSaid, runSaid, { decision: await polled() }]) {
+    assert.deepEqual(decisionRow(first, said.decision, "", ""), { control: "running", problem: NOT_STOPPED }, "the stopped model's row lost the reason of its Stop");
+    assert.deepEqual(decisionRow(second, said.decision, "", ""), { control: "idle", problem: NOT_REPLACED });
+  }
+  let state = await polled();
+  assert.deepEqual([state.running, state.file, state.stopError, state.error, state.errorFile], [true, first, NOT_STOPPED, NOT_REPLACED, second]);
+  // Run on the second row once more tells the server to end again, as the start's own first step, and is refused
+  // again. That is the start's to say, on its row: what the Stop left on the server's row stands.
+  const again = await changeModels(post({ action: "decision_start", file: second }));
+  assert.equal(again.status, 409);
+  state = (await again.json()).decision;
+  assert.deepEqual(decisionRow(first, state, "", ""), { control: "running", problem: NOT_STOPPED }, "a Run of another model ended what the Stop had said of the server");
+  assert.deepEqual(decisionRow(second, state, "", ""), { control: "idle", problem: NOT_REPLACED });
+  assert.equal(h.children.length, 1);
+  // Both are about that server, and both go when it has ended.
+  h.exit(h.children[0]);
+  state = await polled();
+  assert.deepEqual([state.stopError, state.error, state.errorFile], [null, null, null]);
+  assert.deepEqual([decisionRow(first, state, "", ""), decisionRow(second, state, "", "")], [{ control: "idle", problem: "" }, { control: "idle", problem: "" }]);
+});
+
+test("a Stop asked for while Run of another model already waits for the server's end, which does not come: the server's row says that it did not stop", llamaOnly, async () => {
+  const h = setup({ decisions: 2 }), [first, second] = h.files;
+  await startDecisionServer(first);
+  h.autoExit = false; process.env.LLAMA_STOP_TIMEOUT_MS = "200";
+  // Run of the second model tells the first server to end and waits. That stop is the start's own first step.
+  const running = changeModels(post({ action: "decision_start", file: second }));
+  await until(() => h.kills.length === 1);
+  // A Stop through the route joins it. A stop also ends the start under way, which is the second model's.
+  const stop = await changeModels(post({ action: "decision_stop" })), stopSaid = await stop.json();
+  assert.equal(stop.status, 409); assert.equal(stopSaid.error, NOT_STOPPED);
+  assert.deepEqual(decisionRow(first, stopSaid.decision, "", ""), { control: "running", problem: NOT_STOPPED }, "the server runs and its row offers Run, or says nothing of the Stop");
+  assert.deepEqual(decisionRow(second, stopSaid.decision, "", ""), { control: "idle", problem: STOPPED });
+  const run = await running;
+  assert.equal(run.status, 409); assert.equal((await run.json()).error, STOPPED);
+  assert.equal(h.children.length, 1);
+  h.exit(h.children[0]);
+});
+
+test("the idle stop, or a Stop, that fails while the same model is asked for: the request is given the server that is still there, and its row says that it did not stop", llamaOnly, async () => {
+  const h = setup(), [file] = h.files;
+  keepDecisionServer();
+  const url = await startDecisionServer(file);
+  h.autoExit = false; process.env.LLAMA_STOP_TIMEOUT_MS = "200";
+  // Ten minutes without a question: the tick stops the server, which nobody pressed. A question comes meanwhile.
+  keepDecisionServer(Date.now() + 11 * 60_000);
+  await until(() => h.kills.length === 1);
+  assert.equal(await managedJevAddress(3000), url, "the question was refused beside a server that serves");
+  assert.deepEqual(decisionRow(file, await polled(), "", ""), { control: "running", problem: NOT_STOPPED },
+    "the row is running and says that a second one was not started");
+  // Stop on the row, and a Run of that model through the route while the stop waits: the model runs, so Run is answered with it.
+  const pressed = await stopOfAServerThatIgnoresIt(h);
+  const run = await changeModels(post({ action: "decision_start", file })), ran = await run.json();
+  assert.equal(run.status, 200, `Run of a model that runs was refused: ${ran.error}`);
+  assert.deepEqual(decisionRow(file, ran.decision, "", ""), { control: "running", problem: NOT_STOPPED });
+  const stop = await pressed.answer;
+  assert.equal(stop.status, 409);
+  assert.deepEqual(answered(file, "decision_stop", stop, await stop.json()).row, { control: "running", problem: NOT_STOPPED });
+  assert.equal(h.children.length, 1, "nothing was started beside it");
+  h.exit(h.children[0]);
+});
+
+test("a Stop that worked is answered when the server has ended, not when the start that waited behind it has", llamaOnly, async () => {
+  const h = setup(), [file] = h.files;
+  await startDecisionServer(file);
+  h.exitAfter = 20;
+  const pressing = changeModels(post({ action: "decision_stop" }));
+  await until(() => h.kills.length === 1);
+  // The question's start goes on once the server has ended, and its model then takes its time to load.
+  h.ready = false;
+  const question = managedJevAddress(3000);
+  const stopped = await pressing;
+  assert.equal(stopped.status, 200);
+  const said = await stopped.json();
+  assert.deepEqual([said.decision.running, said.decision.starting, said.decision.error], [false, true, null]);
+  assert.deepEqual(decisionRow(file, said.decision, "", ""), { control: "starting", problem: "" });
+  h.ready = true;
+  assert.equal(await question, `http://127.0.0.1:${h.children[1].port}/v1`);
+  assert.deepEqual(h.children.map(child => child.alive), [false, true]);
+});
+
+test("a start that waited for a Stop which failed takes the stop's word: it does not go on when the process ends in the moment after", llamaOnly, async () => {
+  const h = setup(), [file] = h.files;
+  await startDecisionServer(file);
+  const [child] = h.children;
+  const stop = await stopOfAServerThatIgnoresIt(h);
+  // The process is gone in the moment after the stop gave up on it, before anything else has looked. Its exit is not
+  // known yet. A server started now would take its time to load.
+  globalThis.sparkDecisionServer.stopping.catch(() => { child.alive = false; });
+  h.ready = false;
+  const question = managedJevAddress(3000);
+  const refused = await stop.answer;
+  assert.equal(refused.status, 409); assert.equal((await refused.json()).error, NOT_STOPPED);
+  assert.equal(await question, "", "the question's start went on after a stop that had said the server did not end");
+  assert.equal(h.children.length, 1, "a server was started after a stop that had said the one before it did not end");
+  // Once the exit is known nothing is left of it, and a question starts the model anew.
+  child.emit("exit", null, null);
+  const state = await polled();
+  assert.deepEqual([state.running, state.error, state.stopError], [false, null, null]); assert.equal(ownedPid(), null);
+  h.ready = true;
+  assert.equal(await managedJevAddress(3000), `http://127.0.0.1:${h.children[1].port}/v1`);
+});
