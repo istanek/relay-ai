@@ -236,8 +236,10 @@
 .sp-tool-approval > header span { order: -1; color: var(--sp-warning); font-size: 13px; font-weight: 600; }
 .sp-tool-approval > header :is(span,code,strong) { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-tool-approval > header code { font-size: 14px; }
+/* The details take all of what a card lacks, down to their own limit, before the header or the row under them lose
+   anything. A share of it, however small, left that row's sentence a fraction lower than its text: a scrollbar. */
 .sp-tool-approval > .rs-decision {
-  flex: 0 99 auto; min-height: 48px; overflow-y: auto; overflow-wrap: anywhere; padding: 15px 18px; overscroll-behavior: contain;
+  flex: 0 100000 auto; min-height: 48px; overflow-y: auto; overflow-wrap: anywhere; padding: 15px 18px; overscroll-behavior: contain;
 }
 .rs-decision:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
 .rs-decision details { margin-top: 12px; }

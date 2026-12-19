@@ -100,3 +100,21 @@ test("Approve and allow for this task is a button of the card beside what it doe
   assert.ok(rules.some(rule => rule.selectors.includes(".sp-tool-approval > .rs-allow-task") && /(?:^|;)\s*border-top:/.test(rule.body)),
     "the group is a part of the card of its own, like the footer");
 });
+
+test("the sentence beside Approve and allow for this task keeps its height while the card's details can still give way", () => {
+  // A card with more to show than its limit holds is short of some height, and its parts share what is missing by
+  // flex-shrink times their own height. With the details at 99 the row of the sentence still lost its share, a fraction
+  // of a pixel, whenever a card was at its limit; the sentence scrolls when it is lower than its text, so that fraction
+  // drew it a scrollbar (and made it a stop for the Tab key). Chromium rounds a part's share to 1/64 px. The row's share
+  // is at most its own height divided by the details' factor, so with a row of up to 256 px a factor above 256 * 128
+  // leaves it under half of 1/64 px, which is none. Under the details' own limit the row does give way: then the
+  // sentence scrolls because it has to.
+  const flex = declared(".sp-tool-approval > .rs-decision", "flex").split(" ");
+  assert.equal(flex.length, 3, "the details' flex was not read from app/relay.css");
+  assert.ok(Number(flex[1]) > 256 * 128, `the details give way ${flex[1]} times as readily as the row of the sentence`);
+  assert.match(declared(".sp-tool-approval > .rs-decision", "min-height"), /^\d+px$/, "the details' own limit");
+  // The row and the header keep the factor every part has unless told otherwise, 1: no rule gives them another.
+  const told = rules.filter(rule => rule.selectors.some(selector => /\.rs-allow-task$|\.sp-tool-approval > header$/.test(selector)))
+    .filter(rule => /(?:^|;)\s*flex(?:-shrink)?:/.test(rule.body));
+  assert.deepEqual(told.map(rule => `${rule.file}: ${rule.selectors.join(", ")}`), []);
+});

@@ -127,15 +127,19 @@ try {
   assert.equal(await standing.getByRole("button").count(), 1, "The row holds this one answer");
   const placed = await allow.evaluate(button => {
     const approval = button.closest(".sp-tool-approval"), rect = button.getBoundingClientRect(), around = approval.getBoundingClientRect();
-    const note = document.getElementById(button.getAttribute("aria-describedby") ?? "")?.getBoundingClientRect();
+    const sentence = document.getElementById(button.getAttribute("aria-describedby") ?? ""), note = sentence?.getBoundingClientRect();
+    // noteWhole: in this window the card's details have height to give, so the sentence is as high as its text and does
+    // not scroll. With the details' flex-shrink at 99 it lost a fraction of a pixel and drew a scrollbar (app/relay.css).
     return { disclosure: button.closest("details") !== null, scrollingDetails: button.closest(".rs-decision") !== null,
       onCard: rect.top >= around.top && rect.bottom <= around.bottom && rect.bottom <= window.innerHeight,
       uncovered: document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === button,
       noteOnCard: Boolean(note) && note.height > 0 && note.top >= around.top && note.bottom <= around.bottom,
+      noteWhole: Boolean(sentence) && sentence.scrollHeight <= sentence.clientHeight && sentence.scrollWidth <= sentence.clientWidth,
       focused: document.activeElement === button, main: button.classList.contains("sp-approve-once") };
   });
-  assert.deepEqual(placed, { disclosure: false, scrollingDetails: false, onCard: true, uncovered: true, noteOnCard: true, focused: false, main: false },
-    "The answer and what it does are on the card without opening or scrolling anything, and the answer is neither focused nor the main button");
+  assert.deepEqual(placed, { disclosure: false, scrollingDetails: false, onCard: true, uncovered: true, noteOnCard: true, noteWhole: true,
+    focused: false, main: false },
+    "The answer and what it does are on the card, whole, without opening or scrolling anything, and the answer is neither focused nor the main button");
   const text = await card.innerText();
   assert.match(text, /Approval required even in Auto mode/);
   assert.match(text, /This scheduled run has read outside content/);
