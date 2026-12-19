@@ -167,14 +167,19 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   which a change of the app's own settings can later be tried before it is made, and a developer can send one again
   with `scripts/request-replay.mjs`. Turning off **Let Relay adjust itself from experience** removes them within a
   day. The details are in [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
-- **Relay does not lose a decision model it started.** A decision model stopped in the first moments of its start,
-  while its engine was still being set up or a port found, by **Run** on another one or by closing the app, was
-  started all the same and then ran with nothing in Relay knowing of it. And a **Stop** the model's server did not
-  obey in time was taken as done. Either way the next **Run** started a second server beside the first, and both
-  held the model in memory. A stop now reaches a start wherever it waits, and waits until the server has really
-  ended; the row says **Stopping…** meanwhile. When the server has not ended in time, the row says so and still
-  shows the model as running, with **Stop** to press again, and Relay starts no second one beside it. This was
-  tried with simulated servers only, not with a real model.
+- **Relay does not lose a decision model it started.** This entry and the two after it are about the decision
+  model Relay runs itself, which is new since 3.2.0 (above): what they tell as earlier was in the source and in no
+  release. A decision model stopped in the first moments of its start, while its engine was still being set up or
+  a port found, by **Run** on another one or by closing the app, was started all the same and then ran with
+  nothing in Relay knowing of it. And a **Stop** the model's server did not obey in time was taken as done. Either
+  way the next **Run** started a second server beside the first, and both held the model in memory. A stop now
+  reaches a start wherever it waits, and waits until the server has really ended; the row says **Stopping…**
+  meanwhile, whoever stops the model: you, the ten minutes without a question, or **Run** on another decision
+  model. When the server of a running model has not ended in time, the model is still shown as running and Relay
+  starts no second one beside it. After **Stop**, or the ten minutes, its row says that it did not stop, with
+  **Stop** to press again, until the server has ended; **Run** on another decision model says on its own row that
+  it was not started; and a question that comes then is answered by the model that still runs. This was tried
+  with simulated servers only, not with a real model.
 - **Closing Relay no longer starts a decision model.** While Relay closes, a run that is still finishing may ask
   Jev once more. With **Decision model** set to **This computer**, that question started the decision model's
   server again right after Relay had stopped it, and the server then outlived the app: it kept the model in memory,
@@ -184,25 +189,14 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
 - **A decision model's row says what is being done, and a reason stands where it belongs.** While Relay started a
   decision model by itself and the engine was still being set up, the model's row showed **Run**, and pressing it
   began the start again instead of joining the one under way. The row now says **Starting…** from the first
-  moment of a start, and **Run** on a model that is already being started joins that start. It says
-  **Stopping…** whoever stops the model: you, the ten minutes without a question, or **Run** on another decision
-  model. Why a start or a stop failed is shown on the row of the model it is about: when **Run** on one model
-  failed before its server was started, the reason appeared on the row of the model that had run before. A reason
-  also goes when it no longer holds: the note that a server did not stop in time disappears once that server has
-  ended, instead of asking for a **Stop** that is no longer there. And a model's file cannot be deleted while its
-  server is starting, running or still ending. Tried with simulated servers only; the row was not looked at in
-  the running app.
-- **A decision model that did not stop says so on its own row, whatever else was asked meanwhile.** When **Stop**
-  fails because the model's server has not ended in time, a question of Jev's or **Run** on another decision model
-  may have come while the stop was waiting. The row of the stopped model then showed **Starting…** or **Run**
-  beside its note for a moment, and after that the note of the other request in place of its own: that a second
-  server was not started and the model should be run again, under a model that runs. That row now shows the model
-  as running, with **Stop** and the note that it did not stop, until the server has ended, and **Run** on another
-  model says on its own row that it was not started. A question, or **Run** of the model that is still running, is
-  given that server instead of being refused. When a question and **Run** on another model both came during that
-  stop, each is answered for itself: the question is given the model that is still running, and **Run** says on
-  its own row that it was not started. Tried with simulated servers only; the row was not looked at in the running
-  app.
+  moment of a start, and **Run** on a model that is already being started joins that start. Why a start failed
+  is shown on the row of the model that was to run: when **Run** on one model failed before its server was
+  started, the reason also appeared on the row of the model that had run before. The reason now goes when a
+  decision model is next started or stopped, by you or by Relay itself, and one about a server that had not ended
+  goes with that server at the latest; the row used to keep it until its button was pressed again. With several
+  decision models, a question that starts one therefore ends the note on the row of another. And a model's file
+  can no longer be deleted in the first moments of its start, or while its server is still ending. Tried with
+  simulated servers only; the row was not looked at in the running app.
 
 ## Published releases
 
