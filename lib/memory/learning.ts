@@ -153,12 +153,39 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
 
 /** A lesson to keep. topic: what its note is about, in a few words. key: the name the note is kept under (lessonName). */
 type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; topic: string; key: string; content: string; sourceId: string; cue: string | null };
-/** The name a lesson's note is kept under: its topic and a digest of its text without case and spacing. */
-const lessonName = (topic: string, content: string) => `learned:${topic}:${createHash("sha256").update(normalize(content)).digest("hex").slice(0, 12)}`;
+/**
+ * The name a lesson's note is kept under: its topic and a digest of its text without case and spacing. A label of the
+ * app's own and no more: what a note says is read from its text (lib/memory/lessonShape.ts), never from its name.
+ *
+ * nth: which of the lesson's names, from 0. The first is the digest of the text alone, as it always was. The next
+ * ones are digests of the text and that number, of the same shape, for a lesson whose first name a note has that
+ * says something else (freeName).
+ */
+const lessonName = (topic: string, content: string, nth = 0) =>
+  `learned:${topic}:${createHash("sha256").update(nth ? `${normalize(content)}\n${nth}` : normalize(content)).digest("hex").slice(0, 12)}`;
 /** What a lesson is judged against: a note's text. Not its name: a note can come to say something else under the name it has. */
 type NoteText = Pick<AgentMemoryEntry, "value">;
 /** The note a kept lesson is written as: a note of the workspace, under the lesson's name. */
 const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
+/**
+ * A kept lesson under the first of its names (lessonName) that none of `present` has: the notes that are in memory
+ * when the lesson is written. A lesson is a note of the workspace, so only the names of the workspace count.
+ *
+ * A note that has the lesson's first name and holds its text makes the lesson known, and it never comes here
+ * (judgeLesson). So a note found here under that name says something else: the bot rewrote a note the check had
+ * written, with its memory tool, which keeps the name. That is no state of memory an answer has to wait for. Until
+ * 2026-12-19 it was treated as one: the lesson could not be written beside that note, on any run that proposed it
+ * again, and each time it held every retirement of its answer, of notes it had nothing to do with too. At e52151b
+ * the lesson was called known by the name, wrongly, and those retirements were made.
+ */
+function freeName(lesson: KeptLesson, present: readonly Pick<AgentMemoryEntry, "scope" | "key">[]): KeptLesson {
+  const taken = new Set(present.filter(note => note.scope !== "global").map(note => note.key));
+  for (let nth = 0; nth <= taken.size; nth++) {
+    const named = { ...lesson, key: lessonName(lesson.topic, lesson.content, nth) };
+    if (!taken.has(named.key) && memoryTakes(asNote(named))) return named;
+  }
+  return lesson;
+}
 /**
  * What one proposed lesson comes to: the note to keep, or why it is left out. recallable: the answer's procedure, if a
  * later run can read it. notes: what the bot has and keeps, and the lessons of this answer that are kept before this
@@ -200,7 +227,8 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   const lesson = (cue: string | null): KeptLesson => ({ kind, topic: about, key: lessonName(about, content), content, sourceId: source.id, cue });
   // Whether memory takes the note as it would be written, its name and its words, is memory's own rule (memoryTakes),
   // asked here, before the one change that writes the lesson. A lesson memory would refuse for its text is not
-  // well-formed, and what can still fail at the write is the state of memory alone: a note of that name, a full scope.
+  // well-formed, and what can still fail at the write is the state of memory alone: a full scope, or a note written
+  // under the lesson's name in the same moment (keepAnswer).
   // Until 2026-12-19 the check tested less than memory does: no character that is no text, and the name not at all.
   // Such a lesson was kept, failed at the write and held every retirement of its answer, of notes it had nothing to
   // do with too.
@@ -265,10 +293,11 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   const source = { conversationId, runId };
   // Of some notes, those the answer does not retire: what its lessons are judged beside.
   const notRetired = (notes: readonly AgentMemoryEntry[]) => notes.filter(note => !retiring.some(item => item.id === note.id));
-  // The lessons that are kept beside the notes that stay when `retiring` are set aside.
+  // The lessons that are kept beside the notes that stay when `retiring` are set aside, each under a name none of
+  // those has (freeName). The name of a note that is set aside in the same change is free.
   const keptBeside = () => {
-    const staying = notRetired(now), kept: KeptLesson[] = [];
-    return { kept, left: judged(() => [...staying, ...kept.map(asNote)], lesson => { kept.push(lesson); return undefined; }) };
+    const staying = notRetired(now), kept: KeptLesson[] = [], beside = () => [...staying, ...kept.map(asNote)];
+    return { kept, left: judged(beside, lesson => { kept.push(freeName(lesson, beside())); return undefined; }) };
   };
   let { kept, left } = keptBeside();
   // A note the answer retires and gives again, word for word, in a lesson it keeps is neither contradicted nor new:
@@ -295,12 +324,13 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     saved = kept.length;
     for (const note of retiring.filter(item => setAside.includes(item.id))) retiredNotes.push(note.key);
   } catch {
-    // A lesson the check keeps could not be written: a note of its name exists, written meanwhile or rewritten since
-    // under that name, or its scope is full even without the retired notes. Whether memory takes its text was asked
-    // when it was judged, so it is the state of memory that refused. The lesson may be the correction of a retired
-    // note, so no note is retired by this answer: a run never ends with neither the old note nor the new. That does
-    // not invalidate the task. The lessons are judged again as they were judged the first time, beside the notes the
-    // answer does not retire as memory holds them now, and each is written by itself where memory has a place for it.
+    // A lesson the check keeps could not be written: its scope is full even without the retired notes, or a note was
+    // written under its name in the moment between the reading of memory above and this change. Whether memory takes
+    // its text was asked when it was judged, and its name was free among the notes read (freeName), so it is the
+    // state of memory that refused. The lesson may be the correction of a retired note, so no note is retired by this
+    // answer: a run never ends with neither the old note nor the new. That does not invalidate the task. The lessons
+    // are judged again as they were judged the first time, beside the notes the answer does not retire as memory
+    // holds them now, and each is written by itself where memory has a place for it, under a name that is free now.
     //
     // A note whose retirement is held is still no reason to call a lesson known: the run's evidence contradicts it,
     // and it only waits. So a correction is written beside the note it corrects, or counted as not written. Until
@@ -314,7 +344,8 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     // scope, changed nothing, and the record said "0 source-linked lessons saved for this bot" and no more.
     held = retiring.length;
     left = judged(() => notRetired(memory()), lesson => {
-      try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }
+      const named = freeName(lesson, memory());
+      try { putAgentMemoriesInPlaceOf([asNote(named)], [], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }
     });
   }
   return { saved, retiredNotes, left, held };
