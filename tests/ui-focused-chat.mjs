@@ -415,8 +415,9 @@ try {
   }
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(390,844));
   await page.waitForTimeout(200);await capture('chat-narrow');
-  // The new chat is still empty: its start suggestions wrap to the width they have (app/focusedChat.css:46).
-  check(await starters.evaluate(row=>[...row.querySelectorAll('button')].every(button=>{const {left,right}=button.getBoundingClientRect();return left>=0&&right<=innerWidth;})),'Start suggestions stay inside a narrow window');
+  // The new chat is still empty: its start suggestions wrap to the width they have (app/focusedChat.css:46). All three
+  // have to be drawn there: a row that is in the page and hidden measures nothing, and nothing is inside any window.
+  check(await starters.evaluate(row=>{const buttons=[...row.querySelectorAll('button')];return buttons.length===3&&buttons.every(button=>{const {left,right}=button.getBoundingClientRect();return right>left&&left>=0&&right<=innerWidth;});}),'Start suggestions are drawn and stay inside a narrow window');
   await titleBesideActions();
   // 2026-12-19: the bot menu is one of the header actions now, followed by the model and by Chat options, which took the
   // bot's settings (app/page.tsx:1541-1560). It stood left of the actions, with its settings button, and had to end before
