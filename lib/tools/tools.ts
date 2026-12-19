@@ -38,7 +38,7 @@ import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside
 import { listWorkspacePage } from "./workspaceListing";
 import { boundedNumber } from "../platform/limits";
 import { pageSource, sourcePageWireBytes } from "./sourcePaging";
-import { historyLine } from "./recalledResults";
+import { historyAttachment, historyLine } from "./recalledResults";
 import { sourceReadPosition } from "../review/sourceReadCoverage";
 import type { Attachment, Emit, PlanStep } from "../types";
 import { prepareVerificationPlan, verificationForModel, verifyTask } from "../review/verification";
@@ -1109,7 +1109,7 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       const header = durable ? `Historical task evidence; earlier actions are not proof of current acceptance.\n${JSON.stringify({ runId: evidenceRun,
         taskId: durable.context?.taskId, contractVersion: durable.context?.contractVersion, contract: durable.contract,
         contractSourceRunId: durable.sourceRunId, previousRunId: durable.context?.previousRunId })}\n\n` : "";
-      const text = header + rows.map(row => `${historyLine(row)}${row.content}${attachments.filter(file => file.message_id === row.id).map(file => `\n[attachment ${file.name}] ${file.kind === "document" ? file.text : "[image]"}`).join("")}`).join("\n\n");
+      const text = header + rows.map(row => `${historyLine(row)}${row.content}${attachments.filter(file => file.message_id === row.id).map(historyAttachment).join("")}`).join("\n\n");
       const size = 4000;
       const pages = Math.max(1, Math.ceil(text.length / size));
       const page = boundedNumber(args.page, 1, 1, pages);
