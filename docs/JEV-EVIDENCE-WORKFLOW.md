@@ -271,9 +271,12 @@ to come back to the chat in two minutes; the bot scheduled the follow-up with `s
 on its card, and the answer said the run would start in two minutes. Jev read it as not addressing the request (0.86)
 and the chat was marked "Review needed". The request is not answered yet and is not meant to be: the work was put off
 with the user's own confirmation. A run in which `schedule_task` created a task, which happens only after that
-confirmation, completes with "Jev: Not checked" and the reason `scheduled_task` on its receipt, whatever else it
-did; the task's own run is reviewed when it runs. A schedule that was declined or failed creates nothing, and the
-answer is reviewed as any other.
+confirmation, and which did nothing else, completes with "Jev: Not checked" and the reason `scheduled_task` on its
+receipt; the task's own run is reviewed when it runs. A schedule that was declined or failed creates nothing, and the
+answer is reviewed as any other. So is the answer of a run that did other work beside scheduling (since 2026-12-19,
+the owner's decision): a search, a file read or written, a command, or an action that failed or was stopped is text
+Jev can read, and until then the notice excused all of it. Only the run's own bookkeeping, such as its plan, may
+stand beside `schedule_task`. What an answer says beyond the notice without calling a tool is not seen by this rule.
 
 ## What Jev does not judge
 

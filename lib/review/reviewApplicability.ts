@@ -118,15 +118,22 @@ export function screenReviewApplicability(runId?: string): RunReceipt["jevReview
  * with the user's own confirmation, and the answer is the notice of that. The same holds for a new chat the bot
  * opens and for a repeating task: the run that does the work is reviewed when the task runs.
  *
- * So a run in which schedule_task created a task, which only happens once the user confirmed it, is not sent to the
- * final review, with a reason of its own. A schedule the user declined, or one that failed, creates nothing and the
- * answer is reviewed as any other.
+ * So a run in which schedule_task created a task, which only happens once the user confirmed it, and which did nothing
+ * else, is not sent to the final review, with a reason of its own. A schedule the user declined, or one that failed,
+ * creates nothing and the answer is reviewed as any other.
+ *
+ * "Nothing else" is the owner's decision of 2026-12-19. Until then the notice excused the whole run, whatever else it
+ * had done: a run that searched, wrote a file or ran a command and ended by scheduling something had all of that pass
+ * unreviewed. It is read off the run's own tool rows, as screenReviewApplicability reads them: beside schedule_task
+ * only the run's bookkeeping may stand. Any other result is text Jev can read, and so is a failed or stopped action.
+ * What an answer says beyond the notice without calling a tool is not seen here.
  */
 export function scheduledTaskApplicability(runId?: string): RunReceipt["jevReview"] {
   const run = runId ? getRun(runId) : null;
   if (!run) return undefined;
   const created = (content: string) => { try { return (JSON.parse(content) as { status?: unknown }).status === "created"; } catch { return false; } };
-  const scheduled = listMessages(run.conversation_id)
-    .some(row => row.run_id === runId && row.role === "tool" && row.name === "schedule_task" && row.state === "done" && created(row.content));
+  const rows = listMessages(run.conversation_id).filter(row => row.run_id === runId && row.role === "tool");
+  if (rows.some(row => row.name !== "schedule_task" && (row.state === "error" || !NO_EVIDENCE_TOOLS.has(row.name)))) return undefined;
+  const scheduled = rows.some(row => row.name === "schedule_task" && row.state === "done" && created(row.content));
   return scheduled ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined;
 }

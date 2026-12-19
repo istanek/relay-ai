@@ -562,6 +562,24 @@ test("the notice of a task the user confirmed is not sent to the final review; a
     await evaluateFinalAnswer(other.deps, other.round(NOTICE));
     assert.equal(jev.requests.length, before + 1, state); assert.equal(buildReceipt(other.ctx.runId).jevReview, undefined);
   }
+  // Owner's decision of 2026-12-19: the notice excuses a run only when scheduling is all it did. A run that also
+  // searched, or whose other action failed, has results Jev can read, and its answer is reviewed as any other.
+  const confirmed = id => run("done", { status: "created", approved: true, task: { id, name: "Kolik je hodin" } });
+  for (const [label, name, state, result] of [["a search beside it", "web_search", "done", { results: [] }], ["a failed read beside it", "read_file", "error", { error: "No such file." }]]) {
+    const other = confirmed(label), before = jev.requests.length;
+    addMessage(other.conversation.id, "tool", JSON.stringify(result), { runId: other.ctx.runId, name, state });
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, before + 1, label); assert.equal(buildReceipt(other.ctx.runId).jevReview, undefined, label);
+  }
+  // The run's own bookkeeping is not other work: a plan kept while scheduling leaves the notice as it was. Neither is a
+  // schedule of the same run that was declined before the one that was confirmed.
+  for (const [label, name, state, result] of [["a plan beside it", "update_plan", "done", { ok: true }], ["a declined schedule beside it", "schedule_task", "error", { error: "The user declined this schedule." }]]) {
+    const other = confirmed(label), before = jev.requests.length;
+    addMessage(other.conversation.id, "tool", JSON.stringify(result), { runId: other.ctx.runId, name, state });
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, before, label);
+    assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, { applicability: "not_applicable", reason: "scheduled_task" }, label);
+  }
 });
 
 test("a picture beside anything Jev can read does not keep the answer from it", async () => {
