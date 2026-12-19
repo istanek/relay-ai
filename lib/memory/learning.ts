@@ -261,9 +261,11 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     return left;
   };
   const source = { conversationId, runId };
+  // Of some notes, those the answer does not retire: what its lessons are judged beside.
+  const notRetired = (notes: readonly AgentMemoryEntry[]) => notes.filter(note => !retiring.some(item => item.id === note.id));
   // The lessons that are kept beside the notes that stay when `retiring` are set aside.
   const keptBeside = () => {
-    const staying = now.filter(note => !retiring.some(item => item.id === note.id)), kept: KeptLesson[] = [];
+    const staying = notRetired(now), kept: KeptLesson[] = [];
     return { kept, left: judged(() => [...staying, ...kept.map(asNote)], lesson => { kept.push(lesson); return undefined; }) };
   };
   let { kept, left } = keptBeside();
@@ -295,14 +297,21 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     // under that name, or its scope is full even without the retired notes. Whether memory takes its text was asked
     // when it was judged, so it is the state of memory that refused. The lesson may be the correction of a retired
     // note, so no note is retired by this answer: a run never ends with neither the old note nor the new. That does
-    // not invalidate the task. The lessons are judged again, against the notes that stay after all, and each is
-    // written by itself where memory has a place for it.
+    // not invalidate the task. The lessons are judged again as they were judged the first time, beside the notes the
+    // answer does not retire as memory holds them now, and each is written by itself where memory has a place for it.
+    //
+    // A note whose retirement is held is still no reason to call a lesson known: the run's evidence contradicts it,
+    // and it only waits. So a correction is written beside the note it corrects, or counted as not written. Until
+    // 2026-12-19 the lessons were judged again against every note in memory. A correction the rule of words does not
+    // see (lib/memory/lessonShape.ts) was then left out as "already known" by the very note it corrects, which is
+    // what judging a lesson beside the notes that stay was to end (judgeLesson); one with another number was written
+    // beside it.
     //
     // What was held is said: the retirements that were not made are counted, and so is each lesson memory did not
     // write, as left out. Until 2026-12-19 neither was: an answer with a correction and one more lesson, in a full
     // scope, changed nothing, and the record said "0 source-linked lessons saved for this bot" and no more.
     held = retiring.length;
-    left = judged(memory, lesson => {
+    left = judged(() => notRetired(memory()), lesson => {
       try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }
     });
   }

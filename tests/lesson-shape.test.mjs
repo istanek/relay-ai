@@ -965,3 +965,54 @@ test("what the check keeps and memory does not write is said: the lessons are co
   assert.equal(fits.detail, "1 source-linked lesson saved for this bot; 1 contradicted note retired");
   assert.deepEqual([ports(), workspaceNotes().length], [["3211", "3212"], 100]);
 });
+
+test("a held retirement is still no reason to call a lesson known: the correction is written beside the old note, or counted as not written", async () => {
+  // A correction the rule of words does not see: another word, no digit and no denial. By its words the lesson is what
+  // the old note says, and it is kept only because its answer retires that note.
+  const packages = manager => `In this workspace the packages are installed through ${manager} install before a build.`;
+  assert.equal(coveredByNote(packages("pnpm"), packages("npm")), true);
+  const OUTPUT = '{"stdout":"pnpm install: done in 4s\\nBuild OK: build finished","stderr":"npm: this workspace uses pnpm","exitCode":0}';
+  const answer = (retiredId, sourceId) => JSON.stringify({ lessons: [
+    { kind: "workspace", topic: "package manager", note: packages("pnpm"), sourceId, quote: "pnpm install: done" },
+    { kind: "workspace", topic: "build output", note: "In this workspace a build prints Build OK when it is finished.", sourceId, quote: "Build OK: build finished" },
+  ], retire: [{ id: retiredId, reason: "This workspace uses pnpm, not npm.", sourceId, quote: "this workspace uses pnpm" }] });
+  const filled = (root, from, to) => {
+    for (let index = from; index < to; index++)
+      putAgentMemory({ scope: "workspace", key: `fact ${index}`, value: `Fixture fact ${index} of a full memory.` }, root, undefined, "spark");
+  };
+  const said = root => listAgentMemories(root, "", "spark").filter(note => /packages are installed|Build OK/.test(note.value)).map(note => note.value.split("\n")[0]).sort();
+  // One place is free in the workspace, and the old note is one for all chats, which makes no room there. The answer's
+  // two lessons do not fit, so the retirement is held and each lesson is written by itself where memory has a place.
+  // The correction comes first and takes the place: it stands beside the note it corrects, whose retirement waits.
+  const root = setup(), t = task(root, "completed", "Install the packages");
+  const everywhere = putAgentMemory({ scope: "global", key: "package manager", value: packages("npm") }, root, { conversationId: t.conversation.id }, "spark");
+  filled(root, 1, 100);
+  const source = result(t, OUTPUT);
+  await model(answer(everywhere.id, source.id));
+  const beside = await learn(t, root);
+  assert.deepEqual([beside.status, beside.saved, beside.retired, beside.retirementsHeld, beside.leftOut], ["saved", 1, 0, 1, { lessons: { unwritten: 1 } }]);
+  assert.deepEqual(said(root), [`Agent-derived workspace lesson (recheck before reuse): ${packages("pnpm")}`, packages("npm")]);
+  assert.deepEqual(listArchivedMemories(root, "spark"), []);
+  closeDb();
+  // A full workspace, and the old note is one of its notes. Two lessons do not fit in the one place it would leave,
+  // and with the retirement held nothing fits: both lessons are counted as not written, and neither as already known.
+  const full = setup(), later = task(full, "completed", "Install the packages");
+  const old = putAgentMemory({ scope: "workspace", key: "package manager", value: packages("npm") }, full, { conversationId: later.conversation.id }, "spark");
+  filled(full, 1, 100);
+  const again = result(later, OUTPUT);
+  await model(answer(old.id, again.id));
+  const none = await learn(later, full);
+  assert.deepEqual([none.status, none.saved, none.retired, none.retirementsHeld, none.leftOut], ["no-new-lessons", 0, 0, 1, { lessons: { unwritten: 2 } }]);
+  assert.deepEqual([said(full), listArchivedMemories(full, "spark")], [[packages("npm")], []]);
+  closeDb();
+  // The same answer where its lessons fit: the old note is set aside and the correction stands in its place.
+  const roomy = setup(), third = task(roomy, "completed", "Install the packages");
+  const stale = putAgentMemory({ scope: "workspace", key: "package manager", value: packages("npm") }, roomy, { conversationId: third.conversation.id }, "spark");
+  const once = result(third, OUTPUT);
+  await model(answer(stale.id, once.id));
+  const fits = await learn(third, roomy);
+  assert.deepEqual([fits.status, fits.saved, fits.retired, fits.retiredNotes, fits.retirementsHeld, fits.leftOut], ["saved", 2, 1, ["package manager"], undefined, undefined]);
+  assert.deepEqual(said(roomy), ["Agent-derived workspace lesson (recheck before reuse): In this workspace a build prints Build OK when it is finished.",
+    `Agent-derived workspace lesson (recheck before reuse): ${packages("pnpm")}`]);
+  assert.deepEqual(listArchivedMemories(roomy, "spark").map(note => [note.id, note.reason]), [[stale.id, "contradicted"]]);
+});
