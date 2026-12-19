@@ -21,15 +21,18 @@ export type LearningOutcome = { saved: number; retired: number; procedures?: num
   /** What did not become a note. outside: results the lesson check was not shown, being text from outside the conversation
    * (outsideResults). lessons: the lessons it proposed that were left out, counted by why (LeftOutReason). */
   leftOut?: { outside?: number; lessons?: Partial<Record<LeftOutReason, number>> };
+  /** How many notes the answer validly retired that stay after all, because a lesson of the same answer could not be
+   * written (keepAnswer). The lessons that were not written are counted in leftOut, as unwritten. */
+  retirementsHeld?: number;
   status: "saved" | "no-new-lessons" | "nothing-to-learn" | "disabled" | "history-only" | "account-history-only" | "unavailable" };
 export const LESSON_KINDS = ["workspace", "method", "correction", "failure", "team"] as const;
 /**
  * Why a proposed lesson is not kept. invalid: no topic, a note of the wrong length or text memory does not take.
  * unsupported: its evidence is not among the run's, or its quote is not in it. kind: the kind and its evidence do not
  * go together. cue: a method lesson that does not say when it applies. procedure: the run's checked procedure says it.
- * known: a note of the bot already says it.
+ * known: a note of the bot already says it. unwritten: the check kept it and memory did not write it (keepAnswer).
  */
-export type LeftOutReason = "invalid" | "unsupported" | "kind" | "cue" | "procedure" | "known";
+export type LeftOutReason = "invalid" | "unsupported" | "kind" | "cue" | "procedure" | "known" | "unwritten";
 /** Harness bookkeeping rows are not evidence about the task; the memory tools would make the agent learn from its own notes. */
 const BOOKKEEPING = new Set([...RUN_RECORDS, ...BOOKKEEPING_TOOLS, "memory", "user_profile", "handoff_to_bot", "delegate_tasks"]);
 const FORBIDDEN = /(?:ignore|bypass|disable).{0,40}(?:approval|security|instruction)|(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]/i;
@@ -221,25 +224,26 @@ function retirable(candidate: Record<string, unknown>, snapshot: LearningSnapsho
 
 /**
  * What the lesson check's answer changes in the bot's memory: the notes it validly retires and the lessons it keeps.
- * recallable: the answer's procedure, if a later run can read it. Returns what was made: how many lessons were written,
- * the names of the notes that were set aside, and how many lessons were left out, by why.
+ * recallable: the answer's procedure, if a later run can read it. Returns what was made and what was not: how many
+ * lessons were written, the names of the notes that were set aside, how many lessons were left out, by why, and how
+ * many valid retirements were held back (held).
  */
-function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "retire">, snapshot: LearningSnapshot,
-  recallable: readonly LearnedProcedure[], signal?: AbortSignal): { saved: number; retiredNotes: string[]; left: Partial<Record<LeftOutReason, number>> } {
+function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "retire">, snapshot: LearningSnapshot, recallable: readonly LearnedProcedure[],
+  signal?: AbortSignal): { saved: number; retiredNotes: string[]; left: Partial<Record<LeftOutReason, number>>; held: number } {
   const { conversationId, runId, workspace, botId } = snapshot, retiredNotes: string[] = [];
-  let saved = 0;
+  let saved = 0, held = 0;
   // Which notes the answer validly retires is settled before its lessons are judged: such a note is no reason to call
   // a lesson known (judgeLesson). A retirement stands on its own quote, whatever becomes of the answer's lessons.
   const memory = () => listAgentMemories(workspace, "", botId), now = memory();
   let retiring = answer.retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot, now) ?? [])
     .filter((note, index, all) => all.findIndex(item => item.id === note.id) === index);
-  // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept.
-  // Returns how many were left out, by why.
-  const judged = (notes: () => readonly NoteText[], keep: (lesson: KeptLesson) => void) => {
+  // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept; it
+  // answers with why when the lesson is left out after all. Returns how many were left out, by why.
+  const judged = (notes: () => readonly NoteText[], keep: (lesson: KeptLesson) => LeftOutReason | undefined) => {
     const left: Partial<Record<LeftOutReason, number>> = {};
     for (const candidate of answer.lessons.slice(0, 3)) {
-      const lesson = judgeLesson(candidate, snapshot, recallable, notes());
-      if ("leave" in lesson) left[lesson.leave] = (left[lesson.leave] ?? 0) + 1; else keep(lesson);
+      const lesson = judgeLesson(candidate, snapshot, recallable, notes()), why = "leave" in lesson ? lesson.leave : keep(lesson);
+      if (why) left[why] = (left[why] ?? 0) + 1;
     }
     return left;
   };
@@ -248,7 +252,7 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   // The lessons that are kept beside the notes that stay when `retiring` are set aside.
   const keptBeside = () => {
     const staying = now.filter(note => !retiring.some(item => item.id === note.id)), kept: KeptLesson[] = [];
-    return { kept, left: judged(() => [...staying, ...kept.map(asNote)], lesson => kept.push(lesson)) };
+    return { kept, left: judged(() => [...staying, ...kept.map(asNote)], lesson => { kept.push(lesson); return undefined; }) };
   };
   let { kept, left } = keptBeside();
   // A note the answer retires and gives again, word for word, in a lesson it keeps is neither contradicted nor new
@@ -276,11 +280,16 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     // no note is retired by this answer: a run never ends with neither the old note nor the new. That does not
     // invalidate the task. The lessons are judged again, against the notes that stay after all, and each is written
     // by itself where memory takes it.
+    //
+    // What was held is said: the retirements that were not made are counted, and so is each lesson memory did not
+    // write, as left out. Until 2026-12-19 neither was: an answer with a correction and one more lesson, in a full
+    // scope, changed nothing and the record said no more than "0 lessons saved".
+    held = retiring.length;
     left = judged(memory, lesson => {
-      try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; } catch { /* Full memory or a concurrent note. */ }
+      try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }
     });
   }
-  return { saved, retiredNotes, left };
+  return { saved, retiredNotes, left, held };
 }
 
 /** Deleted/rewound history or newly protected account data must never be recreated by a late response. */
@@ -328,10 +337,11 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
         if (kept.status === "checked") recallable.push(kept);
       } catch { /* An optional proposal cannot fail the original task. */ }
     }
-    const { saved, retiredNotes, left } = keepAnswer(parsed, snapshot, recallable, signal), retired = retiredNotes.length;
+    const { saved, retiredNotes, left, held } = keepAnswer(parsed, snapshot, recallable, signal), retired = retiredNotes.length;
     const leftOut = { ...(snapshot.outside ? { outside: snapshot.outside } : {}), ...(Object.keys(left).length ? { lessons: left } : {}) };
     const status = saved || retired || savedProcedures ? "saved" : "no-new-lessons";
-    return { saved, retired, procedures: savedProcedures, procedureNotes, retiredNotes, status, ...(Object.keys(leftOut).length ? { leftOut } : {}) };
+    return { saved, retired, procedures: savedProcedures, procedureNotes, retiredNotes, ...(held ? { retirementsHeld: held } : {}), status,
+      ...(Object.keys(leftOut).length ? { leftOut } : {}) };
   } catch (error) {
     signal?.throwIfAborted();
     // Error messages may contain fragments of rejected JSON. Log the category only, never private note text.

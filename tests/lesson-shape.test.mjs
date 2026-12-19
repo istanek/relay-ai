@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun, listMessages, saveReceipt, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { listAgentMemories, listArchivedMemories, putAgentMemory, restoreAgentMemory } from "../lib/memory/agentMemory.ts";
+import { forgetAgentMemory, listAgentMemories, listArchivedMemories, putAgentMemory, restoreAgentMemory } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, prepareRunLearning } from "../lib/memory/learning.ts";
 import { cancelRunLearning, settleRunLearning, startRunLearning } from "../lib/memory/runLearning.ts";
 import { listLearnedProcedures } from "../lib/memory/learnedProcedures.ts";
@@ -738,7 +738,9 @@ test("a lesson the check keeps and memory cannot write holds every retirement of
     lesson("build time", "In this workspace a build takes about forty seconds.", "finished in 41s"),
   ], retire: retire(source.id) }));
   const outcome = await learn(t, root);
-  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.leftOut], ["saved", 2, 0, [], undefined]);
+  // The record says what was held: two retirements, and the lesson that memory did not write.
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.retirementsHeld, outcome.leftOut],
+    ["saved", 2, 0, [], 2, { lessons: { unwritten: 1 } }]);
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":").slice(0, 2).join(":")).sort(),
     ["defuddle", "dev server port", "learned:build command", "learned:build time"]);
   assert.deepEqual(listArchivedMemories(root, "spark"), []);
@@ -748,4 +750,58 @@ test("a lesson the check keeps and memory cannot write holds every retirement of
   const next = await learn(later, root);
   assert.deepEqual([next.status, next.saved, next.retired, next.retiredNotes], ["saved", 0, 2, ["dev server port", "defuddle"]]);
   assert.deepEqual(listArchivedMemories(root, "spark").map(note => note.id).sort(), [old.id, stale.id].sort());
+});
+
+test("what the check keeps and memory does not write is said: the lessons are counted as left out, and the retirements that waited for them too", async () => {
+  const root = setup(), t = task(root, "completed", "Start the development server.");
+  const old = putAgentMemory({ scope: "workspace", key: "dev server port", value: PORT(3210) }, root, { conversationId: t.conversation.id }, "spark");
+  for (let index = 1; index < 100; index++)
+    putAgentMemory({ scope: "workspace", key: `fact ${index}`, value: `Fixture fact ${index} of a full memory.` }, root, undefined, "spark");
+  const workspaceNotes = () => listAgentMemories(root, "", "spark").filter(note => note.scope !== "global");
+  const ports = () => workspaceNotes().filter(note => /port 32/.test(note.value)).map(note => note.value.match(/port (\d+)/)[1]).sort();
+  assert.equal(workspaceNotes().length, 100);
+  // A full workspace. The answer retires one note of it and keeps two lessons. The retired note makes room for one, and
+  // nothing says which of the two is its correction: every lesson of an answer has to find room, or nothing is changed.
+  const OUTPUT = '{"stdout":" ready - started server on 127.0.0.1:3211\\nBuild OK: npm run build finished in 41s","exitCode":0}';
+  const two = (retiredId, sourceId) => {
+    const answer = JSON.parse(moved(PORT(3211), retiredId, sourceId));
+    answer.lessons.push({ kind: "workspace", topic: "build time", note: "In this workspace a build takes about forty seconds.", sourceId, quote: "finished in 41s" });
+    return JSON.stringify(answer);
+  };
+  const record = async run => {
+    startRunLearning([prepareRunLearning(run.conversation.id, run.run.id, root, resolveEndpoint("test"), "test", "spark")]);
+    await settleRunLearning(run.run.id);
+    const row = listMessages(run.conversation.id).find(message => message.role === "tool" && message.name === "learn_run");
+    return { outcome: JSON.parse(row.content), detail: row.detail };
+  };
+  const source = result(t, OUTPUT);
+  await model(two(old.id, source.id));
+  const held = await record(t);
+  assert.deepEqual([held.outcome.status, held.outcome.saved, held.outcome.retired, held.outcome.retiredNotes, held.outcome.retirementsHeld, held.outcome.leftOut],
+    ["no-new-lessons", 0, 0, [], 1, { lessons: { unwritten: 2 } }]);
+  assert.equal(held.detail, "0 source-linked lessons saved for this bot; 1 contradicted note not retired, because a lesson could not be written; "
+    + "2 proposed lessons left out (2 not written: memory is full or has a note of that name)");
+  assert.deepEqual([ports(), workspaceNotes().length, listArchivedMemories(root, "spark")], [["3210"], 100, []]);
+  // One place is free, and the answer retires a note for all chats, which makes no room in the workspace. Two lessons
+  // do not fit, so the note stays; then each lesson is written by itself where memory takes it, and the record counts
+  // the one that was written, the one that was not, and the retirement that was not made.
+  const fact = workspaceNotes().find(note => note.key === "fact 1");
+  forgetAgentMemory(fact.id, root, fact.updated, "spark");
+  const everywhere = putAgentMemory({ scope: "global", key: "dev server port", value: PORT(3210) }, root, { conversationId: t.conversation.id }, "spark");
+  const later = task(root, "completed", "Start the development server."), again = result(later, OUTPUT);
+  await model(two(everywhere.id, again.id));
+  const partly = await record(later);
+  assert.deepEqual([partly.outcome.status, partly.outcome.saved, partly.outcome.retired, partly.outcome.retirementsHeld, partly.outcome.leftOut],
+    ["saved", 1, 0, 1, { lessons: { unwritten: 1 } }]);
+  assert.equal(partly.detail, "1 source-linked lesson saved for this bot; 1 contradicted note not retired, because a lesson could not be written; "
+    + "1 proposed lesson left out (1 not written: memory is full or has a note of that name)");
+  assert.deepEqual([ports(), workspaceNotes().length], [["3210", "3211"], 100]);
+  assert.ok(listAgentMemories(root, "", "spark").some(note => note.id === everywhere.id), "the note for all chats stays");
+  // Full again. An answer whose lessons all find room says nothing of the kind: the note it retires makes the room.
+  const third = task(root, "completed", "Start the development server once more."), once = result(third, SERVER.replaceAll("3211", "3212"));
+  await model(moved(PORT(3212), old.id, once.id, 3212));
+  const fits = await record(third);
+  assert.deepEqual([fits.outcome.status, fits.outcome.saved, fits.outcome.retired, fits.outcome.retirementsHeld, fits.outcome.leftOut], ["saved", 1, 1, undefined, undefined]);
+  assert.equal(fits.detail, "1 source-linked lesson saved for this bot; 1 contradicted note retired");
+  assert.deepEqual([ports(), workspaceNotes().length], [["3211", "3212"], 100]);
 });
