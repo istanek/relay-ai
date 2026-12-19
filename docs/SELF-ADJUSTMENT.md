@@ -146,8 +146,7 @@ model's own words.
 
 **What is left out is said.** The record of the lesson check in the chat counts the lessons the model proposed that did
 not become a note, by why: already known, without a situation, said by the procedure, not supported by its quote, of
-a kind its evidence does not allow, not well-formed, and not written ("memory is full or has a note of that name":
-the second only when a note was written under the lesson's name in the same moment, see below). It also counts the
+a kind its evidence does not allow, not well-formed, and not written because memory is full. It also counts the
 notes that were not retired because a lesson could not be written. A check that keeps less than it did can be seen
 there.
 
@@ -170,10 +169,10 @@ trial below). A lesson about the same thing that says something else is kept (`s
   workspace makes room for one lesson, a retired note for all chats makes none. Every lesson of the answer has to
   find room: an answer that retires one note of a full workspace and keeps two lessons changes nothing, because
   nothing says which of the two is the correction.
-- **A lesson the check keeps that cannot be written holds the retirements.** The scope may be full even without the
-  retired notes, or a note was written under the lesson's name in the moment between the check's reading of memory
-  and its change. Then no note is retired by that answer, because that lesson may be the correction of any of them,
-  and a run does not end with neither the old note nor the new. The record says what was held: the lessons that
+- **A lesson the check keeps that cannot be written holds the retirements.** Its scope is then full even without
+  the retired notes: whether memory takes the lesson's text is asked before, and its name is one no note has. Then
+  no note is retired by that answer, because that lesson may be the correction of any of them, and a run does not
+  end with neither the old note nor the new. The record says what was held: the lessons that
   were not written are counted among those left out, and the retirements that were not made are counted
   (`retirementsHeld`).
 - **After a held change the lessons are judged as they were the first time.** Each is judged beside the notes the

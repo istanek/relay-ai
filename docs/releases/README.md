@@ -168,7 +168,7 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   the check's answer or none of it: when any lesson of the answer cannot be written, because the bot's memory is
   full, nothing is retired, and the line in the chat says so, for example
   "1 contradicted note not retired, because a lesson could not be written; 2 proposed lessons left out (2 not
-  written: memory is full or has a note of that name)". A corrected note is then written beside the old one where
+  written: memory is full)". A corrected note is then written beside the old one where
   there is room, or counted as not written; it is never called already known by the note it corrects. A lesson
   whose name a note already has that says something else, as when the bot rewrote a learned note, is written
   beside it under another name and holds nothing back. When the check does not keep the new note at all, for

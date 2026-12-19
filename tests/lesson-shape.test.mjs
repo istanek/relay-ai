@@ -962,7 +962,7 @@ test("what the check keeps and memory does not write is said: the lessons are co
   assert.deepEqual([held.outcome.status, held.outcome.saved, held.outcome.retired, held.outcome.retiredNotes, held.outcome.retirementsHeld, held.outcome.leftOut],
     ["no-new-lessons", 0, 0, [], 1, { lessons: { unwritten: 2 } }]);
   assert.equal(held.detail, "0 source-linked lessons saved for this bot; 1 contradicted note not retired, because a lesson could not be written; "
-    + "2 proposed lessons left out (2 not written: memory is full or has a note of that name)");
+    + "2 proposed lessons left out (2 not written: memory is full)");
   assert.deepEqual([ports(), workspaceNotes().length, listArchivedMemories(root, "spark")], [["3210"], 100, []]);
   // One place is free, and the answer retires a note for all chats, which makes no room in the workspace. Two lessons
   // do not fit, so the note stays; then each lesson is written by itself where memory takes it, and the record counts
@@ -976,7 +976,7 @@ test("what the check keeps and memory does not write is said: the lessons are co
   assert.deepEqual([partly.outcome.status, partly.outcome.saved, partly.outcome.retired, partly.outcome.retirementsHeld, partly.outcome.leftOut],
     ["saved", 1, 0, 1, { lessons: { unwritten: 1 } }]);
   assert.equal(partly.detail, "1 source-linked lesson saved for this bot; 1 contradicted note not retired, because a lesson could not be written; "
-    + "1 proposed lesson left out (1 not written: memory is full or has a note of that name)");
+    + "1 proposed lesson left out (1 not written: memory is full)");
   assert.deepEqual([ports(), workspaceNotes().length], [["3210", "3211"], 100]);
   assert.ok(listAgentMemories(root, "", "spark").some(note => note.id === everywhere.id), "the note for all chats stays");
   // Full again. An answer whose lessons all find room says nothing of the kind: the note it retires makes the room.

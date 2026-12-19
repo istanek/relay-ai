@@ -30,7 +30,8 @@ export const LESSON_KINDS = ["workspace", "method", "correction", "failure", "te
  * Why a proposed lesson is not kept. invalid: no topic, a note of the wrong length or text memory does not take.
  * unsupported: its evidence is not among the run's, or its quote is not in it. kind: the kind and its evidence do not
  * go together. cue: a method lesson that does not say when it applies. procedure: the run's checked procedure says it.
- * known: a note of the bot already says it. unwritten: the check kept it and memory did not write it (keepAnswer).
+ * known: a note of the bot already says it. unwritten: the check kept it and memory, being full, did not write it
+ * (keepAnswer).
  */
 export type LeftOutReason = "invalid" | "unsupported" | "kind" | "cue" | "procedure" | "known" | "unwritten";
 /** Harness bookkeeping rows are not evidence about the task; the memory tools would make the agent learn from its own notes. */
@@ -228,8 +229,7 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   const lesson = (cue: string | null): KeptLesson => ({ kind, topic: about, key: lessonName(about, content), content, sourceId: source.id, cue });
   // Whether memory takes the note as it would be written, its name and its words, is memory's own rule (memoryTakes),
   // asked here, before the one change that writes the lesson. A lesson memory would refuse for its text is not
-  // well-formed, and what can still fail at the write is the state of memory alone: a full scope, or a note written
-  // under the lesson's name in the same moment (keepAnswer).
+  // well-formed, and what can still fail at the write is the state of memory alone: a full scope (keepAnswer).
   // At e52151b the check tested less than memory does: no character that is no text, and the name not at all. Such a
   // lesson was kept, memory refused it at the write, and the record counted it neither as saved nor as left out.
   if (!memoryTakes(asNote(lesson(null)))) return { leave: "invalid" };
@@ -324,13 +324,14 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     saved = kept.length;
     for (const note of retiring.filter(item => setAside.includes(item.id))) retiredNotes.push(note.key);
   } catch {
-    // A lesson the check keeps could not be written: its scope is full even without the retired notes, or a note was
-    // written under its name in the moment between the reading of memory above and this change. Whether memory takes
-    // its text was asked when it was judged, and its name was free among the notes read (freeName), so it is the
-    // state of memory that refused. The lesson may be the correction of a retired note, so no note is retired by this
-    // answer: a run never ends with neither the old note nor the new. That does not invalidate the task. The lessons
-    // are judged again as they were judged the first time, beside the notes the answer does not retire as memory
-    // holds them now, and each is written by itself where memory has a place for it, under a name that is free now.
+    // A lesson the check keeps could not be written: its scope is full even without the retired notes. Whether memory
+    // takes its text was asked when it was judged, its name is one no note read above has (freeName), and nothing is
+    // awaited between that reading and this change, so a full scope is what is left. (A note that another process
+    // wrote under the lesson's name in that moment would end here too, and is recorded the same.) The lesson may be
+    // the correction of a retired note, so no note is retired by this answer: a run never ends with neither the old
+    // note nor the new. That does not invalidate the task. The lessons are judged again as they were judged the first
+    // time, beside the notes the answer does not retire as memory holds them now, and each is written by itself where
+    // memory has a place for it, under a name that is free now.
     //
     // A note whose retirement is held is still no reason to call a lesson known: the run's evidence contradicts it,
     // and it only waits. So a correction is written beside the note it corrects, or counted as not written, and is

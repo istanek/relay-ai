@@ -9,7 +9,7 @@ import { runFamilyIds } from "../agent/runFamily";
 type Job = { conversationId: string; controller: AbortController; done: Promise<void> };
 const WHY_LEFT_OUT: Record<LeftOutReason, string> = { known: "already known", cue: "without a situation", procedure: "said by the procedure",
   unsupported: "not supported by its quote", kind: "of a kind its evidence does not allow", invalid: "not well-formed",
-  unwritten: "not written: memory is full or has a note of that name" };
+  unwritten: "not written: memory is full" };
 /** What did not become a note, in the words of the lesson check's record in the chat: so that learning cannot get smaller unseen. */
 function leftOutDetail(leftOut: LearningOutcome["leftOut"]): string {
   const reasons = (Object.keys(WHY_LEFT_OUT) as LeftOutReason[]).filter(why => leftOut?.lessons?.[why]);
