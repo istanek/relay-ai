@@ -9,6 +9,13 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
  * surfaces, and System follows the OS. The older wallpaper remains a bundled
  * asset but is intentionally no longer painted behind the chat.
  *
+ * The pinned colours follow the redesign of 3.3.0, which replaced the focused palette (it was in app/focusedChat.css)
+ * by its own in app/interface.css: `:root` has --sp-pane-side: light-dark(#f1f0ea, #151715) and
+ * --sp-bg: light-dark(#fcfbf7, #191b1a), `:root[data-theme="black"]` has --sp-pane-side: #080808 and --sp-bg: #000.
+ * The sidebar paints --sp-pane-side (`.sp-body > .sp-sidebar`); the chat column, its panel and the top bar paint
+ * --sp-bg through --sp-pane and --sp-panel (`.sp-main`, `.sp-panel`, `.sp-topbar`). System is `color-scheme: light dark`
+ * there, so it takes the light or the dark half of the same values with the OS.
+ *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-light-wallpaper.mjs
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -57,7 +64,8 @@ try {
   const expectLight = (colors, label) => {
     assert.equal(colors.shellImage, "none", `${label}: the focused layout has no wallpaper`);
     for (const pane of ["sidebar", "main", "topbar"]) assert.equal(alpha(colors[pane]), 1, `${label}: the ${pane} is solid`);
-    assert.deepEqual([colors.sidebar, colors.main, colors.panel], ["rgb(240, 240, 243)", "rgb(250, 250, 250)", "rgb(250, 250, 250)"], `${label}: the focused light palette`);
+    // #f1f0ea and #fcfbf7: the light halves of --sp-pane-side and --sp-bg (app/interface.css, `:root`).
+    assert.deepEqual([colors.sidebar, colors.main, colors.panel], ["rgb(241, 240, 234)", "rgb(252, 251, 247)", "rgb(252, 251, 247)"], `${label}: the light palette`);
   };
   // Light: the retained asset still decodes, but the approved focused layout is solid.
   await choose("Light");
@@ -87,13 +95,15 @@ try {
   await choose("Dark");
   const dark = await paint();
   assert.equal(dark.shellImage, "none");
-  assert.deepEqual([dark.sidebar, dark.main, dark.panel, dark.topbar], ["rgb(28, 29, 33)", "rgb(21, 22, 25)", "rgb(21, 22, 25)", "rgb(21, 22, 25)"], "dark keeps its focused colours");
+  // #151715 and #191b1a: the dark halves of --sp-pane-side and --sp-bg (app/interface.css, `:root`).
+  assert.deepEqual([dark.sidebar, dark.main, dark.panel, dark.topbar], ["rgb(21, 23, 21)", "rgb(25, 27, 26)", "rgb(25, 27, 26)", "rgb(25, 27, 26)"], "dark has its own solid colours");
   assert.deepEqual(systemDark, dark, "System-dark and explicit Dark paint the same surfaces");
   await capture("dark-chat.png");
   await choose("Black");
   const black = await paint();
   assert.equal(black.shellImage, "none");
-  assert.deepEqual([black.sidebar, black.main, black.panel], ["rgb(16, 16, 16)", "rgb(0, 0, 0)", "rgb(0, 0, 0)"], "black separates the sidebar from the black canvas");
+  // #080808 and #000: --sp-pane-side and --sp-bg of `:root[data-theme="black"]` (app/interface.css).
+  assert.deepEqual([black.sidebar, black.main, black.panel], ["rgb(8, 8, 8)", "rgb(0, 0, 0)", "rgb(0, 0, 0)"], "black separates the sidebar from the black canvas");
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ asset, light, systemDark: systemDark.shellImage, dark, black, errors }, null, 2));
   console.log(`Focused theme UI passed: Light, Dark and Black have their solid palettes; System follows the OS; the retained ${asset.width}x${asset.height} asset decodes without being painted.`);

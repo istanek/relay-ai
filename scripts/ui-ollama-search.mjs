@@ -54,10 +54,25 @@ try {
     cwd: launchFolder(join(temp.path, "profile")), env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   const page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message));
   const settings = () => page.getByRole("region", { name: "Settings", exact: true });
+  // 2026-12-19, the redesign of 3.3.0 split the section "Jev, X & search" in two (app/SettingsNavigation.tsx): web and
+  // X search are in "Search", Jev in "Answer checks". The search provider and its key are reached through "Search".
   async function openSettings() {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await settings().getByRole("button", { name: "Jev, X & search", exact: true }).click();
+    await settings().getByRole("navigation", { name: "Settings sections", exact: true }).getByRole("button", { name: "Search", exact: true }).click();
     await settings().getByLabel("Search provider", { exact: true }).waitFor();
+  }
+  // The footer's note is a status of its own in the redesigned Settings (app/AgentSettings.tsx, the footer), so Settings
+  // is never without one: where this check counted no status at all, it now reads every status Settings shows. With
+  // an unsaved search key that is the footer's sentence alone, and no test result beside it.
+  const statuses = () => settings().getByRole("status").allTextContents();
+  // Save settings keeps the editor open on what was saved: the footer says so and offers Done in its place, which
+  // closes it (app/AgentSettings.tsx: save() closes only from the leave bar). Until 3.2.0 a successful save closed
+  // Settings by itself. Done is there only once nothing is unsaved.
+  async function saveAndClose() {
+    await settings().getByRole("button", { name: "Save settings", exact: true }).click();
+    await settings().getByRole("status").filter({ hasText: /^Settings saved\.$/ }).waitFor();
+    await settings().getByRole("button", { name: "Done", exact: true }).click();
+    await settings().waitFor({ state: "hidden" });
   }
   const saved = async () => (await (await sessionFetch(env, base + "/api/agent-settings")).json());
   await openSettings();
@@ -68,7 +83,7 @@ try {
   await settings().getByRole("button", { name: "Test Ollama search", exact: true }).click();
   await settings().getByRole("status").filter({ hasText: "rejected the API key" }).waitFor();
   await keyInput().fill(key);
-  assert.equal(await settings().getByRole("status").count(), 0);
+  assert.deepEqual(await statuses(), ["Unsaved changes in Search"]);
   await settings().getByRole("button", { name: "Test Ollama search", exact: true }).click();
   await settings().getByRole("status").filter({ hasText: "Connected to Ollama web search" }).waitFor();
   assert.equal((await saved()).connections.searchProvider, "duckduckgo");
@@ -82,11 +97,10 @@ try {
   await keyInput().fill("test-replacement-key");
   holdSearch = false; releaseSearch(); releaseSearch = undefined;
   await page.waitForTimeout(200);
-  assert.equal(await settings().getByRole("status").count(), 0);
+  assert.deepEqual(await statuses(), ["Unsaved changes in Search"]);
   assert.equal(await settings().getByRole("button", { name: "Test Ollama search", exact: true }).isEnabled(), true);
   await keyInput().fill(key);
-  await settings().getByRole("button", { name: "Save settings", exact: true }).click();
-  await settings().waitFor({ state: "hidden" });
+  await saveAndClose();
   const configured = await saved();
   assert.equal(configured.connections.searchProvider, "ollama"); assert.equal(configured.connections.ollamaSearchKeyConfigured, true);
   assert.ok(!JSON.stringify(configured).includes(key));
@@ -107,8 +121,7 @@ try {
   await page.waitForFunction(() => document.querySelector("textarea.sp-input")?.disabled === false);
   await openSettings(); await settings().getByRole("button", { name: "Remove saved key", exact: true }).click();
   await settings().getByLabel("Search provider", { exact: true }).selectOption("duckduckgo");
-  await settings().getByRole("button", { name: "Save settings", exact: true }).click();
-  await settings().waitFor({ state: "hidden" });
+  await saveAndClose();
   assert.equal((await saved()).connections.ollamaSearchKeyConfigured, false);
   assert.deepEqual(errors, []);
   console.log("PASS: Ollama search UI, unsaved/saved key tests, errors, stale-response cancellation, private persistence, agent web_search and key removal; isolated mocks only.");

@@ -189,11 +189,18 @@ try {
   });
   const icon = { border: "0px", radius: "0px", background: "rgba(0, 0, 0, 0)", outline: "none", svg: true };
   await folder().focus();
-  assert.deepEqual(await appearance(), icon);
+  const plain = await appearance();
+  assert.deepEqual(plain, icon);
   await page.keyboard.press("Tab");
   assert.ok(await remove.evaluate(element => element.matches(":focus-visible")));
-  assert.deepEqual(await appearance(), { ...icon, outline: "solid" });
-  assert.equal(await remove.evaluate(element => getComputedStyle(element).outlineWidth), "2px");
+  // This check runs with reduced motion, where the redesign turns every change in the shell into a .01ms transition
+  // (app/relay.css:273-275). The ring's width then starts from the unfocused `medium` (3px, which a 150% display draws
+  // and reports as 2.66667px) and reaches the 2px of the shared ring (app/relay.css:13-16) when the button's
+  // transitions end, a frame later. Read at once it is still the start; the ring is read after they have ended.
+  await remove.evaluate(async element => { await Promise.allSettled(element.getAnimations().map(animation => animation.finished)); });
+  const ringed = await appearance(), ringWidth = await remove.evaluate(element => getComputedStyle(element).outlineWidth);
+  assert.deepEqual(ringed, { ...icon, outline: "solid" });
+  assert.equal(ringWidth, "2px");
   for (const theme of ["dark", "light"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await capture(`settings-${theme}.png`);
@@ -209,7 +216,8 @@ try {
   await folder().fill(grant);
   await repair().uncheck(); await saveSettings();
   assert.deepEqual(await savedAccess(), { commands: "disabled", readFolders: [realpathSync(grant)] });
-  proof.controls = { plainRemoveX: appearance, folderRemoveAndAdd: true, browserFallback: true, repairSettingRevoked: true, darkLightAndNarrow: true };
+  // The readings themselves: `appearance` is a function since the ring was added, and JSON leaves a function out.
+  proof.controls = { plainRemoveX: plain, removeFocusRing: { ...ringed, width: ringWidth }, folderRemoveAndAdd: true, browserFallback: true, repairSettingRevoked: true, darkLightAndNarrow: true };
 
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await page.getByRole("button", { name: "New chat", exact: true }).first().click();

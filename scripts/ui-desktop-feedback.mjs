@@ -148,12 +148,25 @@ try {
   await assertSaveVisible();
   await dialog.locator(".sp-bot-settings-body").evaluate(node => { node.scrollTop = node.scrollHeight; });
   await assertSaveVisible();
+  // 2026-12-19, the redesign (840a18e8): Save bot stores a bot only when it was edited. Pressed over an untouched bot
+  // it closes the editor and sends nothing (app/BotSettings.tsx:87), where it used to post the same profile again.
+  // This check saved Spark untouched and waited for that request; it now edits the specialty first, as the redesign's
+  // own check does (tests/ui-focused-chat.mjs:213), so Save in the short window still has to store the bot.
+  const specialty = "Coordinates the desktop feedback fixture.";
+  await dialog.getByLabel("Specialty", { exact: true }).fill(specialty);
   await dialog.getByRole("tab", { name: "Instructions", exact: true }).click();
-  await dialog.getByText("Memory & history for Spark", { exact: true }).click();
+  // 2026-12-19: the bot's memory is a tab of its own, "Memory" (app/BotSettings.tsx:26 and :130). It was a fold on
+  // Instructions, "Memory & history for <bot>" (0e29acb:app/BotSettings.tsx:66).
+  await dialog.getByRole("tab", { name: "Memory", exact: true }).click();
+  // The fold's label also said whose memory it was ("… for Spark"); the tab does not. The editor's own title still
+  // names the bot these settings and this memory belong to (app/BotSettings.tsx:110), so the name is read there.
+  await dialog.getByRole("heading", { name: "Spark settings", exact: true }).waitFor();
   const memorySections = dialog.getByRole("navigation", { name: "Agent memory sections", exact: true });
   await memorySections.getByRole("button", { name: "Memory", exact: true }).waitFor();
-  assert.equal(await memorySections.getByRole("button", { name: "Soul", exact: true }).count(), 0);
-  await memorySections.getByRole("button", { name: "History", exact: true }).click();
+  // The sections were renamed as well (app/AgentProfile.tsx:107): the shared "Soul" is "Shared instructions" and a
+  // bot's "History" is "Task history". A bot's own memory must still not offer the shared one.
+  assert.equal(await memorySections.getByRole("button", { name: "Shared instructions", exact: true }).count(), 0);
+  await memorySections.getByRole("button", { name: "Task history", exact: true }).click();
   await dialog.locator(".sp-journal-entry summary").filter({ hasText: "failed" }).waitFor();
   await dialog.locator(".sp-journal-entry summary").filter({ hasText: "completed" }).waitFor();
   await assertSaveVisible();
@@ -165,7 +178,14 @@ try {
   const imageFolder = join(root, "tests/.tmp/ui-desktop-feedback"); mkdirSync(imageFolder, { recursive: true });
   writeFileSync(join(imageFolder, "bot-history-small.png"), Buffer.from(captured, "base64"));
   const saved = page.waitForResponse(response => response.url().endsWith("/api/bots") && response.request().method() === "POST");
-  await save.click(); assert.equal((await saved).status(), 200); await dialog.waitFor({ state: "hidden" });
+  await save.click(); const stored = await saved; assert.equal(stored.status(), 200);
+  assert.equal((await stored.json()).bot.description, specialty, "Save in the short window must store the edited bot");
+  await dialog.waitFor({ state: "hidden" });
+  // What this check pressed until 2026-12-19: Save bot over a bot nobody edited. It must still close the editor in
+  // the short window, whether or not the app sends the unchanged profile (it no longer does, app/BotSettings.tsx:87).
+  await page.locator(".rs-options summary").click();
+  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
+  await save.click(); await dialog.waitFor({ state: "hidden" });
 
   const luminance = color => {
     const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map(value => { const n = Number(value) / 255; return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4; });

@@ -45,6 +45,8 @@ const contract = {
 };
 const errors = [], providerErrors = [], calls = [], intentCalls = [], fallbackCalls = [], chatRequests = [], conversationRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
 const heldIntent = { started: false, released: false, release: null };
+// The colleague's answer to the request that carries this marker waits until the check lets it go (see the routing notices).
+const heldAnswer = { marker: "", waiting: [] };
 const descriptions = { main: "Coordinates specialists and independently reviews software.", worker: "Builds and debugs software applications.",
   colleague: "Explains mathematics and physics.", specialist: "Writes reports and edits prose." };
 const parentDispatchText = "I am handing the implementation to Fixture worker. I will review the result afterward.";
@@ -99,7 +101,9 @@ const provider = await fakeProvider((body, response, _count, request) => {
     }
     if (body.model === "test-model") {
       call.action = "ordinary_answer";
-      return reply(response, { content: "The selected colleague answers this request directly." });
+      const answer = () => reply(response, { content: "The selected colleague answers this request directly." });
+      if (heldAnswer.marker && JSON.stringify(body.messages).includes(heldAnswer.marker)) { heldAnswer.waiting.push(answer); return; }
+      return answer();
     }
     const currentRequest = body.messages.findLast(message => message.role === "user")?.content;
     // 2026-11-12: in a chat with a coding team, a request to explain is an ordinary request to the coordinator
@@ -254,8 +258,9 @@ async function checkCodingTimelineScroll(runId, workerActivity) {
   let content = paragraphs(1, 18);
   await page.route(`**${endpoint}`, route => route.fulfill({ json: { workers: [{ ...child, responses: [{ ...original, content }], liveAnswer: content }] } }));
   await workerActivity.getByText(/Worker update 18:/).waitFor();
-  // Collapsing argument details changes no approval and leaves the running transcript room to be inspected.
-  await approvalCard().locator("details").evaluateAll(elements => elements.forEach(element => { element.open = false; }));
+  // 2026-12-19: the approval card's argument details are no longer collapsed here to leave the transcript room. The
+  // card does not share the panel with the transcript any more, and this runs with the card out of the way
+  // (whileApprovalCardIsAway, at the call), so the transcript has the whole panel above the composer.
   const scrollState = () => page.locator(".sp-stream").evaluate(element => ({ top: element.scrollTop, gap: element.scrollHeight - element.clientHeight - element.scrollTop, height: element.clientHeight }));
   await page.locator(".sp-stream").evaluate(element => { element.scrollTop = element.scrollHeight; });
   await until(async () => (await scrollState()).gap <= 3, "the reader is following the current worker output");
@@ -331,7 +336,11 @@ async function selectBot(bot) {
 }
 async function newChat() {
   await page.getByRole("button", { name: "New chat", exact: true }).click();
-  await page.getByRole("heading", { name: "New chat", exact: true }).waitFor();
+  // 2026-12-19: the redesigned header (840a18e) names a chat only once it exists, and not in a heading
+  // (app/page.tsx: "activeId && … <span className="sp-page-title">"), so a new chat has no "New chat" heading to wait
+  // for. What says that the chat is new and empty is the heading of its start, as scripts/ui-real-services.mjs waits
+  // for it (app/ChatStart.tsx, shown while the chat has no turn; ".sp-chat-empty" in app/page.tsx).
+  await page.locator(".sp-chat-empty").getByRole("heading", { name: "What would you like to prepare?", exact: true }).waitFor();
   await until(() => page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), "new chat has rendered an editable composer");
 }
 const transferDialog = () => page.getByRole("dialog", { name: /^(?:Confirm task transfer|Choose who writes the code)$/ });
@@ -366,6 +375,12 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   assert.equal(accepted.status(), 200, "The submitted run is accepted before its durable snapshot is inspected.");
   assert.equal(sent.codingTask === true, coding); assert.equal(sent.model, options.model ?? (coding ? "main-model" : directBot.model)); assert.equal(sent.endpoint, "test");
   if (coding) assert.equal(sent.codingMode, "automatic");
+  // 2026-12-19: the team's label is read on screen here, as soon as the run is accepted, and no longer after the run's
+  // record below. The redesign (840a18e) hides it with the composer while an approval card stands in the chat (app/relay.css,
+  // ".sp-composer-wrap:has(.sp-tool-approval) > :is(.sp-composer, …, .sp-coding-mode, …) { display: none }"), and the
+  // worker's first request for approval can arrive a second later. The label is the same, and it is still required; after
+  // the run's record it is required again, in the page (see there).
+  if (coding) await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).waitFor();
   assert.equal(await transferDialog().isVisible(), false, "The resolved routing choice must leave no dialog behind.");
   if (transfer) {
     assert.equal(intentCalls.length, before.judgments + 1, "Accepting or declining reuses the original routing judgment.");
@@ -379,7 +394,12 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   if (coding) {
     assert.equal(JSON.parse(snapshot.runs.at(-1).bot_snapshot).id, main.id, "The root execution and review retain the main bot's identity independently of chat ownership.");
     assert.equal(await activeBot(directBot).isVisible(), true, "The addressed bot keeps the visible chat while its coding team works.");
-    await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).waitFor();
+    // 2026-12-19: here, after the run's record, is where the label was waited for before the redesign. It is still
+    // required at this point: the page keeps it for as long as the team is shown (app/page.tsx, "shownCodingTeam &&
+    // <div className="sp-coding-mode"") and an approval card only hides it (app/relay.css, as above), so it is counted in
+    // the page, where the wait above saw it on screen.
+    assert.equal(await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).count(), 1,
+      "The team's label stays with the chat after its coding run is recorded.");
   }
   return { conversationId: sent.conversationId, runId: snapshot.runs.at(-1).id };
 }
@@ -398,6 +418,34 @@ async function approve(request) {
   assert.equal(body.id, request.id); assert.equal(body.runId, request.runId); assert.equal(body.approved, true);
   assert.equal(body.stopAsking, undefined);
 }
+// 2026-12-19: a waiting approval now has the chat panel to itself. The redesign (840a18e) shows the card alone there:
+// app/relay.css hides the transcript beside it (".sp-panel:has(.sp-tool-approval) > :not(.sp-composer-wrap)
+// { display: none }") and lets the card fill the panel (".sp-panel > .sp-composer-wrap:has(.sp-tool-approval)");
+// docs/ARCHITECTURE.md, "Desktop workspace": "A pending ToolApproval takes precedence". The card used to stand under
+// the transcript, and this check read the worker's prose above it while the worker's run was paused on its approval.
+// It still reads that prose on screen during the same pause, with the card out of the way: for that long the page's
+// own question for pending approvals (app/ToolApproval.tsx asks every second) is answered with none. Nothing is
+// decided by that. The run, its approval and the child stay the paused ones, and the card is back with the page's
+// next question, before the approval is answered through it.
+const approvalsPath = url => url.pathname === "/api/tool-approvals";
+async function whileApprovalCardIsAway(read) {
+  let asked = 0;
+  const none = route => {
+    const request = route.request();
+    if (request.method() !== "GET" || !new URL(request.url()).searchParams.has("conversationId")) return route.fallback();
+    asked++; return route.fulfill({ json: { approvals: [] } });
+  };
+  await page.route(approvalsPath, none);
+  let result;
+  try {
+    // The page asks one question at a time, so once this one is answered with none no earlier answer is on its way.
+    await until(() => asked > 0, "the page asks for pending approvals again");
+    await approvalCard().waitFor({ state: "hidden" });
+    result = await read();
+  } finally { await page.unroute(approvalsPath, none); }
+  await approvalCard().waitFor({ timeout: 15000 });
+  return result;
+}
 async function finishCoding(task, approved = []) {
   const deadline = Date.now() + 60000;
   for (;;) {
@@ -411,10 +459,14 @@ async function finishCoding(task, approved = []) {
         // 2026-11-12: the note names what the main bot is doing from its recorded phase since a43e354 of 2026-11-04
         // (codingWorkerPhase in lib/team/codingTranscript.ts): "is reviewing the result" while it verifies, as here,
         // "is continuing the task" otherwise. It used to say "is still reviewing the result" in every case.
-        await activity.getByText("The coding step has ended. Fixture reviewer is reviewing the result; the task is not finished.", { exact: true }).waitFor();
-        await assertCodingOrder(child.id, true);
-        proof.codingTimeline.reviewPendingUntilMainAccepts = true;
-        await activity.scrollIntoViewIfNeeded(); await shot("coding-timeline-review-pending.png");
+        // 2026-12-19: read with the approval card out of the way (whileApprovalCardIsAway): the main bot's verify_task
+        // is waiting for its approval here, and the card would stand in the transcript's place.
+        await whileApprovalCardIsAway(async () => {
+          await activity.getByText("The coding step has ended. Fixture reviewer is reviewing the result; the task is not finished.", { exact: true }).waitFor();
+          await assertCodingOrder(child.id, true);
+          proof.codingTimeline.reviewPendingUntilMainAccepts = true;
+          await activity.scrollIntoViewIfNeeded(); await shot("coding-timeline-review-pending.png");
+        });
       }
       await approve(pending); approved.push(pending);
     }
@@ -473,14 +525,19 @@ try {
   assert.equal(existsSync(resultPath), false, "The worker must not write before approval.");
   await approvalCard().getByText("The coding worker is requesting this action.", { exact: false }).waitFor();
   const workerActivity = page.getByRole("region", { name: "Coding worker activity", exact: true });
-  await workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor();
+  // 2026-12-19: the worker's prose is read with the approval card out of the way, as the two short checks below read
+  // their transcript (whileApprovalCardIsAway says why). The card is asserted above and is back before the next line.
+  await whileApprovalCardIsAway(() => workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor());
   const codePanel = page.getByRole("complementary", { name: "Code review", exact: true });
-  await page.getByRole("tab", { name: /^Code & files/ }).click();
+  // 2026-12-19: the tab is named "Files" since the redesign (app/TaskPanel.tsx, tabs; it was "Code & files"), found as
+  // the redesign's own checks find it (scripts/ui-artifacts.mjs). With the window wide enough for the panel beside the
+  // chat, as here, it stays beside the approval card.
+  await page.getByRole("tab", { name: /^Files\b/ }).click();
   await codePanel.waitFor();
   await until(async () => (await codePanel.textContent()).includes("module.exports = 42;"), "the worker's pending file content is visible in the automatic code pane");
   await shot("worker-approval.png");
-  if (codingTimelineOnly) await checkCodingTimelineScroll(normal.runId, workerActivity);
-  if (workerPreviewOnly) await checkWorkerPreviewContinuity(normal.runId, workerActivity);
+  if (codingTimelineOnly) await whileApprovalCardIsAway(() => checkCodingTimelineScroll(normal.runId, workerActivity));
+  if (workerPreviewOnly) await whileApprovalCardIsAway(() => checkWorkerPreviewContinuity(normal.runId, workerActivity));
   await approve(first);
   const approved = [first], complete = await finishCoding(normal, approved);
   assert.equal(readFileSync(resultPath, "utf8"), source);
@@ -665,16 +722,28 @@ try {
   for (const [marker, text] of [["ROUTING_UNCERTAIN", "Automatic task routing was uncertain"], ["ROUTING_OUTAGE", "Task routing with the selected model was unavailable"]]) {
     await newChat();
     const fallbackBefore = fallbackCalls.length;
+    // 2026-12-19: the notice has two places since the redesign (840a18e). Under the message box it stands, announced
+    // as a status, only while the task works or the chat has no run yet (app/page.tsx: "codingRoutingNotice &&
+    // (running || !activeId || !shownRun)"); once the answer is there it is a footnote of the Team view (routingNote in
+    // app/TaskPanel.tsx, ".sp-team-footnote" in app/TeamActivityView.tsx). It used to stay under the message box, and
+    // was read there after the answer. So the colleague's answer waits while the notice is read where it is announced,
+    // with the same three assertions, and after the answer the same text is required in the Team view, which this
+    // check's profile opens with every task (SPARK_TEAM_VIEW_ON_TASK above).
+    heldAnswer.marker = marker;
     const ordinary = await send(`${marker}: help with this unspecified task.`, false);
-    await ordinaryFinished(ordinary);
-    assert.equal(await activeBot(colleague).isVisible(), true);
     const notice = page.locator(".sp-coding-routing-notice");
     await notice.waitFor(); assert.ok((await notice.textContent()).includes(text));
     assert.equal(await notice.getAttribute("role"), "status");
+    const neutralNotice = await notice.textContent();
+    await until(() => heldAnswer.waiting.length > 0, "the colleague's answer waits while the routing notice is read");
+    heldAnswer.marker = ""; for (const answer of heldAnswer.waiting.splice(0)) answer();
+    await ordinaryFinished(ordinary);
+    assert.equal(await activeBot(colleague).isVisible(), true);
+    await page.locator(".sp-team-footnote").filter({ hasText: text }).waitFor();
     assert.equal(fallbackCalls.length - fallbackBefore, marker === "ROUTING_OUTAGE" ? 1 : 0,
       "Only unavailable Jev may try one bounded current-model decision; uncertainty is not overridden.");
     if (marker === "ROUTING_OUTAGE") assert.equal(fallbackCalls.at(-1).model, colleague.model);
-    proof[marker] = { ...ordinary, stayedWithBotId: colleague.id, neutralNotice: await notice.textContent(), fallbackRequests: fallbackCalls.length - fallbackBefore };
+    proof[marker] = { ...ordinary, stayedWithBotId: colleague.id, neutralNotice, fallbackRequests: fallbackCalls.length - fallbackBefore };
   }
   await newChat();
   assert.equal(await page.locator(".sp-coding-routing-notice").count(), 0, "The prior routing notice does not leak into a new chat.");
@@ -787,7 +856,8 @@ try {
   proof.artifactLinks.nativeGuardKeepsComposerEditable = true;
   // Programmatic loadURL simulates an unexpected route reached before the guard or through client routing.
   await app.evaluate(async ({ BrowserWindow }, href) => { await BrowserWindow.getAllWindows()[0].loadURL(href); }, url + "/missing-spark-page");
-  await page.getByRole("heading", { name: "This page is not part of Spark", exact: true }).waitFor();
+  // 2026-12-19: the page's heading is "Page not found" since the redesign (app/not-found.tsx; it named Spark before).
+  await page.getByRole("heading", { name: "Page not found", exact: true }).waitFor();
   await shot("missing-page-return.png");
   await page.getByRole("link", { name: "Return to chat", exact: true }).click();
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();

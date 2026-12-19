@@ -63,7 +63,9 @@ try {
   // returned, the card says the run's server is gone, and Settings connects the registered server again by itself.
   const listed = JSON.parse(discovered);
   assert.deepEqual([listed.server, listed.total, listed.tools.map(tool => tool.name)], ["connected-fixture", 1, ["echo"]], discovered);
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 split the Settings section "Accounts and MCP" in two (app/SettingsNavigation.tsx:
+  // "Google Workspace" and "MCP servers"); the servers are in the second, here and after the second run below.
+  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
   const connected = settings.locator(".sp-integration-card").filter({ hasText: "Connected fixture" }); await connected.getByText("stdio · disconnected · 0 tools", { exact: true }).waitFor();
   await connected.getByRole("button", { name: "Connect / refresh tools", exact: true }).click(); await settings.getByText("Connected: echo", { exact: true }).waitFor();
   await connected.getByText("stdio · connected · 1 tools", { exact: true }).waitFor();
@@ -73,7 +75,7 @@ try {
   await page.getByRole("button", { name: "Approvals: auto", exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await page.getByRole("textbox", { name: "Message", exact: true }).fill("Install the credentials variant from " + provider.url + "/docs"); await page.getByRole("button", { name: "Send message" }).click();
   await page.getByText("Server saved. Enter SERVICE_API_KEY in Settings > Accounts and MCP → MCP servers.", { exact: true }).waitFor(); await page.getByRole("button", { name: "Send message" }).waitFor();
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
   const credential = settings.locator(".sp-integration-card").filter({ hasText: "Credential fixture" }); await credential.getByText(/Needs credentials/).waitFor();
   assert.equal(await credential.getByRole("button", { name: "Connect / refresh tools", exact: true }).isEnabled(), false); await credential.getByRole("button", { name: "Edit", exact: true }).click();
   const secretInput = settings.getByLabel("MCP SERVICE_API_KEY", { exact: true }); assert.equal(await secretInput.getAttribute("type"), "password"); assert.equal(await secretInput.inputValue(), "");
@@ -81,7 +83,12 @@ try {
   await credential.getByRole("button", { name: "Connect / refresh tools", exact: true }).click(); await settings.getByText("Connected: echo", { exact: true }).waitFor();
   assert.ok(!JSON.stringify(await (await sessionFetch(env, url + "/api/integrations")).json()).includes("isolated-fixture-key"));
   await credential.getByRole("button", { name: "Edit", exact: true }).click(); assert.equal(await secretInput.inputValue(), ""); await settings.getByRole("button", { name: "Cancel", exact: true }).click();
-  await credential.getByRole("button", { name: "Remove", exact: true }).click(); await connected.getByRole("button", { name: "Remove", exact: true }).click();
+  // 2026-12-19: Remove used to remove at once. Since the redesign it asks in the server's own card and "Remove server"
+  // confirms (app/IntegrationsSettings.tsx); the card goes when the server is removed, as scripts/ui-artifacts.mjs waits.
+  for (const card of [credential, connected]) {
+    await card.getByRole("button", { name: "Remove", exact: true }).click(); await card.getByRole("button", { name: "Remove server", exact: true }).click();
+    await card.waitFor({ state: "detached" });
+  }
   await settings.getByRole("button", { name: "Skills", exact: true }).click(); await settings.getByRole("button", { name: "Add a skill", exact: true }).click(); await settings.getByRole("button", { name: "Paste SKILL.md", exact: true }).click();
   await settings.getByLabel("SKILL.md content", { exact: true }).fill('---\nname: pdf-examples\ndescription: PDF command examples.\nallowed-tools: Bash Read\n---\n```bash\nqpdf --empty --pages a.pdf b.pdf -- result.pdf\n```');
   await settings.getByRole("button", { name: "Add skill", exact: true }).click();

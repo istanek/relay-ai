@@ -80,12 +80,13 @@ const resize = async (width, height) => {
   await page.waitForFunction(([w, h]) => Math.abs(innerWidth - w) <= 1 && Math.abs(innerHeight - h) <= 1, [width, height]); await page.waitForTimeout(150);
 };
 // Every visible control of the page focused as from the keyboard: no scrolling box may cut its ring (the scroller's
-// sides, and its top for the row of views; its own top and bottom move with scrolling).
+// sides, and its top for the row of views; its own top and bottom move with scrolling). A summary is one of them since
+// the redesign: Get models has disclosures (app/ModelRecommendations.tsx: the hardware readings and each Model details).
 const rings = () => page.evaluate(() => {
   const body = document.querySelector(".sp-settings-body"), root = body.querySelector(".sp-lm"), nav = root.querySelector(".sp-lm-nav"), cut = [];
   const name = node => (node.getAttribute("aria-label") || node.textContent || node.tagName).trim().slice(0, 40);
   body.scrollTop = 0;
-  for (const node of root.querySelectorAll("button, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])")) {
+  for (const node of root.querySelectorAll("button, summary, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])")) {
     if (node.offsetParent === null || node.disabled) continue;
     node.focus();
     const style = getComputedStyle(node);
@@ -106,6 +107,8 @@ const rings = () => page.evaluate(() => {
 });
 // The page in a short or narrow window: where the row of views sits, how much of the scroller it covers when scrolled,
 // and anything wider than the scroller (the row of tabs scrolls sideways by design, so what it holds is reachable).
+// room is the scroller's own height, without its padding: what its size container gives the rule of app/localModels.css
+// that lets the row of views scroll away in a short scroller.
 const fitsWindow = () => page.evaluate(() => {
   const body = document.querySelector(".sp-settings-body"), nav = body.querySelector(".sp-lm-nav");
   body.scrollTop = body.scrollHeight;
@@ -114,7 +117,8 @@ const fitsWindow = () => page.evaluate(() => {
   const wide = [...body.querySelectorAll(".sp-lm *")].filter(node => node.offsetParent !== null && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().right > edge + 1 && !scrolls(node))
     .map(node => `${node.tagName}.${node.className}`.slice(0, 60));
   body.scrollTop = 0;
-  return { position: getComputedStyle(nav).position, scroller: body.clientHeight, covered, wide: [...new Set(wide)], page: document.documentElement.scrollWidth - innerWidth };
+  const style = getComputedStyle(body), room = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((height, side) => height - parseFloat(style[side]), body.getBoundingClientRect().height);
+  return { position: getComputedStyle(nav).position, scroller: body.clientHeight, room, covered, wide: [...new Set(wide)], page: document.documentElement.scrollWidth - innerWidth };
 });
 const focusedId = () => page.evaluate(() => document.activeElement?.id ?? "");
 try {
@@ -327,8 +331,12 @@ try {
   for (const view of ["installed", "get", "review", "advanced"]) {
     await tab(view === "installed" ? /^Installed/ : view === "advanced" ? "Advanced" : /^Get models/).click();
     if (view === "review") { await recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B" }).getByRole("button", { name: /Review download/ }).click(); await report.getByText("May fit, with limitations", { exact: true }).waitFor(); }
+    // The hardware readings are a disclosure since the redesign, closed until asked for: open here, so that the ⓘ of
+    // their notes is shown and its ring is checked with the others, as it was while the readings were always in view.
+    if (view === "get") { await hardwareDetails.click(); await readings.waitFor(); }
     await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
     assert.deepEqual(await rings(), [], `${view}: focus rings are drawn whole`);
+    if (view === "get") { await hardwareDetails.click(); await readings.waitFor({ state: "hidden" }); }
     if (view === "review") await settings.getByRole("button", { name: "Get models", exact: true }).click();
   }
   await tab("Advanced").focus(); await page.keyboard.press("ArrowLeft"); await capture("tabs-focus-light-1440.png");
@@ -405,15 +413,26 @@ try {
 
   // Short windows (the app's smallest is 720×520): the row of views scrolls away with the page instead of covering most
   // of the little height the Settings scroller has, and nothing overflows sideways; light and dark.
+  // A short scroller is one with at most 319 px of its own height (app/localModels.css, the sp-lm-scroller container).
+  // Since the redesign Settings has the whole window (app/relay.css, .sp-shell.rs-settings) and three low bars around
+  // the scroller under 860 px (app/settingsDesign.css), so a page of 800×600 leaves the scroller about 400 px and one of
+  // 720×520 about 319 px, on one side of the bound or the other with the display's scaling. Each is held to the rule by
+  // what its scroller measures (where the row sticks, it takes less than half of the scroller). The app's smallest
+  // window stays a fixed case: its 720×520 bounds the window, not the page (electron/main.js, minWidth and minHeight),
+  // and the title bar takes 36 px of it where the app draws it (app/spark.css, .relay-titlebar) and about as much where
+  // the system does. A page of 720×484 leaves the scroller about 283 px, and there the row has to scroll away.
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-    for (const [width, height] of [[720, 520], [800, 600]]) {
+    for (const [width, height] of [[720, 484], [720, 520], [800, 600]]) {
       await resize(width, height);
       for (const view of ["installed", "get"]) {
         await tab(view === "installed" ? /^Installed/ : /^Get models/).click();
-        const result = await fitsWindow();
-        assert.equal(result.position, "static", `${width}×${height} ${view}: the row of views is not sticky in a ${result.scroller} px scroller`);
-        assert.equal(result.covered, 0, `${width}×${height} ${view}: scrolled content is not covered`); assert.deepEqual([result.wide, result.page <= 0], [[], true], `${width}×${height} ${view}: no horizontal overflow`);
+        const result = await fitsWindow(), short = result.room <= 319;
+        if (height === 484) assert.ok(short, `${width}×${height} ${view}: a scroller with ${result.room.toFixed(1)} px of its own is a short one`);
+        assert.equal(result.position, short ? "static" : "sticky", `${width}×${height} ${view}: the row of views is ${short ? "not sticky" : "sticky"} in a ${result.scroller} px scroller (${result.room.toFixed(1)} px of its own)`);
+        if (short) assert.equal(result.covered, 0, `${width}×${height} ${view}: scrolled content is not covered`);
+        else assert.ok(result.covered * 2 < result.scroller, `${width}×${height} ${view}: the row of views covers ${result.covered} of the scroller's ${result.scroller} px, not most of it`);
+        assert.deepEqual([result.wide, result.page <= 0], [[], true], `${width}×${height} ${view}: no horizontal overflow`);
         await capture(`${view}-${theme}-${width}x${height}.png`);
         // Scrolled: the content has the whole scroller.
         if (view === "installed") { await page.evaluate(() => { const body = document.querySelector(".sp-settings-body"); body.scrollTop += body.querySelector(".sp-lm-now").getBoundingClientRect().top - body.getBoundingClientRect().top; }); await capture(`${view}-${theme}-${width}x${height}-scrolled.png`); }
@@ -433,7 +452,7 @@ try {
   await resize(1024, 800);
   assert.equal((await fitsWindow()).position, "sticky", "a tall scroller keeps the row of views");
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
-  console.log("Short and narrow windows: the row of views scrolls away at 720×520 and 800×600, nothing overflows at 380, it sticks again at 1024×800 passed.");
+  console.log("Short and narrow windows: the row of views scrolls away in the page of the app's smallest window (720×484) and follows the scroller's height at 720×520 and 800×600 without taking most of it, nothing overflows at 380, it sticks at 1024×800 passed.");
 
   // Captures of every view, light and dark, 1440 and 1024 wide (app window only).
   for (const theme of ["light", "dark"]) for (const [width, height] of [[1440, 960], [1024, 800]]) {

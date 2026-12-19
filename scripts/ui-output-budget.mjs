@@ -89,7 +89,14 @@ try {
   assert.equal(await settings.getByLabel("Generation per response (tokens)", { exact: true }).inputValue(), "16384");
   const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
-  assert.equal((await saved).status(), 200); await settings.waitFor({ state: "hidden" });
+  assert.equal((await saved).status(), 200);
+  // 2026-12-19: this waited for Settings to close by itself after the save. Since the redesign Save settings keeps the
+  // section open and its footer says "Settings saved."; Done, which takes Save's place there, closes it (save() and
+  // the footer in app/AgentSettings.tsx; the same step in scripts/ui-artifacts.mjs). What this step is about is
+  // unchanged: the restored limit is saved and the chat is back before the task is continued.
+  await settings.getByText("Settings saved.", { exact: true }).waitFor();
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
+  await settings.waitFor({ state: "hidden" });
   await input.fill("Keep my unrelated draft.");
   await notice.getByRole("button", { name: "View details" }).click();
   await page.getByRole("button", { name: "Continue task", exact: true }).click();

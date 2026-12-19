@@ -89,6 +89,24 @@ const send = async (text, answer) => {
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   return page.getByText(answer, { exact: true }).waitFor({ timeout: 60000 });
 };
+// 2026-12-19, the redesigned Settings (app/AgentSettings.tsx): the footer's Save settings is offered only while something
+// is unsaved and keeps Settings open. The save that closes Settings, as every save did before the redesign, is the one
+// asked for on leaving: × with unsaved changes raises "Unsaved changes in …. Save before leaving?", and its Save settings
+// closes Settings unless the save brought a key notice (save(true), closeAfterSave). The saves that this check expects
+// to close Settings by themselves, and the one it expects to stay open with the notice, take that way.
+const saveAndLeave = async settings => {
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click();
+  await settings.getByRole("group", { name: "Unsaved changes", exact: true }).getByRole("button", { name: "Save settings", exact: true }).click();
+};
+// A step that pressed Save settings without having changed anything now changes something that is no key first, because
+// nothing is saved and nothing is asked on leaving without an unsaved change: the connection's optional Model ID, to the
+// one model the server lists anyway or back to none. No key, no marker and no later step depends on it.
+const changeModelId = async card => {
+  const advanced = card.locator("details.sp-advanced");
+  if (!await advanced.evaluate(element => element.open)) await advanced.locator("summary").click();
+  const field = card.getByRole("textbox", { name: "Model ID (optional)", exact: true });
+  await field.fill(await field.inputValue() ? "" : "fixture-model");
+};
 
 try {
   // As 1.0.6 saved it: the Jev key in plain text among ordinary settings, CRLF and a comment included.
@@ -109,16 +127,18 @@ try {
   // A connection key entered in Settings goes into the store.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByText(/Keys are stored on this device, encrypted with the operating system's key store\./).waitFor();
+  // The redesign's sentence for keys kept by the operating system's store; without it Settings says "Keys are stored on this device."
+  await settings.getByText(/Keys are encrypted by your operating system\./).waitFor();
   const card = settings.getByRole("region", { name: "Fixture", exact: true });
   await card.getByRole("button", { name: /Fixture/ }).click();
   await card.getByLabel("API key", { exact: true }).fill(connectionKey);
   await capture("settings-connection-key.png");
   const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
-  await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  await saveAndLeave(settings);
   const savedResponse = await saved, savedBody = await savedResponse.json();
   assert.equal(savedResponse.status(), 200, savedBody.error); assert.equal(savedBody.keyProtection, "os");
   assert.ok(!JSON.stringify(savedBody).includes(marker), "the settings response carries no key");
+  // A save that brought no key notice closes Settings by itself.
   await settings.waitFor({ state: "hidden" });
   assert.equal(plainOnDisk(config), false, "config.env holds no plain key");
   // The saved keys are present only as markers, never as values or empty lines.
@@ -183,10 +203,15 @@ try {
   const closed = page.getByRole("region", { name: "Settings", exact: true });
   await closed.getByText(/2 saved keys \(LLM_TEST_KEY, TYPESAFE_API_KEY\) marked in config\.env are not in the store: enter them again in Settings\./).waitFor();
   await capture("settings-keys-not-opened.png");
+  // The save still knows neither key: what it changes is the connection's Model ID (changeModelId above).
+  const unopened = closed.getByRole("region", { name: "Fixture", exact: true });
+  await unopened.getByRole("button", { name: /Fixture/ }).click();
+  await changeModelId(unopened);
   const resave = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
-  await closed.getByRole("button", { name: "Save settings", exact: true }).click();
+  await saveAndLeave(closed);
   const resaved = await resave;
   assert.equal(resaved.status(), 200, (await resaved.json()).error);
+  // The notice after this save is the one Settings opened with, no new one: Settings closes by itself.
   await closed.waitFor({ state: "hidden" });
   assert.deepEqual(markers(), MARKED, "a Settings save that did not know the keys keeps their markers");
   const keptAside = readdirSync(profile).filter(name => /^config\.secrets\.unreadable-.+\.json$/.test(name));
@@ -220,10 +245,14 @@ try {
   await later.getByRole("button", { name: /Fixture/ }).click();
   await later.getByLabel("API key", { exact: true }).fill(laterKey);
   const failedSave = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
-  await failing.getByRole("button", { name: "Save settings", exact: true }).click();
+  // The same save on leaving that closed Settings twice above: with the notice it brings, Settings stays open.
+  await saveAndLeave(failing);
   const failedResponse = await failedSave, failedBody = await failedResponse.json();
   assert.equal(failedResponse.status(), 200, failedBody.error); assert.equal(failedBody.keyProtection, "plaintext");
-  await failing.getByText(/^Settings saved\. The operating system's key store failed to save keys .*2 saved keys already in config\.secrets\.json stay encrypted there/).waitFor();
+  // The redesign says the two things in two places: the notice stands above the form as the server worded it, and the
+  // footer's status says "Settings saved." (before, one paragraph began with "Settings saved. ").
+  await failing.getByText(/^The operating system's key store failed to save keys .*2 saved keys already in config\.secrets\.json stay encrypted there/).waitFor();
+  await failing.getByText("Settings saved.", { exact: true }).waitFor();
   await capture("settings-store-failed.png");
   const failedConfig = readFileSync(config, "utf8");
   assert.match(failedConfig, new RegExp(`^LLM_TEST_KEY=${laterKey}$`, "m"), "the key entered now is plain text until a start moves it");
@@ -234,6 +263,8 @@ try {
   // Another program holds the store while the owner saves again: refused, nothing written, and the dialog says why.
   const held = `${store}.held`, heldConfig = readFileSync(config);
   renameSync(store, held); mkdirSync(store);
+  // Saving again takes an unsaved change: the Model ID once more, no key (changeModelId above).
+  await changeModelId(later);
   const refusedSave = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await failing.getByRole("button", { name: "Save settings", exact: true }).click();
   assert.equal((await refusedSave).status(), 400);
