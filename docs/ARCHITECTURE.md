@@ -36,7 +36,8 @@ saves or discards them. Independent section saves can succeed or fail separately
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
-The desktop opens `SessionPanel` for idle chats. `TaskPanel` opens on Team when the user asks for it, and by
+The desktop shows `SessionPanel` beside the chat whenever the task panel is closed, until the user hides it for
+that chat (`sessionShown` and `closeTaskPanel` in `lib/client/taskPanelState.ts`). `TaskPanel` opens on Team when the user asks for it, and by
 itself for new tasks and existing runs only once the profile's preference `teamViewOnTask` is on; it is off
 until chosen. Narrow screens wait for an explicit panel choice. The per-task dismissal is separate from that
 preference. Earlier builds saved a default even for unrelated changes, so a stored off counts as a choice only

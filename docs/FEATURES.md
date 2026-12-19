@@ -49,8 +49,8 @@ If the deletion fails, Relay restores the chat to the list and explains why. Por
 The sidebar **Agents** button and the agent's name in the header open the roster.
 Use **Chat options → Agent settings** for the selected agent's profile, instructions, memory, teammates,
 model, permissions and versions. **Team** in the header opens the current task's map. On a desktop,
-a new chat shows **Session** beside the message box. **Team** stays closed until you open it; left
-open, it stays open for the next task. Tick **Open Team with chats and new tasks**, at the foot of
+**Session** stands beside the chat whenever **Team** is closed, also while a task works. **Team**
+stays closed until you open it; left open, it stays open for the next task. Tick **Open Team with chats and new tasks**, at the foot of
 the Team view, to have it open by itself when work starts and when you open a chat with a previous
 run. On narrow screens, open **Team** when you need it. Running chats and chats
 waiting for review have status indicators. **Tasks** opens the schedules. Open a row for its
@@ -391,8 +391,9 @@ For edited files, **Changes** shows the recorded edits while **Current file** re
 When editing, Tab and Shift+Tab move between controls. Escape focuses the toolbar. Ctrl+S or ⌘+S saves.
 In narrow windows the open panel fills the work area. Close it to return to the conversation.
 
-**Chat options → Show session panel** opens the model, folder, context use and available plan,
-team and files. Closing Session hides it for the current chat. For HTML, use **Open** to launch it in
+**Session** shows the model, folder, context use and available plan, team and files. Its arrow hides
+it for the current chat, through that chat's next tasks. **Chat options → Show session panel** brings
+it back, and another chat starts with it again. For HTML, use **Open** to launch it in
 the default application. **Open coding details** shows the worker's own recorded chat;
 **Back to parent chat** returns to the main task.
 

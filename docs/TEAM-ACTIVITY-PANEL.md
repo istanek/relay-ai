@@ -41,8 +41,10 @@ for an approval is no longer said anywhere while it is not open.
 ## Session panel
 
 While the side panel is closed, a narrow panel beside the chat (`app/SessionPanel.tsx`) says what the chat is working
-with. It is shown only where the window leaves the chat at least 520 pixels beside it, and its arrow hides it to a strip
-at the edge; that choice is kept on this computer. Hidden, it reads nothing.
+with: on an empty chat, while a task works and in a chat with earlier runs (`sessionShown`,
+`lib/client/taskPanelState.ts`). It is shown only where the window has room for it beside the chat; in a smaller
+window **Chat options → Show session panel** puts it in the chat's place. Its arrow hides it for the current chat,
+through that chat's next tasks, and another chat starts with it again. Hidden, it reads nothing.
 
 - **Environment**: the bot, the model and its connection for the next message, and the chat's working folder, which
   opens the workspace browser.
