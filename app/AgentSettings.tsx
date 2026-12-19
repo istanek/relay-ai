@@ -83,7 +83,7 @@ function KeyField({ label, configured, value = "", removed = false, required = f
   </div>;
 }
 
-export default function AgentSettings({ selectedModel, selectedConnectionId, endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported, section, leaveAsked = 0, onDirtyChange }: { selectedModel?: string; selectedConnectionId?: string; endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void;
+export default function AgentSettings({ selectedModel, selectedConnectionId, endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported, section, leaveAsked = 0, onDirtyChange }: { selectedModel?: string; selectedConnectionId?: string; endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: (active: boolean) => ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void;
   /** A section to show, such as "local" from the model menu: a new object each time, so Settings already open switches too. */
   section?: { id: string } | null;
   /** Bumped by the page when it held back a chat, a new chat or Tasks because of unsaved edits here: ask about them. */
@@ -384,7 +384,7 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
       {savedNotice && <p className="sp-modal-warn" role="status">{savedNotice}</p>}
       {settings && connections ? <DraftRegistry.Provider value={register}>
         <fieldset className="sp-settings-body" disabled={saving} {...position}>
-        <SettingsPane active={tab === "local"}>{localModels}</SettingsPane>
+        <SettingsPane active={tab === "local"}>{localModels(tab === "local")}</SettingsPane>
         <SettingsPane active={tab === "transfer"}>
           <h3>Bots and scheduled tasks</h3>
           <BotTransfer endpoints={endpoints} onImported={onBotsImported} />
