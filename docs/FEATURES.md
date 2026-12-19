@@ -313,8 +313,8 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   ends playback. With reduced motion enabled, use **Step through** to inspect one transfer at a time.
   Each agent's card on the map names the model it runs on; a long name is cut short there. Select an
   agent to see its connections, task and status and the model's name in full, or follow a connection
-  to its other participant. Repeated assignments are grouped and each has a link to its chat. **Show timeline**
-  lists individual assignments in time order. **Show map** returns to the diagram.
+  to its other participant. Repeated assignments are grouped and each has a link to its chat.
+  **Show timeline** lists individual assignments in time order. **Show map** returns to the diagram.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision
@@ -322,9 +322,8 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   its router put it to sleep or has not started it, is waited for as well, for up to three minutes.
   Meanwhile a card under the message box says how long it has waited for the routing service and,
   from eight seconds, why: **Choosing who handles this task… its model is still loading or busy.**
-  The decision compares the requested topic,
-  depth, deliverable and evidence needs, so quick news and deep technical research can reach
-  different specialists.
+  The decision compares the requested topic, depth, deliverable and evidence needs, so quick news
+  and deep technical research can reach different specialists.
   Before switching to a different bot, a confirmation shows the current and suggested bots'
   models and connections (plus the reviewer for coding). **Transfer** opens the suggested bot;
   **Stay** keeps this request with the current bot and its model. Cancel or Escape preserves the
