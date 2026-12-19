@@ -151,8 +151,10 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
   return "status" in prepared ? prepared : learnFromSnapshot(prepared, signal);
 }
 
-/** A lesson to keep. key: the name it is kept under, which ends with a digest of its text without case and spacing. */
-type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; content: string; sourceId: string; cue: string | null };
+/** A lesson to keep. topic: what its note is about, in a few words. key: the name the note is kept under (lessonName). */
+type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; topic: string; key: string; content: string; sourceId: string; cue: string | null };
+/** The name a lesson's note is kept under: its topic and a digest of its text without case and spacing. */
+const lessonName = (topic: string, content: string) => `learned:${topic}:${createHash("sha256").update(normalize(content)).digest("hex").slice(0, 12)}`;
 /** What a lesson is judged against: a note's text. Not its name: a note can come to say something else under the name it has. */
 type NoteText = Pick<AgentMemoryEntry, "value">;
 /** The note a kept lesson is written as: a note of the workspace, under the lesson's name. */
@@ -194,8 +196,8 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   if (!own && !run) return { leave: "unsupported" };
   const content = kind === "failure" ? `Observed tool failure; cause and remedy not established: ${run}` : bounded.content;
   if (FORBIDDEN.test(content) || content.length > 600) return { leave: "invalid" };
-  const key = `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${createHash("sha256").update(normalize(content)).digest("hex").slice(0, 12)}`;
-  const lesson = (cue: string | null): KeptLesson => ({ kind, key, content, sourceId: source.id, cue });
+  const about = kind === "failure" ? topic.trim() : bounded.topic;
+  const lesson = (cue: string | null): KeptLesson => ({ kind, topic: about, key: lessonName(about, content), content, sourceId: source.id, cue });
   // Whether memory takes the note as it would be written, its name and its words, is memory's own rule (memoryTakes),
   // asked here, before the one change that writes the lesson. A lesson memory would refuse for its text is not
   // well-formed, and what can still fail at the write is the state of memory alone: a note of that name, a full scope.
