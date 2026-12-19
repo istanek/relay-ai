@@ -1,13 +1,13 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, finishRun, getRun, saveReceipt } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
-import { artifactFromRun, snapshotPreview, websiteArtifactsFromRun } from "../lib/client/chatTurns.ts";
+import { artifactFromRun, recordedOpenPaths, snapshotPreview, websiteArtifactsFromRun } from "../lib/client/chatTurns.ts";
 import { GET as conversationSnapshot } from "../app/api/conversations/[id]/route.ts";
 import { POST as openArtifact } from "../app/api/artifacts/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -63,6 +63,40 @@ test("website delivery accepts only bounded relative HTML artifact identities, n
   receipt.verification.artifacts.push({ path: ".\\site\\My page.HTM", sha256: hash, bytes: 100 }, { path: "site/My page.HTM", sha256: hash, bytes: 100 });
   assert.equal(websiteArtifactsFromRun(run, receipt).length, 1);
   assert.equal(websiteArtifactsFromRun(run, receipt)[0].path, "site/My page.HTM");
+});
+
+test("Open under an answer is held to the recorded bytes for a verified website and an unchanged declared output only", () => {
+  // Turn 1 writes chart.png and turn 2 writes it again. Open on turn 1's row then answered "This file changed since this
+  // run" and opened nothing, because the redesigned row handed the recorded hash to Open for every file (review before
+  // 3.3.0). Before the redesign only a website and a declared output stood for their bytes; a file the run changed and
+  // a picture it only looked at opened as they are now.
+  const run = recorded(), receipt = JSON.parse(run.receipt);
+  receipt.changes = [
+    { path: "site\\index.html", sha256: hash, operation: "write" }, // the verified website, written by this run
+    { path: "chart.png", sha256: hash, operation: "write" }, // changed, and declared as an output below
+    { path: "docs\\page.html", sha256: hash, operation: "write" }, // changed only
+    { path: "screenshots/shot.png", sha256: hash, operation: "browser" }, // the browser's own evidence
+  ];
+  receipt.artifacts = [
+    { path: "chart.png", sha256: hash, bytes: 10, producer: "write_file" },
+    { path: "report.pdf", sha256: hash, bytes: 10, producer: "run_command" }, // declared, with no change of it recorded
+    { path: "screenshots/shot.png", sha256: hash, bytes: 10, producer: "browser" },
+  ];
+  receipt.viewed = [{ path: "reference.png", sha256: hash }];
+  assert.deepEqual([...recordedOpenPaths(run, receipt)].sort(), ["report.pdf", "site/index.html"]);
+  receipt.changes = [];
+  assert.deepEqual([...recordedOpenPaths(run, receipt)].sort(), ["chart.png", "report.pdf", "screenshots/shot.png", "site/index.html"],
+    "with no change of them recorded, the declared outputs stand for their bytes");
+  assert.deepEqual([...recordedOpenPaths({ ...run, status: "failed" }, receipt)].sort(), ["chart.png", "report.pdf", "screenshots/shot.png"],
+    "a run that did not complete advertises no website");
+
+  // app/RunReceiptView.tsx has no component harness here, so this pins its wiring at the source: the row's review
+  // button gets the target with its hash, and Open gets the hash only for a path the rule names.
+  const view = readFileSync(new URL("../app/RunReceiptView.tsx", import.meta.url), "utf8");
+  assert.match(view, /onClick=\{\(\) => open\(target\)\}/);
+  assert.match(view, /<OpenFileButton target=\{recorded \? target : \{ \.\.\.target, sha256: undefined \}\}/);
+  assert.match(view, /const recorded = recordedOpenPaths\(run, receipt\);/);
+  assert.equal(view.match(/recorded\.has\(path\)/g)?.length, 2, "the output rows and the reference rows both ask the rule");
 });
 
 test("real worker file and parent verification survive conversation reload; explicit open refuses changed bytes", async () => {
