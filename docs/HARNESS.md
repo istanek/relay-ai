@@ -766,7 +766,8 @@ coordinator, its workers and a designated code reviewer: `codingReviewApplicabil
 `lib/review/reviewApplicability.ts`), where code is judged by the coordinator's source review and by checks; the
 conversation has read content from a connected Google account (`hasGoogleSources`), which is never sent out; the run's
 only evidence is screen images, or pictures the user attached or the run opened with `view_image`
-(`screenReviewApplicability`); the answer is the closing turn of verified work; or the
+(`screenReviewApplicability`); the run did nothing but schedule a task the user confirmed on its card, so its answer
+is only the notice of that (`scheduledTaskApplicability`); the answer is the closing turn of verified work; or the
 completion decision did not accept the answer, since the review comes after `completed`.
 
 ## 13. Finding out what a run did

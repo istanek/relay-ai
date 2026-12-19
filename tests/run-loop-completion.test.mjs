@@ -11,6 +11,7 @@ import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/team/bots.ts";
 import { RunProgress } from "../lib/agent/runProgress.ts";
 import { evaluateFinalAnswer, runResumeVerification } from "../lib/agent/runLoopCompletion.ts";
+import { recordRunCall } from "../lib/agent/runLoopDispatch.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/review/artifactRegistry.ts";
@@ -561,6 +562,68 @@ test("the notice of a task the user confirmed is not sent to the final review; a
     const other = run(state, result), before = jev.requests.length;
     await evaluateFinalAnswer(other.deps, other.round(NOTICE));
     assert.equal(jev.requests.length, before + 1, state); assert.equal(buildReceipt(other.ctx.runId).jevReview, undefined);
+  }
+  // Owner's decision of 2026-12-19: the notice excuses a run only when scheduling is all it did. A run that also
+  // searched, or whose other action failed, has results Jev can read, and its answer is reviewed as any other.
+  const confirmed = id => run("done", { status: "created", approved: true, task: { id, name: "Kolik je hodin" } });
+  for (const [label, name, state, result] of [["a search beside it", "web_search", "done", { results: [] }], ["a failed read beside it", "read_file", "error", { error: "No such file." }],
+    // Every other kind of work is a result Jev can read: a command, a file the run wrote, what a teammate returned, and
+    // a call the user cut short with a message of their own.
+    ["a command beside it", "run_command", "done", { exitCode: 0, stdout: "12:04" }],
+    ["a file written beside it", "write_file", "done", { path: "cas.txt", sha256: "b".repeat(64) }],
+    ["a teammate's work beside it", "delegate_tasks", "done", { workers: [{ title: "Kolik je hodin", status: "completed", answer: "Je 12:04." }] }],
+    ["a search the user cut short beside it", "web_search", "stopped", { error: "Interrupted by a new message.", cancelled: true }],
+    // A call that failed is read by its state, whatever its name: a plan the app refused is an error Jev can read, not bookkeeping.
+    ["a plan that was refused beside it", "update_plan", "error", { error: "Only one plan step can be in progress.", cancelled: false }]]) {
+    const other = confirmed(label), before = jev.requests.length;
+    addMessage(other.conversation.id, "tool", JSON.stringify(result), { runId: other.ctx.runId, name, state });
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, before + 1, label); assert.equal(buildReceipt(other.ctx.runId).jevReview, undefined, label);
+  }
+  // The run's own bookkeeping is not other work: a plan kept while scheduling leaves the notice as it was. Neither is a
+  // schedule of the same run that was declined before the one that was confirmed.
+  for (const [label, name, state, result] of [["a plan beside it", "update_plan", "done", { ok: true }], ["a declined schedule beside it", "schedule_task", "error", { error: "The user declined this schedule." }],
+    // Nor are the steps the run records itself (RUN_RECORDS): a response cut off at the limit that it recovered from, and
+    // Jev's review of an earlier answer of this run, which a message the user added meanwhile made the run answer again.
+    ["a recovered response beside it", "recover_output", "done", { detail: "The answer was cut off at the response limit.", instruction: "Continue exactly where it stopped.", noActionExecuted: true }],
+    ["a review of an earlier answer beside it", "review_answer", "warning", { status: "uncertain", detail: "Jev could not verify the answer.", decisions: {}, superseded_by_user_message: true }]]) {
+    const other = confirmed(label), before = jev.requests.length;
+    addMessage(other.conversation.id, "tool", JSON.stringify(result), { runId: other.ctx.runId, name, state });
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, before, label);
+    assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, { applicability: "not_applicable", reason: "scheduled_task" }, label);
+  }
+  // Every interactive turn of a chat that shares a screen or a Chrome tab opens with a frame the app takes itself
+  // (lib/agent/llm.ts). The bot did not ask for it: with it counted as other work, no notice in such a chat was excused.
+  // A look the bot takes itself is its work, and so is the app's frame when it failed.
+  const look = (s, state, own) => {
+    // The app's frame as the run records it: a call of its own (recordRunCall), whose id the result row carries.
+    const toolCallId = own ? recordRunCall(s.ctx, s.speaker, "screen_context", "view_shared_screen").id : "call_1";
+    const result = state === "done" ? { frame_id: "frame-one" } : { error: "The shared window was closed." };
+    const row = addMessage(s.conversation.id, "tool", JSON.stringify(result), { runId: s.ctx.runId, name: "view_shared_screen", state, toolCallId });
+    if (state === "done") addAttachment(row.id, { name: "synthetic-screen.webp", ...PIXELS });
+  };
+  const looks = [["the app's opening frame", "done", true, true], ["a look the bot took", "done", false, false], ["an opening frame that failed", "error", true, false]];
+  for (const [label, state, own, excused] of looks) {
+    const other = confirmed(label), before = jev.requests.length;
+    look(other, state, own);
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, excused ? before : before + 1, label);
+    assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, excused ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined, label);
+  }
+  // In a chat that has a contract whose checks are stale the harness verifies by itself before the review
+  // (dispatchVerification in lib/agent/runLoopCompletion.ts). That checks the chat's earlier work: the run only scheduled.
+  // A verification the bot calls is its work, and so is the harness's own when it failed.
+  const checks = [["the harness's own verification", "done", "verify", true], ["its verification on Continue", "done", "resume_verify", true],
+    ["a verification the bot called", "done", null, false], ["the harness's verification that failed", "error", "verify", false]];
+  for (const [label, state, kind, excused] of checks) {
+    const other = confirmed(label), before = jev.requests.length;
+    const toolCallId = kind ? recordRunCall(other.ctx, other.speaker, kind, "verify_task", label).id : "call_2";
+    addMessage(other.conversation.id, "tool", JSON.stringify(state === "done" ? { passed: true, results: [] } : { error: "The checks could not run." }),
+      { runId: other.ctx.runId, name: "verify_task", state, toolCallId });
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, excused ? before : before + 1, label);
+    assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, excused ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined, label);
   }
 });
 
