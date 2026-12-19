@@ -8,6 +8,22 @@ export type RoutingDecision = "transfer" | "stay" | "cancel";
  */
 export const ROUTING_WAIT_MS = 4 * 60_000;
 
+/** The seconds after which the card under the message box counts them: a shorter wait is not worth a number. */
+export const ROUTING_COUNTED_AFTER_S = 5;
+
+/**
+ * What the card under the message box says `seconds` after the routing question went out (app/RoutingProgress.tsx): a
+ * heading, and under it what is happening. Routing is a preflight, so the second line also says that the draft is kept
+ * and that the task has not started.
+ */
+export function routingProgressText(seconds: number): { heading: string; detail: string } {
+  return {
+    heading: "Choosing who handles this task…",
+    detail: seconds >= ROUTING_COUNTED_AFTER_S ? `Waiting for the routing service · ${seconds}s. Your task has not started yet.`
+      : "Checking the available team. Your draft is saved.",
+  };
+}
+
 /**
  * Confirm a change of assigned bot, and a coding team that another bot would lead (`leadBotId`, its coordinator). In the
  * chat of the bot that is to write the code the assigned bot stays the same, but the coordinator would plan first and

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { needsRoutingConfirmation, routingDecisionGate } from "../lib/client/routingConfirmation.ts";
+import { needsRoutingConfirmation, routingDecisionGate, routingProgressText } from "../lib/client/routingConfirmation.ts";
 
 test("a different assigned bot requires a user choice", () => {
   assert.equal(needsRoutingConfirmation("spark", "einstein"), true);
@@ -47,4 +47,20 @@ test("what routing has to say stands under the message box whenever there is som
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /setCodingRoutingNotice\("Routing cancelled\. Your message is still in the composer\."\);/);
   assert.match(page, /\{codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">\{codingRoutingNotice\}<\/p>\}/);
+});
+test("the routing card says that it checks the team, and from five seconds how long it has waited", () => {
+  // The words the card had in its component (app/RoutingProgress.tsx since 2.2.0), now in a function a test can read.
+  const heading = "Choosing who handles this task…";
+  for (const seconds of [0, 1, 4]) {
+    assert.deepEqual(routingProgressText(seconds), { heading, detail: "Checking the available team. Your draft is saved." });
+  }
+  for (const seconds of [5, 7, 8, 60, 239]) {
+    assert.deepEqual(routingProgressText(seconds), { heading, detail: `Waiting for the routing service · ${seconds}s. Your task has not started yet.` });
+  }
+  // The component has no harness here: that it shows both lines as one status, beside its Cancel, is read at the source.
+  const card = readFileSync(new URL("../app/RoutingProgress.tsx", import.meta.url), "utf8");
+  assert.match(card, /const \{ heading, detail \} = routingProgressText\(seconds\);/);
+  assert.match(card, /<div role="status"><strong>\{heading\}<\/strong><span>\{detail\}<\/span><\/div>\s*<button type="button" className="sp-btn" onClick=\{onCancel\}>Cancel routing<\/button>/);
+  const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /\{routingChecking && <RoutingProgress onCancel=\{cancelRouting\} \/>\}/);
 });
