@@ -89,7 +89,7 @@ function SessionFiles({ runId, changes, onReviewFile }: { runId: string | null; 
       onClick={() => onReviewFile({ kind: "file", path: file.path, root: file.root, runId: file.runId, changeId: file.changeId, view: "changes" })}>
       <span>{file.path}<small>{file.label}{file.author ? ` · ${file.author}` : ""}</small></span>
     </button>)}
-    {more > 0 && <p className="sp-session-muted">+{more} more in Files</p>}
+    {more > 0 && <p className="sp-session-muted">+{more} more in the Files tab</p>}
   </>;
 }
 

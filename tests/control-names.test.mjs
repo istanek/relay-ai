@@ -36,8 +36,9 @@ const shareEntry = () => /<button type="button" aria-label="([^"]+)" onClick=\{\
 test("the Session panel sends to a tab the task panel has", () => {
   const tabs = taskTabs();
   assert.deepEqual(Object.keys(tabs), ["team", "browser", "code"], "the tabs were not read from app/TaskPanel.tsx");
-  // The files of a task beyond the twelve the panel lists are in the tab that shows files.
-  assert.equal(/\+\{more\} more in ([^<]+)</.exec(said("app/SessionPanel.tsx"))?.[1], tabs.code);
+  // The files of a task beyond the twelve the panel lists are in the tab that shows files. The line stands under the
+  // panel's own heading "Files", so it says that it means the tab.
+  assert.equal(/\+\{more\} more in the ([^<]+) tab</.exec(said("app/SessionPanel.tsx"))?.[1], tabs.code);
 });
 
 test("Settings names the switch over unattended work by the buttons the Tasks panel has", () => {
