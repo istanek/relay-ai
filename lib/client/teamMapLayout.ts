@@ -4,7 +4,8 @@ import type { BotIdentity } from "../team/botTypes";
 
 export type Lane = "assignment" | "result" | "context" | "handoff";
 export type Link = Omit<TeamActivityEdge, "kind"> & { kind: Lane };
-type Point = { x: number; y: number; row: number; column: number; portraitScale: number; width: number };
+/** `labels` is the height of the text under the portrait: an arrow below the card starts or ends under it. */
+type Point = { x: number; y: number; row: number; column: number; portraitScale: number; width: number; labels: number };
 const RADIUS = 27, LABELS = 9 + 20 + 18, CLEARANCE = 8;
 const MIN_ROW = 151, MAX_ROW = 240;
 const previous = (id: string) => "previous:" + id;
@@ -106,7 +107,7 @@ export function teamMapLayout(data: TeamMapSnapshot, width: number, availableHei
       x: width / 2 + (j - (row.length - 1) / 2) * gap,
       y: firstY + i * pitch,
       width: Math.max(1, Math.min(188, gap - 8)),
-      row: i, column: j, portraitScale,
+      row: i, column: j, portraitScale, labels: LABELS,
     }));
   });
   return { points, height, portraitScale };
@@ -143,8 +144,8 @@ export function teamCurve(from: Point, to: Point, width: number, lane: number) {
     const high = from.y - gap - 10 + lane * 2.5;
     return `M${from.x + lane * 7} ${from.y - gap} V${high} H${to.x + lane * 7} V${to.y - gap}`;
   }
-  const start = from.y + (dy > 0 ? gap + LABELS : -gap);
-  const end = to.y + (dy > 0 ? -gap : gap + LABELS);
+  const start = from.y + (dy > 0 ? gap + from.labels : -gap);
+  const end = to.y + (dy > 0 ? -gap : gap + to.labels);
   if (Math.abs(from.row - to.row) === 1) {
     const spread = Math.sign(dx) * 11;
     const x1 = from.x + lane * 10 + spread, x2 = to.x + lane * 10 - spread;
