@@ -45,8 +45,9 @@ writeFileSync(join(workspace, "orders.json"), JSON.stringify(input, null, 2));
 writeFileSync(join(workspace, "verify.mjs"), checker);
 const hash = value => createHash("sha256").update(value).digest("hex");
 const before = Object.fromEntries(["orders.json", "verify.mjs"].map(name => [name, hash(readFileSync(join(workspace, name)))]));
-const { addMessage, closeDb, createConversation, getAgentState, getRun, listMessages, saveContract, savePlan, saveVerification } = await import("../lib/storage/db.ts");
+const { addMessage, closeDb, createConversation, getAgentState, getRun, listMessages, saveContract } = await import("../lib/storage/db.ts");
 const { beginRun, stopRun } = await import("../lib/agent/runs.ts");
+const { beginTaskInChat } = await import("../lib/team/taskCoordinator.ts");
 const { executeRun } = await import("../lib/agent/execution.ts");
 const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
 const { verificationIsCurrent } = await import("../lib/review/artifactVerification.ts");
@@ -77,7 +78,7 @@ try {
   assert.ok(verificationIsCurrent(conversation.id, workspace));
   if (FOLLOWUP) {
     // As the chat route does for a new message: a fresh task, same conversation.
-    saveContract(conversation.id, null); savePlan(conversation.id, []); saveVerification(conversation.id, null);
+    beginTaskInChat(conversation.id);
     followup = beginRun(conversation.id, workspace, "live", model, 360);
     addMessage(conversation.id, "user", FOLLOWUP_PROMPT, { runId: followup.run.id });
     const followStarted = Date.now(), { answer } = await executeRun(followup, observe(2), { maxRounds: 12 });

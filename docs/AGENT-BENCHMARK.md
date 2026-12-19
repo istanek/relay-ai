@@ -22,6 +22,21 @@ first-page listing of the workspace root. Both require a matching recorded tool
 call; an empty subdirectory, partial page or unrelated error is insufficient.
 The source task does not measure live web retrieval or arbitrary citation accuracy.
 
+A turn after the first is not started the way the app starts a follow-up message. Each
+turn is a new run in the case's one conversation (`scripts/agent-benchmark-worker.mjs`),
+and nothing is cleared between turns. In the app a new message begins a new task in its
+chat: the plan, the contract and the saved verification of the task before it are cleared
+(`beginTaskInChat` in `lib/team/taskCoordinator.ts`; [HARNESS.md](HARNESS.md), section 3).
+The second turn of `cs-followup-edit` therefore starts with the first turn's contract in
+its run context and with that turn's saved verification. With the scripted plan the
+result is the same either way (measured 2026-12-19: completed after three requests, one
+check passed); a real model is sent another run context in that turn than it would be in
+the app. The team suite's worker has the same loop and no case with more than one turn,
+and `approval-persistence` of the reliability suite starts its second run the same way.
+Whether a turn should begin as a message does in the app is an open decision: it changes
+what a report of such a case measures, the task suite's fixture hash would not show the
+change, and any edit of the other two workers changes the fixture hash of their suites.
+
 ## Run without a real provider
 
 ```powershell

@@ -43,6 +43,11 @@ try {
   const conversation = database.createConversation(`Benchmark ${scenario.id}`, "spark");
   const turns = [];
   phase = "execute";
+  // Every turn is a new run in the case's one conversation, and nothing is cleared between turns. The app begins a new
+  // task for a new message (beginTaskInChat in lib/team/taskCoordinator.ts), so a turn after the first starts here with
+  // the contract and the saved verification of the turn before it, which a follow-up message in the app does not have.
+  // Whether it should start as in the app is an open decision, because it changes what a report measures
+  // (docs/AGENT-BENCHMARK.md, under the table of cases).
   for (const [index, turn] of scenario.turns.entries()) {
     activeTurn = turn; step = 0;
     const entry = beginRun(conversation.id, workspace, "bench", process.env.LLM_MODEL, Number(process.env.AGENT_MAX_RUN_SECONDS));

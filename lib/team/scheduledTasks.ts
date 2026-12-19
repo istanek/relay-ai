@@ -1,7 +1,7 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
 import { addMessage, createConversation, db, getConversation, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
-import { continueCarriedReport, lastDeliveredTaskRun, listMessages, saveCarriedReport } from "../storage/db";
+import { continueCarriedReport, lastDeliveredTaskRun, listMessages, listRuns, saveCarriedReport } from "../storage/db";
 import { allowedTaskCommands, forgetTaskCommands, releaseTaskCommands, taskCommandHold } from "../storage/db";
 import { storedFiles } from "../tools/taskCommands";
 import { allowedForTask } from "../tools/untrustedContent";
@@ -11,7 +11,7 @@ import { appendTaskEvent } from "../storage/taskSchema";
 import { operationsForRun } from "../tools/toolOperations";
 import { continuationBrief } from "../review/reviewPresentation";
 import { CONTINUE_PROMPT } from "../agent/continuePrompt";
-import { taskContext } from "./taskCoordinator";
+import { beginTaskInChat, taskContext } from "./taskCoordinator";
 import type { AgentRun } from "../types";
 import { beginRun, stopRun } from "../agent/runs";
 import { executeRun } from "../agent/execution";
@@ -147,7 +147,10 @@ function taskInput(input: Record<string, unknown>, workspace: string) {
  * - Not a chat that is gone, and not one that belongs to another bot than the task's: the occurrence then opens a
  *   chat as any task does, and the task continues there.
  * - Each occurrence is a new task in that chat and not a Continue: Continue shares one task's budget, which a goal
- *   would use up within days. The chat's history, with its compaction, is what carries the work on.
+ *   would use up within days. The chat's history, with its compaction, is what carries the work on. The plan, the
+ *   contract and the saved checks of the task before it do not: the claim starts the occurrence without them, as a
+ *   new message by the user does (beginTaskInChat in lib/team/taskCoordinator.ts). Until 2026-12-18 it kept them, and
+ *   a follow-up that only asked a question was checked against the earlier task's file and ended needing review.
  * - A run nobody watches now has a whole chat before it. What follows for commands is in lib/tools/untrustedContent.ts
  *   (EARLIER_IN_CHAT); the rules for Google content go with the chat as they always did.
  */
@@ -253,6 +256,9 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
     // The run is told when the previous occurrence started, so it can cover the period since then.
     const previous = db().prepare("SELECT r.started FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 1").get(task.id) as { started: number } | undefined;
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
+    // Every occurrence is a new task. In a chat that exists it has the chat's messages before it and not the plan, the
+    // contract and the saved checks of the task that worked there last; a chat this claim opened holds none.
+    beginTaskInChat(conversation.id);
     addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
     const recurring = Boolean(task.cron || task.interval_minutes);
     // What the task last reported, where the user asked for each run to be told (lib/team/lastReport.ts). Read before this
@@ -383,6 +389,12 @@ export const CONTINUE_WAIT_MS = 10 * 60_000;
  * or another scheduled run is working; look again at the next tick, for ten minutes at most. null: count the run as it ended.
  *
  * - Only the occurrence's first run. A continuation is never continued, so an occurrence runs twice at most.
+ * - Only while that run is the newest of its chat, the rule messages queued for a run follow too (eligible in
+ *   lib/agent/queuedContinuations.ts). A Continue continues the chat's newest run (bindRunToTask in
+ *   lib/team/taskCoordinator.ts). A run that started there since has begun a task of its own, by a message of the user's
+ *   or for another task (beginTaskInChat), and the continuation would be an attempt of that task and not of the
+ *   occurrence's; or the user has continued the occurrence already, and it is continued once. Until 2026-12-19 the
+ *   continuation started all the same, as the next attempt of whatever task the chat's newest run belonged to.
  * - Never a run that was stopped, failed or ran out of its budget, and never past an action whose outcome is unknown.
  * - Not while work without the user is paused or its hour is full, not a task the user stopped or paused meanwhile, and
  *   not when a recurring task's next occurrence is already due: that one starts in its place.
@@ -395,6 +407,8 @@ function continuation(task: ScheduledTask, run: AgentRun | null, now: number): "
     const attempt = db().prepare("SELECT attempt_no,parent_run_id FROM task_attempts WHERE run_id=?").get(run.id) as
       { attempt_no: number; parent_run_id: string | null } | undefined;
     if (attempt?.attempt_no !== 1 || attempt.parent_run_id) return null;
+    // The chat has gone on: the run that started there since is another task's, or has continued this one already.
+    if (listRuns(run.conversation_id).at(-1)?.id !== run.id) return null;
     if (operationsForRun(run.id).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state))) return null;
     const autonomy = autonomyState(now), recurring = Boolean(task.cron || task.interval_minutes);
     if (autonomy.paused || autonomy.limitReached || (recurring && (!task.enabled || task.next_run <= now))) return null;

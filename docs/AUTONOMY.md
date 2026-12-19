@@ -579,6 +579,20 @@ the editor of a repeating task (**Continue in one chat**, off by default), or a 
   a goal would use up. The chat's history, with its compaction, carries the work on, and the run's context block
   says that it continues in an existing chat (`scheduledRunInstruction`). The task's instructions are added to the
   chat as a user message for each occurrence.
+- As a new task it starts without the plan, the contract and the saved verification of the task that worked in the
+  chat before it, as a new message by the user does (`beginTaskInChat`, `lib/team/taskCoordinator.ts`;
+  [HARNESS.md](HARNESS.md), section 3). It is checked against its own contract only, and its receipt shows no other.
+  Its model is told no other either: the run's context block, which carries the contract and the plan a run starts
+  with, holds neither, and the earlier task is before the run only as the chat's history. Until 2026-12-18 the claim
+  left the three in place: a follow-up that only asked a question, in a chat whose earlier task had an unmet contract
+  about a file, was told that task's contract and plan as its own in its context block, was checked against that
+  file and ended `needs_review` after three model requests. A task left unfinished in the chat is over once an
+  occurrence starts there: Continue then continues the occurrence, as it continues the newest task after a new
+  message, and the chat no longer shows the earlier plan and contract. The earlier contract stays in
+  `task_contracts`, and in its run's receipt where one was saved. That includes a run the app's end interrupted: at
+  the first tick after a restart the run is marked `interrupted`, and an occurrence that is due in its chat is
+  claimed in the same tick, before the user can press Continue. The claim waits only for a run that is working.
+  Whether it should also wait while the chat's newest run is `interrupted` or `needs_review` is an open decision.
 - The chat is the one the task was scheduled from or last worked in; otherwise the chat of its last run, so a task
   switched over in the editor continues where the chat list shows it. The first occurrence of a task that has none
   opens one. A chat that is gone, or that belongs to another bot than the task's, is not used: the occurrence opens
@@ -744,11 +758,21 @@ started, and Continue, are never counted or held.
   `continueTask` in `lib/team/scheduledTasks.ts`). A scheduled run that stops otherwise stays where it stopped,
   because nobody is there to press Continue. With the setting on, when a task's occurrence has ended `interrupted`
   (the app ended during it) or `needs_review`, the scheduler starts one more run in the same chat: a new attempt of
-  the same task, with the message Continue sends, or with the reviewer's points where Jev held the answer back. It
-  is a scheduled run like the first: nobody answers, outside content is held as before, its requests count against
-  the hourly limit, and it draws on the request allowance of the task it continues. The task records
-  `continued_unattended`.
+  the same task, with the message Continue sends, or with the reviewer's points where Jev held the answer back. As
+  after Continue in a chat, the task's plan and contract stay and its saved checks run again before the model
+  speaks ([HARNESS.md](HARNESS.md), section 7). It is a scheduled run like the first: nobody answers, outside
+  content is held as before, its requests count against the hourly limit, and it draws on the request allowance of
+  the task it continues. The task records `continued_unattended`.
   - Only the occurrence's first run continues. A continuation is never continued, so an occurrence runs twice at most.
+  - Only while that run is the newest of its chat, as messages queued for a run are sent on only while their run is
+    (`eligible`, `lib/agent/queuedContinuations.ts`). Continue continues the chat's newest run. A run that started
+    there since has begun a task of its own, a message of the user's in the task's chat or another task's
+    occurrence in a chat two tasks share (section 6), and the scheduler's run would be an attempt of that task; or
+    the user has continued the occurrence already, by Continue or by messages queued for it, and an occurrence is
+    continued once. In each case nothing starts and the occurrence is counted as its own run ended. Until
+    2026-12-19 the continuation started: after a message of the user's as the second attempt of the user's task,
+    with nobody watching, after another task's occurrence as the second attempt of that one, and after the user's
+    Continue as a third attempt, while the task that was to continue was counted by how that run ended.
   - Never a run that was stopped, that failed or that ran out of its limits, and never past an action whose outcome
     is unknown (an operation still `executing` or `outcome_unknown`).
   - Not while work without the user is paused or its hour is full, not a task the user stops or pauses meanwhile,
