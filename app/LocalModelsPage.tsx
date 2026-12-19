@@ -33,10 +33,10 @@ export default function LocalModelsPage(props: LocalModelsPageProps) {
   if (!props.server) return <p role="status">Checking the local model runtime…</p>;
   return props.server.runtime === "vllm" ? <VllmLocalModels {...props} /> : <LlamaLocalModelsPage {...props} />;
 }
-function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved }: {
+function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved, active = true }: {
   /** null until the user picks a view: Installed when anything is installed or running, else Get models. */
   view: LocalView | null; onView: (view: LocalView) => void;
-  /** Whether Local models is the section shown. Settings keeps it mounted behind the others. */
+  /** Whether Local models is the section shown. Settings keeps it mounted behind the others, and it reads the window facts again each time it is shown. */
   active?: boolean;
   models: OfflineModel[]; scanned: boolean; server: LocalServerView | null; busy: string | null; failure: string | null; scanError: string | null; refreshing: boolean;
   /** A chat runs: the server refuses loads, stops and window changes until it finishes. */
@@ -76,9 +76,12 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
   const changing = Boolean(busy || server?.loading);
   const blocked = running ? "Available when the running chat finishes." : "";
-  // What the window rows depend on: read again when the server starts, stops or changes its window.
+  // What the window rows depend on: read again when the server starts, stops or changes its window, and each time the
+  // section is shown again, because the Local · llama.cpp card under Connections changes the window and the connection
+  // can be removed there. Hidden, the page does not read; the read fills only these facts, never a field being typed.
   const serverKey = JSON.stringify([server?.ours, server?.running, server?.model, server?.loading, server?.launchedContext, server?.contextTokens]);
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     fetch("/api/local-models/window", { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json();
@@ -86,7 +89,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
       setFacts(data.window); setFactsError(""); setConnected(typeof data.connection === "boolean" ? data.connection : null);
     }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
     return () => controller.abort();
-  }, [serverKey, factsRevision]);
+  }, [serverKey, factsRevision, active]);
   // Measured once per model that starts serving; the page opens again after the chats that change it.
   const servingModel = server?.ours && server.running && !server.loading ? server.model : null;
   useEffect(() => {

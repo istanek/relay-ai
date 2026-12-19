@@ -36,6 +36,8 @@ saves or discards them. Independent section saves can succeed or fail separately
 mounted again when the user comes back to it, so one that reads its own data takes an `active` prop from
 `AgentSettings` and reads when it is shown: MCP servers, Skills and Identity & memory on every return, because
 their read never touches a draft; Google Workspace, Voice and Obsidian again only until a read has succeeded.
+Local models is built by `app/page.tsx`, which hands `AgentSettings` a function of `active` for it; the page reads
+the server context window facts (`/api/local-models/window`) on every return, and they fill no field being typed.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
