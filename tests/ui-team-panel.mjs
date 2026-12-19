@@ -62,11 +62,20 @@ try {
   const sessionToken = await app.evaluate(() => globalThis.__sparkChatHttpSession.token);
   let mode = 'real', polls = 0;
   const transfers = [];
+  // What the synthetic agents run on. Picaso's name fits a card and Mia's is longer than any card, so it must be cut.
+  // Einstein is a retrieved source, no run, and has no model. The task's own run keeps what the app recorded for it
+  // (`recorded`), and so does a synthetic run that is added later. The label is the one of teamModelLabel
+  // (lib/client/teamActivityPresentation.ts), which the card of the map, its details and the Session panel all use.
+  const models = { picaso: { model: 'glm-5.3-flash', connection: 'GB300' },
+    mia: { model: 'nvidia/nemotron-3-super-120b-a12b-instruct-q8_0', connection: 'Local llama.cpp on this computer' } };
+  const modelLabel = run => [run.model, run.connection].filter(Boolean).join(' · ');
+  let recorded = '';
   await page.route('**/api/runs/*/activity', async route => {
     polls++;
     if (mode === 'error') return route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } });
     const response = await route.fetch({ headers: { ...route.request().headers(), 'x-spark-desktop-session': sessionToken } });
     const data = await response.json();
+    if (data.nodes?.[0]) recorded = modelLabel(data.nodes[0]);
     if (mode === 'return' && data.nodes) {
       const spark = { id: 'spark', name: 'Spark', avatar: 'S', color: '#8bceb3' };
       const mia = { id: 'mia', name: 'Mia', avatar: 'M', color: '#aa88ff' };
@@ -81,6 +90,8 @@ try {
       const worker = (id, name, role, status, state, avatar, color) => ({ ...rootNode, id, runId: id, bot: { id, name, avatar, color }, role, status, state, detail: id === 'mia' ? 'Connecting tasks, filters, and storage. Working from the shared design and storage guidance.' : 'Recorded activity for the layout fixture.', task: 'Build a simple task list app.' });
       data.title = 'Task list · build'; data.phase = 'work';
       data.nodes = [rootNode, worker('picaso', 'Picaso', 'UI design', 'Design shared', 'completed', '♧', '#d9b058'), worker('mia', 'Mia', 'Implementation', 'Building app', 'working', 'M', '#b49af9'), worker('einstein', 'Einstein', 'From another chat', 'Context retrieved', 'source', 'E', '#9b9ba6')];
+      Object.assign(data.nodes[1], models.picaso); Object.assign(data.nodes[2], models.mia);
+      delete data.nodes[3].model; delete data.nodes[3].connection;
       data.edges = [{ id: 'a', from: data.runId, to: 'picaso', kind: 'assignment', label: 'Assigned task' }, { id: 'b', from: data.runId, to: 'mia', kind: 'assignment', label: 'Assigned task' }, { id: 'c', from: 'picaso', to: 'mia', kind: 'context', label: 'Context retrieved' }, { id: 'd', from: 'einstein', to: 'mia', kind: 'context', label: 'Context retrieved' }];
       data.edges[2].signals = transfers;
       if (mode === 'recorded') {
@@ -127,9 +138,21 @@ try {
     assert.equal(await byTask.getAttribute('aria-pressed'), String(!grouped));
     assert.equal(await byAgent.getAttribute('aria-pressed'), String(grouped));
   };
+  // A card of the map names the model its agent runs on, on the card itself (owner's word of 2026-12-19; before the
+  // redesign the card had the line, the redesign kept it only in the details of the selected card). The line is cut
+  // where the card ends: no tooltip holds the rest, the details and the Session panel have the whole name.
+  const card = bot => map.locator(`.sp-team-node[data-bot-id="${bot}"]`);
+  const modelOf = bot => card(bot).locator('.sp-team-model');
+  const modelLine = bot => modelOf(bot).evaluate(line => {
+    const box = line.getBoundingClientRect(), own = line.closest('.sp-team-node').getBoundingClientRect();
+    return { cut: line.scrollWidth > line.clientWidth, overflow: getComputedStyle(line).textOverflow,
+      inside: box.left >= own.left - 1 && box.right <= own.right + 1, tooltip: !!line.closest('[title]') };
+  });
   await map.locator('.sp-team-node').first().waitFor();
   await assertGrouping(false);
   assert.equal(await map.locator('.sp-team-node').count(), 1); checks.push('send opens Team with the real single owner');
+  assert.ok(recorded, 'the real run recorded the model it was started with');
+  assert.equal(await map.locator('.sp-team-node .sp-team-model').innerText(), recorded, 'the single owner\'s card names the model of its run');
   await browser.click(); await page.getByText('When the agent opens a page, its live view will appear here.').waitFor();
   await browser.press('ArrowRight'); assert.equal(await code.getAttribute('aria-selected'), 'true'); await code.press('Home'); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('keyboard tab navigation');
   // Observe insertions so a short animation cannot disappear between two Playwright reads.
@@ -166,7 +189,17 @@ try {
   assert.equal(await map.locator('.sp-team-connections > path[data-related="true"]').count(), 3, 'selecting Mia highlights one assignment and two sources');
   const connections = details.getByRole('group', { name: 'Connections for Mia' });
   assert.equal(await connections.getByRole('button').count(), 3);
-  await capture('team-wide'); checks.push('synthetic collaboration map and selected context sources');
+  assert.equal(await card('picaso').getAttribute('aria-pressed'), 'false');
+  assert.equal(await modelOf('picaso').innerText(), modelLabel(models.picaso), 'a card that is not selected names its model');
+  assert.equal(await modelOf('mia').innerText(), modelLabel(models.mia));
+  assert.equal(await modelOf('spark').innerText(), recorded, 'the task\'s own card names the model its run recorded');
+  assert.equal(await modelOf('einstein').count(), 0, 'a retrieved source is no run: its card has no line for a model and no placeholder');
+  assert.equal(await card('picaso').getAttribute('aria-label'), `Picaso, UI design, Design shared, ${modelLabel(models.picaso)}`, 'the card\'s name for a screen reader ends with its model');
+  assert.equal(await card('einstein').getAttribute('aria-label'), 'Einstein, From another chat, Context retrieved');
+  assert.deepEqual(await modelLine('mia'), { cut: true, overflow: 'ellipsis', inside: true, tooltip: false }, 'a model name longer than the card is cut with an ellipsis inside the card');
+  assert.equal((await modelLine('picaso')).cut, false, 'a name that fits is shown whole');
+  assert.equal(await details.locator('[data-team-model]').innerText(), `Model: ${modelLabel(models.mia)}`, 'the details of the selected card keep the whole name');
+  await capture('team-wide'); checks.push('synthetic collaboration map and selected context sources', 'each card names its model, a long name is cut, a source has none');
   const initial = await seen();
   assert.equal(initial.filter(id => id === 'c').length, 1, 'Picaso sharing the design with Mia animates the new connection once');
   await signals.first().waitFor({ state: 'detached' });
@@ -192,6 +225,7 @@ try {
   await replay.click();
   await map.locator('.sp-team-signal[data-link="a"]').waitFor({ state: 'attached' });
   assert.match(await page.locator('.sp-team-current').innerText(), /Spark → Picaso/);
+  assert.equal(await map.locator('.sp-team-model').count(), 3, 'the three agents\' cards keep their model lines while the transfers replay');
   await map.locator('.sp-team-signal[data-link="c"]').waitFor({ state: 'attached' });
   await page.getByRole('button', { name: 'Stop replay' }).click();
   assert.equal(await signals.count(), 0);
@@ -200,6 +234,8 @@ try {
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   assert.match(await page.locator('.sp-team-current').innerText(), /Picaso → Mia/);
   assert.equal(await signals.count(), 0, 'stepping shows the selected route without animation');
+  assert.deepEqual(await map.locator('.sp-team-model').allInnerTexts(), [recorded, modelLabel(models.picaso), modelLabel(models.mia)], 'and while they are stepped through');
+  await capture('team-step-through');
   await page.getByRole('button', { name: 'Finish', exact: true }).click();
   await browser.click(); mode = 'return'; await team.click();
   await map.locator('.sp-map-before').waitFor();
@@ -239,6 +275,10 @@ try {
   assert.equal(await page.locator('.sp-team-node').count(), 4, 'limit recovery reuses the existing agent card');
   assert.equal(await page.locator('[data-agent-id="agent:picaso-retry"]').count(), 0);
   assert.equal(await page.locator('[data-agent-id="agent:picaso"]').getAttribute('aria-pressed'), 'true', 'selection survives recovery');
+  // The run that hit the limit ran on Picaso's model; its recovery runs on the model the task's own run recorded.
+  // The bot's one card names the model of the run that works now.
+  assert.notEqual(recorded, modelLabel(models.picaso));
+  assert.equal(await modelOf('picaso').innerText(), recorded, 'a card of several runs names the model of the run it shows');
   // Both runs of the bot stay inspectable as assignments of its one card: the one that hit the limit and its recovery.
   const assignments = details.locator('.sp-team-assignments[aria-label="Assignments for Picaso"]');
   await assignments.getByRole('heading', { name: 'Assignments (2)', exact: true }).waitFor();
@@ -259,6 +299,12 @@ try {
     const boxes = await nodes.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
     assert.ok(boxes.every((box, i) => boxes.slice(i + 1).every(other =>
       box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top)), 'agent cards must not overlap');
+    // In either grouping each agent's card names its model and the source's card has none. By task Mia has two cards,
+    // each with the model of its own run; By agent her one card names the model of the run that still works.
+    assert.equal(await map.locator('.sp-team-node:not(.source) .sp-team-model').count(), grouped ? 3 : 4);
+    assert.equal(await map.locator('.sp-team-node.source .sp-team-model').count(), 0);
+    assert.deepEqual((await miaNodes.locator('.sp-team-model').allInnerTexts()).sort(),
+      (grouped ? [modelLabel(models.mia)] : [recorded, modelLabel(models.mia)]).sort());
     const curves = await links.evaluateAll(paths => paths.map(path => path.getAttribute('d')));
     assert.equal(curves.length, grouped ? 6 : 7, 'only the two equivalent context routes merge');
     assert.equal(new Set(curves).size, curves.length, 'every distinct transfer has its own curve');
@@ -311,6 +357,8 @@ try {
   await page.locator('[data-agent-id="agent:picaso"]').click(); await assertSelectedVisible('Picaso');
   await page.locator('[data-agent-id="agent:mia"]').click(); await assertSelectedVisible('Mia');
   assert.ok(await overview.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'scrolling map fits 390px');
+  assert.deepEqual(await modelLine('mia'), { cut: true, overflow: 'ellipsis', inside: true, tooltip: false }, 'the long model name is cut inside its narrower card at 390px');
+  assert.equal(await modelOf('picaso').innerText(), modelLabel(models.picaso));
   await capture('team-narrow'); checks.push('390px layout');
   await resize(1680, 1100); mode = 'real'; await browser.click();
   assert.ok(stream, 'real fake model request arrived');
@@ -333,6 +381,14 @@ try {
   // tasks included; the closed Team view must then leave nothing behind that still asks for the activity.
   const session = page.getByRole('complementary', { name: 'Session', exact: true });
   await session.waitFor();
+  // Session lists the task's teammates, each with its model. Its next reading gets the synthetic team once more, only
+  // while it is looked at here: its line of a teammate names the model as that teammate's card on the map did.
+  mode = 'team';
+  for (const bot of ['picaso', 'mia']) {
+    assert.equal(await session.locator(`.sp-session-mate[data-bot-id="${bot}"] em`).innerText(), modelLabel(models[bot]), 'Session names a teammate\'s model as its card on the map does');
+  }
+  await capture('session-team-models'); checks.push('Session and the map name the same model for a teammate');
+  mode = 'real';
   await session.getByRole('button', { name: 'Hide session panel', exact: true }).click(); await session.waitFor({ state: 'detached' });
   await page.waitForTimeout(400); const before = polls; await page.waitForTimeout(2400); assert.equal(polls, before); checks.push('manual close stays closed and stops polling');
   await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.waitFor();
