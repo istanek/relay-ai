@@ -86,6 +86,20 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   of the two, and both go to Settings → Identity & memory, where Restore puts them back. It is the first request
   Relay sends to a model by itself: it counts toward the hourly limit of work without you, waits behind your chats,
   and never asks a model that would have to load first. How well a given model does this has not been measured.
+- **Forgetting a chat also forgets a note merged from its notes.** A note made of two notes from different chats
+  kept only the newer chat as its source. Deleting the other chat with **Also forget what was learned here** removed
+  that chat's own note and left its sentences in the merged one: in the bot's memory, in the memory files, in a copy
+  in the project's shared knowledge and in the backups. A merged note now has every chat it came from on record,
+  and forgetting any of them removes it, also from the backups when you remove the chat from them. That holds after
+  the note was rewritten too, also by you in Settings → Identity & memory, because nothing says how much of the
+  merged text the new words keep; the delete dialog counts the note before anything is removed. What the other
+  chats taught is not lost with it: their own notes return from Settings → Identity & memory to the bot's notes, or
+  stay in that list while a note of the same name exists or the memory is full. They also stay there when the
+  merged note was changed after the merge, by you or by a later run: returned by themselves they would bring back
+  a sentence the change had corrected, and **Restore** puts each back when you want it. A note merged before this
+  change is found through the notes that were set aside for it; where one of them was restored, deleted from the
+  list or already forgotten, the merged note is not found by that note's chat. The details are in
+  [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
 - **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
   A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
   **This computer**) and what they do are unchanged.

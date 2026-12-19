@@ -185,7 +185,8 @@ makes no model request.
   exists or the scope is full, so it never overwrites anything.
 - **Five notes a pass at most**, repeats first, so one pass cannot empty a memory.
 - **You are told** by a notification that says how many notes and why, and no word of any note.
-- Forgetting what a chat taught, when you delete the chat, also forgets the notes of it that were set aside.
+- Forgetting what a chat taught, when you delete the chat, also forgets the notes of it that were set aside, and a
+  note that was merged from one of its notes (below).
 - The lesson check after a run could already retire a note of the agent's that the run's own evidence
   contradicted, and deleted it. It now sets the note aside the same way, with the reason "what a later run found
   contradicted it", so that this change of memory can be taken back too. That check has its own switch (automatic
@@ -236,6 +237,66 @@ itself from experience**, the switch of the upkeep itself.
 
 Not measured: whether a given model copies sentences word for word often enough for this to merge anything, and
 whether half of the words picks the right pairs. No request to a real model was made for it.
+
+## Forgetting a chat whose note was merged
+
+Deleting a chat with **Also forget what was learned here** promises that nothing it taught can be read again. A note
+has one source chat, and the note made of two took the newer note's. Forgetting the other chat removed that chat's
+own note from the archive and left its sentences in the merged note: in the bot's memory, in the memory files, in a
+copy in the project's shared knowledge and in the backups (review of 2026-12-18).
+
+- **A merged note belongs to every chat it came from.** The chats of both notes are kept on record for the new
+  note, and with them the chats those notes were themselves merged from (`agent_memory_sources` in
+  `lib/storage/db.ts`). The record is by the note, so it holds while the note is set aside and after it is
+  restored, and for as long as the note exists: also after the note is rewritten, because nothing says how much of
+  the merged text the new text keeps. A note that was kept as it was, because it already said it all, holds no word
+  of the other and stays its own chat's.
+- **Also when you rewrote the note yourself.** **Edit** in Settings → Identity & memory keeps the note and its
+  record and makes it your note, with no source chat. Forgetting any of the chats it was merged from still removes
+  it, with the words you typed: a corrected word leaves the chats' sentences in it, and Relay cannot tell that from
+  a note you wrote anew, so in doubt it forgets. The delete dialog counts the note, and names it when it is among
+  the first five, before anything is removed, and a chat deleted without the tick takes nothing along. The notes
+  that were set aside for it then stay set aside (below). A note that was never merged differs: once you rewrote
+  it, it is no chat's, and no chat's deletion removes it (below).
+- **Forgetting any of those chats removes it**: from memory or from the notes set aside, with its copy in the
+  project's shared knowledge, from the memory files, and from every backup the chat is also removed from. The
+  delete dialog counts it for each of its chats. A chat deleted without forgetting is taken off the record, as a
+  note's own source is cleared: what it taught stays.
+- **What the other chats taught comes back, as it was before the merge.** Their own notes were set aside for the
+  merged one and hold no word of the forgotten chat. They return to memory as **Restore** would put them, with
+  their words, dates and source chat, the newest first, and stay set aside while a note of the same name exists or
+  the scope is full. A note that was set aside because another already said it all returns the same way when that
+  other is forgotten with its chat. This happens only when the forgotten note was in use, in memory or through the
+  note it was merged into: a merged note that the upkeep had itself set aside as unused, as a repeat or as
+  contradicted stood for nothing, and the notes behind it stay in the list, where **Restore** still works.
+- **Not after the merged note was changed.** A merged note that was written again after the merge, by you with
+  **Edit** or by a run in a later chat, may have corrected what the notes behind it say, and Relay keeps no copy of
+  what it said before the change. Returned by themselves, those notes would put the corrected sentence back into
+  the bot's memory and its memory files without a word to you. So the merged note is forgotten as it was last
+  written, and the notes behind it stay set aside: the bot's memory then holds nothing of them until you press
+  **Restore**, which puts each back as it was before the merge. This is the same whoever changed the note, also
+  when the chat you forget is the one that did, because an earlier change cannot be told from the last one. Until
+  merged notes were forgotten with their chats, no note that was set aside returned by itself; after a change that
+  is still so. Where a merged note was merged again, a note returns only while every note between it and memory is
+  as the merge wrote it. A changed note is told by its date of change: a note the merge made was written in the
+  moment the others were set aside for it, and a note that was kept as it was is older (`returningNotes` in
+  `lib/storage/db.ts`). A backup the chat is removed from is treated the same, by its own dates.
+- **A run's journal does not list a merged note** among the run's lessons, although the note names a message of that
+  run as its source: a journal written again after the merge would otherwise keep the other chat's sentences.
+- **Notes merged before the record existed** (merging was in the source for one day before it, and in no release)
+  get their record from the archive, once, the first time a version that keeps the record opens the database. A
+  backup made before is cleaned by what its own archive says. A note set aside as merged names the note that stands
+  for it. That note is taken for a merged one when it was written or changed no earlier than the other was set
+  aside: a note kept as it was is older. What the archive cannot tell:
+  - The chat of a note that is no longer set aside, because it was restored, deleted from the list, or forgotten
+    with its chat before this existed. The merged note is not found by that chat and keeps its sentences.
+  - A note that was kept as it was and changed afterwards looks like a merged note that was changed. It is taken
+    for a merged one, so forgetting the chat of the note set aside for it removes it.
+
+What this does not reach, as before: a note that was never merged has one source, the chat that wrote it last. One
+that a later run rewrote under the same name has only that run's chat, and one that you rewrote in Settings has
+none, so forgetting the chat it first came from leaves it, with whatever the new text kept of the old. And what a
+run in another chat was given from memory stays in that chat, where the model may have repeated it.
 
 ## The switch, and what stops it
 
@@ -319,6 +380,7 @@ The tests are in `tests/recorded-moments.test.mjs`, `tests/recorded-moments-swit
 | The upkeep's model step: pairs, the request, what an answer may change | `lib/memory/memoryMerge.ts` |
 | A request the app makes outside a run: its queue class and its record | `lib/team/taskUsageContext.ts` (`withUpkeepUsage`), `lib/team/taskCoordinator.ts` (`upkeep_requests`) |
 | The archive: setting a note aside, restoring, deleting | `lib/memory/agentMemory.ts` (`agent_memory_archive`), `app/MemoryArchive.tsx`, the memory route |
+| What a chat taught and forgetting it, in the database and in a backup; the chats a merged note came from | `lib/storage/db.ts` (`conversationLessons`, `lessonForgets`, `agent_memory_sources`), `lib/storage/dbBackup.ts` (`removalPlan`) |
 | The list and the switch in Settings | `app/SelfAdjustments.tsx`, `app/UnattendedWorkSettings.tsx`; Undo and Forget go through the tasks route, with Pause and Stop everything |
 
 The records are stored with the settings (`self.adjustments`), so every backup holds them. They hold names, levels
@@ -346,3 +408,16 @@ asked about once; an answer that is no JSON and a request the server fails; a no
 five pairs a pass and what the day's rules leave; the switch, the pause and the full hour; a model that would have to
 load, a bot without a model, a working run, a server that is down; another bot's pairs; the tick; the settings route.
 `tests/upkeep-requests.test.mjs`: the record of such a request, its count in the hour, and its place in the queue.
+
+`tests/memory-merge-forget.test.mjs`, through the route that deletes a chat: the merge by a scripted model and the
+older chat forgotten; the older and the newer chat of a merged note; a note merged twice, for each of its three
+chats; what the delete dialog is told; a note kept as it was; the copy in project knowledge and the memory files; a
+run's journal written again after the merge; a merged note set aside, and set aside and restored; a note that
+cannot return over a note of its name or into a full scope; nothing forgotten without the tick, in the app and in a
+backup; a chat deleted without forgetting, and the other chat forgotten after it, with a backup that held both; a
+merged note rewritten later, by a run in another chat and by the user in Settings (a word corrected, and words of
+the user's own); a sentence corrected in the merged note by the user and by a later run, which does not return
+with the notes behind it, in the app and in a backup, and Restore afterwards; a note merged twice with a changed
+note on the way to memory; the chat that made the change forgotten, for a merged note and for a note kept as it
+was; a backup made with the record and one made before it, cleaned and restored; and notes merged before the
+record existed, once and twice, with what cannot be told apart.

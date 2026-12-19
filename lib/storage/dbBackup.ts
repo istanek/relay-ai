@@ -2,7 +2,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync,
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
-import { closeDb, conversationFamily, conversationRowDeletes, db, dbPath, getSetting, setSetting, type SqlStatement } from "./db";
+import { closeDb, conversationFamily, conversationLessons, conversationRowDeletes, db, dbPath, getSetting, lessonForgets, setSetting,
+  type SqlStatement } from "./db";
 import { log } from "../platform/log";
 import { replaceFile } from "../platform/replaceFile";
 import { BACKUP_REMOVAL_PENDING } from "./deletionOutboxSchema";
@@ -305,23 +306,11 @@ function removalPlan(file: string, requests: readonly RemovalRequest[]) {
     // A copy taken before 2026-10-21 has the search index's own secure delete off, and its index would keep the
     // deleted words in the segments VACUUM INTO carries over.
     if (hasTable(handle, "session_fts")) setup.push("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
-    const statements: SqlStatement[] = [];
-    // As the DELETE route does before deleting (lib/memory/agentMemory.ts forgetConversationMemories): with the chat gone,
-    // nothing else would find them.
-    if (forgotten.length && hasTable(handle, "project_knowledge")) {
-      statements.push({ sql: `DELETE FROM project_knowledge WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
-    }
-    if (forgotten.length && hasTable(handle, "agent_memories")) {
-      statements.push({ sql: `DELETE FROM agent_memories WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
-    }
-    if (forgotten.length && hasTable(handle, "agent_memory_archive")) {
-      statements.push({ sql: `DELETE FROM agent_memory_archive WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
-    }
-    if (forgotten.length && hasTable(handle, "agent_procedures")) {
-      statements.push({ sql: `DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
-        JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks(forgotten)}))`, params: forgotten });
-    }
-    statements.push(...conversationRowDeletes(handle, family, true));
+    // What the chats taught is forgotten first, as deleting a chat does it in the live database (deleteConversationRows
+    // in lib/storage/db.ts): with the chat gone, nothing else would find it. It is read from this backup itself. A note
+    // merged from a note of one of the chats is found by the backup's own record, and in a backup made before there
+    // was a record, by what its archive says (conversationLessons).
+    const statements: SqlStatement[] = [...lessonForgets(handle, conversationLessons(handle, forgotten)), ...conversationRowDeletes(handle, family, true)];
     return { family, setup, statements };
   } finally { handle.close(); }
 }

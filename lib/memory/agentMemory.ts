@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "../storage/db";
+import { MEMORY_SCOPE_NOTES, archivedNoteReturns, conversationLessons, db, dbPath, forgetNoteSources, getConversation, getRun, getSetting, lessonCount,
+  lessonForgets, listMessages, listRuns, mergedNotes, recordMergedNote, setSetting, type ConversationLessons, type MessageRow } from "../storage/db";
 import type { AgentMemoryEntry } from "../types";
 import { botToolText } from "../team/botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -91,7 +92,8 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
   const scope = input.scope === "global" ? "global" : scopeFor(workspace);
   const previous = db().prepare("SELECT * FROM agent_memories WHERE bot_id = ? AND scope = ? AND key = ?").get(botId, scope, key) as AgentMemoryEntry | undefined;
   if (previous && input.expectedUpdated !== previous.updated) throw new Error("This memory already exists or changed. List it and pass expected_updated to replace it.");
-  if (!previous && (db().prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id = ? AND scope = ?").get(botId, scope) as { n: number }).n >= 100) throw new Error("This bot's memory scope is full (100 notes). Consolidate or forget older notes first.");
+  const inScope = () => (db().prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id = ? AND scope = ?").get(botId, scope) as { n: number }).n;
+  if (!previous && inScope() >= MEMORY_SCOPE_NOTES) throw new Error("This bot's memory scope is full (100 notes). Consolidate or forget older notes first.");
   const id = previous?.id ?? randomUUID(), now = Math.max(Date.now(), (previous?.updated ?? 0) + 1);
   const message = source ? [...listMessages(source.conversationId)].reverse().find(row => row.role === "user" && (!source.runId || row.run_id === source.runId)) : null;
   db().prepare(`INSERT INTO agent_memories(id, bot_id, scope, key, value, author, source_conversation_id, source_message_id, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -112,44 +114,38 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
  *
  * `source_conversation_id` is `ON DELETE SET NULL`, which is the right default - a memory that outlives the chat it
  * came from is the whole point of having one - but it means the link is gone the moment the chat is. So the count has
- * to be taken before the delete, and the offer to forget made there.
+ * to be taken before the delete, and the offer to forget made there. What counts as taught by a chat is said once, in
+ * the data layer (conversationLessons in lib/storage/db.ts), for this count and for every way of forgetting: a note
+ * merged from a note of the chat is the chat's too, whichever chat its own source names.
  */
 export function conversationMemories(conversationIds: readonly string[]): { id: string; botId: string; key: string }[] {
-  if (!conversationIds.length) return [];
-  const marks = conversationIds.map(() => "?").join(",");
-  const notes = db().prepare(`SELECT id, bot_id, key FROM agent_memories WHERE source_conversation_id IN (${marks}) ORDER BY updated DESC`)
-    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
-  const procedures = db().prepare(`SELECT DISTINCT p.id,p.bot_id,json_extract(v.body,'$.title') AS key FROM agent_procedures p
-    JOIN agent_procedure_versions v ON v.procedure_id=p.id JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks})`)
-    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
-  const shared = db().prepare(`SELECT id,source_bot_id AS bot_id,title AS key FROM project_knowledge
-    WHERE source_conversation_id IN (${marks}) OR source_note_id IN
-      (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks})) ORDER BY updated DESC`)
-    .all(...conversationIds, ...conversationIds) as { id: string; bot_id: string; key: string }[];
-  // Notes the upkeep set aside are still what the chat taught: they are counted, and forgotten with the rest.
-  const aside = db().prepare(`SELECT id, bot_id, key FROM agent_memory_archive WHERE source_conversation_id IN (${marks}) ORDER BY archived DESC`)
-    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
-  return [...notes, ...aside, ...procedures, ...shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
+  const found = conversationLessons(db(), conversationIds);
+  return [...found.notes, ...found.aside, ...found.procedures, ...found.shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
 }
 
-/** Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one. */
+/**
+ * Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one or got one back: where a merged
+ * note goes that is as the merge wrote it, the notes of other chats that were set aside for it return (returningNotes
+ * in lib/storage/db.ts).
+ */
 export function forgetConversationMemories(conversationIds: readonly string[]): number {
-  const found = conversationMemories(conversationIds);
-  if (!found.length) return 0;
-  const marks = conversationIds.map(() => "?").join(",");
-  const shared = db().prepare(`DELETE FROM project_knowledge WHERE source_conversation_id IN (${marks}) OR source_note_id IN
-    (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks}))`).run(...conversationIds, ...conversationIds);
-  const removed = db().prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
-  const aside = db().prepare(`DELETE FROM agent_memory_archive WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
-  const procedures = db().prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
-    JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks}))`).run(...conversationIds);
-  for (const botId of new Set(found.map(row => row.botId))) exportAgentMemories(botId);
-  return Number(removed.changes) + Number(aside.changes) + Number(procedures.changes) + Number(shared.changes);
+  const handle = db();
+  let found: ConversationLessons;
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    found = conversationLessons(handle, conversationIds);
+    for (const { sql, params } of lessonForgets(handle, found)) handle.prepare(sql).run(...params);
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+  const all = [...found.notes, ...found.aside, ...found.procedures, ...found.shared];
+  for (const botId of new Set([...all, ...found.back].map(row => row.bot_id))) exportAgentMemories(botId);
+  return lessonCount(found);
 }
 
 export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {
   const result = db().prepare("DELETE FROM agent_memories WHERE id = ? AND updated = ? AND bot_id = ? AND (scope = 'global' OR scope = ?)").run(id, expectedUpdated, memoryBotId(botId), scopeFor(workspace));
   if (!result.changes) throw new Error("Memory was not found or changed. Refresh before deleting it.");
+  forgetNoteSources(db(), id);
   exportAgentMemories(botId); return { forgotten: id };
 }
 /**
@@ -223,9 +219,13 @@ function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], kept
  * goes to the archive as it was, with the reason "merged" and the id of the note that stands for it now, so Restore
  * brings it back.
  *
- * - `merged.keep`: one of the two already says everything; it stays as it is and only the other is set aside.
+ * - `merged.keep`: one of the two already says everything; it stays as it is and only the other is set aside. It
+ *   holds no text of the other, so it stays its own chat's.
  * - `merged.key` and `merged.value`: a new note of the agent's replaces both. It has the source of the newer of the
- *   two and the date the older was first written.
+ *   two and the date the older was first written. It holds sentences of both, so every chat either came from is put
+ *   on record as a chat it was merged from (recordMergedNote in lib/storage/db.ts): forgetting what any of them
+ *   taught removes it, and the notes of the other chats that were set aside for it return to memory. They stay set
+ *   aside when the new note was written again after the merge: it may have corrected what they say.
  *
  * Null, and nothing changes, when either note is no longer the agent's own note without a copy in project knowledge,
  * was changed since it was read (`updated`), the two are not of one bot and scope, or a third note has the new name.
@@ -253,6 +253,7 @@ export function mergeAgentMemories(first: Pick<AgentMemoryEntry, "id" | "updated
       handle.prepare(`INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
         VALUES (?,?,?,?,?,'agent',?,?,?,?)`)
         .run(id, a.bot_id, a.scope, text.key, text.value, newer.source_conversation_id, newer.source_message_id, Math.min(a.created, b.created), now);
+      recordMergedNote(handle, id, [a, b]);
     }
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
@@ -277,16 +278,11 @@ export function restoreAgentMemory(id: string, workspace: string, botId = "spark
     if (handle.prepare("SELECT 1 FROM agent_memories WHERE bot_id=? AND scope=? AND key=?").get(bot, note.scope, note.key)) {
       throw new Error(`A note named "${note.key}" exists now. Rename or forget it first, then restore this one.`);
     }
-    if ((handle.prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id=? AND scope=?").get(bot, note.scope) as { n: number }).n >= 100) {
+    const inScope = handle.prepare("SELECT count(*) AS n FROM agent_memories WHERE bot_id=? AND scope=?").get(bot, note.scope) as { n: number };
+    if (inScope.n >= MEMORY_SCOPE_NOTES) {
       throw new Error("This bot's memory scope is full (100 notes). Forget a note first, then restore this one.");
     }
-    // A source that is gone since is no source: the columns reference rows that must exist.
-    const there = (table: "conversations" | "messages", row: string | null) => row && handle.prepare(`SELECT 1 FROM ${table} WHERE id=?`).get(row) ? row : null;
-    const chat = there("conversations", note.source_conversation_id), message = chat ? there("messages", note.source_message_id) : null;
-    handle.prepare(`INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`)
-      .run(note.id, note.bot_id, note.scope, note.key, note.value, note.author, chat, message, note.created, note.updated);
-    handle.prepare("DELETE FROM agent_memory_archive WHERE id=?").run(id);
+    for (const { sql, params } of archivedNoteReturns(id)) handle.prepare(sql).run(...params);
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   exportAgentMemories(bot);
@@ -297,6 +293,7 @@ export function discardArchivedMemory(id: string, workspace: string, botId = "sp
   const result = db().prepare("DELETE FROM agent_memory_archive WHERE id=? AND bot_id=? AND (scope='global' OR scope=?)")
     .run(id, memoryBotId(botId), scopeFor(workspace));
   if (!result.changes) throw new Error("This note is no longer set aside. Refresh the list.");
+  forgetNoteSources(db(), id);
   return { discarded: id };
 }
 export function exportAgentMemories(updatedBot = "spark") {
@@ -394,12 +391,16 @@ export function agentJournalMetadata(runId: string, botId: string) {
 export function recordAgentJournal(runId: string) {
   const run = getRun(runId); if (!run || run.status === "running") return;
   const restricted = hasGoogleSources(run.conversation_id);
+  // A note the upkeep merged from the notes of several chats has the source message of one of them, and is not that
+  // run's lesson: it holds sentences of the other chats, which this chat's journal would keep when they are forgotten.
+  const merged = mergedNotes(db());
   for (const botId of runMemoryBots(runId)) {
   const messages = messagesForMemoryBot(runId, botId);
   const request = messages.find(row => row.role === "user")?.content || "";
   const answers = messages.filter(row => row.role === "assistant" && row.state !== "rejected").map(row => row.content).filter(Boolean).join("\n\n");
   const evidence = messages.filter(row => row.role === "tool").map(row => ({ id: row.id, tool: row.name, status: row.state, detail: row.detail }));
-  const lessons = listAgentMemories(run.workspace, "", botId).filter(note => note.source_conversation_id === run.conversation_id && messages.some(row => row.id === note.source_message_id));
+  const lessons = listAgentMemories(run.workspace, "", botId).filter(note => note.source_conversation_id === run.conversation_id
+    && messages.some(row => row.id === note.source_message_id) && !merged.has(note.id));
   // "completed" alone would read as verified: the review's badge travels with the status (e.g. "Jev: not verified").
   const review = runReviewSummary(run)?.label;
   const content = restricted ? agentJournalMetadata(runId, botId) : safeText(`# Run ${runId}\n\nBot: ${botId}\nDate: ${new Date(run.started).toISOString()}\nStatus: ${run.status}${review ? ` · ${review}` : ""}\nWorkspace: ${run.workspace}\nConversation: ${run.conversation_id}\nModel: ${run.model}\n\n## Request\n${request.slice(0, 4000)}\n\n## Recorded answer\n${answers.slice(0, 12000)}\n\n## Observed tool outcomes\n${JSON.stringify({ tools: evidence, error: run.error }, null, 2).slice(0, 10000)}\n\n## Source-linked lessons\n${lessons.map(note => `- ${note.value}`).join("\n") || "No new supported lesson saved."}\n\nHistory records outcomes, including failures and stopped work; it is not proof of success. Lessons are source-linked hypotheses to recheck. Excerpts only; full messages and verification remain in the conversation database.\n`);

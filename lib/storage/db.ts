@@ -434,6 +434,8 @@ export function db(): DatabaseSync {
     );
   `);
   addColumn(handle, "agent_memory_activity", "writes", "TEXT NOT NULL DEFAULT '[]'");
+  // The chats a merged note was merged from; a database from before this record gets it from its archive.
+  migrateNoteSources(handle);
 
   const indexed = handle.prepare("SELECT name FROM sqlite_master WHERE name = 'session_fts'").get();
   handle.exec(`
@@ -696,7 +698,225 @@ export function conversationRowDeletes(handle: DatabaseSync, family: readonly st
   return statements;
 }
 
-const hasToolOperations = (handle: DatabaseSync) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get());
+const hasTable = (handle: DatabaseSync, name: string) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+const hasToolOperations = (handle: DatabaseSync) => hasTable(handle, "tool_operations");
+
+/**
+ * The chats a note was merged from (agent_memory_sources). The note that the memory upkeep's model step makes of two
+ * (mergeAgentMemories in lib/memory/agentMemory.ts) holds sentences of both, and its `source_conversation_id` names
+ * one chat. So every chat of the two notes is on record here, with the chats they were themselves merged from, and
+ * "Delete and forget" of any of them removes the note (conversationLessons). The record is by the note's id, which a
+ * note keeps when it is set aside and when it returns, and it lasts as long as the note: also when the note is
+ * rewritten later, by a run in another chat or by the user in Settings (putAgentMemory keeps the id and replaces
+ * only the note's own source), because nothing says how much of the merged text the new text keeps. So a merged note
+ * that the user rewrote is still forgotten with any of its chats, whereas a note of one chat is no chat's once the
+ * user rewrote it. The notes that were set aside for a rewritten note do not return with its going (returningNotes).
+ * A chat that is deleted without forgetting takes its rows along, as it clears a note's own source: what it taught
+ * stays.
+ *
+ * A database from before the record gets it here, once, in the moment the table is made, from what its archive says
+ * (archivedLineage). Not again: for a note merged since, the record is exact and the archive is not.
+ */
+function migrateNoteSources(handle: DatabaseSync) {
+  if (hasTable(handle, "agent_memory_sources")) return;
+  taskTransaction(handle, () => {
+    // Asked again inside the transaction: another process may have opened the same database in between.
+    if (hasTable(handle, "agent_memory_sources")) return;
+    handle.exec(`CREATE TABLE agent_memory_sources (
+        note_id TEXT NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        PRIMARY KEY (note_id, conversation_id)
+      );
+      CREATE INDEX agent_memory_sources_by_chat ON agent_memory_sources(conversation_id);`);
+    const add = handle.prepare("INSERT OR IGNORE INTO agent_memory_sources(note_id, conversation_id) SELECT ?, id FROM conversations WHERE id=?");
+    for (const [note, chats] of archivedLineage(handle)) for (const chat of chats) add.run(note, chat);
+  });
+}
+
+/**
+ * When the note that stands for a set-aside note `a` (its kept_id) was last written, wherever that note is now: in
+ * memory, or set aside itself. For a query over `agent_memory_archive a`; NULL when that note no longer exists.
+ */
+const KEPT_NOTE_UPDATED = `COALESCE((SELECT updated FROM agent_memories WHERE id=a.kept_id),
+  (SELECT updated FROM agent_memory_archive WHERE id=a.kept_id))`;
+
+/**
+ * What the archive alone says a note was merged from, for data written before the record existed: a database that is
+ * being upgraded, and a backup made before. A note set aside with the reason "merged" names the note that stands for
+ * it (kept_id). Where the merge made a new note, that note holds its sentences and was written in the moment the other
+ * was set aside. Where one of the two already said everything, it was kept as it was: it is older than that moment and
+ * holds no text of the other. A note changed since that moment could be either, and is taken for a merged one: in
+ * doubt, forgetting the chat removes it. What the archive cannot say is the chat of a note that is no longer in it,
+ * because it was restored, deleted there, or forgotten with its chat.
+ */
+function archivedLineage(handle: DatabaseSync): Map<string, Set<string>> {
+  const lineage = new Map<string, Set<string>>();
+  if (!hasTable(handle, "agent_memory_archive")) return lineage;
+  const rows = handle.prepare(`SELECT a.id, a.kept_id, a.source_conversation_id AS chat FROM agent_memory_archive a WHERE a.reason='merged'
+    AND a.archived <= ${KEPT_NOTE_UPDATED}`).all() as { id: string; kept_id: string; chat: string | null }[];
+  const setAsideFor = new Map<string, typeof rows>();
+  for (const row of rows) setAsideFor.set(row.kept_id, [...setAsideFor.get(row.kept_id) ?? [], row]);
+  // A note's chats are those of the notes set aside for it, and theirs in turn: a merged note can be merged again.
+  const chatsOf = (id: string, above: readonly string[]): Set<string> => {
+    const known = lineage.get(id), chats = new Set<string>();
+    if (known || above.includes(id)) return known ?? chats;
+    for (const row of setAsideFor.get(id) ?? []) {
+      if (row.chat) chats.add(row.chat);
+      for (const chat of chatsOf(row.id, [...above, id])) chats.add(chat);
+    }
+    if (setAsideFor.has(id)) lineage.set(id, chats);
+    return chats;
+  };
+  for (const id of setAsideFor.keys()) chatsOf(id, []);
+  return lineage;
+}
+
+/** The notes that were merged from any of these chats: as the record says, or in a file from before it, as its archive says. */
+function mergedFrom(handle: DatabaseSync, conversationIds: readonly string[]): string[] {
+  if (hasTable(handle, "agent_memory_sources")) {
+    return (handle.prepare(`SELECT DISTINCT note_id FROM agent_memory_sources WHERE conversation_id IN (${conversationIds.map(() => "?").join(",")})`)
+      .all(...conversationIds) as { note_id: string }[]).map(row => row.note_id);
+  }
+  const chats = new Set(conversationIds);
+  return [...archivedLineage(handle)].filter(([, from]) => [...from].some(chat => chats.has(chat))).map(([note]) => note);
+}
+
+/**
+ * Puts on record that the new note `id` was merged from these notes: every chat one of them came from, or was itself
+ * merged from, is a chat the new note came from. Inside the caller's transaction.
+ */
+export function recordMergedNote(handle: DatabaseSync, id: string, from: readonly { id: string; source_conversation_id: string | null }[]) {
+  const own = handle.prepare("INSERT OR IGNORE INTO agent_memory_sources(note_id, conversation_id) SELECT ?, id FROM conversations WHERE id=?");
+  const earlier = handle.prepare(`INSERT OR IGNORE INTO agent_memory_sources(note_id, conversation_id)
+    SELECT ?, conversation_id FROM agent_memory_sources WHERE note_id=?`);
+  for (const note of from) {
+    if (note.source_conversation_id) own.run(id, note.source_conversation_id);
+    earlier.run(id, note.id);
+  }
+}
+/** A note that is deleted for good takes its record along. */
+export function forgetNoteSources(handle: DatabaseSync, id: string) {
+  handle.prepare("DELETE FROM agent_memory_sources WHERE note_id=?").run(id);
+}
+/**
+ * The notes on record as merged from chats. Such a note is no single run's lesson, although its source names a message
+ * of one of them: a run's journal does not list it (recordAgentJournal in lib/memory/agentMemory.ts).
+ */
+export function mergedNotes(handle: DatabaseSync): Set<string> {
+  return new Set((handle.prepare("SELECT DISTINCT note_id FROM agent_memory_sources").all() as { note_id: string }[]).map(row => row.note_id));
+}
+
+/** One thing a chat taught, as the delete dialog names it: whose it is and its key or title. */
+export type ConversationLesson = { id: string; bot_id: string; key: string };
+/**
+ * What chats taught: notes in memory, notes the upkeep set aside, learned procedures, and copies in project knowledge.
+ * `back`: the notes that return to memory when those are forgotten (returningNotes).
+ */
+export type ConversationLessons = { notes: ConversationLesson[]; aside: ConversationLesson[]; procedures: ConversationLesson[]; shared: ConversationLesson[];
+  back: ConversationLesson[] };
+
+/**
+ * What these chats taught, found by the chat each thing came from. The link is `ON DELETE SET NULL` in memory, so it is
+ * gone the moment the chat is: this is read before the chat is deleted, for the count the delete dialog shows
+ * (conversationMemories in lib/memory/agentMemory.ts) and for what "Delete and forget" removes (lessonForgets).
+ *
+ * A note is a chat's when it was written in it or merged from a note of it (mergedFrom), in memory or set aside: a
+ * merged note holds sentences of every chat it was merged from. A copy in project knowledge is the chat's when it was
+ * made in it or copied from one of those notes. `handle` is the live database, or a backup being cleaned of the chats
+ * (lib/storage/dbBackup.ts), which may be older than a table; a backup from before notes had a bot (1.0.2) holds Spark's.
+ */
+export function conversationLessons(handle: DatabaseSync, conversationIds: readonly string[]): ConversationLessons {
+  const lessons: ConversationLessons = { notes: [], aside: [], procedures: [], shared: [], back: [] };
+  if (!conversationIds.length) return lessons;
+  const chats = conversationIds.map(() => "?").join(","), merged = JSON.stringify(mergedFrom(handle, conversationIds));
+  const read = (sql: string, ...params: string[]) => (handle.prepare(sql).all(...params) as ConversationLesson[])
+    .map(row => ({ id: row.id, bot_id: row.bot_id, key: row.key }));
+  if (hasTable(handle, "agent_memories")) {
+    lessons.notes = read(`SELECT * FROM agent_memories WHERE source_conversation_id IN (${chats}) OR id IN (SELECT value FROM json_each(?))
+      ORDER BY updated DESC`, ...conversationIds, merged).map(note => ({ ...note, bot_id: note.bot_id ?? "spark" }));
+  }
+  if (hasTable(handle, "agent_memory_archive")) {
+    lessons.aside = read(`SELECT id, bot_id, key FROM agent_memory_archive WHERE source_conversation_id IN (${chats})
+      OR id IN (SELECT value FROM json_each(?)) ORDER BY archived DESC`, ...conversationIds, merged);
+  }
+  if (hasTable(handle, "agent_procedures")) {
+    lessons.procedures = read(`SELECT DISTINCT p.id,p.bot_id,json_extract(v.body,'$.title') AS key FROM agent_procedures p
+      JOIN agent_procedure_versions v ON v.procedure_id=p.id JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${chats})`, ...conversationIds);
+  }
+  if (hasTable(handle, "project_knowledge")) {
+    lessons.shared = read(`SELECT id,source_bot_id AS bot_id,title AS key FROM project_knowledge WHERE source_conversation_id IN (${chats})
+      OR source_note_id IN (SELECT value FROM json_each(?)) ORDER BY updated DESC`, ...conversationIds, JSON.stringify(lessons.notes.map(note => note.id)));
+  }
+  lessons.back = returningNotes(handle, lessons);
+  return lessons;
+}
+
+/**
+ * The notes that return to memory when these lessons are forgotten. A note with the reason "merged" was set aside
+ * because another note stood for it. When that note goes with a chat, what the other chats taught is not lost with
+ * it: their own notes, which hold no text of the forgotten chat, come back where Restore would put them
+ * (archivedNoteReturns), the newest first, and stay set aside otherwise. Only for a note that was in use, in memory
+ * itself or through the note it was merged into: one that was set aside as unused or contradicted stood for nothing.
+ *
+ * And only while the note that stood for it is as it was in the moment the other was set aside, on every step of
+ * that way. A note written again since (putAgentMemory: by the user in Settings or by a run's memory tool) may have
+ * corrected what the notes behind it say, and nothing keeps what it said before. Brought back by themselves they
+ * would put the corrected sentence into the bot's memory again without a word, so they stay set aside, where Restore
+ * is the user's to press. Whoever wrote it again: an earlier change cannot be told from the last one.
+ */
+function returningNotes(handle: DatabaseSync, lessons: Pick<ConversationLessons, "notes" | "aside">): ConversationLesson[] {
+  if ((!lessons.notes.length && !lessons.aside.length) || !hasTable(handle, "agent_memory_archive")) return [];
+  const inMemory = new Set(lessons.notes.map(note => note.id)), setAside = new Set(lessons.aside.map(note => note.id));
+  const gone = JSON.stringify([...inMemory, ...setAside]);
+  // unchanged: the note that stands for this one was not written again after this one was set aside for it. A note the
+  // merge made was written in that moment, and a note kept as it was is older.
+  type SetAsideNote = ConversationLesson & { kept_id: string; unchanged: number | null };
+  const rows = handle.prepare(`SELECT a.id, a.bot_id, a.key, a.kept_id, a.archived >= ${KEPT_NOTE_UPDATED} AS unchanged FROM agent_memory_archive a
+    WHERE a.reason='merged' AND (a.id IN (SELECT value FROM json_each(?)) OR a.kept_id IN (SELECT value FROM json_each(?)))
+    ORDER BY a.updated DESC, a.id`).all(gone, gone) as SetAsideNote[];
+  const forgotten = new Map(rows.filter(row => setAside.has(row.id)).map(row => [row.id, row]));
+  // Whether the note this one was set aside for still stood for it: unchanged, and in memory or itself stood for.
+  const stoodFor = (row: SetAsideNote, above: readonly string[] = []): boolean => Boolean(row.unchanged) && (inMemory.has(row.kept_id)
+    || (forgotten.has(row.kept_id) && !above.includes(row.kept_id) && stoodFor(forgotten.get(row.kept_id)!, [...above, row.kept_id])));
+  return rows.filter(row => !setAside.has(row.id) && stoodFor(row)).map(row => ({ id: row.id, bot_id: row.bot_id, key: row.key }));
+}
+
+/**
+ * Forgetting exactly those, as plain statements for the caller's transaction: on the live database, or on the copy of
+ * a backup that a worker thread rewrites (lib/storage/dbBackup.ts). One list, so that deleting a chat, the memory
+ * module's own forgetting and the cleaning of a backup cannot drift apart. `handle` says whether the file has the
+ * record of merged notes: the record of a note that goes is removed with it.
+ */
+export function lessonForgets(handle: DatabaseSync, lessons: ConversationLessons): SqlStatement[] {
+  const remove = (table: string, rows: readonly ConversationLesson[], column = "id"): SqlStatement[] => rows.length
+    ? [{ sql: `DELETE FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`, params: [JSON.stringify(rows.map(row => row.id))] }] : [];
+  return [...remove("project_knowledge", lessons.shared), ...remove("agent_memories", lessons.notes), ...remove("agent_memory_archive", lessons.aside),
+    ...remove("agent_procedures", lessons.procedures),
+    ...(hasTable(handle, "agent_memory_sources") ? remove("agent_memory_sources", [...lessons.notes, ...lessons.aside], "note_id") : []),
+    ...lessons.back.flatMap(note => archivedNoteReturns(note.id))];
+}
+/** How many things are forgotten. A procedure is one, however many of its versions the chats wrote. */
+export const lessonCount = (lessons: ConversationLessons): number =>
+  lessons.notes.length + lessons.aside.length + new Set(lessons.procedures.map(row => row.id)).size + lessons.shared.length;
+
+/** The most notes a bot keeps in one scope: for one workspace, or for all chats (lib/memory/agentMemory.ts). */
+export const MEMORY_SCOPE_NOTES = 100;
+
+/**
+ * A note that was set aside goes back into memory as it was (restoreAgentMemory in lib/memory/agentMemory.ts), as plain
+ * statements for the caller's transaction. Nothing is overwritten and no scope is overfilled: while a note of its key
+ * exists or its scope is full, neither statement changes anything and the note stays set aside. A source that is gone
+ * since is no source: the columns reference rows that must exist.
+ */
+export function archivedNoteReturns(id: string): SqlStatement[] {
+  return [
+    { sql: `INSERT INTO agent_memories(id,bot_id,scope,key,value,author,source_conversation_id,source_message_id,created,updated)
+      SELECT a.id,a.bot_id,a.scope,a.key,a.value,a.author,c.id,m.id,a.created,a.updated FROM agent_memory_archive a
+      LEFT JOIN conversations c ON c.id=a.source_conversation_id LEFT JOIN messages m ON m.id=a.source_message_id AND c.id IS NOT NULL
+      WHERE a.id=? AND NOT EXISTS (SELECT 1 FROM agent_memories n WHERE n.bot_id=a.bot_id AND n.scope=a.scope AND n.key=a.key)
+        AND (SELECT count(*) FROM agent_memories n WHERE n.bot_id=a.bot_id AND n.scope=a.scope) < ${MEMORY_SCOPE_NOTES}`, params: [id] },
+    { sql: "DELETE FROM agent_memory_archive WHERE id=? AND EXISTS (SELECT 1 FROM agent_memories n WHERE n.id=agent_memory_archive.id)", params: [id] },
+  ];
+}
 
 /** Deletes a chat family from the live database, inside the caller's transaction, refusing evidence still unresolved. */
 export class ConversationDeletionBlocked extends Error {
@@ -774,17 +994,12 @@ function deleteConversationRows(handle: DatabaseSync, family: readonly string[],
   const forgottenBots = new Set<string>(); let forgotten = 0;
   // Source links become NULL when the chat is deleted. Forget inside this same
   // transaction, after validation, and export memory files only after commit.
-  if (options.forgetMemories) for (const member of family) {
-    const bots = handle.prepare("SELECT DISTINCT bot_id FROM agent_memories WHERE source_conversation_id=?").all(member) as { bot_id: string }[];
-    for (const bot of bots) forgottenBots.add(bot.bot_id);
-    forgotten += Number(handle.prepare("DELETE FROM project_knowledge WHERE source_conversation_id=?").run(member).changes);
-    forgotten += Number((handle.prepare(`SELECT count(*) AS n FROM project_knowledge WHERE source_note_id IN
-      (SELECT id FROM agent_memories WHERE source_conversation_id=?)`).get(member) as { n: number }).n);
-    forgotten += Number(handle.prepare("DELETE FROM agent_memories WHERE source_conversation_id=?").run(member).changes);
-    // A note the upkeep set aside is forgotten with the chat it came from, like one that is still in use.
-    forgotten += Number(handle.prepare("DELETE FROM agent_memory_archive WHERE source_conversation_id=?").run(member).changes);
-    forgotten += Number(handle.prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
-      JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id=?)`).run(member).changes);
+  if (options.forgetMemories) {
+    const lessons = conversationLessons(handle, family);
+    // The bots whose notes in use go, or get a note back: their memory files are written again.
+    for (const note of [...lessons.notes, ...lessons.back]) forgottenBots.add(note.bot_id);
+    for (const { sql, params } of lessonForgets(handle, lessons)) handle.prepare(sql).run(...params);
+    forgotten = lessonCount(lessons);
   }
   for (const { sql, params } of conversationRowDeletes(handle, family)) handle.prepare(sql).run(...params);
   return { forgotten, forgottenBots: [...forgottenBots] };
