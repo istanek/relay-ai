@@ -2,7 +2,7 @@ import { getObservation, listAttachments, listMessages, type MessageRow } from "
 import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
 import { REGISTERED_NAMES, toolSpec } from "../tools/toolRegistry";
-import { historyListing, recalled, recalls } from "../tools/recalledResults";
+import { historyListing, historyText, recalled, recalls, type Listing } from "../tools/recalledResults";
 
 /**
  * The registry's word on a tool's result: outsideText "always". A name the registry does not know has it too, like
@@ -23,8 +23,35 @@ const outsideTool = (tool: string): boolean => toolSpec(tool).outsideText === "a
  */
 export const outsideEvidence = (tool: string): boolean => tool !== "browser" && outsideTool(tool);
 
-/** The messages of a chat by their ids, the ids in small letters, in the chat's order. */
-type Chats = (conversationId: string) => ReadonlyMap<string, MessageRow>;
+/**
+ * A chat as it is read here. messages: its messages by their ids, the ids in small letters, in the chat's order.
+ * listing: the chat as history_recall lists it for a query (lib/tools/recalledResults.ts).
+ */
+type Chat = { messages: ReadonlyMap<string, MessageRow>; listing: Listing };
+type Chats = (conversationId: string) => Chat;
+/**
+ * A chat, read from the database once: its messages, and how history_recall lists it for a query. The listing that
+ * was made last is kept, so the pages of one search that a run read one after the other share it.
+ *
+ * - Why one is kept: a listing is the whole chat written out, and a run that paged through its chat ends with a
+ *   result for every page. Made anew for each of them, the listings of a long run in a large chat held the server
+ *   for seconds when the run ended.
+ * - Why only one: a listing can be as large as the chat, and a run can search its chat in hundreds of ways. Kept for
+ *   each query, the listings of 120 searches of a chat of twelve million characters held more than a gigabyte.
+ * - The price: after a result of another search, the chat is listed again for the next page.
+ */
+function readChat(conversationId: string): Chat {
+  const rows = listMessages(conversationId);
+  let last: { query: string } & ReturnType<Listing> | undefined;
+  const listing: Listing = query => {
+    if (last?.query !== query) {
+      const messages = historyListing(rows, listAttachments, query);
+      last = { query, messages, text: historyText(messages) };
+    }
+    return last;
+  };
+  return { messages: new Map(rows.map(row => [row.id.toLowerCase(), row])), listing };
+}
 /**
  * How many recalls of a recall are followed: enough for a result that is read again and again, and a bound on the
  * work for one result, since a page of history can show many recalls. A choice, not a finding.
@@ -39,7 +66,7 @@ const RECALL_DEPTH = 4;
  *   search of past chats names the chat of each excerpt. A recalled browser result is text from outside here, since
  *   no observation in the app's words binds it.
  * - **A page of the chat's history** shows the messages that stand at its place when the chat is listed again as
- *   history_recall listed it (`listing` below, and historyPage in lib/tools/recalledResults.ts). Each of them is read
+ *   history_recall listed it (readChat, and historyPage in lib/tools/recalledResults.ts). Each of them is read
  *   as a message, so a page of a command's output is the conversation's own wherever it is cut, and a page that
  *   holds any part of a fetched page is not.
  * - **A recall of a recall** is followed, through the message or the archive that holds the earlier one, RECALL_DEPTH
@@ -61,17 +88,18 @@ function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversation
   let result: unknown;
   try { result = JSON.parse(splitHandle(row.content).content); } catch { return false; }
   if (!result || typeof result !== "object") return false;
-  const listing = (query: string) => historyListing([...chats(conversationId).values()], listAttachments, query);
+  const listing: Listing = query => chats(conversationId).listing(query);
   return recalled(row.name, result as Record<string, unknown>, listing).some(item => {
     if (item.tool === null) return true;
-    const chat = item.chat || conversationId, message = item.message ? chats(chat).get(item.message.toLowerCase()) : undefined;
+    const chat = item.chat || conversationId, message = item.message ? chats(chat).messages.get(item.message.toLowerCase()) : undefined;
     if (message) return message.role === "tool" && (recalls(message.name) ? recalledOutside(message, chat, chats, depth + 1) : outsideTool(message.name));
     if (recalls(item.tool)) {
       const archive = item.archive ? getObservation(item.archive) : null;
       return archive ? recalledOutside({ name: archive.tool, content: archive.content }, archive.conversation_id, chats, depth + 1) : true;
     }
     if (!item.tool || !outsideTool(item.tool)) return false;
-    return !item.archive || REGISTERED_NAMES.includes(item.tool) || [...chats(chat).values()].some(other => other.role === "tool" && other.name === item.tool);
+    return !item.archive || REGISTERED_NAMES.includes(item.tool)
+      || [...chats(chat).messages.values()].some(other => other.role === "tool" && other.name === item.tool);
   });
 }
 /**
@@ -89,12 +117,12 @@ function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversation
  * - a record the app made itself that repeats outside text (the model's own call arguments), and an answer or a
  *   request in recalled history that does, like any result that repeats it.
  *
- * A chat's messages are read once, when a recall first has to be looked up in it: ask for the results of a run that
- * has ended.
+ * A chat is read once, when a recall first has to be looked up in it, and listed once for the pages of one search that
+ * follow each other (readChat): ask for the results of a run that has ended.
  */
 export function outsideResults(conversationId: string): (row: Pick<MessageRow, "name" | "content">) => boolean {
-  const read = new Map<string, ReadonlyMap<string, MessageRow>>();
-  const chats: Chats = id => read.get(id) ?? read.set(id, new Map(listMessages(id).map(row => [row.id.toLowerCase(), row]))).get(id)!;
+  const read = new Map<string, Chat>();
+  const chats: Chats = id => read.get(id) ?? read.set(id, readChat(id)).get(id)!;
   return row => outsideEvidence(row.name) || recalledOutside(row, conversationId, chats);
 }
 

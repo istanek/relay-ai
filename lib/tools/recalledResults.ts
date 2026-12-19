@@ -84,8 +84,13 @@ const BETWEEN = "\n\n";
 export const historyText = (listed: readonly ListedMessage[]): string => listed.map(item => item.text).join(BETWEEN);
 
 const word = (value: unknown) => typeof value === "string" ? value : "";
-/** The chat a recall was made in, for the reader of its result: the messages history_recall lists for a query (historyListing). */
-type Listing = (query: string) => readonly ListedMessage[];
+/**
+ * The chat a recall was made in, for the reader of its result: for a query, the messages history_recall lists
+ * (historyListing) and the one text it cuts into pages (historyText). The reader asks for both with every page, and
+ * the pages of one search have the same: what is kept between two pages is the caller's to decide (readChat in
+ * lib/memory/learningEvidence.ts).
+ */
+export type Listing = (query: string) => { messages: readonly ListedMessage[]; text: string };
 /**
  * The messages a page of history_recall shows, by the chat's record. The result holds its query and the number of its
  * page, so the chat is listed again as the tool listed it. Where that listing holds the page's text at the page's
@@ -106,10 +111,10 @@ function historyPage(result: Record<string, unknown>, listing: Listing): Recalle
   const { contractOnly, run } = runRecordQuery(query);
   if (!text || contractOnly || run) return [];
   const listed = listing(query);
-  if (!(from >= 0) || historyText(listed).slice(from, to) !== text) return [{ tool: null }];
+  if (!(from >= 0) || listed.text.slice(from, to) !== text) return [{ tool: null }];
   const shown: Recalled[] = [];
   let at = 0;
-  for (const message of listed) {
+  for (const message of listed.messages) {
     if (at < to && at + message.text.length > from) shown.push({ tool: "", message: message.id });
     at += message.text.length + BETWEEN.length;
   }

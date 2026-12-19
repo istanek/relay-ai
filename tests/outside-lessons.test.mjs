@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addAttachment, addMessage, addObservation, finishRun, listMessages, saveReceipt, updateMessage } from "../lib/storage/db.ts";
+import { closeDb, createConversation, addAttachment, addMessage, addObservation, db, finishRun, listMessages, saveReceipt, updateMessage } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { listAgentMemories, listArchivedMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, prepareRunLearning } from "../lib/memory/learning.ts";
@@ -451,6 +451,29 @@ test("wherever a page of history is cut, it is outside exactly when it shows a p
   }
   // Both answers occur, and pages after the first are among the conversation's own.
   assert.ok(tally.outside >= 20 && tally.own >= 10 && tally.ownAfterTheFirst >= 5, JSON.stringify(tally));
+});
+
+test("the pages of one search of the chat's history that follow each other share one listing of the chat", async context => {
+  // A run that pages through its chat ends with as many results of history_recall as it read pages. To see which
+  // messages a page shows, the rule lists the chat again as the tool listed it, and that listing is the whole chat
+  // written out. Listed for each page, the check of a long run that read a large chat held the server for seconds.
+  const root = setup(), t = task(root, "running");
+  result(t, JSON.stringify({ stdout: `Build OK: npm run build finished in 41s\n${"compiled one more module of the build\n".repeat(320)}`, exitCode: 0 }));
+  result(t, JSON.stringify({ url: "https://example.test/build", text: PAGE }), "fetch_page");
+  const pages = [];
+  for (let page = 1; page <= 3; page++) pages.push(await called(t, root, "history_recall", { query: "compiled one more module", page }));
+  assert.deepEqual(pages.map(row => JSON.parse(row.content).page), [1, 2, 3], "one search, three pages");
+  const other = await called(t, root, "history_recall", { query: "installer" });
+  // A listing reads the files attached to the chat's requests, once: the reads of that table count the listings.
+  const statements = context.mock.method(db(), "prepare");
+  const reads = table => statements.mock.calls.filter(call => String(call.arguments[0]).includes(`FROM ${table} `)).length;
+  const fromOutside = outsideResults(t.conversation.id);
+  assert.deepEqual(pages.map(fromOutside), [false, false, false]);
+  assert.deepEqual([reads("messages"), reads("attachments")], [1, 1], "the chat is read once and listed once for the three pages");
+  // Only the last listing is kept, because a listing can be as large as the chat: another search is listed for
+  // itself, and the first search again after it. What each page is does not depend on what was listed before it.
+  assert.deepEqual([other, ...pages, other, other].map(fromOutside), [true, false, false, false, true, true]);
+  assert.deepEqual([reads("messages"), reads("attachments")], [1, 4], "one listing more for each change of the search");
 });
 
 test("a search of the chat's history for the text \"run:\" is a search and no index of a run: a fetched page it shows is left out", async () => {
