@@ -109,6 +109,16 @@ const compared = (text: string) => plain(text.replace(/[\p{Cc}\p{Cf}]+/gu, " "))
 const readEscapes = (text: string) => text.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (whole, code: string) =>
   code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : "bfnrt".includes(code) ? " " : '"\\/'.includes(code) ? code : whole);
 /**
+ * A text with its escapes read until none is left to read. A result that holds another result is written with
+ * escapes of escapes: what obs_recall, history_recall and session_search return is an earlier result's JSON inside
+ * their own, and so is the output of a command that printed JSON. One reading takes one level off; a reading that
+ * changes the text makes it shorter, so this ends.
+ */
+function readThrough(text: string): string {
+  for (let read = readEscapes(text); read !== text; read = readEscapes(text)) text = read;
+  return text;
+}
+/**
  * The shortest quote that says anything, and the shortest part of a quote with an elision. Both are counted on the
  * quote as it reads (held), not as the model wrote it.
  */
@@ -117,15 +127,17 @@ const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(pa
 /**
  * Whether an excerpt holds the parts of a quote, one after the other.
  *
- * A part says something when it has `least` characters as it reads: with its escapes read and without case, spacing
- * and characters that are no text. That is counted once, before anything is compared, so a part that is empty or too
- * short as it reads is in no excerpt, however it is written. What reads shorter than it is: a path whose backslash
- * stands before b, f, n, r or t, which is counted as an escape. Such a quote is refused sooner, never taken sooner.
+ * A part says something when it has `least` characters as it reads: with its escapes read until none is left
+ * (readThrough) and without case, spacing and characters that are no text. That is counted once, before anything is
+ * compared, so a part that is empty or too short as it reads is in no excerpt, however it is written and however
+ * deep the result is written that holds it. What reads shorter than it is: a path whose backslash stands before b, f,
+ * n, r or t, which is counted as an escape, at every level. Such a quote is refused sooner, never taken sooner.
  *
  * Then the excerpt is compared as it is written and as it reads, with a part as the model gave it and, should it have
- * copied the escapes, as it reads.
+ * copied the escapes, as it reads. These read one level of escapes, as before: a quote of a result inside a result is
+ * found when it is copied as either of the two writes it.
  *
- * The count has been wrong twice (an independent review of e52151b, finding 4, and the review of its first fix):
+ * The count has been wrong three times (an independent review of e52151b, finding 4, and two reviews of its fixes):
  *
  * - Until 2026-12-18 it was made on the quote as the model wrote it, while the comparison read its escapes. Four
  *   escapes of a line break are eight characters as written and none as they read, and an empty text is found in every
@@ -133,10 +145,13 @@ const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(pa
  * - Then it was made in each reading that was compared. In the reading as written the four escapes were still eight
  *   characters, and they are found wherever a result is stored with the same escapes in a row: three blank lines, or
  *   one blank line of PowerShell output (\r\n\r\n). The cause is a quote without content, not a reading of it.
+ * - Then it was made once, on the quote with its escapes read once. In a result that holds another result the same
+ *   blank line is written \\r\\n\\r\\n: twelve characters, which read once are the eight of \r\n\r\n and were counted
+ *   as those, and which are found as they are written. So the escapes are read to the end for the count.
  */
 function held(excerpt: string, parts: readonly string[], least: number): boolean {
   const given = parts.map(compared), read = parts.map(part => compared(readEscapes(part)));
-  if (!parts.length || read.some(part => part.length < least)) return false;
+  if (!parts.length || parts.some(part => compared(readThrough(part)).length < least)) return false;
   const inOrder = (text: string, words: readonly string[]) => {
     let from = 0;
     return words.every(part => {

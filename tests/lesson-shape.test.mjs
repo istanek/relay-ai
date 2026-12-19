@@ -13,6 +13,7 @@ import { recallTaskMemory } from "../lib/memory/memoryRecall.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { quoteRun, quoteSupported } from "../lib/memory/learningEvidence.ts";
 import { coveredByMethodNote, coveredByNote, coveredByProcedure, lessonCue, lessonValue, recallText, CUE_LINE, CUE_MAX } from "../lib/memory/lessonShape.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -407,6 +408,66 @@ test("a quote made only of escapes supports nothing, also where the result is wr
     assert.deepEqual(listArchivedMemories(root, "spark"), []);
     closeDb();
   }
+});
+
+test("a quote made only of escapes of escapes supports nothing either, where a result holds another result", async () => {
+  // A result that holds another result is written with escapes of escapes: a recall returns the earlier result's JSON
+  // inside its own, and a command can print JSON. One blank line of PowerShell output is \r\n\r\n in the command's
+  // result and \\r\\n\\r\\n in a recall of it: twelve characters as written, eight read once, none read to the end.
+  const output = JSON.stringify({ stdout: "Build OK\r\n\r\nnpm run build finished in 41s\r\n", exitCode: 0 });
+  const recall = JSON.stringify({ handle: "msg_1", page: 1, pages: 1, bytes: output.length, tool: "run_command", text: output });
+  const history = JSON.stringify({ query: "msg_1", page: 1, pages: 1, matches: 1, text: `[msg_1] tool (run_command): ${output}` });
+  const search = JSON.stringify({ page: 1, more: false, matches: [{ id: "msg_1", role: "tool", name: "run_command", content: output }] });
+  const printed = JSON.stringify({ stdout: JSON.stringify({ note: "first\n\n\n\nsecond" }), exitCode: 0 });
+  // A recall of a recall is one level deeper again.
+  const again = JSON.stringify({ handle: "msg_2", page: 1, pages: 1, bytes: recall.length, tool: "obs_recall", text: recall });
+  const twice = String.raw`\\r\\n\\r\\n`, lines = String.raw`\\n\\n\\n\\n`, thrice = String.raw`\\\\r\\\\n\\\\r\\\\n`, elided = { elision: true };
+  assert.deepEqual([twice.length, lines.length, thrice.length], [12, 12, 20]);
+  for (const [stored, quote] of [[recall, twice], [history, twice], [search, twice], [printed, lines], [again, thrice]]) {
+    assert.ok(stored.includes(quote), `the result is written with ${quote}`);
+    assert.equal(quoteSupported(stored, quote), false, quote);
+    assert.equal(quoteSupported(stored, quote, elided), false, quote);
+    assert.equal(quoteRun(stored, quote), null, quote);
+  }
+  // A part of a quote with an elision is counted the same way, and so is the part that stands for it where its text is
+  // kept: six escapes of escapes are eighteen characters as written, twelve read once, none read to the end.
+  const six = JSON.stringify({ stdout: JSON.stringify({ note: "the first line\n\n\n\n\n\nthe second line" }), exitCode: 0 }), blank = String.raw`\\n\\n\\n\\n\\n\\n`;
+  assert.ok(six.includes(blank) && blank.length === 18);
+  assert.equal(quoteSupported(six, `the first line ... ${blank}`, elided), false, "a part that reads as nothing after one that is there");
+  assert.equal(quoteSupported(six, `${blank} ... the second line`, elided), false);
+  assert.equal(quoteRun(six, `nothing of this kind ... ${blank}`), null);
+  assert.equal(quoteRun(six, `the first line ... ${blank}`), "the first line");
+  assert.equal(quoteSupported(six, `${blank}the sec`), false, "seven characters behind escapes of escapes");
+  // What still holds on the same results: a quote across the blank line, copied as the recall writes it, as the
+  // command's own result writes it, and one that has no escape at all.
+  assert.equal(quoteSupported(recall, `Build OK${twice}npm run build finished in 41s`), true, "copied with its escapes of escapes");
+  assert.equal(quoteSupported(recall, "Build OK\\r\\n\\r\\nnpm run build finished in 41s"), true, "with the escapes of the result it returned");
+  assert.equal(quoteSupported(again, `Build OK${thrice}npm run build finished in 41s`), true, "three levels, copied");
+  assert.equal(quoteSupported(printed, `first${lines}second`), true, "what a command printed as JSON, copied");
+  assert.equal(quoteSupported(history, "npm run build finished in 41s"), true);
+  assert.equal(quoteSupported(recall, `npm run build finished in 41s${String.raw`\\r\\n`} ... ${String.raw`\"exitCode\":0`}`, elided), true, "parts of twelve and more");
+  assert.equal(quoteRun(recall, `nothing of this kind ... ${twice}npm run build finished`), `${twice}npm run build finished`);
+  // Through the lesson check, with the recall made by the tool itself: the quote of escapes of escapes keeps no lesson
+  // and retires no note, and a quote of the recall that says something does both.
+  const root = setup(), t = task(root, "running", "Build the project"), build = result(t, output);
+  const recalled = result(t, JSON.stringify((await executeTool("obs_recall", { handle: build.id }, { conversationId: t.conversation.id, workspace: root })).result),
+    "obs_recall");
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  assert.ok(recalled.content.includes(twice), "the recall's result is written with the escapes of escapes");
+  const note = (key, value) => putAgentMemory({ scope: "workspace", key, value }, root, { conversationId: t.conversation.id }, "spark");
+  const renderer = note("renderer", "The renderer checks pass on this machine."), slow = note("build time", "The build of this project takes five minutes.");
+  await model(JSON.stringify({ lessons: [
+    { kind: "workspace", topic: "invented", note: "In this workspace every release is signed by hand before it is uploaded.", sourceId: recalled.id, quote: twice },
+    { kind: "workspace", topic: "build output", note: "In this workspace the build prints Build OK and takes about forty seconds.", sourceId: recalled.id,
+      quote: `Build OK${twice}npm run build finished in 41s` },
+  ], retire: [
+    { id: renderer.id, reason: "Nothing in this run's evidence is about the renderer checks.", sourceId: recalled.id, quote: twice },
+    { id: slow.id, reason: "The build finished in 41 seconds, not in five minutes.", sourceId: recalled.id, quote: `${twice}npm run build finished in 41s` },
+  ] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.leftOut], ["saved", 1, 1, ["build time"], { lessons: { unsupported: 1 } }]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(item => item.key.split(":").slice(0, 2).join(":")).sort(), ["learned:build output", "renderer"]);
+  assert.deepEqual(listArchivedMemories(root, "spark").map(item => item.key), ["build time"]);
 });
 
 // A correction of a value is not a repeat of the note it corrects (an independent review of e52151b, finding 3).
