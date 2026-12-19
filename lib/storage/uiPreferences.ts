@@ -34,13 +34,20 @@ function storedPreferences(): Record<string, unknown> {
   } catch { return {}; }
 }
 
-// Earlier versions wrote false on every unrelated save. Only an explicit choice on this version
-// distinguishes opting out from that old default. Reading the profile never rewrites it.
+/**
+ * What teamViewOnTask is while the user has not chosen: off, so the Team view is closed when a chat opens or a task
+ * starts (owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19: "tak dej team view na
+ * zacatku zavreny"). SPARK_TEAM_VIEW_ON_TASK=open turns it on for a profile with no choice stored: the desktop checks
+ * that look at the panel set it for their own profile; scripts/ui-team-view-default.mjs checks the app as a user gets it.
+ */
+const teamViewDefault = () => process.env.SPARK_TEAM_VIEW_ON_TASK === "open";
+// Earlier builds wrote false on every unrelated save, so a stored false is a choice only with the marker; without it
+// the default decides. Reading the profile never rewrites it.
 const chosenTeamView = (stored: Record<string, unknown>) => stored.teamViewOnTask === true
   || (stored.teamViewChosen === true && stored.teamViewOnTask === false);
 
 function readPreferences(stored: Record<string, unknown>): UiPreferences {
-  const teamViewOnTask = chosenTeamView(stored) ? stored.teamViewOnTask === true : process.env.SPARK_TEAM_VIEW_ON_TASK !== "closed";
+  const teamViewOnTask = chosenTeamView(stored) ? stored.teamViewOnTask === true : teamViewDefault();
   const preferences: UiPreferences = { theme: "light", pinnedModels: [], sidebarWidth: SIDEBAR_WIDTH.default, modelReasoning: [], teamViewOnTask };
   if (typeof stored.theme === "string" && themes.includes(stored.theme)) preferences.theme = stored.theme as Theme;
   // Clamp widths saved by earlier layouts without discarding other preferences.

@@ -247,14 +247,15 @@ test("transport loss preserves task activity until a server snapshot resolves it
   assert.equal(opened.stopping, true, "Reload observes durable cancellation without a renderer-local veto");
 });
 
-// The owner now wants Team open in every session. Keep the earlier behaviour covered for an explicit opt-out.
-function optOutOfTeam(t) {
-  const previous = teamView.opensOnTask;
-  teamView.opensOnTask = false;
-  t.after(() => { teamView.opensOnTask = previous; });
+// Owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19: the panel stays closed until
+// the user opens it or turns on "Open Team with chats and new tasks" (teamViewOnTask). The next three cases are that
+// default; the two after them keep the opening covered for the choice.
+function openTeamWithTasks(t) {
+  teamView.opensOnTask = true;
+  t.after(() => { teamView.opensOnTask = false; });
 }
-test("after opt-out, a new task leaves the panel closed and a manual open binds the id without stealing tabs or previews", t => {
-  optOutOfTeam(t);
+test("a new task leaves the panel closed and a manual open binds the id without stealing tabs or previews", () => {
+  assert.equal(teamView.opensOnTask, false);
   let state = started();
   assert.deepEqual([state.panel.open, state.panel.tab, state.panel.pending, state.panel.dismissed], [false, 'team', true, true]);
   // An automatic preview is stored for its tab and does not open the panel either.
@@ -273,8 +274,7 @@ test("after opt-out, a new task leaves the panel closed and a manual open binds 
   assert.equal(reduce(state, { type: 'detach' }), EMPTY_CHAT_VIEW);
 });
 
-test("after opt-out, closing before the run id arrives stays closed through previews, completion and the next task", t => {
-  optOutOfTeam(t);
+test("closing before the run id arrives stays closed through previews, completion and the next task", () => {
   let state = reduce(started(), { type: 'panelTab', tab: 'team' }, { type: 'previewClosed' });
   state = stream(state, { type: 'run', run: run('panel-2', 'running') });
   state = reduce(state, { type: 'previewShown', target: { kind: 'browser', runId: 'child', conversationId: 'child-chat' } });
@@ -288,8 +288,7 @@ test("after opt-out, closing before the run id arrives stays closed through prev
   assert.deepEqual([state.panel.open, state.panel.tab, state.panel.pending, state.panel.dismissed, state.panel.browser], [true, 'team', true, false, null]);
 });
 
-test("after opt-out, observing a run keeps a closed panel closed, follows an open panel and preserves an unsaved editor", t => {
-  optOutOfTeam(t);
+test("observing a run keeps a closed panel closed, follows an open panel and preserves an unsaved editor", () => {
   let state = reduce(EMPTY_CHAT_VIEW, { type: 'opened', snapshot: snapshot([run('live', 'running')]), turns: [] });
   assert.deepEqual([state.panel.open, state.panel.runId, state.panel.dismissed], [false, 'live', true]);
   state = reduce(state, { type: 'panelTab', tab: 'team' }, { type: 'polled', snapshot: snapshot([run('next', 'running')]), turns: [] });
@@ -301,8 +300,8 @@ test("after opt-out, observing a run keeps a closed panel closed, follows an ope
   assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, file); assert.equal(state.panel.runId, 'new-live');
 });
 
-test("Team opens by default for a new task, a live chat and a finished chat", () => {
-  assert.equal(teamView.opensOnTask, true);
+test("with the choice on, Team opens for a new task, a live chat and a finished chat", t => {
+  openTeamWithTasks(t);
   let state = started();
   assert.deepEqual([state.panel.open, state.panel.tab, state.panel.pending, state.panel.dismissed], [true, 'team', true, false]);
   // The user closes it; the next task opens it again, on Team.
@@ -321,7 +320,8 @@ test("Team opens by default for a new task, a live chat and a finished chat", ()
   assert.equal(state.panel.open, false, "an empty chat has no run to show on the map");
 });
 
-test("Team opening by default respects a close or tab change before the server identifies the run", () => {
+test("with the choice on, Team's opening respects a close or tab change before the server identifies the run", t => {
+  openTeamWithTasks(t);
   const pending = started();
   const event = { type: 'run', run: run('bound', 'running') };
   const closed = stream(reduce(pending, { type: 'previewClosed' }), event);

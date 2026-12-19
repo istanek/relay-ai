@@ -10,8 +10,12 @@ export type TaskPanelState = {
 export const EMPTY_TASK_PANEL: TaskPanelState = Object.freeze({
   open: false, locked: false, tab: "team", runId: null, pending: false, dismissed: false, browser: null, code: null,
 });
-/** Kept in sync with the current profile by app/UiPreferences.tsx. */
-export const teamView = { opensOnTask: true };
+/**
+ * Whether a chat that opens or a task that starts opens the panel on Team: the user's preference (teamViewOnTask,
+ * lib/storage/uiPreferences.ts), kept in sync with the current profile by app/UiPreferences.tsx. Off until the
+ * profile says otherwise (owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19).
+ */
+export const teamView = { opensOnTask: false };
 /**
  * The panel of a new attempt. With the preference on it opens on Team. Otherwise it stays as the user left it: open on
  * Team when it was open, closed when it was closed. A closed one stores automatic previews without opening for them,
