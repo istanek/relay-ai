@@ -22,8 +22,8 @@ test('a paired browser is confirmed in the words the page had, unless the bar ha
 });
 
 test('the page says it when a pairing completes, and stops saying it at the next thing done with a source', () => {
-  // app/ScreenShare.tsx has no component harness here, so its wiring is pinned at the source. The desktop checks that
-  // pair a browser read the sentence in the window.
+  // app/ScreenShare.tsx has no component harness here, so its wiring is pinned at the source. The desktop checks named
+  // in the last test read the sentence in the window.
   const page = read('app/ScreenShare.tsx');
   // The pairing dialog's poll learns that the extension took the code. Its own stop closes the dialog and clears the
   // bar, so the confirmation is set after it, and not when a dialog or another chat was opened while the stop ran.
@@ -58,4 +58,13 @@ test('the confirmation is a status line of the sources bar, shown without a clic
   assert.match(styles, /^\.rs-screen-actions > \.rs-screen-paired \{[^}]+\}\r?$/m);
   // What is known of a paired browser, with no pairing just made, stays where the redesign put it.
   assert.ok(read('app/SourceMenu.tsx').includes('Chrome{paired && <small>Paired · idle</small>}'), 'the Chrome row of the Add source menu');
+});
+
+test('the desktop checks that pair a browser wait for the sentence the page says', () => {
+  // Three checks complete a pairing through the app's window. Each waits for the sentence as soon as the pairing dialog
+  // has closed, before it opens the Add source menu or another dialog, so the words here and there cannot part.
+  const sentence = CHROME_PAIRED_CONFIRMATION.replaceAll('.', String.raw`\.`);
+  for (const check of ['scripts/ui-chrome-browser-pairing.mjs', 'scripts/ui-shared-screen.mjs', 'scripts/ui-chrome-primary.mjs']) {
+    assert.match(read(check), new RegExp(String.raw`const confirmation ?= ?page\.getByText\(['"]${sentence}['"], ?\{ ?exact: ?true ?\}\);\s*await confirmation\.waitFor\(\);`), check);
+  }
 });
