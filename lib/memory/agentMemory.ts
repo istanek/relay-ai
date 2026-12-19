@@ -105,6 +105,12 @@ export function listAgentMemories(workspace: string, query = "", botId = "spark"
 }
 type NoteInput = { scope: "global" | "workspace"; key: string; value: string; expectedUpdated?: number };
 type NoteSource = { conversationId: string; runId?: string };
+/**
+ * Writes one note for a person or a model: Settings and the memory tool. MEMORY.md is then written from the rows, and
+ * a file that cannot be written throws although the row is written, so the caller is told the error. The lesson
+ * check's own change answers the other way (reviseAgentMemories), because its record counts what is in memory. The two
+ * differ on purpose: to make this writer answer alike would change what the memory tool and Settings are told.
+ */
 export function putAgentMemory(input: NoteInput, workspace: string, source?: NoteSource,
   botId = source?.runId ? runMemoryBot(source.runId) : source ? getConversation(source.conversationId)?.bot_id || "spark" : "spark") {
   const saved = writeNote(input, workspace, source, botId);
@@ -217,31 +223,31 @@ export const markMemoryUpkeep = (now: number) => setSetting("memory.upkeep.last"
 
 /**
  * Sets a note aside instead of deleting it. Only a note the agent wrote that has no copy in project knowledge: a
- * user's note and a shared one are never the upkeep's to move. False when the note is not such a note any more, or,
- * where the caller says what it read (expectedUpdated), was changed since.
+ * user's note and a shared one are never the upkeep's to move. False when the note is not such a note any more.
  */
-export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"], keptId = "", now = Date.now(), expectedUpdated?: number): boolean {
+export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"], keptId = "", now = Date.now()): boolean {
   const handle = db();
   handle.exec("BEGIN IMMEDIATE");
   try {
     const note = movableNote(id);
-    if (!note || (expectedUpdated !== undefined && note.updated !== expectedUpdated)) { handle.exec("COMMIT"); return false; }
+    if (!note) { handle.exec("COMMIT"); return false; }
     setAside(note, reason, keptId, now);
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   return true;
 }
 /**
- * What the lesson check's answer changes in a bot's memory (lib/memory/learning.ts): the notes its run's evidence
- * contradicted are set aside, with the reason "contradicted", and the lessons it keeps are written. One change, all
- * of it or nothing: a note that cannot be written (a full scope, a name that exists, text memory does not take)
- * throws as putAgentMemory does and leaves in memory every note that would have been set aside, so a correction never
- * ends with neither the old note nor the new. The old notes go first, so that the new ones find room in a full scope:
- * a note of the workspace that is set aside makes room for one lesson, a note for all chats makes none.
+ * The lesson check's change of a bot's memory after a run (lib/memory/learning.ts): the notes the run's evidence
+ * contradicted are set aside, with the reason "contradicted", and the lessons the check keeps are written. One
+ * change, all of it or nothing: a note that cannot be written (a full scope, a name that exists, text memory does
+ * not take) throws as putAgentMemory does and leaves in memory every note that would have been set aside, so a
+ * correction never ends with neither the old note nor the new. The old notes go first, so that the new ones find
+ * room in a full scope: a note of the workspace that is set aside makes room for one lesson, a note for all chats
+ * makes none.
  *
- * `replaced` names each note as it was read. One that is no longer this bot's own note without a copy in project
- * knowledge, or that was changed since, stays where it is, and the new notes are written beside it. Returns the notes
- * that were written and the ids of the notes that were set aside.
+ * `contradicted` names each note as it was read. One that is no longer this bot's own note without a copy in project
+ * knowledge, or that was changed since, stays where it is, and the new notes are written beside it. Returns the ids
+ * of the notes that were set aside.
  *
  * What it returns is what is in memory. The rows are the memory, and MEMORY.md is written from them, whole, after
  * every change. A file that cannot be written after the rows are does not undo them, so it is logged and is no failed
@@ -249,23 +255,22 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
  * wrote through putAgentMemory and archiveAgentMemory and counted a change only after the file was written, so its
  * record left out a note that was in memory, or one that was set aside.
  */
-export function putAgentMemoriesInPlaceOf(inputs: readonly NoteInput[], replaced: readonly Pick<AgentMemoryEntry, "id" | "updated">[],
-  workspace: string, source: NoteSource, botId: string, now = Date.now()): { notes: AgentMemoryEntry[]; setAside: string[] } {
-  if (!inputs.length && !replaced.length) return { notes: [], setAside: [] };
-  const handle = db(), aside: string[] = [];
-  let notes: AgentMemoryEntry[];
+export function reviseAgentMemories(contradicted: readonly Pick<AgentMemoryEntry, "id" | "updated">[], inputs: readonly NoteInput[],
+  workspace: string, source: NoteSource, botId: string): string[] {
+  if (!contradicted.length && !inputs.length) return [];
+  const handle = db(), aside: string[] = [], now = Date.now();
   handle.exec("BEGIN IMMEDIATE");
   try {
-    for (const old of replaced) {
+    for (const old of contradicted) {
       const current = movableNote(old.id);
       if (!current || current.bot_id !== botId || current.updated !== old.updated) continue;
       setAside(current, "contradicted", "", now); aside.push(current.id);
     }
-    notes = inputs.map(input => writeNote(input, workspace, source, botId));
+    for (const input of inputs) writeNote(input, workspace, source, botId);
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   try { exportAgentMemories(botId); } catch (error) { log("warn", "memory.export_failed", { botId, ...describeError(error) }); }
-  return { notes, setAside: aside };
+  return aside;
 }
 /** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
 function movableNote(id: string): AgentMemoryEntry | undefined {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "../storage/db";
-import { listAgentMemories, putAgentMemoriesInPlaceOf, memorySafeText, memoryBotId, memoryTakes } from "./agentMemory";
+import { listAgentMemories, reviseAgentMemories, memorySafeText, memoryBotId, memoryTakes } from "./agentMemory";
 import { messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
@@ -315,12 +315,12 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   }
   signal?.throwIfAborted();
   try {
-    // What the answer changes is one change (putAgentMemoriesInPlaceOf): the notes it retires are set aside and the
+    // What the answer changes is one change (reviseAgentMemories): the notes it retires are set aside and the
     // lessons it keeps are written, the notes first. So a lesson that corrects a retired note finds room in a full
     // scope and stands in that note's place, and the app does not have to tell from its words which lesson that is.
     // Set aside, not deleted (agent_memory_archive): a retirement the app makes by itself can be taken back in
     // Settings > Identity & memory, like the notes its daily upkeep sets aside. A concurrent edit keeps the note.
-    const { setAside } = putAgentMemoriesInPlaceOf(kept.map(asNote), retiring, workspace, source, botId);
+    const setAside = reviseAgentMemories(retiring, kept.map(asNote), workspace, source, botId);
     saved = kept.length;
     for (const note of retiring.filter(item => setAside.includes(item.id))) retiredNotes.push(note.key);
   } catch {
@@ -342,7 +342,7 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     held = retiring.length;
     left = judged(() => notRetired(memory()), lesson => {
       const named = freeName(lesson, memory());
-      try { putAgentMemoriesInPlaceOf([asNote(named)], [], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }
+      try { reviseAgentMemories([], [asNote(named)], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }
     });
   }
   return { saved, retiredNotes, left, held };

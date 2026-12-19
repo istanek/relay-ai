@@ -163,7 +163,7 @@ trial below). A lesson about the same thing that says something else is kept (`s
 - Which notes an answer validly retires is worked out before its lessons are judged, and a lesson is known only by a
   note that stays.
 - **What an answer retires and what it keeps is one change** (`keepAnswer` in `lib/memory/learning.ts`,
-  `putAgentMemoriesInPlaceOf` in `lib/memory/agentMemory.ts`). Every note the answer validly retires is set aside
+  `reviseAgentMemories` in `lib/memory/agentMemory.ts`). Every note the answer validly retires is set aside
   and every lesson the check keeps is written, the notes first, or nothing happens. So a correction stands in the
   place of the note it corrects whatever its words, and it finds room in a full scope: a retired note of the
   workspace makes room for one lesson, a retired note for all chats makes none. Every lesson of the answer has to
