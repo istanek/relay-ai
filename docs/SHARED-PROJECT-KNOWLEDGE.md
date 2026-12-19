@@ -6,7 +6,7 @@ given. It is not automatic publication of everything a bot has learned.
 
 ## Use it
 
-Open a bot's **Settings → Instructions → Memory & history → Shared project
+Open a bot's settings (**Chat options → Agent settings**), then **Memory → Shared project
 knowledge**, or **Settings → Identity & memory → Shared project knowledge**.
 Add a short title and a project convention, then select **Add project note**.
 Every bot working in that folder may retrieve the note on its next task.
@@ -68,8 +68,8 @@ becomes protected stops appearing in shared recall. Deleting that source chat
 cannot make the protected copy public again.
 
 Ordinary chat deletion preserves explicitly shared nonprotected knowledge, with
-its conversation link cleared. **Forget learned memories** also removes related
-shared copies. Choosing to remove a chat from local database backups applies the
+its conversation link cleared. **Also forget what was learned here**, in the delete
+dialog, also removes related shared copies. Choosing to remove a chat from local database backups applies the
 same forgetting choice to the selected backup copies. Automatic Obsidian backup,
 when enabled, includes a clearly labelled snapshot of shared project knowledge
 alongside bot history and procedures. Obsidian snapshots remain independent

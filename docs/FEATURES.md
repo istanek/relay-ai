@@ -20,7 +20,7 @@ locally in SQLite; nothing goes anywhere you did not configure.
 
 ## The team
 
-**Search previous chats** with the search icon beside **New chat**, or press
+**Search previous chats** with **Search** under **New chat**, or press
 **Ctrl+K** (**Cmd+K** on Mac). Search covers titles and visible messages across
 all bots, including Czech text without diacritics. Each match shows its bot and
 a short excerpt. Opening a match selects that chat and scrolls to the message;
@@ -75,7 +75,8 @@ it cannot.
 
 ### Fixer's access to this computer
 
-Select **Fixer → Bot settings → Computer access**. It can inspect fixed OS, CPU,
+Select **Fixer**, then **Chat options → Agent settings → Tools & access → Computer access**.
+It can inspect fixed OS, CPU,
 memory and executable-presence diagnostics, read the shared workspace, and read up to
 eight additional folders you explicitly select. **Add folder** opens the system folder
 picker in the desktop app; browser sessions accept a typed path. Canceling the picker
@@ -149,7 +150,7 @@ Relay/Fixer chat window so it does not cover the content underneath. Protected
 windows remain excluded.
 Keep a shared window restored and switch back to Relay/Fixer instead of minimizing
 the source. Minimizing can stop new images. A temporarily unavailable live stream
-shows **Sharing paused**, removes the old image and disables control. Restore the
+shows **Paused**, removes the old image and disables control. Restore the
 same window within five minutes: viewing resumes only after a fresh frame;
 control needs enabling again. If Windows ends the stream, the app explains how to
 restore the window and select **Share screen** again. No window is automatically
@@ -182,8 +183,8 @@ still brings the target window forward. Once the new frame arrives, the app trie
 to return to Relay/Fixer if it was previously in front; it leaves focus alone if
 you switched to another application. Windows can prevent this return. A successful
 return requests another fresh frame so the next action does not use an image from
-before the focus change. The screen preview spans the composer width below two
-side-by-side control buttons. Static page contents do not by themselves pause
+before the focus change. The screen preview and the control permissions are under
+**Details**, beside **Stop sharing**. Static page contents do not by themselves pause
 sharing; Windows window availability is checked separately from frame delivery.
 Scroll and input explicitly allowed for the session tolerate changing pixels,
 such as a blinking caret, with the same window and control grant. Session clicks,
@@ -207,7 +208,7 @@ access. Desktop input uses ordinary Windows privileges; it is not an OS sandbox.
 
 ### Use your existing Chrome tab
 
-In Relay AI or a freshly exported Fixer, open **Chrome → Pair Chrome browser**.
+In Relay AI or a freshly exported Fixer, open **Add source → Chrome → Pair Chrome browser**.
 Download the extension ZIP, extract it, then open `chrome://extensions`, enable
 **Developer mode**, and choose **Load unpacked** to select that folder. Open the
 extension on any tab, including `chrome://extensions`, paste the app's pairing code
@@ -242,7 +243,7 @@ asking** for this session. These operations stay in the connected tab without
 bringing Chrome to the front. Chrome's debugger notification banner is expected.
 **Stop control** ends input; **Stop sharing** disconnects the tab. Grants belong
 to this chat and bot and do not survive restarting the app.
-When Chrome briefly supplies no image, the tab shows **Sharing paused** but keeps
+When Chrome briefly supplies no image, the tab shows **Paused** but keeps
 tab control: the old image is dropped and nothing is sent until the page has been
 read again. Control ends if that pause lasts over 30 seconds, comes while input
 is being sent, or is the fourth such pause without a successful action in between
@@ -308,7 +309,7 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   decides instead. A local model that is still answering another chat is waited for: the decision
   has 25 seconds of the model's own time, not of the queue. A model that must load first, because
   its router put it to sleep or has not started it, is waited for as well, for up to three minutes,
-  and the composer says that the model is still loading or busy. It compares the requested topic,
+  and the composer says how long it has waited for the routing service. It compares the requested topic,
   depth, deliverable and evidence needs, so quick news and deep technical research can reach
   different specialists.
   Before switching to a different bot, a confirmation shows the current and suggested bots'
@@ -512,13 +513,13 @@ Install a skill (a packaged set of instructions) or connect an MCP server, and i
 available to the bots you give them to. The agent can install these itself when you ask it to,
 from documentation it has actually read; in Ask mode it shows you the installation first.
 
-**Editing a server** in Settings > Accounts and MCP shows its name, the **Enabled for agent** switch
+**Editing a server** in Settings > MCP servers shows its name, the **Enabled for agent** switch
 and the keys it needs. How it connects (the command or address, its arguments and the complete set
 of environment variables) is under **Connection details**, folded for a saved server and open while
 you add one.
 
-**Servers that sign in with OAuth** (most hosted ones) show **Sign in** in Settings > Accounts and
-MCP. It opens the server's own sign-in page in your browser; when you approve, the app registers
+**Servers that sign in with OAuth** (most hosted ones) show **Sign in** in Settings > MCP
+servers. It opens the server's own sign-in page in your browser; when you approve, the app registers
 itself with the server and keeps the tokens encrypted on this computer, renewing them as they expire.
 Nothing is typed into the chat. A server whose sign-in does not let apps register themselves, or does
 not use PKCE, says so and stays unconnected; use a bearer token if it offers one. **Sign out** forgets
@@ -535,7 +536,7 @@ be typed again, as with a bearer token. A key inside a plain web address among a
 arguments (`mcp-remote https://…`) is not recognised and stays in the file as typed: add such a
 server by its URL instead.
 
-**ComfyUI is already there, switched off.** Settings > Accounts and MCP lists it, pointed at the
+**ComfyUI is already there, switched off.** Settings > MCP servers lists it, pointed at the
 usual `http://127.0.0.1:8188`. Start ComfyUI, choose Edit, turn on **Enabled for agent** and save,
 then choose Connect, and the app fetches what the server needs on its own; nothing is downloaded
 before that. It stays off until you turn it on, because once it is on the agent can start it, and
@@ -552,8 +553,8 @@ beside the server's own runtime, so what you put in it survives the next start.
 Pictures a server returns are saved in the workspace and shown in the chat, the same as a generated
 one. An address the result points at is only fetched when it is on this machine.
 
-A finished run lists the pictures it made or looked at: click one to open it in the side panel, or
-**Open ↗** to open it in your own image viewer.
+A finished run lists the pictures it made or looked at: **Preview** opens one in the side panel, and
+**Open ↗** opens it in your own image viewer.
 
 If a run is interrupted while an action is still running, the app does not know whether that action
 happened, so it stops writing in that folder rather than repeat it. Open Run details on that run,
@@ -602,12 +603,13 @@ watching a scheduled run. Commands that always ask, and a chat with Gmail, Drive
 content, still wait for you.
 
 Between the two you can allow a task single commands. When a scheduled run waits before a command
-only because it has read outside content, and you use Auto mode, the card has a third answer,
-**Approve and allow for this task**. From then on that task's runs run that exact command without
+only because it has read outside content, and you use Auto mode, the card has a third answer under
+**Allow this command for future runs of this task…**: **Approve and allow for this task**. From then
+on that task's runs run that exact command without
 waiting after they read outside content. Any other command, and the same command written
 differently, still waits. So that the bot does write it the same way, each run of the task is told
-which commands it may run like this. The task's card in Tasks lists them under **Allowed
-commands**, where **Remove** takes one off, also while the task runs. What keeps an allowed
+which commands it may run like this. The task's card in Tasks lists them under **More**, in
+**Allowed commands**, where **Remove** takes one off, also while the task runs. What keeps an allowed
 command the one you saw:
 
 - It stays bound to the files it names in the task's folder. If one of them changes, the command
@@ -800,8 +802,8 @@ you create it, so later settings changes do not redirect it. Three failures in a
 until you resume it. History for each task shows its last 20 runs.
 
 A task belongs to one bot, and any bot can have tasks. The Tasks panel lists the tasks of the bot
-you have selected; **Show the tasks of all bots** lists everyone's, each with its bot's name, and
-says how many more there are while it is off. A new task belongs to the bot chosen in the **Bot**
+you have selected; **Show all agents** lists everyone's, each with its bot's name, and
+says how many more there are while it is off. A new task belongs to the bot chosen in the **Agent**
 field of its editor: the selected bot unless you pick another, which also brings that bot's own
 connection and model. Editing a task can move it to another bot.
 
@@ -819,9 +821,9 @@ and their answers above it, instead of opening a chat of its own: the task can g
 over days and build on what it did. Each run is still a task of its own with its own limits, and
 the task's instructions open each of them as a message. A run waits while something else is
 working in that chat. If you delete the chat or give it to another bot, the next run opens a new
-one and the task continues there. The task's card says **Continues in one chat**. When the bot
-finds that what the task works toward is reached, it tells you: a notification, a line on the
-task's card and its answer in the chat. The task still runs on until you pause it; a bot cannot
+one and the task continues there. The task's card says **Continues in one chat** under **More**. When
+the bot finds that what the task works toward is reached, it tells you: a notification, a line in the
+same place and its answer in the chat. The task still runs on until you pause it; a bot cannot
 pause, end or widen its own task.
 
 **A bot can come back to its own chat.** Ask a bot to look again later, for example "check
@@ -857,15 +859,15 @@ time the app looks at the folder's files: their names, sizes and times of change
 content. When nothing was added, changed or removed since the last look, the run is skipped: no
 chat, no model request, nothing in the task's history. When something was, the task runs and is
 told which files. Files that are there when you save the task start nothing, **Run now** starts a
-run either way, and the task's card says when the folder was last checked. It looks at up to 500
-files, four folders deep. A task a bot schedules for you has no such condition.
+run either way, and the task's card says under **More** when the folder was last checked. It looks at
+up to 500 files, four folders deep. A task a bot schedules for you has no such condition.
 
 **Or only when a web page changed.** The same field takes a page's address instead. At each
 scheduled time the app reads the page itself, without a model and without a browser, and compares
 its text with the last reading. Same text: the run is skipped. Changed text: the task runs and
 reads the page. The first reading starts nothing, and neither does a page that cannot be read; the
-task's card then says why. Only public addresses are read. A page whose text differs on every load
-(a clock, a counter) starts a run every time.
+task's card then says why under **More**. Only public addresses are read. A page whose text differs
+on every load (a clock, a counter) starts a run every time.
 
 **Or only when new mail arrived.** The same field takes a Gmail search instead, for example
 `from:billing@example.com`. At each scheduled time the app asks Gmail which messages match the
@@ -873,7 +875,8 @@ search and arrived since the last check, in the Google accounts the task's bot m
 It reads their identifiers only, never a subject, a sender or a word of a message. None is new:
 the run is skipped. Some are: the task runs, is told how many, and reads the mail itself with its
 Gmail tools. The first check starts nothing, and neither does a check that fails; the task's card
-then says why. Leave dates out of the search: the app asks for mail since its last check itself.
+then says why under **More**. Leave dates out of the search: the app asks for mail since its last
+check itself.
 An account you connect later is asked once you save the task again. **Run now** starts a run
 without asking Gmail.
 
@@ -886,12 +889,13 @@ earlier run had read a web page, search results or an MCP result, the run that i
 counts as having read them too, so its commands and installs wait for your approval unless **Run
 commands without waiting for me** is on for the task. An answer from a chat with Gmail, Drive or
 Calendar content is never passed on. Only you can turn it on, a task a bot schedules for you or one
-you import starts without it, and the task's card says **Told its last report**.
+you import starts without it, and the task's card says **Receives its last report** under **More**.
 
 **Work without you has one switch.** The top of the Tasks panel says whether scheduled work is on and
-how many model requests it has made in the last hour. **Pause** holds everything that would start
-by itself until you choose **Resume**; a run that is already going finishes. **Stop everything**
-stops every running task and chat and pauses, after asking once more. Scheduled tasks and the
+how many model requests it has made in the last hour. **Pause all schedules** holds everything
+that would start by itself until you choose **Resume all schedules**; a run that is already going
+finishes. **Stop everything** stops every running task and chat and pauses, after asking once more.
+Scheduled tasks and the
 teammates they call share an hourly limit of model requests (300 unless you change it in
 **Settings → Agent → Advanced settings**; 0 removes it). When they reach it, the run that asks for
 one more stops and says why, you are notified, and scheduled tasks wait until the hour has room.
@@ -911,7 +915,8 @@ ended. The continuation draws on the same request allowance as the run it contin
 panel says **Waiting to continue** while it waits for a local model that is still loading.
 
 Unless a task continues in one chat, every run opens a chat of its own, and the chat list shows one
-of them for a task: the chat of its last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
+of them for a task: the chat of its last run. The chats of earlier runs open from **Recent runs**
+under **More** on the task's card, and **Search
 chats** finds any of them. An earlier run's chat is in the list again while something is running in
 it, and all of a task's chats are when you delete the task. A chat you started yourself is always
 in the list, also when a task has run in it.
@@ -1091,7 +1096,7 @@ Point the app at whatever you have:
   model list, then **Save settings** to include the filled form. **Add connection**
   lets you prepare several servers before saving. Drafts survive section switches,
   and a section with unsaved edits is marked with a dot. Closing Settings (Escape, ×,
-  Done) or opening a chat, a new chat or Tasks while edits are unsaved asks you to
+  Back to chat) or opening a chat, a new chat or Tasks while edits are unsaved asks you to
   **Save settings**, **Discard changes** or **Keep editing** first; Escape inside a
   field never closes Settings. Saved models appear in the picker without restarting. Manual URLs work even when
   local device discovery is unavailable. See [setup and troubleshooting](TAILSCALE.md).
@@ -1141,7 +1146,8 @@ ones replace them, which can take weeks, since one is taken only on a day the ap
 a database an earlier restore set aside. Restoring a backup brings it back; the delete dialog
 says so.
 
-**Also remove it from backups** — in the delete dialog, or beside **Undo** — takes the chat out of
+**Also remove it from backups** — in the delete dialog under **Also remove notes or backup copies…**,
+or **Also remove the chat from daily backups** under **Options** beside **Undo** — takes the chat out of
 those backups too, once it is deleted. Each backup that holds it is copied; the chat is deleted
 from the copy as from the database itself (its worker chats, attachments, runs and search entries
 with it, and what it taught if you chose to forget that too); and the copy is compacted, so no free

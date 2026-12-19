@@ -56,7 +56,7 @@ of *model* as a teammate: Medium instead of Auto", or "on its own tasks", with t
 
 ## How a change goes back
 
-1. **You undo it.** **Settings → Diagnostics → Changes Relay made by itself** lists every change with **Undo**.
+1. **You undo it.** **Settings → Backup & restore → Changes Relay made by itself** lists every change with **Undo**.
    After Undo your own setting applies again and Relay does not make that change again.
 2. **You choose a level yourself.** Picking any other level for the model, or for its connection when the model
    has none of its own, ends the record at the next reading. Your choice is used at once.

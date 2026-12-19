@@ -45,7 +45,7 @@ The current release is **3.2.0**: [release notes](releases/RELEASE-3.2.0.md) and
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
 | [THINKING-BUDGET.md](THINKING-BUDGET.md) | Reasoning levels as per-request thinking budgets on local llama.cpp. |
 | [SHARED-PROJECT-KNOWLEDGE.md](SHARED-PROJECT-KNOWLEDGE.md) | User-managed knowledge shared by all bots. |
-| [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md) | The Team, Browser and Code & files side panel. |
+| [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md) | The Team, Browser and Files side panel. |
 | [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md) | Google account setup, grants and read tools. |
 | [TAILSCALE.md](TAILSCALE.md) | Remote models over Tailscale. |
 | [PORTABLE-FIXER.md](PORTABLE-FIXER.md) | The portable Fixer app on a USB drive. |
