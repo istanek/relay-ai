@@ -317,8 +317,13 @@ smoke: try {
   const partialTip = "Favorable judgments on excerpts; the complete evidence was not checked.";
   const leanReason = "Jev could not decide, but leans toward a problem: Addresses your request (leaning Flagged).";
   let fixture = "partial";
+  // 2026-12-19: maxRetries, for the reason scripts/ui-design.mjs gives where it routes the same request (2026-11-12):
+  // this fetch is the check's own, from Node, over a connection Playwright keeps open between the openings of the chat,
+  // and the server closes an idle one 6 s after its last answer. "route.fetch: read ECONNRESET" at this line ended the
+  // check in two of its four runs of 2026-12-19, both of them whole runs of the suite. One retry, of that error only,
+  // as a browser repeats a GET whose idle connection the server had just closed. No connection of the app's is involved.
   await page.route(`**/api/conversations/${firstId}`, async route => {
-    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), value = await response.json();
+    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN }, maxRetries: 1 }), value = await response.json();
     const run = value.runs[0], receipt = JSON.parse(run.receipt);
     receipt.semanticReview = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: fixture === "leaning" ? .35 : .98, unsupported_completion: .02 }, model: "jev-fixture", ms: 1, detail: "Jev saw excerpted evidence.", inputHash: "fixture", usage: null };
     // As the server stores each run: no error when completed, the review's reason when it needs review.
