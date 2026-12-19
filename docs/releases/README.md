@@ -208,6 +208,36 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   task had run in the chat meanwhile it continued that task instead of its own; and after your own Continue it
   continued the task once more. Such a run now stays as it ended, and Tasks counts it so. Continue in the chat is
   unchanged.
+- **Relay does not lose a decision model it started.** This entry and the two after it are about the decision
+  model Relay runs itself, which is new since 3.2.0 (above): what they tell as earlier was in the source and in no
+  release. A decision model stopped in the first moments of its start, while its engine was still being set up or
+  a port found, by **Run** on another one or by closing the app, was started all the same and then ran with
+  nothing in Relay knowing of it. And a **Stop** the model's server did not obey in time was taken as done. Either
+  way the next **Run** started a second server beside the first, and both held the model in memory. A stop now
+  reaches a start wherever it waits, and waits until the server has really ended; the row says **Stopping…**
+  meanwhile, whoever stops the model: you, the ten minutes without a question, or **Run** on another decision
+  model. When the server of a running model has not ended in time, the model is still shown as running and Relay
+  starts no second one beside it. After **Stop**, or the ten minutes, its row says that it did not stop, with
+  **Stop** to press again, until the server has ended; **Run** on another decision model says on its own row that
+  it was not started; and a question that comes then is answered by the model that still runs. This was tried
+  with simulated servers only, not with a real model.
+- **Closing Relay no longer starts a decision model.** While Relay closes, a run that is still finishing may ask
+  Jev once more. With **Decision model** set to **This computer**, that question started the decision model's
+  server again right after Relay had stopped it, and the server then outlived the app: it kept the model in memory,
+  and the next launch of Relay started a second one beside it. Once Relay has begun to close it starts no decision
+  model: not for a question, not for **Run**, not by itself. Such a question is treated as one the local model did
+  not answer. Tried with simulated servers only.
+- **A decision model's row says what is being done, and a reason stands where it belongs.** While Relay started a
+  decision model by itself and the engine was still being set up, the model's row showed **Run**, and pressing it
+  began the start again instead of joining the one under way. The row now says **Starting…** from the first
+  moment of a start, and **Run** on a model that is already being started joins that start. Why a start failed
+  is shown on the row of the model that was to run: when **Run** on one model failed before its server was
+  started, the reason also appeared on the row of the model that had run before. The reason now goes when a
+  decision model is next started or stopped, by you or by Relay itself, and one about a server that had not ended
+  goes with that server at the latest; the row used to keep it until its button was pressed again. With several
+  decision models, a question that starts one therefore ends the note on the row of another. And a model's file
+  can no longer be deleted in the first moments of its start, or while its server is still ending. Tried with
+  simulated servers only; the row was not looked at in the running app.
 
 ## Published releases
 
