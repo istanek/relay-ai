@@ -158,9 +158,38 @@ async function mockCapture() {
     };
   });
 }
+// 2026-12-19, follows the redesign (840a18e8), which moved the sharing controls and left this check as it was:
+// - Chrome, Screenshot and Share screen are rows of the Add source menu in the message box (app/SourceMenu.tsx:82-97),
+//   no longer three buttons above it. A row that is not offered (while something is shared) is not in the menu.
+// - The sharing bar says what is shared and with what access, and holds Details, Stop control while control is on, and
+//   Stop sharing (app/ScreenShare.tsx:637-677). The preview, the sentence on what input is allowed, Allow window or
+//   tab control and the session consent are in the Sharing details panel that Details opens (ScreenShare.tsx:646-674).
+// Both are popovers: closed, their content is not displayed, and a click or focus anywhere else closes them, as does a
+// button inside (SourceMenu.tsx:32, 49-59). Allow control (data-keep-open) and the consent keep the panel open. So a
+// step that reads or presses something in the panel opens it first, and "the preview is gone" is its absence from the
+// page, because in a closed panel it is hidden while it is still shared.
+async function sourceMenu() {
+  const list=page.locator('.rs-source-list');
+  if(!await list.isVisible()) await page.getByRole('button',{name:'Add source',exact:true}).click();
+  await list.waitFor();
+}
+async function chooseSource(name) { await sourceMenu(); await page.getByRole('button',{name,exact:true}).click(); }
+async function details() {
+  const panel=page.locator('.rs-sharing-details');
+  if(!await panel.isVisible()) await page.getByRole('button',{name:'Sharing details',exact:true}).click();
+  await panel.waitFor();
+}
+async function closeDetails() {
+  const panel=page.locator('.rs-sharing-details');
+  if(await panel.isVisible()) await page.getByRole('button',{name:'Close details',exact:true}).click();
+  await panel.waitFor({state:'hidden'});
+  // The panel is placed again when it next opens only if its ResizeObserver saw it closed (SourceMenu.tsx:23-24): a frame.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
 async function share() {
-  await page.getByRole('button',{name:'Share screen',exact:true}).click();
+  await chooseSource('Share screen');
   await page.getByRole('button',{name:/Isolated fixture/}).click();
+  await details();
   await page.locator('.rs-screen-preview').waitFor();
   await checkSharingLayout();
 }
@@ -170,6 +199,7 @@ async function waitForMain(predicate,message) {
 }
 /** An unchanged canvas supplies fresh bitmaps without producing another video frame. */
 async function staticSourceKeepsControl() {
+  await details();
   await page.getByRole('button',{name:'Allow window control',exact:true}).click();
   await page.getByRole('button',{name:'Stop control',exact:true}).waitFor();
   await page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true}).click();
@@ -182,6 +212,7 @@ async function staticSourceKeepsControl() {
     await new Promise(resolve=>setTimeout(resolve,8500));
     assert.equal(await page.locator('.rs-screen-live[data-paused="true"]').count(),0,'Static content must not be called a minimized or paused source');
     assert.equal(await page.getByRole('button',{name:'Stop control',exact:true}).isVisible(),true);
+    await details();
     assert.equal(await page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true}).isChecked(),true);
     assert.deepEqual(await app.evaluate(()=>({id:globalThis.__sparkScreenShare.id,revision:globalThis.__sparkScreenShare.controlRevision})),grant);
     assert.equal(await app.evaluate(()=>globalThis.__sparkScreenShare.control.inputApproval),'session');
@@ -189,10 +220,12 @@ async function staticSourceKeepsControl() {
     assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare.data)),true);
   } finally { await page.evaluate(()=>{window.__fixtureNoDraw=false;}); }
   await page.getByRole('button',{name:'Stop control',exact:true}).click();
+  await details();
   await page.getByRole('button',{name:'Allow window control',exact:true}).waitFor();
 }
 /** Native minimization wins even when a still-live track could return cached pixels. */
 async function minimizedSourceAndResume() {
+  await details();
   await page.getByRole('button',{name:'Allow window control',exact:true}).click();
   await page.getByRole('button',{name:'Stop control',exact:true}).waitFor();
   const id=await app.evaluate(()=>globalThis.__sparkScreenShare.id);
@@ -206,14 +239,17 @@ async function minimizedSourceAndResume() {
   await waitForMain(()=>Boolean(globalThis.__sparkScreenShare && !globalThis.__sparkScreenShare.data && !globalThis.__sparkScreenShare.control),'Native minimization must clear pixels and revoke the grant');
   assert.equal(await app.evaluate(()=>globalThis.__sparkScreenShare.id),id);
   assert.equal(await page.locator('.rs-screen-preview').count(),0);
+  await details();
   assert.equal(await page.getByRole('button',{name:'Allow window control',exact:true}).isDisabled(),true);
   await app.evaluate(()=>{globalThis.__fixtureMinimized=false;});
+  await details();
   await page.locator('.rs-screen-live[data-paused="false"] .rs-screen-preview').waitFor({timeout:18000});
   assert.equal(await app.evaluate(()=>globalThis.__sparkScreenShare.id),id);
   assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare.control)),false,'Restored native availability can resume viewing, never old control permission');
   assert.equal(await page.getByRole('button',{name:'Allow window control',exact:true}).isEnabled(),true);
 }
 async function sourceLossAndResume() {
+  await details();
   await page.getByRole('button',{name:'Allow window control',exact:true}).click();
   await page.getByRole('button',{name:'Stop control',exact:true}).waitFor();
   const id=await app.evaluate(()=>globalThis.__sparkScreenShare.id);
@@ -226,6 +262,7 @@ async function sourceLossAndResume() {
   await page.waitForFunction(()=>!document.querySelector('.rs-screen-preview'));
   await waitForMain(()=>Boolean(globalThis.__sparkScreenShare && !globalThis.__sparkScreenShare.data && !globalThis.__sparkScreenShare.control),'Paused source state did not settle');
   assert.equal(await app.evaluate(()=>globalThis.__sparkScreenShare.id),id,'Muted sources retain only the same selected stream');
+  await details();
   assert.equal(await page.getByRole('button',{name:'Allow window control',exact:true}).isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.__tracks.at(-1).readyState),'live');
   await page.evaluate(()=>{
@@ -241,6 +278,7 @@ async function sourceLossAndResume() {
     const state=window.__resumeFrame; ImageCapture.prototype.grabFrame=state.grab;
     state.pending.forEach(release=>release()); delete window.__resumeFrame;
   });
+  await details();
   await page.locator('.rs-screen-live[data-paused="false"] .rs-screen-preview').waitFor({timeout:18000});
   assert.equal(await app.evaluate(()=>globalThis.__sparkScreenShare.id),id);
   assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare.control)),false,'Resumed viewing cannot silently revive control');
@@ -248,43 +286,82 @@ async function sourceLossAndResume() {
   // A truly ended track cannot resume: explain rather than silently disappearing.
   await page.evaluate(()=>{const track=window.__tracks.at(-1);track.stop();track.dispatchEvent(new Event('ended'));});
   await page.getByText(/The shared window stopped supplying images/).waitFor();
+  // The sources are offered again: while something is shared the menu has no Screenshot row (app/SourceMenu.tsx:88-94).
+  await sourceMenu();
   await page.getByRole('button',{name:'Screenshot',exact:true}).waitFor();
   assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare)),false);
   await share();
 }
-async function checkSharingLayout() {
+// 2026-12-19, follows the redesign (840a18e8). The bar is one row: source context, then Details, Stop control while
+// control is on, and Stop sharing; in a narrow bar the buttons wrap into a row of their own below the context
+// (app/screenShare.css:73-91). The preview and the consent left the bar for the Sharing details panel, a popover placed
+// above or below its button and inside the window (app/SourceMenu.tsx:14-24, screenShare.css:18-32, 93-105), where the
+// preview now stands above the consent (app/ScreenShare.tsx:654-671). Each row this check measured is measured where
+// it is now: the action row in the bar, the preview and the consent in the panel, and the panel against the action row.
+async function checkSharingLayout(narrow=false) {
+  await details();
+  // A ResizeObserver places the panel in the frame after it opens or changes size (SourceMenu.tsx:23-24): measure after it.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const layout = await page.locator('.rs-screen-live').evaluate(element => {
     const bounds = node => { const {x,y,width,height} = node.getBoundingClientRect(); return {x,y,width,height}; };
-    const permission=element.querySelector('.rs-screen-permission');
-    const preview=element.querySelector('.rs-screen-preview');
-    return { live: bounds(element), context: bounds(element.querySelector('.rs-screen-context')), controls:bounds(element.querySelector('.rs-screen-controls')), preview: bounds(preview), previewInOwnRow:preview.parentElement===element, fit:getComputedStyle(preview).objectFit, permission:permission?bounds(permission):null, buttons: [...element.querySelectorAll('.rs-screen-controls button')].map(bounds) };
+    // The box inside an element's border and padding, across.
+    const inner = node => { const box=bounds(node),style=getComputedStyle(node),size=name=>parseFloat(style[name]);
+      const left=size('borderLeftWidth')+size('paddingLeft'),right=size('borderRightWidth')+size('paddingRight');
+      return {x:box.x+left,width:box.width-left-right}; };
+    const panel=element.querySelector('.rs-sharing-details');
+    const permission=panel.querySelector('.rs-screen-permission');
+    const preview=panel.querySelector('.rs-screen-preview');
+    return { live: bounds(element), bar: inner(element), context: bounds(element.querySelector('.rs-screen-context')), controls:bounds(element.querySelector('.rs-screen-controls')),
+      buttons: [...element.querySelectorAll('.rs-screen-controls > button')].map(button=>({label:button.textContent,...bounds(button)})),
+      popover: bounds(panel.parentElement), panel: inner(panel), window: {width:innerWidth,height:innerHeight},
+      preview: bounds(preview), previewInOwnRow:preview.parentElement===panel, fit:getComputedStyle(preview).objectFit,
+      rows: [...panel.children].filter(node=>node!==preview).map(bounds), permission:permission?bounds(permission):null,
+      panelButtons: [...panel.querySelectorAll('button')].map(bounds) };
   });
-  assert.equal(layout.buttons.length, 2, 'Sharing and control belong to one action row');
-  assert.ok(Math.abs(layout.buttons[0].y - layout.buttons[1].y) < 1, 'Stop sharing and window control are side by side');
-  assert.ok(layout.buttons[1].x >= layout.buttons[0].x + layout.buttons[0].width, 'Horizontal action buttons must not overlap');
-  assert.ok(layout.controls.y>=layout.context.y+layout.context.height,'The controls occupy a row below source context');
-  assert.ok(Math.abs(layout.context.width-layout.live.width)<1,'Source context spans the composer width');
-  assert.ok(layout.preview.y >= layout.controls.y + layout.controls.height, 'The preview has its own row below all controls');
+  const row=layout.buttons[0];
+  assert.deepEqual(layout.buttons.map(button=>button.label), layout.permission?['Details','Stop control','Stop sharing']:['Details','Stop sharing'], 'Details, control and sharing belong to one action row');
+  assert.ok(layout.buttons.every(button=>Math.abs(button.y-row.y)<1), 'Details, Stop control and Stop sharing are side by side');
+  assert.ok(layout.buttons.every((button,index)=>!index || button.x>=layout.buttons[index-1].x+layout.buttons[index-1].width), 'Horizontal action buttons must not overlap');
+  if(narrow) {
+    assert.ok(layout.controls.y>=layout.context.y+layout.context.height,'The controls occupy a row below source context');
+    assert.ok(Math.abs(layout.context.x-layout.bar.x)<1 && Math.abs(layout.context.width-layout.bar.width)<1,'Source context spans the bar');
+  } else {
+    assert.ok(layout.controls.x>=layout.context.x+layout.context.width && Math.abs(layout.controls.y+layout.controls.height/2-layout.context.y-layout.context.height/2)<1,'The controls stand beside source context, in its row');
+    assert.ok(Math.abs(layout.context.x-layout.bar.x)<1 && Math.abs(layout.controls.x+layout.controls.width-layout.bar.x-layout.bar.width)<1,'Source context and the controls span the bar');
+  }
+  assert.ok(layout.popover.y>=row.y+row.height || layout.popover.y+layout.popover.height<=row.y,'The details panel opens above or below the action row, never over it');
+  assert.ok(layout.popover.x>=0 && layout.popover.y>=0 && layout.popover.x+layout.popover.width<=layout.window.width+1 && layout.popover.y+layout.popover.height<=layout.window.height+1,'The details panel fits the window');
+  assert.ok(layout.rows.every(other=>other.y+other.height<=layout.preview.y || other.y>=layout.preview.y+layout.preview.height),'The preview has its own row in the details panel');
   if(layout.permission) {
-    assert.ok(layout.permission.y>=layout.buttons[1].y+layout.buttons[1].height,'The optional consent appears below control');
-    assert.ok(layout.preview.y>=layout.permission.y+layout.permission.height,'The preview is below optional session consent');
-    assert.ok(layout.permission.x+layout.permission.width<=layout.live.x+layout.live.width+1,'Session consent fits the composer');
+    assert.ok(layout.permission.y>=layout.preview.y+layout.preview.height,'The optional consent appears below the preview');
+    assert.ok(layout.permission.x>=layout.panel.x-1 && layout.permission.x+layout.permission.width<=layout.panel.x+layout.panel.width+1,'Session consent fits the details panel');
   }
   assert.equal(layout.previewInOwnRow,true,'Preview must be outside the action/permission group');
-  assert.ok(Math.abs(layout.preview.x-layout.live.x)<1 && Math.abs(layout.preview.width-layout.live.width)<1,'The preview spans the composer instead of a narrow action column');
+  assert.ok(Math.abs(layout.preview.x-layout.panel.x)<1 && Math.abs(layout.preview.width-layout.panel.width)<1,'The preview spans the details panel instead of a narrow action column');
   assert.equal(layout.fit,'contain','The complete image must remain visible within the larger preview');
   assert.ok(layout.preview.height<=321,'Preview height is bounded without shrinking the whole control column');
-  assert.ok(layout.buttons.every(button => button.x + button.width <= layout.live.x + layout.live.width + 1), 'Sharing controls fit inside the composer');
+  assert.ok(layout.buttons.every(button => button.x>=layout.live.x-1 && button.x + button.width <= layout.live.x + layout.live.width + 1), 'Sharing controls fit inside the bar');
+  assert.ok(layout.panelButtons.every(button => button.x>=layout.panel.x-1 && button.x + button.width <= layout.panel.x + layout.panel.width + 1), 'The buttons of the details panel fit inside it');
 }
 async function narrowSharingLayout() {
   const actions=page.locator('.rs-screen-actions');
   const previous=await actions.getAttribute('style');
+  // The panel is placed when it opens (app/SourceMenu.tsx:14-24, on its own resize): it opens over the bar being measured.
+  await closeDetails();
   await actions.evaluate(el=>{el.style.width='320px';el.style.maxWidth='100%';});
-  try {await checkSharingLayout();}
+  try {await checkSharingLayout(true);}
   finally {await actions.evaluate((el,style)=>{if(style===null)el.removeAttribute('style');else el.setAttribute('style',style);},previous);}
+  await closeDetails();
 }
 async function send(text) { lastPrompt=text;providerRun={step:0,completedAt:0}; await page.getByRole('textbox',{name:'Message',exact:true}).fill(text);await page.getByRole('button',{name:/^Send message$|^Send$/}).click(); }
-async function idle() { await page.getByRole('button',{name:/^Stop agent$|^Stop run$/}).waitFor({state:'hidden',timeout:45000}); }
+// 2026-12-19, follows the redesign (840a18e8): in Relay a waiting approval card has the chat panel to itself and hides
+// the message box with its Stop button (app/relay.css:219-220), so right after Reject and stop a hidden Stop button
+// does not yet say the run ended. The Send button, which the same control becomes (app/page.tsx:1673,
+// app/portable/page.tsx:483), is back only when the card is gone and the run has ended.
+async function idle() {
+  await page.getByRole('button',{name:/^Stop agent$|^Stop run$/}).waitFor({state:'hidden',timeout:45000});
+  await page.getByRole('button',{name:/^Send message$|^Send$/}).waitFor({timeout:45000});
+}
 async function stableFixture() {
   await page.evaluate(()=>{window.__screenFixtureStable=true;});
   const uploaded=page.waitForResponse(response=>response.url().endsWith('/api/screen') && response.request().postDataJSON()?.requestId==='fixture-stable-image');
@@ -324,6 +401,7 @@ async function onDemandTimeoutKeepsSharing() {
     assert.equal(state.stops,0,'A live source timeout must retain the existing share');
     assert.equal(state.live,true);
     assert.equal(await app.evaluate(()=>globalThis.__sparkScreenShare?.id),shareId);
+    await details();
     assert.equal(await page.locator('.rs-screen-preview').isVisible(),true);
   } finally {
     await page.evaluate(()=>{
@@ -396,6 +474,8 @@ async function delayedFrameDuringControl(enabled, inputApproval) {
     };
   }, {enabled,inputApproval});
   try {
+    // The consent and Allow window control are in the details panel; Stop control is in the bar, and its click closes the panel.
+    if(inputApproval || enabled) await details();
     if(inputApproval) await page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true}).click();
     else await page.getByRole('button', { name: enabled ? 'Allow window control' : 'Stop control', exact: true }).click();
     await page.waitForFunction(() => window.__controlFrameRace.frameCaptured);
@@ -403,6 +483,7 @@ async function delayedFrameDuringControl(enabled, inputApproval) {
     if(inputApproval) assert.equal(await page.evaluate(()=>window.__controlFrameRace.frameInputApproval),inputApproval==='session'?'each_action':'session');
     await page.evaluate(() => window.__controlFrameRace.releaseControl());
     const expected = page.getByRole('button', { name: enabled ? 'Stop control' : 'Allow window control', exact: true });
+    await details();
     await expected.waitFor();
     if(inputApproval) assert.equal(await page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true}).isChecked(),inputApproval==='session');
     await page.evaluate(() => window.__controlFrameRace.releaseFrame());
@@ -425,6 +506,7 @@ async function delayedFrameDuringControl(enabled, inputApproval) {
 /** The server changed its grant, but transport lost the response. Do not infer
  * revocation locally; reconcile only when a later authoritative frame arrives. */
 async function lostControlResponse(inputApproval) {
+  await details();
   const option=page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true});
   const wasChecked=await option.isChecked(), expected=inputApproval==='session';
   assert.notEqual(wasChecked,expected);
@@ -503,9 +585,11 @@ async function chromeTabPairingFlow(portable) {
       return state.fetch.apply(window,args);
     };
   });
-  const begin=async(wait=true)=>{
-    await page.getByRole('button',{name:'Chrome',exact:true}).click();
+  // `shown`: what the Chrome dialog must say before its pairing button is pressed.
+  const begin=async(wait=true,shown=[])=>{
+    await chooseSource('Chrome');
     await page.getByRole('dialog',{name:'Chrome browser',exact:true}).waitFor();
+    for(const text of shown)await page.getByText(text,{exact:true}).waitFor();
     await page.getByRole('button',{name:/^Pair Chrome browser$|^Pair another browser$/}).click();
     assert.equal(await page.evaluate(()=>window.__chromeTabFixture.sourcesRequested),0,'Chrome pairing never enumerates native windows, even when native permission would fail');
     if(wait)await page.getByRole('dialog',{name:'Pair Chrome browser',exact:true}).waitFor();
@@ -553,14 +637,18 @@ async function chromeTabPairingFlow(portable) {
 
     await page.evaluate(()=>{window.__chromeTabFixture.paired=true;window.__chromeTabFixture.remembered=true;});
     await dialog.waitFor({state:'hidden'});
-    await page.getByText('Chrome paired. Ask about your current page in chat.',{exact:true}).waitFor();
+    // 2026-12-19, follows the redesign (840a18e8): the line "Chrome paired. Ask about your current page in chat." above
+    // the message box is gone. Chrome in the Add source menu says "Paired · idle" (app/SourceMenu.tsx:90), and the
+    // Chrome dialog, read below before another browser is paired, says the rest (app/ScreenShare.tsx:701-704).
+    await sourceMenu();
+    await page.getByText('Paired · idle',{exact:true}).waitFor();
     await page.evaluate(async()=>{window.__chromeTabFixture.releaseCancel();await new Promise(resolve=>setTimeout(resolve,50));});
     assert.equal(await page.evaluate(()=>window.__chromeTabFixture.unexpectedGlobalStops),0,'Late cancel must not globally stop a replacement pairing');
     assert.equal(await page.evaluate(()=>window.__tracks.length),nativeTracks,'Chrome pairing must not start native screen capture');
     assert.equal(await page.evaluate(()=>window.__chromeTabFixture.control),false);
     assert.equal(await page.locator('.rs-screen-preview').count(),0,'Browser pairing must not attach a tab or show page pixels');
     assert.equal(await page.evaluate(()=>window.__chromeTabFixture.captures.length),0);
-    await begin();
+    await begin(true,['Chrome paired · no tab shared','Ask about a page in chat. Chrome connects its active tab when automatic reading is enabled in the extension.']);
     const code=page.locator('code[aria-label="Chrome pairing code"]');
     await page.getByText(/A browser is already paired/).waitFor();
     assert.equal(await code.isVisible(),true,'Explicitly pairing another browser must show its new code');
@@ -635,6 +723,8 @@ async function automaticChromeFlow(portable) {
   assert.equal(await page.locator('.rs-screen-preview').count(),0,'Saved pairing alone must not open a page');
   mode='chrome-auto';await send('Shrn tuhle stranku.');
   await page.getByText('Fixture automatic Chrome page received without opening the sharing menu.',{exact:true}).waitFor({timeout:45000});await idle();
+  // The sharing bar is there by itself; its preview and Allow tab control are in the details panel, which is no dialog.
+  await details();
   await page.locator('.rs-screen-preview').waitFor();
   assert.equal(await page.getByRole('dialog').count(),0,'Automatic read must not show a source picker or pairing dialog');
   await page.getByRole('button',{name:'Allow tab control',exact:true}).waitFor();
@@ -652,6 +742,7 @@ async function automaticChromeFlow(portable) {
   assert.equal(await app.evaluate(()=>globalThis.__sparkChromeTabs.target().id),'chrome:automatic-fixture-1','Merely activating another browser tab must not retarget the selected share');
   mode='chrome-auto';await send('A co je napsane tady?');
   await page.getByText('Fixture automatic Chrome page received without opening the sharing menu.',{exact:true}).nth(1).waitFor({timeout:45000});await idle();
+  await details();
   await page.locator('.rs-screen-preview').waitFor();
   const replacement=await app.evaluate(()=>({requests:globalThis.__automaticChromeFixture.requests,begins:globalThis.__automaticChromeFixture.begins,target:globalThis.__sparkChromeTabs.target(),control:!!globalThis.__sparkScreenShare.control,chat:globalThis.__sparkScreenShare.conversationId}));
   assert.equal(replacement.requests.length,2);assert.deepEqual(replacement.begins,[{automatic:true},{automatic:true}]);
@@ -660,12 +751,13 @@ async function automaticChromeFlow(portable) {
   assert.equal(replacement.target.id,'chrome:automatic-fixture-2');assert.equal(replacement.control,false,'The old session input grant must not transfer to a newly selected active tab');
   assert.equal(await page.getByRole('dialog').count(),0,'An explicit same-chat current-page request must not ask for another pairing code');
   await page.getByRole('button',{name:'New chat',exact:true}).first().click();
-  await page.locator('.rs-screen-preview').waitFor({state:'hidden'});
+  await page.locator('.rs-screen-preview').waitFor({state:'detached'});
   assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare)),false,'Changing chat revokes automatic read sharing');
   assert.equal(await app.evaluate(()=>globalThis.__automaticChromeFixture.requests.length),2,'A new chat must not reconnect without a new request');
   await app.evaluate(()=>{globalThis.__automaticChromeFixture.activeTab=3;});
   mode='chrome-auto';await send('Shrn tuhle stranku.');
   await page.getByText('Fixture automatic Chrome page received without opening the sharing menu.',{exact:true}).waitFor({timeout:45000});await idle();
+  await details();
   await page.locator('.rs-screen-preview').waitFor();
   const next=await app.evaluate(()=>({requests:globalThis.__automaticChromeFixture.requests,begins:globalThis.__automaticChromeFixture.begins,target:globalThis.__sparkChromeTabs.target(),control:!!globalThis.__sparkScreenShare.control}));
   assert.equal(next.requests.length,3);assert.deepEqual(next.begins,[{automatic:true},{automatic:true},{automatic:true}]);
@@ -674,7 +766,7 @@ async function automaticChromeFlow(portable) {
   assert.equal(next.control,false,'A new tab request starts read-only');
   assert.equal(await page.getByRole('dialog').count(),0,'Switching the active tab between requests must not ask for another pairing code');
   await page.getByRole('button',{name:'Stop sharing',exact:true}).click();
-  await page.locator('.rs-screen-preview').waitFor({state:'hidden'});
+  await page.locator('.rs-screen-preview').waitFor({state:'detached'});
 }
 
 /** Paired browser adoption uses real screen routes, then two complete model runs.
@@ -729,6 +821,7 @@ async function manualChromeTaskFlow(portable) {
     assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare)),false,'Remembered pairing has not yet adopted a tab');
     mode='chrome-form-start';await send('Precti pripojeny uverovy formular.');
     await page.getByText('Fixture paired browser form is ready.',{exact:true}).waitFor({timeout:45000});await idle();
+    await details();
     await page.locator('.rs-screen-preview').waitFor();
     assert.equal(await page.getByRole('dialog',{name:'Pair Chrome browser',exact:true}).count(),0);
     assert.equal(await page.evaluate(()=>window.__tracks.length),nativeTracks,'Chrome tab sharing must not start native capture');
@@ -747,6 +840,7 @@ async function manualChromeTaskFlow(portable) {
     assert.deepEqual(await app.evaluate(()=>({id:globalThis.__sparkScreenShare.id,conversationId:globalThis.__sparkScreenShare.conversationId,botId:globalThis.__sparkScreenShare.botId})),scope,'Completing the run must keep the same connected source');
     assert.deepEqual(await app.evaluate(()=>globalThis.__manualChromeFixture.inputs.map(action=>({action:action.action,text:action.text}))),[{action:'fill',text:'600000'}]);
 
+    await details();
     await page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true}).click();
     await page.waitForFunction(()=>{const input=document.querySelector('.rs-screen-permission input');return input?.checked && !input.disabled;});
     mode='chrome-form-second';await send('Ve stejnem formulari zmen castku na 450000. Opet nic neodesilej.');
@@ -768,7 +862,7 @@ async function manualChromeTaskFlow(portable) {
     // longer pause ends the grant, and recovery does not bring it back.
     await app.evaluate(()=>{globalThis.__manualChromeFixture.readUnavailable=true;});
     await page.locator('.rs-screen-live[data-paused="true"]').waitFor();
-    await page.locator('.rs-screen-preview').waitFor({state:'hidden'});
+    await page.locator('.rs-screen-preview').waitFor({state:'detached'});
     await page.waitForTimeout(17000);
     assert.equal(await app.evaluate(()=>globalThis.__manualChromeFixture.state),'connected','A frame gap must preserve the extension transport');
     assert.deepEqual(await app.evaluate(()=>({id:globalThis.__sparkScreenShare.id,conversationId:globalThis.__sparkScreenShare.conversationId,botId:globalThis.__sparkScreenShare.botId})),scope,'A frame gap must preserve bot/chat/source scope');
@@ -781,7 +875,11 @@ async function manualChromeTaskFlow(portable) {
     assert.ok(keptFor<30000,`The first reading of the grant must fall inside the 30 s bound, got ${keptFor} ms`);
     assert.deepEqual(kept,{control:true,inputApproval:'session',pixels:false,observation:false},
       'A read pause under 30 s keeps the session grant, without pixels or an observation that input could use');
-    await page.getByText(/Tab control stays allowed for up to 30 seconds; nothing is sent until Relay has read the page again\./).waitFor();
+    // 2026-12-19, follows the redesign (840a18e8): the bar's sentence "… Tab control stays allowed for up to 30 seconds;
+    // nothing is sent until Relay has read the page again." is now this paragraph of the details panel
+    // (app/ScreenShare.tsx:650-651), where the kept consent is shown too.
+    await details();
+    await page.getByText('Keep the tab open. Control stays allowed for up to 30 seconds. Input waits for a new image.',{exact:true}).waitFor();
     const stopControl=page.getByRole('button',{name:'Stop control',exact:true});
     assert.equal(await stopControl.isEnabled(),true,'Stop control stays usable during a read pause');
     const pausedConsent=page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true});
@@ -797,6 +895,7 @@ async function manualChromeTaskFlow(portable) {
     assert.equal(await app.evaluate(()=>globalThis.__manualChromeFixture.state),'connected','A long frame gap must preserve the extension transport');
     await app.evaluate(()=>{globalThis.__manualChromeFixture.readUnavailable=false;});
     await page.locator('.rs-screen-live[data-paused="false"]').waitFor();
+    await details();
     await page.locator('.rs-screen-preview').waitFor();
     assert.equal(await app.evaluate(()=>globalThis.__manualChromeFixture.begins.length),1,'Read recovery must not need pairing or silently select another tab');
     assert.equal(await app.evaluate(()=>globalThis.__manualChromeFixture.inputs.length),2,'Read recovery must not repeat prior input');
@@ -804,11 +903,12 @@ async function manualChromeTaskFlow(portable) {
     await page.getByRole('button',{name:'Allow tab control',exact:true}).click();
     await page.getByRole('button',{name:'Stop control',exact:true}).waitFor();
     await page.getByRole('button',{name:'Stop control',exact:true}).click();
+    await details();
     await page.getByRole('button',{name:'Allow tab control',exact:true}).waitFor();
     assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare.control)),false);
     assert.equal(await page.locator('.rs-screen-preview').isVisible(),true,'Stopping control must preserve viewing');
     await page.getByRole('button',{name:'Stop sharing',exact:true}).click();
-    await page.locator('.rs-screen-preview').waitFor({state:'hidden'});
+    await page.locator('.rs-screen-preview').waitFor({state:'detached'});
     await waitForMain(()=>!globalThis.__sparkScreenShare && globalThis.__manualChromeFixture.state==='idle','Stopping sharing must revoke its server source');
     await assert.rejects(api('/api/screen',{action:'control',...scope,enabled:true,inputApproval:'session'}),/Start sharing/,'Old share IDs cannot re-enable input');
     assert.equal(await app.evaluate(()=>globalThis.__manualChromeFixture.inputs.length),2);
@@ -848,7 +948,7 @@ try {
     if(chromeTaskOnly){await manualChromeTaskFlow(portable);await app.close();app=null;console.log(`PASS ${portable?'Fixer':'Relay'}: automatic Chrome adoption across two real form tasks, private-browser substitution rejected, fill approval/session consent, fresh post-input and next-turn pixels, stop-scope revocation`);continue;}
     if(chromeOnly){await chromeTabPairingFlow(portable);await automaticChromeFlow(portable);await manualChromeTaskFlow(portable);await app.close();app=null;console.log(`PASS ${portable?'Fixer':'Relay'}: browser-only pairing, complete 38-character code and 320px layout, cancellation races, native-permission independence, preview/control, automatic active-tab selection without sharing-menu clicks, form tasks with browser-substitution guard, approval/session consent and scope revocation`);continue;}
     mode='snapshot';
-    await page.getByRole('button',{name:'Screenshot',exact:true}).click();
+    await chooseSource('Screenshot');
     await page.getByRole('button',{name:/Isolated fixture/}).waitFor();
     await page.getByRole('heading',{name:'Minimized windows',exact:true}).waitFor();
     await page.getByRole('textbox',{name:'Find a window',exact:true}).fill('Chrome');
@@ -891,15 +991,20 @@ try {
     writeFileSync(join(output,portable?'fixer-picker.png':'relay-picker.png'),Buffer.from(pickerPng,'base64'));
     await page.getByRole('button',{name:'Cancel screen selection'}).click();
     assert.equal(await page.evaluate(()=>window.__tracks.length),0);
-    await page.getByRole('button',{name:'Screenshot',exact:true}).click();await focusDuringChoose();
+    await chooseSource('Screenshot');await focusDuringChoose();
     await send('Inspect this fixture screenshot.');await page.getByText('Fixture screenshot received.',{exact:true}).waitFor({timeout:45000});await idle();
     mode='live';await share();await staticSourceKeepsControl();await onDemandTimeoutKeepsSharing();await minimizedSourceAndResume();await sourceLossAndResume();
     if(!portable) {const scope=await app.evaluate(()=>({conversationId:globalThis.__sparkScreenShare.conversationId,botId:globalThis.__sparkScreenShare.botId}));const routed=await api('/api/bots/suggest',{...scope,message:'Muzes projit tuhle stranku?'});assert.equal(routed.suggestion,null);assert.equal(routed.coding,null);assert.match(routed.notice,/Screen sharing/);}
     await send('Inspect my shared fixture.');await page.getByText('Fixture shared image received.',{exact:true}).waitFor({timeout:45000});await idle();
     await delayedFrameDuringControl(true);
     await delayedFrameDuringControl(false);
+    await details();
     await page.getByRole('button',{name:'Allow window control',exact:true}).click();await page.getByRole('button',{name:'Stop control',exact:true}).waitFor();
-    await page.getByText('Scrolling allowed; clicks, typing and keys need approval.',{exact:true}).waitFor();
+    // 2026-12-19, follows the redesign (840a18e8): the bar's sentence "Scrolling allowed; clicks, typing and keys need
+    // approval." is now a paragraph of the details panel, and the bar keeps a short access label after the bot's name
+    // (app/ScreenShare.tsx:624-626, 642, 655-658). The session sentence below moved the same way.
+    await page.getByText('Scrolling allowed. Clicks, typing and keys need approval.',{exact:true}).waitFor();
+    assert.match(await page.locator('.rs-screen-context small').textContent(),/ · Control · ask before input$/);
     const sessionOption=page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true});
     assert.equal(await sessionOption.isChecked(),false,'Session input must start disabled');
     await checkSharingLayout();await narrowSharingLayout();
@@ -924,6 +1029,10 @@ try {
       await page.getByRole('button',{name:'Approve once',exact:true}).waitFor({timeout:45000});
       assert.equal(await app.evaluate(()=>globalThis.__fixtureInputs.length),beforeInputs+2,'A click must remain pending, including in Auto mode');
       assert.equal(await page.getByRole('button',{name:'Approve and stop asking',exact:true}).count(),0);
+      // 2026-12-19, follows the redesign (840a18e8): the card's standing approval is no longer that button but
+      // "Change approvals for all agents…" with "Approve and enable Auto for all" inside (app/ToolApproval.tsx:9-21, 121).
+      assert.equal(await page.getByText('Change approvals for all agents…',{exact:true}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Approve and enable Auto for all',exact:true,includeHidden:true}).count(),0);
       await page.getByRole('button',{name:portable?'Deny':'Reject and stop',exact:true}).click();await idle();
       assert.equal(await app.evaluate(()=>globalThis.__fixtureInputs.length),beforeInputs+2,'Rejecting a click must not send input');
 
@@ -939,7 +1048,8 @@ try {
 
       await delayedFrameDuringControl(true,'session');
       await page.evaluate(()=>{window.__screenFixtureStable=false;});
-      await page.getByText('Scrolling, clicks, typing and keys allowed until control is stopped.',{exact:true}).waitFor();
+      await page.getByText('Scrolling, clicks, typing and keys are allowed until you stop control.',{exact:true}).waitFor();
+      assert.match(await page.locator('.rs-screen-context small').textContent(),/ · Control · session$/);
       await checkSharingLayout();await narrowSharingLayout();
       const sessionGrant=await app.evaluate(()=>({id:globalThis.__sparkScreenShare.id,revision:globalThis.__sparkScreenShare.controlRevision}));
       mode='session-input';await send(`Click, type and press Enter in the fixture with my session permission in ${approvalMode} mode.`);
@@ -955,17 +1065,18 @@ try {
       assert.equal(await app.evaluate(()=>globalThis.__fixtureInputs.length),beforeInputs+6,'Removing session consent must restore individual approval');
       await page.getByRole('button',{name:portable?'Deny':'Reject and stop',exact:true}).click();await idle();
     }
+    await details();
     await sessionOption.click();await page.waitForFunction(()=>{const input=document.querySelector('.rs-screen-permission input');return input?.checked && !input.disabled;});
     assert.equal(await sessionOption.isChecked(),true);
     const png=await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64'));
     writeFileSync(join(output,portable?'fixer.png':'relay.png'),Buffer.from(png,'base64'));
-    await page.getByRole('button',{name:'New chat',exact:true}).click();await page.locator('.rs-screen-preview').waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'New chat',exact:true}).click();await page.locator('.rs-screen-preview').waitFor({state:'detached'});
     assert.equal(await page.evaluate(()=>window.__tracks.every(t=>t.readyState==='ended')),true);
     assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare)),false);
     await share();await page.getByRole('button',{name:'Allow window control',exact:true}).click();await page.getByRole('button',{name:'Stop control',exact:true}).waitFor();
     assert.equal(await sessionOption.isChecked(),false,'A new chat and share must not inherit session consent');
     await sessionOption.click();await page.waitForFunction(()=>{const input=document.querySelector('.rs-screen-permission input');return input?.checked && !input.disabled;});
-    await page.getByRole('button',{name:'Stop control',exact:true}).click();await page.getByRole('button',{name:'Allow window control',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Stop control',exact:true}).click();await details();await page.getByRole('button',{name:'Allow window control',exact:true}).waitFor();
     await page.getByRole('button',{name:'Allow window control',exact:true}).click();await page.getByRole('button',{name:'Stop control',exact:true}).waitFor();
     assert.equal(await sessionOption.isChecked(),false,'Stopping control must clear session input consent');
     await page.getByRole('button',{name:'Stop sharing',exact:true}).click();

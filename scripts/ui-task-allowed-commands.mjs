@@ -101,7 +101,7 @@ try {
   assert.match(text, /Approval required even in Auto mode/);
   assert.match(text, /This scheduled run has read outside content/);
   assert.match(text, /Allowing it for the task lets later runs of Vendor digest run this exact command without waiting after they read outside content\./);
-  assert.match(text, /You can remove it under the task in Tasks\./);
+  assert.match(text, /You can remove it under More on the task in Tasks\./);
   assert.match(text, /echo allowed-fixture/);
   assert.equal(await card.getByText("Change approvals for all agents…", { exact: true }).count(), 0, "Auto mode is no answer to this card");
   assert.equal(await card.getByRole("button", { name: "Approve and enable Auto for all", exact: true, includeHidden: true }).count(), 0);

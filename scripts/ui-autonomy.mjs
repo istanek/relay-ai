@@ -73,6 +73,17 @@ try {
   assert.equal(await editor.getByRole("combobox", { name: /^Connection/ }).inputValue(), "");
   await taskName.fill("Draft during discovery");
   await taskName.press("Escape");
+  // A second Escape answers the question as Keep editing does and the dialog stays showing with the draft; a third asks
+  // again (useTaskDialog in app/TaskEditor.tsx). Before b5f6fd19 the browser closed the dialog on the second press while
+  // the editor stayed mounted: the draft was out of reach and New task did nothing.
+  const discardQuestion = editor.getByRole("alert").filter({ hasText: /^Discard unsaved changes\?$/ });
+  await discardQuestion.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await editor.isVisible(), true);
+  assert.equal(await editor.evaluate(dialog => dialog.open && dialog.matches(":modal")), true);
+  await discardQuestion.waitFor({ state: "detached" });
+  assert.equal(await taskName.inputValue(), "Draft during discovery");
+  await taskName.press("Escape");
   await editor.getByRole("button", { name: "Keep editing", exact: true }).click();
   assert.equal(await taskName.inputValue(), "Draft during discovery");
   releaseModels();
