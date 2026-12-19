@@ -12,7 +12,8 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
  * videt, nechci vsechno zavrene"). The header's Team button opens the map; left open it stays open for the next task. The
  * choice at its foot, "Open Team with chats and new tasks", opens it with every task and saved chat and is stored.
  * The profile here has no environment override; the other checks that look at the panel set the choice for their own
- * profile (SPARK_TEAM_VIEW_ON_TASK=open).
+ * profile (SPARK_TEAM_VIEW_ON_TASK=open). The answers here leave no file. A chat whose last run left a picture or a
+ * document opens with that on Files, in Session's place, and Team still closed: scripts/ui-conversation-reset.mjs.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-team-view-default.mjs
  */

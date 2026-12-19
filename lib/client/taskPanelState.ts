@@ -19,12 +19,19 @@ export const EMPTY_TASK_PANEL: TaskPanelState = Object.freeze({
  */
 export const teamView = { opensOnTask: false };
 /**
+ * Whether the user has the panel open. One that only a saved chat's picture or document opened by itself
+ * (observeTaskPanel) is not theirs: it shows a tab nobody chose. A tab, a file or a page the user picked and an edit
+ * mark the panel as asked for, and one kept open from an earlier attempt is on Team.
+ */
+const leftOpen = (panel: TaskPanelState) => panel.open && (panel.manual === "panel" || panel.tab === "team");
+/**
  * The panel of a new attempt. With the preference on it opens on Team. Otherwise it stays as the user left it: open on
- * Team when it was open, closed when it was closed. A closed one stores automatic previews without opening for them,
- * as after the user's own close; the header's Team button, a tab or a clicked file or page opens it.
+ * Team when they had it open, closed when it was closed. A closed one stores automatic previews without opening for
+ * them, as after the user's own close; the header's Team button, a tab or a clicked file or page opens it.
  */
 const fresh = (panel: TaskPanelState): TaskPanelState => ({
-  ...(teamView.opensOnTask ? { ...EMPTY_TASK_PANEL, open: true } : { ...EMPTY_TASK_PANEL, open: panel.open, dismissed: !panel.open }),
+  ...(teamView.opensOnTask ? { ...EMPTY_TASK_PANEL, open: true }
+    : { ...EMPTY_TASK_PANEL, open: leftOpen(panel), dismissed: !leftOpen(panel) }),
   ...(panel.sessionHidden ? { sessionHidden: true } : {}),
 });
 export function startTaskPanel(previous: TaskPanelState = EMPTY_TASK_PANEL): TaskPanelState { return { ...fresh(previous), pending: true }; }
@@ -34,7 +41,13 @@ export function observeTaskPanel(panel: TaskPanelState, runId: string, active: b
   if (panel.pending) return { ...panel, pending: false, runId };
   // Opening a saved chat follows its last run even if it is finished. A tab or editor the user
   // picked while loading keeps its target when the snapshot arrives.
-  if (!panel.runId && !panel.locked && !panel.open && !panel.dismissed) return { ...fresh(panel), runId };
+  if (!panel.runId && !panel.locked && !panel.open && !panel.dismissed) {
+    // A run still at work, and any chat while the choice is on, starts as a new attempt does. Otherwise the last run
+    // has ended and the panel is closed without being dismissed: the picture or document that run left, which the
+    // page hands over next (snapshotPreview), then opens it on Files, as before the redesign. Nothing to show leaves
+    // it closed, with Session beside the chat.
+    return active || teamView.opensOnTask ? { ...fresh(panel), runId } : { ...panel, runId };
+  }
   if (active && (panel.locked || (panel.manual === "panel" && panel.tab !== "team") || (!panel.runId && panel.dismissed))) {
     return { ...panel, runId };
   }
@@ -62,6 +75,11 @@ export function closeTaskPanel(panel: TaskPanelState, showSession?: boolean): Ta
   const { sessionHidden, ...rest } = panel, hidden = showSession === undefined ? sessionHidden : !showSession;
   return { ...rest, open: false, dismissed: true, manual: showSession ? "session" : undefined, ...(hidden ? { sessionHidden: true } : {}) };
 }
+/**
+ * Keeps a preview for its tab. One the user asked for opens the panel on that tab. One that comes by itself opens only
+ * a panel that is closed and was not dismissed: that of a saved chat whose last run has ended (observeTaskPanel), or of
+ * a chat with no run yet. Otherwise it changes neither whether the panel is open nor its tab.
+ */
 export function previewTaskPanel(panel: TaskPanelState, target: ReviewTarget, explicit: boolean): TaskPanelState {
   const tab = target.kind === "browser" ? "browser" : "code";
   const cached = { ...panel, [tab]: target };
