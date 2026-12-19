@@ -59,11 +59,12 @@ function useTaskDialog(onCancel: () => void, busy: boolean) {
   // Escape is answered at the key and never becomes the dialog's cancel. The browser lets a page refuse a cancel only
   // once: the second Escape closed the dialog and left the editor mounted with nothing showing, its draft out of reach.
   // On the window, because focus can be on nothing while the dialog shows (Dictation takes it out of an empty textarea
-  // on Escape). A held key counts once, and a dialog shown above this one keeps its own Escape.
+  // on Escape). A held key counts once, and a dialog shown above this one keeps its own Escape. So does an input method:
+  // on macOS the Escape that only cancels a composition arrives as "Escape" with isComposing or keyCode 229.
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       const owner = event.target instanceof Element && event.target.closest("dialog");
-      if (event.key !== "Escape" || event.defaultPrevented || (owner && owner !== dialog.current)) return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented || (owner && owner !== dialog.current)) return;
       event.preventDefault();
       if (!event.repeat) cancel();
     };

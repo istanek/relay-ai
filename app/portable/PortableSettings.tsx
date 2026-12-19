@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { portableJson, type PortableConfig } from "./portableTypes";
 import { normalizePortableConnectionImport } from "@/lib/integrations/portableConnectionImport";
 
@@ -20,6 +20,27 @@ function ConnectionChoices({ stored, locked, choose }: { stored: boolean; locked
       <strong>Connect manually</strong><span>Set the server, model and optional API key.</span>
     </button>
   </div>;
+}
+
+/**
+ * Escape is answered at the key and never becomes the dialog's cancel. A browser lets a page refuse a cancel only once:
+ * the second Escape closed the dialog and left the settings mounted with nothing showing, their draft out of reach and
+ * the Settings button opening nothing. On the window, because focus can be on nothing while the dialog shows (a field
+ * that a save disables gives it up). A held key counts once, and a dialog shown above this one keeps its own Escape.
+ * So does an input method: on macOS the Escape that only cancels a composition arrives as "Escape" with isComposing
+ * or keyCode 229.
+ */
+function useDialogEscape(dialog: RefObject<HTMLDialogElement | null>, answer: () => void) {
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      const owner = event.target instanceof Element && event.target.closest("dialog");
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented || (owner && owner !== dialog.current)) return;
+      event.preventDefault();
+      if (!event.repeat) answer();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  });
 }
 
 export default function PortableSettings({ config, onSaved, onClose }: {
@@ -79,6 +100,8 @@ export default function PortableSettings({ config, onSaved, onClose }: {
     if (dirty) setDiscard("close");
     else onClose();
   };
+  const escape = () => { if (discard) setDiscard(null); else close(); };
+  useDialogEscape(dialog, escape);
   const testDisabledReason = config.vault?.locked ? "Unlock the saved connection first."
     : connectionChanged ? "Save your connection changes before testing."
     : config.requiresKey && !config.connection.hasKey ? "Import the encrypted connection or save its API key before testing."
@@ -161,8 +184,8 @@ export default function PortableSettings({ config, onSaved, onClose }: {
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not choose a folder."); }
     finally { setPicking(false); }
   };
-  return <dialog ref={dialog} className="pf-settings" aria-labelledby="portable-settings-title"
-    onCancel={event => { event.preventDefault(); if (discard) setDiscard(null); else close(); }}>
+  return <dialog ref={dialog} className="pf-settings" aria-labelledby="portable-settings-title" closedby="none"
+    onCancel={event => { event.preventDefault(); escape(); }}>
     <form onSubmit={event => void save(event)}>
       <header><h2 id="portable-settings-title" ref={heading} tabIndex={-1}>Connection & access</h2>
         <button type="button" className="pf-icon-button pf-close" aria-label="Close settings" disabled={busy || picking} onClick={close}>
