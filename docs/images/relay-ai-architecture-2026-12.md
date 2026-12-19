@@ -1,7 +1,10 @@
 # Relay AI architecture diagram
 
-Snapshot: **19 December 2026**, release 3.3.0. The labels were checked against the code at commit `a33f9c9`; the
-commits after it change the documents, the guide generated from them and the version only.
+Snapshot: **19 December 2026**, release 3.3.0. The labels were checked against the code at commit `a33f9c9`. The
+commits after it, up to `a83ed5f2`, repair parts of the redesigned interface, reword texts that name places in it,
+narrow which notice of a scheduled task is kept from Jev and reword one refusal of the Calendar tool; each was read
+against the labels, and none changes what a label names. The rest change the documents, the guide generated from
+them and the version.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
