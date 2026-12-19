@@ -204,6 +204,20 @@ test("without an address, This computer is the installed decision model: started
   assert.equal(await managedJevAddress(1000), `http://127.0.0.1:${h.children[1].port}/v1`); assert.equal(h.children.length, 2, "the same start was joined");
 });
 
+test("a question that comes while the model still loads waits for that start: it is not given a server that is not ready", llamaOnly, async () => {
+  const h = setup();
+  h.ready = false;
+  // Run began the start. Its server has a process and a port from the spawn, and the model has not loaded.
+  const starting = startDecisionServer(h.files[0]);
+  await until(() => h.children.length === 1);
+  assert.equal(await managedJevAddress(40), "", "the question was given a server whose model has not loaded");
+  assert.equal(decisionServerState().starting, true);
+  h.ready = true;
+  const url = `http://127.0.0.1:${h.children[0].port}/v1`;
+  assert.deepEqual([await managedJevAddress(1000), await starting], [url, url]);
+  assert.equal(h.children.length, 1, "the same start was joined");
+});
+
 const ANGRY = { purpose: "start_task_route", request: "I was charged twice and nobody replied.",
   questions: { angry: { type: "noul", instructions: "Is the customer angry?", criteria: { true: "Angry.", false: "Not angry." } } } };
 
