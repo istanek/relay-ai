@@ -51,7 +51,7 @@ if Google cannot be reached, the result says that revocation was not confirmed. 
 | Account discovery | `google_list_accounts` | Lists only the accounts and services allowed for the active bot. Returns no credentials. |
 | Gmail | `gmail_search`, `gmail_read_messages`, `gmail_read_thread`, `gmail_read_attachment` | Search returns metadata and snippets, at most 20 per page. Up to 10 selected messages or one thread are read as bounded text. Attachments are listed with a `partId` and read one at a time (PDF, DOCX, text, images). Nothing is marked read. |
 | Drive | `drive_search`, `drive_read_document` | Searches file names and text for a literal phrase. Reads native Google Docs, Slides (their text) and Sheets (the first sheet, as CSV), and uploaded PDF, DOCX and plain text files. |
-| Calendar | `calendar_list_calendars`, `calendar_list_events` | Lists calendars and reads the events of calendars enabled for the account, the primary calendar by default. |
+| Calendar | `calendar_list_calendars`, `calendar_list_events` | Lists calendars and reads the events of calendars enabled for the account, the primary calendar by default. An account is connected with its primary calendar and Settings offers no choice of calendars; a request for another one is refused, and the refusal says which calendars are read. |
 
 That is nine tools. A tool is offered to a bot only while an account grants that bot the tool's service, so a bot
 without access does not see the tools at all.
