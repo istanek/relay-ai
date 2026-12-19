@@ -16,10 +16,13 @@ or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 ## Interaction
 
 - A new attempt, Continue included, leaves the panel as the user left it: open, it stays open and shows Team for the
-  new attempt; closed, it stays closed. The same holds for a run the window did not start itself (a reload, a chat
-  opened while it works, a task that runs in the open chat). When the server's run ID arrives, a tab the user chose or
-  a close made in the meantime is kept (`observeTaskPanel`). In a narrow window, where the open panel takes the
-  chat's place, a new attempt shows the chat and the panel waits to be asked for (`panelShown`).
+  new attempt; closed, it stays closed. A panel that only a reopened chat's picture or document opened (below) is
+  not the user's and closes with the new attempt, unless the user picked a tab, a file or a page in it or edited the
+  document (`leftOpen` in `lib/client/taskPanelState.ts`). The same holds for a run the window did not start itself
+  (a reload, a chat opened while it works, a task that runs in the open chat). When the server's run ID arrives, a
+  tab the user chose or a close made in the meantime is kept (`observeTaskPanel`). In a narrow window, where the
+  open panel takes the chat's place, a new attempt shows the chat and the panel waits to be asked for
+  (`panelShown`).
 - **Open Team with chats and new tasks**, at the foot of the Team view, opens the panel on Team by itself where the
   window has room for it beside the chat: once for
   every new attempt, and for a chat opened with an earlier run. It is a stored preference, off unless turned on
@@ -30,6 +33,14 @@ or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 - While the panel is open, an automatic browser or file preview is stored for its tab without switching to it. While
   it is closed, by the user or because the task did not open it, previews are still stored but do not open it during
   that attempt.
+- A chat opened with its last run ended opens the panel on **Files** by itself, for what that run left: its verified
+  website, else its last picture or Markdown file, else an output it declared, else a picture it looked at
+  (`snapshotPreview` and `artifactFromRun` in `lib/client/chatTurns.ts`; `observeTaskPanel` leaves the panel closed
+  without dismissing it and `previewTaskPanel` then opens it). A run that left nothing to show leaves the panel
+  closed. A close lasts for that visit of the chat. With **Open Team with chats and new tasks** on, the chat opens
+  on Team and the file is kept for Files. In a narrow window this panel waits to be asked for, as a new attempt's
+  does, and comes when the window has room; starting an edit in it counts as asking (`editorLock` in
+  `lib/client/chatView.ts`), so an unsaved edit is not taken off the screen when the window gets small.
 - The **Team** button in the header reopens the panel. A file or browser link the user clicks selects the matching
   tab. The tabs support the arrow keys, Home and End; Escape closes the panel and returns focus to the control that
   opened it, or to the message box. On **Files**, while the folder's list stands over an open file, Escape first
@@ -41,9 +52,10 @@ or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 - The Team tab asks for fresh data every two seconds while any run of the task is still working. It does not ask
   while another tab, Settings or Tasks is shown or the window is hidden, and it cancels a pending request when it is
   left. After a failed read it keeps the last data, says that updates are unavailable and offers **Retry**.
-- In a narrow window the open panel takes the chat's place instead of standing beside it, and closing it returns to
-  the chat (`app/ResizableReviewLayout.tsx`). The team map puts fewer agents in a row as the panel narrows, down to
-  one (`teamMapLayout`, `lib/client/teamMapLayout.ts`), and reduced-motion preferences are respected.
+- In a narrow window a panel the user asked for takes the chat's place instead of standing beside it, and closing it
+  returns to the chat (`app/ResizableReviewLayout.tsx`); one that opened by itself waits, as above. The team map
+  puts fewer agents in a row as the panel narrows, down to one (`teamMapLayout`, `lib/client/teamMapLayout.ts`), and
+  reduced-motion preferences are respected.
 
 ## Session panel
 
@@ -51,7 +63,9 @@ While the side panel is closed, a narrow panel beside the chat (`app/SessionPane
 with: on an empty chat, while a task works and in a chat with earlier runs (`sessionShown`,
 `lib/client/taskPanelState.ts`). It is shown only where the window has room for it beside the chat; in a smaller
 window **Chat options → Show session panel** puts it in the chat's place. Its arrow hides it for the current chat,
-through that chat's next tasks, and another chat starts with it again. Hidden, it reads nothing.
+through that chat's next tasks, and another chat starts with it again. Hidden, it reads nothing. A chat whose last
+run left a picture or document opens with the side panel on **Files** instead (Interaction, above), and Session
+stands there once that panel is closed.
 
 - **Environment**: the model and its connection for the next message, and the chat's working folder, which
   opens the folder's files in the **Files** tab.

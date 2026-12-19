@@ -54,12 +54,16 @@ If the deletion fails, Relay restores the chat to the list and explains why. Por
 The sidebar **Agents** button and the agent's name in the header open the roster.
 Use **Chat options → Agent settings** for the selected agent's profile, instructions, memory, teammates,
 model, permissions and versions. **Team** in the header opens the current task's map. On a desktop,
-**Session** stands beside the chat whenever **Team** is closed, also while a task works. **Team**
-stays closed until you open it; left open, it stays open for the next task. Tick **Open Team with chats and new tasks**, at the foot of
-the Team view, to have it open by itself when work starts and when you open a chat with a previous
-run. On narrow screens, open **Team** when you need it. Running chats and chats
-waiting for review have status indicators. **Tasks** opens the schedules. Open a row for its
-instructions, permissions, history and schedule controls.
+**Session** stands beside the chat whenever the side panel is closed, also while a task works.
+**Team** stays closed until you open it; left open, it stays open for the next task. A chat you
+open again shows the picture or document its last answer left, in the side panel's **Files** tab,
+in Session's place. Close the panel and Session stands there again; the panel also closes with
+your next request, unless you picked a tab or a file in it or edited the document. Tick
+**Open Team with chats and new tasks**, at the foot of the Team view, to have it open by itself
+when work starts and when you open a chat with a previous run; such a chat then opens on Team and
+the file waits under **Files**. On narrow screens, open **Team** when you need it. Running chats
+and chats waiting for review have status indicators. **Tasks** opens the schedules. Open a row for
+its instructions, permissions, history and schedule controls.
 
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
 connection, and a list of teammates it is allowed to involve.
@@ -399,7 +403,9 @@ differ.
 Markdown and images have previews. PDF details include the size, download and reader actions.
 For edited files, **Changes** shows the recorded edits while **Current file** reads the live version.
 When editing, Tab and Shift+Tab move between controls. Escape focuses the toolbar. Ctrl+S or ⌘+S saves.
-In narrow windows the open panel fills the work area. Close it to return to the conversation.
+In narrow windows the panel you opened fills the work area. Close it to return to the conversation.
+A file that a chat you open again shows by itself does not take the conversation's place there: it
+appears when the window has room, and it stays once you start editing it.
 
 **Session** shows the model, folder, context use and available plan, team and files. Its arrow hides
 it for the current chat, through that chat's next tasks. **Chat options → Show session panel** brings

@@ -44,7 +44,10 @@ room. A pending `ToolApproval` takes precedence in this layout. Screen sharing c
 The desktop shows `SessionPanel` beside the chat whenever the task panel is closed, until the user hides it for
 that chat (`sessionShown` and `closeTaskPanel` in `lib/client/taskPanelState.ts`). `TaskPanel` opens on Team when the user asks for it, and by
 itself for new tasks and existing runs only once the profile's preference `teamViewOnTask` is on; it is off
-until chosen. Narrow screens wait for an explicit panel choice. The per-task dismissal is separate from that
+until chosen. With the preference off, a saved chat whose last run has ended opens `TaskPanel` on Files for the
+picture or document that run left (`observeTaskPanel`, `previewTaskPanel`); that panel closes with the next
+attempt unless the user made it theirs (`leftOpen`). Narrow screens wait for an explicit panel choice, and an
+edit started in such a panel counts as one. The per-task dismissal is separate from that
 preference. Earlier builds saved a default even for unrelated changes, so a stored off counts as a choice only
 with the `teamViewChosen` marker. The Team map uses the grouped
 run snapshot. TaskPanel keeps the grouping for the active run across tabs. The default groups by assignment

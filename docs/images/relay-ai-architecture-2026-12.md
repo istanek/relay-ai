@@ -14,7 +14,8 @@ commits after it change the documents, the guide generated from them and the ver
   They are the larger additions, not a complete list of changes.
 - **Desktop.** The interface was redesigned for this release. The Team view is a map of the task's runs, grouped by
   task or by agent, that follows each handoff of a task's ownership. It stays closed until the user opens it or
-  turns on the choice at its foot, and **Session** stands beside the chat while it is closed.
+  turns on the choice at its foot, and **Session** stands beside the chat while the side panel is closed. A chat
+  opened again shows the picture or document its last run left on **Files** in that place, until it is closed.
 - **Inference admission** is a harness mechanism. Connections to one server on this computer share one active
   model request unless the connection is set to serve more, and each model of a llama.cpp router has a lane of its
   own. Cloud connections are not limited by this default. A chat's request goes before a waiting request of
