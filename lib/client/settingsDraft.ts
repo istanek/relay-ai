@@ -31,6 +31,21 @@ export function unsavedSections(saved: { settings: HarnessSettings; connections:
   return sections;
 }
 
+/** A text field over a value the server can change by itself, with the value the server last reported for it. */
+export type FollowedField = { text: string; saved: string };
+
+/**
+ * The server reported the saved value again, as it does for the llama-server path after the app installed or updated
+ * the engine. A field the user has not typed in follows it: one that is empty, or that still shows the value reported
+ * before. What they typed stays, and differs from the saved value: that, and only that, is the field's unsaved draft.
+ *
+ * The value reported before travels with the field. Kept in a ref beside it, it was already overwritten with the new
+ * value when React ran the queued update, so the field never followed and Save wrote the old path back.
+ */
+export function followSaved(field: FollowedField, saved: string): FollowedField {
+  return { text: !field.text || field.text === field.saved ? saved : field.text, saved };
+}
+
 /** Three-way merge preserves independent footer/window changes; overlapping edits require an explicit review. */
 export function mergeSettingsDraft<T>(base: T, draft: T, current: T): { value: T; conflicts: string[] } {
   const conflicts: string[] = [];

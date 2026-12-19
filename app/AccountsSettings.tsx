@@ -107,7 +107,7 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
   </article>;
 }
 
-function useAccountConnection() {
+function useAccountConnection(active: boolean) {
   const [data, setData] = useState<AccountsData | null>(null);
   const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
   const [clientId, setClientId] = useState(""); const [clientSecret, setClientSecret] = useState(""); const [removeSecret, setRemoveSecret] = useState(false);
@@ -123,10 +123,18 @@ function useAccountConnection() {
     if (!signal.aborted && version === mutationVersion.current) { setData(value); setError(""); if (initial) setClientId(value.configuration.clientId); }
   }, []);
   useEffect(() => {
-    mounted.current = true; const controller = new AbortController();
+    mounted.current = true;
+    return () => { mounted.current = false; actionController.current?.abort(); };
+  }, []);
+  // Read when the section is shown, and again each time it is shown until a read has succeeded: the section stays
+  // mounted behind the others, so "Reopen this section" means coming back to it.
+  const loaded = Boolean(data);
+  useEffect(() => {
+    if (!active || loaded) return;
+    const controller = new AbortController(); setError("");
     void refresh(controller.signal, true).catch(error => { if (!controller.signal.aborted) setError(error.message); });
-    return () => { mounted.current = false; controller.abort(); actionController.current?.abort(); };
-  }, [refresh]);
+    return () => controller.abort();
+  }, [active, loaded, refresh]);
   useEffect(() => {
     if (!signingIn) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
@@ -188,11 +196,11 @@ function useAccountConnection() {
   };
 }
 
-export default function AccountsSettings() {
+export default function AccountsSettings({ active = true }: { active?: boolean }) {
   const {
     data, error, notice, busy, clientId, setClientId, clientSecret, setClientSecret, removeSecret, setRemoveSecret,
     authorizationUrl, signingIn, action, connect, accessSaved
-  } = useAccountConnection();
+  } = useAccountConnection(active);
   const [access, setAccess] = useState<AccessDraft>(initialAccess);
   const configured = Boolean(data?.configuration.clientId);
   const canConnect = configured && Boolean(data?.configuration.secureStorageAvailable);

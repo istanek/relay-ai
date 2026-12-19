@@ -66,7 +66,7 @@ function voicePrivacy(voice: Status["voice"], defaults: Status["voiceDefaults"])
   }
 }
 
-export default function SpeechSettings() {
+export default function SpeechSettings({ active = true }: { active?: boolean }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState("base");
   /** The voice draft, so a half-typed command is not saved on every keystroke. */
@@ -97,7 +97,10 @@ export default function SpeechSettings() {
     } catch (failure) { setError((failure as Error).message); return null; }
   }, []);
 
-  useEffect(() => { void read(); }, [read]);
+  // Read when the section is shown, and again each time it is shown until a read has succeeded: the section stays
+  // mounted behind the others, where a read that failed used to stand until Settings was closed.
+  const unread = !status;
+  useEffect(() => { if (active && unread) { setError(""); void read(); } }, [active, unread, read]);
 
   // Polled only while something is happening: a download has a number that moves, and an idle page should not ask.
   useEffect(() => {

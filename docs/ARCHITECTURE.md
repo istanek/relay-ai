@@ -32,7 +32,10 @@ Electron main (electron/main.js)
 `app/page.tsx` retains the conversation state and editor guards. `ChatHistory` owns the history rows and their
 keyboard actions. `ResizableChatLayout` presents the history as a drawer below 900px. Settings occupies the
 whole window. Its navigation retains visited sections, scroll position and in-memory drafts until the owner
-saves or discards them. Independent section saves can succeed or fail separately.
+saves or discards them. Independent section saves can succeed or fail separately. A retained section is not
+mounted again when the user comes back to it, so one that reads its own data takes an `active` prop from
+`AgentSettings` and reads when it is shown: MCP servers, Skills and Identity & memory on every return, because
+their read never touches a draft; Google Workspace, Voice and Obsidian again only until a read has succeeded.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
