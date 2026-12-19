@@ -103,12 +103,12 @@ export function outsideResults(conversationId: string): (row: Pick<MessageRow, "
   return row => outsideEvidence(row.name) || recalledOutside(row, conversationId, chats);
 }
 
-/** A text as it is compared: without case and spacing. Every other character is compared as it is. */
 const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 /**
- * What a text says, for the count of its length and for nothing else: without case and spacing (plain), and without
+ * Two readings of a text. plain, above, is a text as it is compared: without case and spacing, and every other
+ * character as it is. said is what a text says, for the count of its length and for nothing else: plain, and without
  * its characters that are no text, control and format characters such as a backspace or a zero-width space. Nothing
- * is compared in this reading. A quote's characters have to be the excerpt's (held), also those that say nothing.
+ * is compared in that reading. A quote's characters have to be the excerpt's (held), also those that say nothing.
  */
 const said = (text: string) => plain(text.replace(/[\p{Cc}\p{Cf}]+/gu, " "));
 /** The characters that JSON writes with a backslash and one more character, by that character. */
