@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "../storage/db";
-import { listAgentMemories, putAgentMemoriesInPlaceOf, memorySafeText, memoryBotId } from "./agentMemory";
+import { listAgentMemories, putAgentMemoriesInPlaceOf, memorySafeText, memoryBotId, memoryTakes } from "./agentMemory";
 import { messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
@@ -193,18 +193,28 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   const own = kind !== "failure" && bounded.content === note.trim(), given = own ? lessonCue(candidate.cue, { topic, note }) : null;
   if (!own && !run) return { leave: "unsupported" };
   const content = kind === "failure" ? `Observed tool failure; cause and remedy not established: ${run}` : bounded.content;
-  if (memorySafeText(content) !== content || FORBIDDEN.test(content) || content.length > 600) return { leave: "invalid" };
-  const cue = given && memorySafeText(given) === given && !FORBIDDEN.test(given) && content.length + given.length <= LESSON_CHARS ? given : null;
+  if (FORBIDDEN.test(content) || content.length > 600) return { leave: "invalid" };
+  const key = `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${createHash("sha256").update(normalize(content)).digest("hex").slice(0, 12)}`;
+  const lesson = (cue: string | null): KeptLesson => ({ kind, key, content, sourceId: source.id, cue });
+  // Whether memory takes the note as it would be written, its name and its words, is memory's own rule (memoryTakes),
+  // asked here, before the one change that writes the lesson. A lesson memory would refuse for its text is not
+  // well-formed, and what can still fail at the write is the state of memory alone: a note of that name, a full scope.
+  // Until 2026-12-19 the check tested less than memory does: no character that is no text, and the name not at all.
+  // Such a lesson was kept, failed at the write and held every retirement of its answer, of notes it had nothing to
+  // do with too.
+  if (!memoryTakes(asNote(lesson(null)))) return { leave: "invalid" };
+  // A cue is kept when it is safe, fits, and memory takes the note with it as well.
+  const fits = given && !FORBIDDEN.test(given) && content.length + given.length <= LESSON_CHARS && memoryTakes(asNote(lesson(given)));
+  const cue = fits ? given : null;
   // A method lesson says when it applies, and is not kept beside a procedure that says the same (lib/memory/lessonShape.ts).
   if (own && kind === "method" && !cue) return { leave: "cue" };
   if (own && kind === "method" && recallable.some(item => coveredByProcedure(note, item))) return { leave: "procedure" };
-  const digest = createHash("sha256").update(normalize(content)).digest("hex").slice(0, 12);
   // The same text again, or the same lesson in mostly the same words as a note the bot already has and keeps
-  // (lib/memory/lessonShape.ts). Both by what the note says: until 2026-12-19 a note whose name ended with this digest
-  // also made the lesson known, and a note the bot had rewritten under that name did so with another text.
+  // (lib/memory/lessonShape.ts). Both by what the note says: until 2026-12-19 a note whose name ended with the digest
+  // of this text also made the lesson known, and a note the bot had rewritten under that name did so with another text.
   const said = kind === "method" ? coveredByMethodNote : coveredByNote;
   if (notes.some(item => holdsLesson(content, item.value) || (own && said(note, item.value)))) return { leave: "known" };
-  return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, content, sourceId: source.id, cue };
+  return lesson(cue);
 }
 
 /**
@@ -281,11 +291,12 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     saved = kept.length;
     for (const note of retiring.filter(item => setAside.includes(item.id))) retiredNotes.push(note.key);
   } catch {
-    // A lesson the check keeps could not be written: memory does not take its text, a note of its name was written
-    // meanwhile, or its scope is full even without the retired notes. It may be the correction of a retired note, so
-    // no note is retired by this answer: a run never ends with neither the old note nor the new. That does not
-    // invalidate the task. The lessons are judged again, against the notes that stay after all, and each is written
-    // by itself where memory takes it.
+    // A lesson the check keeps could not be written: a note of its name exists, written meanwhile or rewritten since
+    // under that name, or its scope is full even without the retired notes. Whether memory takes its text was asked
+    // when it was judged, so it is the state of memory that refused. The lesson may be the correction of a retired
+    // note, so no note is retired by this answer: a run never ends with neither the old note nor the new. That does
+    // not invalidate the task. The lessons are judged again, against the notes that stay after all, and each is
+    // written by itself where memory has a place for it.
     //
     // What was held is said: the retirements that were not made are counted, and so is each lesson memory did not
     // write, as left out. Until 2026-12-19 neither was: an answer with a correction and one more lesson, in a full

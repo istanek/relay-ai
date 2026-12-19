@@ -1,5 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
@@ -473,6 +474,8 @@ test("a quote made only of escapes of escapes supports nothing either, where a r
 // A correction of a value is not a repeat of the note it corrects (an independent review of e52151b, finding 3).
 const PORT = port => `In this workspace the development server listens on port ${port}.`;
 const SERVER = '{"stdout":"> next dev --port 3211\\n ready - started server on 127.0.0.1:3211","exitCode":0}';
+/** The name the lesson check keeps a lesson under: its topic and a digest of its text without case and spacing. */
+const lessonName = (topic, text) => `learned:${topic}:${createHash("sha256").update(text.toLowerCase().replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12)}`;
 const moved = (note, retiredId, sourceId, port = 3211) => JSON.stringify({
   lessons: [{ kind: "workspace", topic: "dev server port", note, sourceId, quote: `started server on 127.0.0.1:${port}` }],
   retire: [{ id: retiredId, reason: `The server of this run started on port ${port}, not on 3210.`, sourceId, quote: `started server on 127.0.0.1:${port}` }] });
@@ -582,13 +585,19 @@ test("a replacement is one change: a lesson that cannot be written leaves the no
   const root = setup(), t = task(root, "completed", "Start the development server.");
   const own = (scope, key, value) => putAgentMemory({ scope, key, value }, root, { conversationId: t.conversation.id }, "spark");
   const old = own("workspace", "dev server port", PORT(3210)), stale = own("workspace", "defuddle", "Defuddle CLI is installed globally and works.");
-  // Text that memory does not take (a zero-width space): the lesson is not written, so the note it would have replaced is not retired.
-  const source = result(t, SERVER);
-  await model(moved(PORT(3211).replace("development server", "development​ server"), old.id, source.id));
+  // A note of the lesson's own name is written while the check waits for the model, and memory takes no second note of
+  // a name: the lesson is not written, so the note it would have replaced is not retired.
+  const source = result(t, SERVER), moving = "The development server of this workspace has moved to port 3211.";
+  await model(() => {
+    own("workspace", lessonName("dev server port", moving), "A note written meanwhile under the name of the lesson.");
+    return moved(moving, old.id, source.id);
+  });
   const refused = await learn(t, root);
   assert.deepEqual([refused.status, refused.saved, refused.retired, refused.retiredNotes], ["no-new-lessons", 0, 0, []]);
-  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.id).sort(), [old.id, stale.id].sort());
+  const meanwhile = listAgentMemories(root, "", "spark").find(note => note.key.startsWith("learned:"));
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.id).sort(), [old.id, stale.id, meanwhile.id].sort());
   assert.deepEqual(listArchivedMemories(root, "spark"), []);
+  forgetAgentMemory(meanwhile.id, root, meanwhile.updated, "spark");
   // A full memory. The note that is replaced makes the room its replacement needs.
   for (let index = 2; index < 100; index++)
     putAgentMemory({ scope: "workspace", key: `fact ${index}`, value: `Fixture fact ${index} of a full memory.` }, root, undefined, "spark");
@@ -770,20 +779,26 @@ test("a lesson the check keeps and memory cannot write holds every retirement of
   const retire = sourceId => [
     { id: old.id, reason: "The server of this run started on port 3211, not on 3210.", sourceId, quote: "started server on 127.0.0.1:3211" },
     { id: stale.id, reason: "The command is not installed on this machine.", sourceId, quote: "defuddle: command not found" }];
-  // Three lessons and two valid retirements. Memory does not take the text of the second lesson (a zero-width space).
-  // Nothing says which note that lesson would have stood for, so neither note is retired; the first and the third are kept.
+  // Three lessons and two valid retirements. Memory does not write the second lesson: a note of its name was written
+  // while the check waited for the model. Nothing says which note that lesson would have stood for, so neither note is
+  // retired; the first and the third are kept.
   const lesson = (topic, note, quote) => ({ kind: "workspace", topic, note, sourceId: source.id, quote });
-  await model(JSON.stringify({ lessons: [
-    lesson("build command", "In this workspace the build runs through npm run build.", "npm run build finished in 41s"),
-    lesson("dev server port", "The dev​ server here was moved: it now answers on port 3211 and nothing else.", "started server on 127.0.0.1:3211"),
-    lesson("build time", "In this workspace a build takes about forty seconds.", "finished in 41s"),
-  ], retire: retire(source.id) }));
+  const moving = "The dev server here was moved: it now answers on port 3211 and nothing else.";
+  await model(() => {
+    own(lessonName("dev server port", moving), "A note written meanwhile under the name of the lesson.");
+    return JSON.stringify({ lessons: [
+      lesson("build command", "In this workspace the build runs through npm run build.", "npm run build finished in 41s"),
+      lesson("dev server port", moving, "started server on 127.0.0.1:3211"),
+      lesson("build time", "In this workspace a build takes about forty seconds.", "finished in 41s"),
+    ], retire: retire(source.id) });
+  });
   const outcome = await learn(t, root);
   // The record says what was held: two retirements, and the lesson that memory did not write.
   assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.retirementsHeld, outcome.leftOut],
     ["saved", 2, 0, [], 2, { lessons: { unwritten: 1 } }]);
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":").slice(0, 2).join(":")).sort(),
-    ["defuddle", "dev server port", "learned:build command", "learned:build time"]);
+    ["defuddle", "dev server port", "learned:build command", "learned:build time", "learned:dev server port"]);
+  assert.ok(!listAgentMemories(root, "", "spark").some(note => note.value.includes(moving)), "the note of that name is the one written meanwhile");
   assert.deepEqual(listArchivedMemories(root, "spark"), []);
   // The same retirements in an answer whose lessons can all be written (here it has none) are made, in one change.
   const later = task(root, "completed", "Start the development server."), again = result(later, OUTPUT);
@@ -791,6 +806,47 @@ test("a lesson the check keeps and memory cannot write holds every retirement of
   const next = await learn(later, root);
   assert.deepEqual([next.status, next.saved, next.retired, next.retiredNotes], ["saved", 0, 2, ["dev server port", "defuddle"]]);
   assert.deepEqual(listArchivedMemories(root, "spark").map(note => note.id).sort(), [old.id, stale.id].sort());
+});
+
+test("text that memory does not take makes a lesson not well-formed, in its words or its name: the answer's retirements are made", async () => {
+  // Memory refuses a note that holds a character that is no text (a zero-width space, a mark of writing direction, a
+  // NUL) or what reads as a credential. The check asks memory's own rule, so such a lesson is left out and counted like
+  // any other it does not keep, and the retirement of a note it has nothing to do with stands on its own quote.
+  const OUTPUT = '{"stdout":"Build OK: to keep the cache, pass --keep","stderr":"defuddle: command not found","exitCode":0}';
+  const cache = "In this workspace the build keeps its cache when it is given --keep.";
+  const refused = [
+    ["a zero-width space in the lesson", { note: cache.replace("build", "build​") }],
+    ["a mark of writing direction in the lesson", { note: cache.replace("build", "build‏") }],
+    ["a NUL in the lesson", { note: cache.replace("build", "build\0") }],
+    ["a zero-width space in the topic, which becomes the note's name", { topic: "build​ cache" }],
+    // What the check refused by its own rule before, and still does.
+    ["a credential in the lesson", { note: cache.replace("--keep", "password: hunter2hunter2") }],
+  ];
+  for (const [label, changed] of refused) {
+    const root = setup(), t = task(root, "completed", "Build the project");
+    const stale = putAgentMemory({ scope: "workspace", key: "defuddle", value: "Defuddle CLI is installed globally and works." }, root,
+      { conversationId: t.conversation.id }, "spark");
+    const source = result(t, OUTPUT);
+    await model(JSON.stringify({ lessons: [{ kind: "workspace", topic: "cache", note: cache, sourceId: source.id, quote: "to keep the cache, pass --keep", ...changed }],
+      retire: [{ id: stale.id, reason: "The command is not installed on this machine.", sourceId: source.id, quote: "defuddle: command not found" }] }));
+    const outcome = await learn(t, root);
+    assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.retirementsHeld, outcome.leftOut],
+      ["saved", 0, 1, ["defuddle"], undefined, { lessons: { invalid: 1 } }], label);
+    assert.deepEqual([listAgentMemories(root, "", "spark"), listArchivedMemories(root, "spark").map(note => note.id)], [[], [stale.id]], label);
+    closeDb();
+  }
+  // A cue that memory does not take is not kept, like a cue that is unsafe: a fact is kept without it, and a method
+  // lesson is then one without a situation.
+  const root = setup(), t = task(root, "completed", "Build the project"), source = result(t, OUTPUT);
+  await model(JSON.stringify({ lessons: [
+    { kind: "workspace", topic: "cache", note: cache, cue: "After the build​ cache was cleared", sourceId: source.id, quote: "to keep the cache, pass --keep" },
+    { kind: "method", topic: "keep the cache", note: "Pass --keep to the build so that the next build of this workspace starts from its cache.",
+      cue: "Before a second​ build in one task", sourceId: source.id, quote: "to keep the cache, pass --keep" },
+  ] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.retirementsHeld, outcome.leftOut], ["saved", 1, undefined, { lessons: { cue: 1 } }]);
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.value),
+    [`Agent-derived workspace lesson (recheck before reuse): ${cache}\nEvidence message: ${source.id}`]);
 });
 
 test("what the check keeps and memory does not write is said: the lessons are counted as left out, and the retirements that waited for them too", async () => {

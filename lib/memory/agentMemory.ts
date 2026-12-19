@@ -46,6 +46,14 @@ function noteText(note: { key: unknown; value: unknown }): { key: string; value:
   if (!key || !value) throw new Error("Memory needs a short key and a fact or preference.");
   return { key, value };
 }
+/**
+ * Whether memory takes a note's name and its words (noteText), for a caller that has to know before it writes: the
+ * lesson check judges a lesson before the one change that writes it (lib/memory/learning.ts). What this does not
+ * answer depends on what memory holds at the write: a note of that name, or a full scope.
+ */
+export function memoryTakes(note: { key: unknown; value: unknown }): boolean {
+  try { noteText(note); return true; } catch { return false; }
+}
 export function agentDocument(name: AgentDocument) {
   const home = agentHome(), path = home ? join(home, name) : null;
   let content: string;
