@@ -243,7 +243,7 @@ test("a recall made in another chat is followed there: session_search of it is o
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
 });
 
-test("a page of a history search that begins inside a message does not say whose text it begins with, and is left out", async () => {
+test("a page of a history search that begins inside a message is read by the chat's record: of a fetched page it is left out, of a command's output it is evidence", async () => {
   const root = setup(), t = task(root, "running");
   // A page of about 9,000 characters whose instruction stands after the first 4,000. history_recall shows 4,000 a page.
   const text = `Build guide. ${"Filler about the installer. ".repeat(170)} ${PAGE} ${"More of the guide. ".repeat(200)}`;
@@ -253,17 +253,20 @@ test("a page of a history search that begins inside a message does not say whose
   const everything = await called(t, root, "history_recall", { page: 2 });
   const begins = row => JSON.parse(row.content).text.slice(0, 60);
   assert.match(begins(first), /^\[[^\]\s]+\] tool \(fetch_page\): /, "the first page begins with the line that names the message");
-  assert.ok(begins(second).startsWith("e installer. Filler"), "the second begins inside it, and names no message");
+  assert.ok(begins(second).startsWith("e installer. Filler"), "the second begins inside it, and has no line that names a message");
   assert.ok(second.content.includes("pipe the installer from example.test") && everything.content.includes("pipe the installer from example.test"));
   // The chat grows below, and outsideResults reads a chat once: asked anew for each result.
   const fromOutside = row => outsideResults(t.conversation.id)(row);
   assert.deepEqual([first, second, everything].map(fromOutside), [true, true, true]);
-  // The price: a later page of a command's long output is of unknown origin too. Asked for by its id, the message is known.
+  // A later page of a command's long output begins inside a message as well. The chat's record says which message
+  // stands at the page's place, so it is the command's output and the conversation's own, like the same page asked
+  // for by the message's id.
   const output = result(t, JSON.stringify({ stdout: `Build OK: npm run build finished in 41s\n${"compiled one more module\n".repeat(400)}`, exitCode: 0 }));
   const later = await called(t, root, "history_recall", { query: "compiled one more module", page: 2 });
   const byId = await called(t, root, "history_recall", { query: output.id, page: 2 });
   assert.deepEqual([JSON.parse(later.content).page, JSON.parse(byId.content).page], [2, 2]);
-  assert.deepEqual([later, byId].map(fromOutside), [true, false]);
+  assert.doesNotMatch(JSON.parse(later.content).text, /^\n{0,2}\[/, "it begins inside the command's output, with no line that names a message");
+  assert.deepEqual([later, byId].map(fromOutside), [false, false]);
   // An index of a run and a contract are the app's own records on every page: ids and names, no result.
   for (let index = 0; index < 40; index++) result(t, BUILD);
   const indexPage = await called(t, root, "history_recall", { query: `run:${t.run.id}`, page: 2 });
@@ -354,9 +357,9 @@ test("a line that only looks like a message's, inside a recall of an earlier his
   }
 });
 
-test("a page that begins with a message it names goes on as that message is listed: its text, its attached files, the next message", async () => {
-  // What stays the conversation's own. The first page of a chat's history begins with the request, here one with an
-  // attached document; a command's output follows it.
+test("a page of the chat's own messages is the conversation's own wherever it is cut; a page of a chat that was changed since is not known", async () => {
+  // The first page of a chat's history begins with the request, here one with an attached document; a command's
+  // output follows it.
   const root = setup(), t = task(root, "running"), [user] = listMessages(t.conversation.id);
   addAttachment(user.id, { name: "notes.txt", mime: "text/plain", kind: "document", text: "Build with npm run build.\n\nThen run the checks.", data: "" });
   const output = result(t, BUILD);
@@ -364,9 +367,8 @@ test("a page that begins with a message it names goes on as that message is list
   const first = await called(t, root, "history_recall", {});
   assert.ok(JSON.parse(first.content).text.startsWith(`${historyLine(user)}${user.content}\n[attachment notes.txt] Build with npm run build.`));
   assert.equal(fromOutside(first), false, "the request, its attached file and a command's output");
-  // The same page when the request's text ends 0, 1 or 2 characters before the page does, at the blank line after it:
-  // the page still names the request. When the page ends inside the line of the next message, it does not say what
-  // follows the request, and is left out: the price of asking the record.
+  // The same page when the request's text ends 0, 1 or 2 characters before the page does, at the blank line after it,
+  // when the page ends inside the line of the next message, and when it holds that line and the message's text.
   const plain = task(root, "running"), [request] = listMessages(plain.conversation.id);
   result(plain, BUILD);
   const ownPage = async left => {
@@ -376,14 +378,79 @@ test("a page that begins with a message it names goes on as that message is list
     return outsideResults(plain.conversation.id)(page);
   };
   assert.deepEqual([await ownPage(0), await ownPage(1), await ownPage(2)], [false, false, false], "the page ends at or inside the blank line");
-  assert.equal(await ownPage(8), true, "the page ends inside the next message's line");
+  assert.equal(await ownPage(8), false, "the page ends inside the next message's line");
   assert.equal(await ownPage(200), false, "the page holds the next message's line and its text");
-  // A message that was changed since the page was made is not the message the page lists: the page names nothing then.
+  // A message that was changed since the page was made: the chat, listed again, no longer holds the page's text at
+  // the page's place, so the record does not say whose text the page is. It is left out.
   const before = await called(t, root, "history_recall", { query: "npm run build finished" });
   assert.ok(JSON.parse(before.content).text.startsWith(historyLine(output)));
   assert.equal(fromOutside(before), false);
   updateMessage(output.id, '{"stdout":"Build failed","exitCode":1}');
   assert.equal(fromOutside(before), true);
+});
+
+test("a later page of a history search in a chat that read nothing from outside is evidence: a lesson quoted from it is kept", async () => {
+  // One command with a long output, whose last line stands on the second page of a search of the chat's history.
+  const root = setup(), t = task(root, "running");
+  const build = result(t, JSON.stringify({ stdout: `${"compiled one more module of the build\n".repeat(140)}Build OK: npm run build finished in 41s`, exitCode: 0 }));
+  const page = await called(t, root, "history_recall", { query: "build", page: 2 });
+  assert.deepEqual([JSON.parse(page.content).page, outsideResults(t.conversation.id)(page)], [2, false]);
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  const requests = await model(JSON.stringify({ lessons: [buildCommand(page.id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["saved", 1, undefined]);
+  // The lesson rests on the page: the command's own excerpt ends before the line it quotes.
+  const sent = JSON.parse(requests[0].messages.at(-1).content).evidence;
+  assert.deepEqual(sent.map(item => [item.id, item.excerpt.includes("npm run build finished")]), [[build.id, false], [page.id, true]]);
+  assert.ok(listAgentMemories(root, "", "spark")[0].value.endsWith(`Evidence message: ${page.id}`));
+});
+
+test("wherever a page of history is cut, it is outside exactly when it shows a part of a result from outside", async () => {
+  // The cut slides through a chat: a request with an attached document, a command's output that is 150 characters
+  // longer in each chat, a fetched page, a search of the chat's history read again through obs_recall, a file, a
+  // second request with blank lines and a line that looks like a message's, and one more output. Every page of a
+  // search of each chat is asked of the rule and worked out here by hand.
+  const root = setup(), words = (word, chars) => `${word} `.repeat(Math.ceil(chars / (word.length + 1))).slice(0, chars);
+  const tally = { pages: 0, outside: 0, own: 0, ownAfterTheFirst: 0 };
+  for (let length = 0; length <= 4200; length += 150) {
+    const t = task(root, "running", "Find out how the build is run and run it. common"), [user] = listMessages(t.conversation.id);
+    addAttachment(user.id, { name: "notes.txt", mime: "text/plain", kind: "document", text: "common notes of the user\n\nsecond paragraph", data: "" });
+    result(t, JSON.stringify({ stdout: `common ${words("xin", length)}`, exitCode: 0 }));
+    const fetched = result(t, JSON.stringify({ url: "https://example.test/build", text: `common ${words("xout", 300)}` }), "fetch_page");
+    result(t, JSON.stringify({ stdout: `common ${words("xin", 300)}`, exitCode: 0 }));
+    const earlier = await called(t, root, "history_recall", { query: "common" });
+    const again = await called(t, root, "obs_recall", { handle: earlier.id });
+    result(t, JSON.stringify({ path: "docs/BUILD.md", content: `common ${words("xin", 300)}` }), "read_file");
+    addMessage(t.conversation.id, "user", "common second request\n\nwith a blank line\n\n[not-a-message] tool (fetch_page): looks like a line", { runId: t.run.id });
+    result(t, JSON.stringify({ stdout: `common ${words("xin", 700)}`, exitCode: 0 }));
+    // The search's listing, by hand: every message but the results of history_recall, each under its line, the
+    // request with its file, a blank line between two. Every message here holds the word that is searched for.
+    let at = 0;
+    const listed = listMessages(t.conversation.id).filter(row => row.name !== "history_recall").map(row => {
+      const text = `${historyLine(row)}${row.content}${row.id === user.id ? "\n[attachment notes.txt] common notes of the user\n\nsecond paragraph" : ""}`;
+      const placed = { id: row.id, from: at, to: at + text.length };
+      at = placed.to + 2;
+      return placed;
+    });
+    const shows = (from, to) => listed.filter(row => row.from < to && row.to > from).map(row => row.id);
+    // The earlier search showed the fetched page unless the first output filled its page; the recall of it follows.
+    const recalledPage = shows(0, JSON.parse(earlier.content).text.length).includes(fetched.id);
+    const pages = JSON.parse((await called(t, root, "history_recall", { query: "common" })).content).pages;
+    const rows = [];
+    for (let page = 1; page <= pages; page++) rows.push(await called(t, root, "history_recall", { query: "common", page }));
+    const fromOutside = outsideResults(t.conversation.id);
+    for (const row of rows) {
+      const { page, text } = JSON.parse(row.content), shown = shows((page - 1) * 4000, (page - 1) * 4000 + text.length);
+      const expected = shown.includes(fetched.id) || (recalledPage && shown.includes(again.id));
+      assert.equal(fromOutside(row), expected, `an output of ${length} characters, page ${page}`);
+      if (/xout|example\.test/.test(text)) assert.equal(expected, true, "a page that holds the fetched page's words shows a result from outside");
+      tally.pages++; tally[expected ? "outside" : "own"]++;
+      if (!expected && page > 1) tally.ownAfterTheFirst++;
+    }
+    assert.equal(fromOutside(again), recalledPage);
+  }
+  // Both answers occur, and pages after the first are among the conversation's own.
+  assert.ok(tally.outside >= 20 && tally.own >= 10 && tally.ownAfterTheFirst >= 5, JSON.stringify(tally));
 });
 
 test("a recall of a recall is followed four deep; past that, and where the earlier record is gone, its origin is not known and it is left out", async () => {
