@@ -10,15 +10,22 @@ export const ROUTING_WAIT_MS = 4 * 60_000;
 
 /** The seconds after which the card under the message box counts them: a shorter wait is not worth a number. */
 export const ROUTING_COUNTED_AFTER_S = 5;
+/** The seconds after which the card says why the answer takes so long. An awake, free model answers within a few. */
+export const ROUTING_REASON_AFTER_S = 8;
 
 /**
  * What the card under the message box says `seconds` after the routing question went out (app/RoutingProgress.tsx): a
  * heading, and under it what is happening. Routing is a preflight, so the second line also says that the draft is kept
  * and that the task has not started.
+ *
+ * The question waits for its model like any other request, so one that must load first, or that is answering another
+ * chat, takes a minute or more: after a few seconds the heading says so, instead of looking stuck. The request has one
+ * answer, at its end, and nothing before it tells the page which of the two it is, so the heading names both.
  */
 export function routingProgressText(seconds: number): { heading: string; detail: string } {
   return {
-    heading: "Choosing who handles this task…",
+    heading: seconds >= ROUTING_REASON_AFTER_S ? "Choosing who handles this task… its model is still loading or busy."
+      : "Choosing who handles this task…",
     detail: seconds >= ROUTING_COUNTED_AFTER_S ? `Waiting for the routing service · ${seconds}s. Your task has not started yet.`
       : "Checking the available team. Your draft is saved.",
   };

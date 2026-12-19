@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import { routingProgressText } from "@/lib/client/routingConfirmation";
 
-/** Routing is a cancellable preflight, not a started task. The draft remains in the composer. */
+/**
+ * Routing is a cancellable preflight, not a started task. The draft remains in the composer. The card counts the
+ * seconds of a wait and says why the answer is late; both lines are one status (routingProgressText).
+ */
 export default function RoutingProgress({ onCancel }: { onCancel: () => void }) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
