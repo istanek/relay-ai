@@ -72,7 +72,7 @@ export function assertGoogleToolAccess(accountId: string, service: GoogleService
   }
   const account = getGoogleWorkspaceSummary().accounts.find(item => item.id === accountId);
   if (!account || !permits(account, service, run.botId)) {
-    throw new Error("This bot does not have access to that Google account/service. Check Settings > Accounts and MCP, or reconnect the account.");
+    throw new Error("This bot does not have access to that Google account/service. Check Settings > Google Workspace, or reconnect the account.");
   }
   assertGoogleConversationAccess(conversationId, run.botId);
 }
@@ -85,7 +85,7 @@ export function assertGoogleConversationAccess(conversationId: string, botId = s
   if (!botId || sources.some(source => {
     const account = accounts.find(item => item.id === source.accountId);
     return !account || (ids !== undefined && !ids.includes(account.id)) || !permits(account, source.service, botId, [...parents, ...source.parentBotIds ?? []]);
-  })) throw new Error("This conversation contains Google data that this bot can no longer access. Restore its access in Accounts and MCP, or start a new conversation.");
+  })) throw new Error("This conversation contains Google data that this bot can no longer access. Restore its access in Settings > Google Workspace, or start a new conversation.");
 }
 
 export function setGoogleActiveBot(botId: string) {
@@ -176,7 +176,7 @@ function googleRequested(): boolean {
  */
 export function googleAccountInstructions() {
   const accounts = googleAccountsForBot();
-  const setup = "Google Workspace uses built-in account tools, separate from generic MCP servers. Missing MCP servers do not indicate whether Google is connected. If a needed Google service is unavailable, direct the user to Settings > Accounts and MCP > Google Workspace > Bot access: select the service for this bot and click Save access. Reconnect only if consent or sign-in needs renewal. Existing scheduled tasks must be saved again after access is granted. Never suggest reading credentials or using another bot to bypass missing access.";
+  const setup = "Google Workspace uses built-in account tools, separate from generic MCP servers. Missing MCP servers do not indicate whether Google is connected. If a needed Google service is unavailable, direct the user to Settings > Google Workspace > Bot access: select the service for this bot and click Save access. Reconnect only if consent or sign-in needs renewal. Existing scheduled tasks must be saved again after access is granted. Never suggest reading credentials or using another bot to bypass missing access.";
   if (!accounts.length) {
     const configured = getGoogleWorkspaceSummary().accounts.length > 0;
     if (!configured && !googleRequested()) return "";

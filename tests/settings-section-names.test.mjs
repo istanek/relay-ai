@@ -16,13 +16,9 @@ const read = path => readFileSync(join(root, path), "utf8");
 const sources = dir => readdirSync(join(root, dir), { withFileTypes: true }).flatMap(entry => entry.isDirectory()
   ? sources(`${dir}/${entry.name}`) : /\.(?:tsx?|js|mjs|cjs)$/.test(entry.name) ? [`${dir}/${entry.name}`] : []);
 const labels = [...read("app/SettingsNavigation.tsx").matchAll(/\["[a-z]+", "([^"]+)", "[^"]*"\]/g)].map(match => match[1]);
-// Not read:
-// - RELEASE_NOTES of the generated lib/client/featureGuide.ts: the notes of a release name the sections that release
-//   had (those of 3.2.0 say "Settings → Jev, X & search"). The living guide beside them is read, below;
-// - lib/integrations/googleWorkspacePolicy.ts still says "Accounts and MCP" in two errors and in the prompt head's
-//   Google sentence. It is a security-sensitive module (AGENTS.md rule 3) and its wording waits for the owner's word:
-//   take it out of this list when it follows.
-const GUIDE = "lib/client/featureGuide.ts", unread = [GUIDE, "lib/integrations/googleWorkspacePolicy.ts"];
+// Not read: RELEASE_NOTES of the generated lib/client/featureGuide.ts. The notes of a release name the sections that
+// release had (those of 3.2.0 say "Settings → Jev, X & search"). The living guide beside them is read, below.
+const GUIDE = "lib/client/featureGuide.ts", unread = [GUIDE];
 // What the app says, without its comments: a comment may name a control instead ("Settings → Sign in"). JSX text
 // writes > and & as entities.
 const said = path => read(path).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(?<![:"'`\\])\/\/.*$/gm, "")
