@@ -21,6 +21,8 @@ const taskTabs = () => Object.fromEntries([...read("app/TaskPanel.tsx").matchAll
 /** The menu beside the message box and its Chrome entry, as app/SourceMenu.tsx names them. */
 const chromeEntry = () => [/<SourcePopover label="([^"]+)"/, /<button type="button" aria-label="([^"]+)" onClick=\{\(\) => open\("chrome"\)\}>/]
   .map(part => part.exec(read("app/SourceMenu.tsx"))?.[1]);
+/** The same menu's entry that shares a window or a monitor. */
+const shareEntry = () => /<button type="button" aria-label="([^"]+)" onClick=\{\(\) => open\("live"\)\}/.exec(read("app/SourceMenu.tsx"))?.[1];
 
 test("the Session panel sends to a tab the task panel has", () => {
   const tabs = taskTabs();
@@ -70,8 +72,7 @@ test("a sentence that asks for Chrome to be paired again names the way to it", a
 test("what the page itself says about Chrome and screen sharing names the menu that holds them", () => {
   // The error line of the message box, shown with no dialog open: a page request that finds no pairing, one Chrome never
   // answered, a pairing code that expired, a pairing that ended, and a shared window that stopped supplying images.
-  const [menu, chrome] = chromeEntry(), page = said("app/ScreenShare.tsx");
-  const share = /<button type="button" aria-label="([^"]+)" onClick=\{\(\) => open\("live"\)\}/.exec(read("app/SourceMenu.tsx"))?.[1];
+  const [menu, chrome] = chromeEntry(), share = shareEntry(), page = said("app/ScreenShare.tsx");
   assert.ok(menu && chrome && share, `the menu and its entries were not read from app/SourceMenu.tsx: ${[menu, chrome, share]}`);
   for (const sentence of [
     `"Open ${menu} > ${chrome} and choose Pair Chrome browser once.`,
@@ -92,4 +93,14 @@ test("an error that sends back to the folder's files names the tab that shows th
     [...said(path).matchAll(/(?:Reopen (?:the file|this file|it) from|Review its current contents in) (\w+)/g)].map(match => `${path}: ${match[1]}`));
   assert.deepEqual(places, ["app/api/artifacts/route.ts", "app/api/artifacts/route.ts", "app/api/artifacts/route.ts", "app/api/workspace/route.ts",
     "app/CodeReview.tsx"].map(path => `${path}: ${code}`));
+});
+
+test("a model that has no screen to look at is told the menu that shares one", () => {
+  // view_shared_screen with nothing shared in the chat: Chrome and Share screen are two entries of one menu.
+  const [menu, chrome] = chromeEntry(), share = shareEntry();
+  assert.ok(menu && chrome && share, `the menu and its entries were not read from app/SourceMenu.tsx: ${[menu, chrome, share]}`);
+  const sentence = `Ask the user to open ${menu} > ${chrome} for browser pairing, or ${menu} > ${share} for another app or monitor;`;
+  assert.ok(said("lib/integrations/sharedScreen.ts").includes(sentence), sentence);
+  // "More options" held Share screen in an earlier interface; no control has that name.
+  assert.deepEqual(["lib", "app", "electron"].flatMap(sources).filter(file => /\bMore options\b/.test(said(file))), []);
 });
