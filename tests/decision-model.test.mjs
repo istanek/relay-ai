@@ -300,8 +300,8 @@ test("the tick warms nothing for TypeSafe, for an address of the user's own, or 
   }
 });
 
-// Stop, and what it leaves behind (finding 7 of the review of e52151b). The app must never lose a process it started:
-// a second server beside one it forgot would hold the model in the GPU's memory twice.
+// Stop, and what it leaves behind. The app must never lose a process it started: a second server beside one it
+// forgot would hold the model in the GPU's memory twice.
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** Waits until `met` holds, looking every few milliseconds, for two seconds at most. */
 async function until(met) {
@@ -577,8 +577,8 @@ test("a server that a Run of another model replaces shows Stopping… on its own
   assert.equal(decisionRow(h.files[0], state, "", "").control, "idle"); assert.equal(decisionRow(h.files[1], state, "", "").control, "running");
 });
 
-// Why a start or a stop failed (defects 3 and 4 of the review of this branch): the reason is the server state's, it is
-// about one model, and it ends when what it says has ended.
+// Why a start or a stop failed: the reason is the server state's, it is about one model, and it ends when what it
+// says has ended.
 const NOT_STOPPED = "The decision model did not stop in time. Press Stop again.";
 const NOT_REPLACED = "The previous decision model server did not stop in time. A second one was not started; run the model again to retry.";
 /** What a row reads every few seconds (app/DecisionModelControl.tsx). */
@@ -633,7 +633,7 @@ test("why a Run failed stands on the row of the model that was to run, never on 
   assert.equal(said.error, NOT_REPLACED);
   assert.deepEqual(answered(second, "decision_start", refused, said).row, { control: "idle", problem: NOT_REPLACED });
   assert.deepEqual(decisionRow(first, said.decision, "", ""), { control: "running", problem: "" });
-  // Stop on the first now works. Its row was told another model's refused Run, under a Run button.
+  // Stop on the first now works. Its row is not told another model's refused Run, under a Run button.
   h.autoExit = true;
   const stopped = await changeModels(post({ action: "decision_stop" }));
   assert.equal(stopped.status, 200);
@@ -698,8 +698,8 @@ test("a Run that the app's quit refuses says why on its row, and the row keeps o
   assert.equal(actionFailure("decision_start", { ok: true }), "");
 });
 
-// A start before it has a process (defect 5 of the review of this branch): the state names its model from the first
-// moment, and what a stop does to the engine's setup is said and tested.
+// A start before it has a process: the state names its model from the first moment, and a stop cancels the engine's
+// setup when the start itself began it.
 test("a start names its model from its first moment: its row shows Starting… before anything is spawned, Run of it joins, and its file is in use", llamaOnly, async () => {
   const h = setup({ decisions: 2 }), engine = engineBeingSetUp();
   const [first, second] = h.files;
@@ -713,7 +713,7 @@ test("a start names its model from its first moment: its row shows Starting… b
   assert.equal(decisionRow(second, state, "", "").control, "idle");
   assert.equal(await deletionRefused(first), STOP_FIRST, "the file is about to be loaded");
   assert.match(await deletionRefused(second), /^Only downloaded or imported copies/);
-  // Run on that row joins the start. It used to stop it and begin again, which starts an engine download from zero.
+  // Run on that row joins the start: to stop it and begin again would start an engine download from zero.
   const warm = globalThis.sparkDecisionServer.starting;
   const run = startDecisionServer(first);
   assert.equal(run, warm, "Run of the model that is being started is that start");
@@ -798,8 +798,8 @@ test("the idle stop of a server that does not end keeps it, and a later tick tri
   assert.deepEqual(h.kills, [h.children[0].pid, h.children[0].pid]); assert.equal(h.children.length, 1);
 });
 
-// A stop that fails while something else waits for it (defect 1 of the second review of this branch). What is said of
-// a server that did not stop is kept apart from why a start failed, and a Stop is answered with what is true.
+// A stop that fails while something else waits for it. What is said of a server that did not stop is kept apart from
+// why a start failed, and a Stop is answered with what is true.
 const STOPPED = "The decision model was stopped while it was starting.";
 /**
  * Stop pressed on the row of a server that ignores being told to end. It resolves once the stop has begun, which is
@@ -962,8 +962,8 @@ test("a start that waited for a Stop which failed takes the stop's word: it does
   assert.equal(await managedJevAddress(3000), `http://127.0.0.1:${h.children[1].port}/v1`);
 });
 
-// One start, several who asked for it (defect 1 of the third review of this branch). A question names no model and
-// Run names one; both may wait for the same start, and each is answered by what it asked for.
+// One start, several who asked for it. A question names no model and Run names one; both may wait for the same
+// start, and each is answered by what it asked for.
 for (const stopper of ["a Stop", "the idle stop"]) {
   test(`${stopper} that fails while a question waits for it and Run is pressed on another model's row: the question is given the server that is still there, and Run is told on its own row that nothing was started`,
     llamaOnly, async () => {

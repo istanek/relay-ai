@@ -346,9 +346,8 @@ export function startDecisionServer(file?: string): Promise<string> {
     if (!model) throw new Error(file ? NOT_A_DECISION_MODEL : "No decision model is installed. Get one in Local models.");
     return launch(model, stop.signal);
   };
-  // A start that failed changes neither the process id nor the port here: launch says what became of the server it
-  // spawned. Why it failed is kept for the row of the model it was for, and says nothing about the server that was
-  // there before it. A start that another one has replaced keeps no reason: what the rows show is its successor's.
+  // Why a start failed is kept for the row of the model it was for, and says nothing about the server that was there
+  // before it. A start that another one has replaced keeps no reason: what the rows show is its successor's.
   const started = begin().catch(error => {
     const reason = error instanceof Error ? error.message : String(error);
     if (current.starting === started) keepReason(current.target, reason, error instanceof NotEnded ? error.server : undefined);
