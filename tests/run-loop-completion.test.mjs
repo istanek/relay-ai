@@ -11,6 +11,7 @@ import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/team/bots.ts";
 import { RunProgress } from "../lib/agent/runProgress.ts";
 import { evaluateFinalAnswer, runResumeVerification } from "../lib/agent/runLoopCompletion.ts";
+import { recordRunCall } from "../lib/agent/runLoopDispatch.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/review/artifactRegistry.ts";
@@ -579,6 +580,24 @@ test("the notice of a task the user confirmed is not sent to the final review; a
     await evaluateFinalAnswer(other.deps, other.round(NOTICE));
     assert.equal(jev.requests.length, before, label);
     assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, { applicability: "not_applicable", reason: "scheduled_task" }, label);
+  }
+  // Every interactive turn of a chat that shares a screen or a Chrome tab opens with a frame the app takes itself
+  // (lib/agent/llm.ts). The bot did not ask for it: with it counted as other work, no notice in such a chat was excused.
+  // A look the bot takes itself is its work, and so is the app's frame when it failed.
+  const look = (s, state, own) => {
+    // The app's frame as the run records it: a call of its own (recordRunCall), whose id the result row carries.
+    const toolCallId = own ? recordRunCall(s.ctx, s.speaker, "screen_context", "view_shared_screen").id : "call_1";
+    const result = state === "done" ? { frame_id: "frame-one" } : { error: "The shared window was closed." };
+    const row = addMessage(s.conversation.id, "tool", JSON.stringify(result), { runId: s.ctx.runId, name: "view_shared_screen", state, toolCallId });
+    if (state === "done") addAttachment(row.id, { name: "synthetic-screen.webp", ...PIXELS });
+  };
+  const looks = [["the app's opening frame", "done", true, true], ["a look the bot took", "done", false, false], ["an opening frame that failed", "error", true, false]];
+  for (const [label, state, own, excused] of looks) {
+    const other = confirmed(label), before = jev.requests.length;
+    look(other, state, own);
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, excused ? before : before + 1, label);
+    assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, excused ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined, label);
   }
 });
 

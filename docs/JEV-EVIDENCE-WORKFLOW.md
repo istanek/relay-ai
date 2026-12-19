@@ -275,8 +275,11 @@ confirmation, and which did nothing else, completes with "Jev: Not checked" and 
 receipt; the task's own run is reviewed when it runs. A schedule that was declined or failed creates nothing, and the
 answer is reviewed as any other. So is the answer of a run that did other work beside scheduling (since 2026-12-19,
 the owner's decision): a search, a file read or written, a command, or an action that failed or was stopped is text
-Jev can read, and until then the notice excused all of it. Only the run's own bookkeeping, such as its plan, may
-stand beside `schedule_task`. What an answer says beyond the notice without calling a tool is not seen by this rule.
+Jev can read, and until then the notice excused all of it. Only what is no work of the run may stand beside
+`schedule_task`: its own bookkeeping, such as its plan, and the frame the app itself takes at the start of every turn
+in a chat that shares a screen or a Chrome tab, which the bot did not ask for (with it counted, no notice in such a
+chat would be excused). A look at the screen the bot takes itself is other work, and so is a frame that failed. What
+an answer says beyond the notice without calling a tool is not seen by this rule.
 
 ## What Jev does not judge
 

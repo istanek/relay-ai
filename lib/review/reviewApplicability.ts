@@ -125,15 +125,22 @@ export function screenReviewApplicability(runId?: string): RunReceipt["jevReview
  * "Nothing else" is the owner's decision of 2026-12-19. Until then the notice excused the whole run, whatever else it
  * had done: a run that searched, wrote a file or ran a command and ended by scheduling something had all of that pass
  * unreviewed. It is read off the run's own tool rows, as screenReviewApplicability reads them: beside schedule_task
- * only the run's bookkeeping may stand. Any other result is text Jev can read, and so is a failed or stopped action.
- * What an answer says beyond the notice without calling a tool is not seen here.
+ * only what is no work of the run may stand. That is its bookkeeping, and the frame the app itself takes before the
+ * first round of every interactive turn in a chat that shares a screen or a Chrome tab (lib/agent/llm.ts): the bot did
+ * not ask for it, and with it counted no notice in such a chat was excused (review of 2026-12-19). Any other result is
+ * work, a look at the screen the bot took itself and a picture it opened too, and so is any call that failed, except a
+ * schedule: one that was declined or refused beside the one that was confirmed changes nothing. What an answer says
+ * beyond the notice without calling a tool is not seen here.
  */
 export function scheduledTaskApplicability(runId?: string): RunReceipt["jevReview"] {
   const run = runId ? getRun(runId) : null;
   if (!run) return undefined;
   const created = (content: string) => { try { return (JSON.parse(content) as { status?: unknown }).status === "created"; } catch { return false; } };
   const rows = listMessages(run.conversation_id).filter(row => row.run_id === runId && row.role === "tool");
-  if (rows.some(row => row.name !== "schedule_task" && (row.state === "error" || !NO_EVIDENCE_TOOLS.has(row.name)))) return undefined;
+  // The app's frame is known by the id of the call the run makes for itself (recordRunCall "screen_context", lib/agent/runLoopDispatch.ts).
+  const appFrame = (row: { name: string; tool_call_id: string }) => SCREEN_TOOLS.includes(row.name) && row.tool_call_id.startsWith("screen_context_");
+  const noWork = (row: { name: string; tool_call_id: string }) => NO_EVIDENCE_TOOLS.has(row.name) || appFrame(row);
+  if (rows.some(row => row.name !== "schedule_task" && (row.state === "error" || !noWork(row)))) return undefined;
   const scheduled = rows.some(row => row.name === "schedule_task" && row.state === "done" && created(row.content));
   return scheduled ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined;
 }
