@@ -42,7 +42,9 @@
 }
 .sp-sidebar .sp-rail > button.sp-new-chat:hover:enabled { border-color: var(--sp-line-strong); }
 .sp-sidebar .sp-new-chat .rs-line { color: var(--sp-accent); stroke-width: 2; }
-.sp-sidebar .sp-search-chats kbd { font: inherit; font-size: 12px; font-weight: 400; color: var(--sp-muted); margin-left: auto; }
+.sp-sidebar .sp-search-chats kbd {
+  flex-shrink: 0; white-space: nowrap; margin-left: auto; font: inherit; font-size: 12px; font-weight: 400; color: var(--sp-muted);
+}
 .sp-sidebar .sp-rail-label {
   text-transform: none; padding: 19px 10px 6px; font-size: 12px; font-weight: 600; color: var(--sp-muted); letter-spacing: .01em;
 }
