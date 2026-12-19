@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import SourceMenu, { SourcePopover } from "./SourceMenu";
 import { waitForScreenFrame, captureScreenFrame, NextScreenFrameTimeoutError, ScreenFrameUnavailableError } from "./screenFrames";
 import { chromeEndBanner, chromeExtensionOutdatedBanner, type ChromeReadEnd } from "@/lib/integrations/chromeReadEnd";
+import { CHROME_PAIRED_CONFIRMATION, chromePairedConfirmed } from "@/lib/client/chromePairing";
 
 type Source = { id: string; name: string };
 type RestorableWindow = { token: string; name: string; application: string };
@@ -65,6 +66,8 @@ export default forwardRef<ScreenShareHandle, {
   const [canControlWindow, setCanControlWindow] = useState(false);
   const [canShareChrome, setCanShareChrome] = useState(false);
   const [chromeBrowserPaired, setChromeBrowserPaired] = useState(false);
+  // A browser was paired here and nothing has been stopped or opened since: the page says so (lib/client/chromePairing.ts).
+  const [justPaired, setJustPaired] = useState(false);
   // An older Relay Tab still running after its files were replaced (electron/chrome-tab-bridge.js). Kept until a later
   // session reports the bundled version, so the cause stays visible after that tab disconnects.
   const [extensionOutdated, setExtensionOutdated] = useState<{ expected: string; running: string } | null>(null);
@@ -105,6 +108,9 @@ export default forwardRef<ScreenShareHandle, {
     if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
     if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
     if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setForgetConfirm(false); setControl(false); setInputApproval("each_action"); setTerminal(null); setControlPending(false); }
+    // A pairing stays confirmed until the next thing is done: opening a source dialog and leaving the chat or the bot
+    // stop here first, and a tab that connected on a page request stops here when its share ends.
+    if (mounted.current) setJustPaired(false);
     const canceled = pairing ?? (previous?.pairingId && previous.conversationId && previous.botId ? { pairingId: previous.pairingId, conversationId: previous.conversationId, botId: previous.botId } : null);
     // A pairing has no share to stop yet. Its scoped cancel and a late start's
     // exact-id cleanup must never stop a replacement that connected meanwhile.
@@ -421,8 +427,12 @@ export default forwardRef<ScreenShareHandle, {
           const status = await request<{ state: "idle" | "pairing" | "paired" | "connected"; source?: Source }>({ action: "chromeStatus", ...credentials }, ownedPairing.controller.signal);
           if (!pairIsCurrent()) return;
           if (status.state === "paired" && !automatic) {
+            // This stop closes the dialog, with nobody's click. The page then says that the browser is paired: after
+            // the stop, which clears what the bar said, and only if nothing else was begun while the stop ran.
+            const closing = revision.current + 1;
             await stop();
             if (mounted.current) setChromeBrowserPaired(true);
+            if (mounted.current && revision.current === closing) setJustPaired(true);
             return;
           }
           if (status.state === "connected" && status.source) { await connect(status.source); return; }
@@ -676,6 +686,8 @@ export default forwardRef<ScreenShareHandle, {
           <button type="button" className="rs-stop-sharing" onClick={() => void stop()}>Stop sharing</button>
         </div>
       </div>}
+      {chromePairedConfirmed(justPaired, Boolean(sharing), automaticPending)
+        && <span className="rs-screen-paired" role="status">{CHROME_PAIRED_CONFIRMATION}</span>}
       {extensionOutdated && <span role="alert">{chromeExtensionOutdatedBanner(extensionOutdated.expected, extensionOutdated.running)}
         {" "}<a href="/api/chrome-extension" download>Download extension</a></span>}
     </div>

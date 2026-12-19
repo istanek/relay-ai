@@ -144,6 +144,10 @@ try {
   assert.equal(await actualPair.getByRole("button", { name: "Cancel pairing", exact: true }).evaluate(node => node === document.activeElement), true, "Keyboard focus wraps inside pairing dialog");
   await chrome.pair(await actualPair.getByLabel("Chrome pairing code", { exact: true }).innerText());
   await actualPair.waitFor({ state: "hidden", timeout: 20000 }); await waitFor(remembered, "browser trust recorded");
+  // The dialog closed by itself, and the page says by itself that the browser is paired (lib/client/chromePairing.ts,
+  // app/ScreenShare.tsx): the owner's decision of 2026-12-19, after the redesign had left it to the Add source menu.
+  const confirmation = page.getByText("Chrome paired. Ask about your current page in chat.", { exact: true });
+  await confirmation.waitFor();
   assert.equal(await idle(), true, "Browser pairing must not read or share any tab");
   assert.equal(sourceCount(), 0, "Pairing must not enumerate any desktop sources");
   proof.checks.actualBrowserPairing = { passed: true, chrome: chrome.version, extensionUnmodified: chrome.extensionUnmodified, tabCaptureStarted: false };
@@ -157,6 +161,7 @@ try {
   assert.equal((await forget).status(), 200); await waitFor(async () => !(await remembered()), "explicit Forget removed trust");
   assert.equal(actions.filter(action => action === "chromeForget").length, 1);
   await pairedDialog.getByRole("button", { name: "Cancel screen selection", exact: true }).click();
+  assert.equal(await confirmation.count(), 0, "With every browser forgotten the page no longer says that Chrome is paired");
   proof.checks.explicitForgetOnly = true;
   console.log("PASS real invitation cancel, unchanged-extension pairing, Keep and explicit Forget; no tab capture or native source access.");
   await chrome.dispose(); chrome = null;
