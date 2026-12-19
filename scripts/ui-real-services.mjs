@@ -93,7 +93,16 @@ try {
     const bytes = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     writeFileSync(join(output, name), Buffer.from(bytes, "base64"));
   };
-  let snapshot, imageSeen = false;
+  let snapshot, imageSeen = false, filesSelected = false;
+  // 2026-12-19: the generated image no longer stands in the panel by itself. A task opens its panel on Team
+  // (SPARK_TEAM_VIEW_ON_TASK above; startTaskPanel, lib/client/taskPanelState.ts:26-30), and an automatic preview is
+  // kept for its own tab without switching to it (previewTaskPanel, lib/client/taskPanelState.ts:65-69;
+  // docs/TEAM-ACTIVITY-PANEL.md:29; so since 7b33bb2 of 2026-10-30, before the redesign). What the app still does by
+  // itself is keep the image for Files and mark that tab "Content available" (app/TaskPanel.tsx:53-54); the image is in
+  // the page once Files is selected (app/TaskPanel.tsx:31 and :70-72). So the mark has to come with nothing pressed,
+  // beside the selected Team tab, and only then is Files selected, once, as scripts/ui-artifacts.mjs and
+  // scripts/ui-agent-browser.mjs reach their previews. The image is then read as it always was.
+  const teamTab = page.getByRole("tab", { name: "Team", exact: true }), filesTab = page.getByRole("tab", { name: /^Files\b/ });
   const started = Date.now(), deadline = started + 660000;
   while (Date.now() < deadline) {
     const conversations = (await api("/api/conversations")).conversations;
@@ -101,9 +110,22 @@ try {
     if (conversationId) {
       snapshot = await api(`/api/conversations/${conversationId}`);
       activeRun = snapshot.runs.at(-1);
+      if (!filesSelected && await filesTab.locator('[aria-label="Content available"]').count()) {
+        assert.equal(await teamTab.getAttribute("aria-selected"), "true", "A task opens its panel on Team and keeps an automatic preview for Files");
+        await filesTab.click(); filesSelected = true;
+        await page.getByRole("tab", { name: "Files", exact: true, selected: true }).waitFor();
+        // The picture starts loading at this click, where it started when the tool saved it. Let the tab finish
+        // loading what it holds (app/ArtifactPreview.tsx:82-83: "Loading image…", then the image or an error), so a
+        // task that ends right after its image is not read between the click and the picture. A tab that holds
+        // no picture is not waited for, and the read below decides as before.
+        await page.waitForFunction(() => {
+          const preview = document.querySelector(".sp-image-preview");
+          return !preview || (!preview.querySelector('[role="status"]') && [...preview.querySelectorAll("img")].every(image => image.complete));
+        });
+      }
       if (!imageSeen && await page.locator(".sp-image-preview img").count()) {
         imageSeen = await page.locator(".sp-image-preview img").evaluate(node => node.naturalWidth > 0);
-        if (imageSeen) { await capture("actual-generated-image-preview.png"); console.log("Real generated image is visible automatically in the side panel."); }
+        if (imageSeen) { await capture("actual-generated-image-preview.png"); console.log("Real generated image was kept for the Files tab by itself and is shown there."); }
       }
       if (activeRun && activeRun.status !== "running") break;
     }
@@ -124,7 +146,7 @@ try {
   const bytes = readFileSync(file), metadata = await sharp(bytes).metadata(), sha256 = createHash("sha256").update(bytes).digest("hex");
   assert.equal(sha256, artifact.sha256); assert.ok(metadata.width > 1 && metadata.height > 1);
   proof.image = { path: file, bytes: bytes.length, width: metadata.width, height: metadata.height, format: metadata.format, sha256 };
-  assert.equal(imageSeen, true, "Actual image completion must automatically open the panel");
+  assert.equal(imageSeen, true, "Actual image completion must mark the panel's Files tab by itself and show the image there");
   assert.equal(snapshot.plan.length, 4, "The real model must have created the requested saved plan");
   proof.planBeforeDelete = snapshot.plan;
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
@@ -146,6 +168,15 @@ try {
   // The history row's menu owns deletion, separate from opening the chat.
   const row = page.locator(`[data-conversation-id="${conversationId}"]`);
   await row.locator(".sp-rail-item").click();
+  // 2026-12-19: since the redesign a chat with a recorded run reopens its panel on Team (observeTaskPanel,
+  // lib/client/taskPanelState.ts:37, with SPARK_TEAM_VIEW_ON_TASK above; "with the choice on, Team opens for a new task,
+  // a live chat and a finished chat" in tests/chat-view.test.mjs), and a preview does not switch the tabs of an open
+  // panel (lib/client/taskPanelState.ts:65-69). Before, the panel of a reopened chat opened on its image by itself. The
+  // run's image (app/page.tsx:735-736) now waits under Files, which is marked as having content, and is read when
+  // that tab is selected, as scripts/ui-conversation-reset.mjs reads the image of its reopened chat.
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await filesTab.locator('[aria-label="Content available"]').waitFor();
+  await filesTab.click();
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth > 0);
   proof.checks.reopenLatestArtifact = true;
   await capture("actual-reopened-artifact.png");
@@ -153,6 +184,9 @@ try {
   await row.getByRole("button", { name: `Actions for ${title}`, exact: true }).click();
   await row.getByRole("button", { name: `Delete ${title}`, exact: true }).click();
   // Deleted after ten seconds of Undo (lib/storage/undoableDelete.ts); Delete now sends it at once.
+  // 2026-12-19, the redesign (840a18e8): Delete now is inside the toast's closed "Options" (app/page.tsx:1743-1747),
+  // where it stood in the toast itself (0e29acb:app/page.tsx:1776). Opened first, as scripts/ui-run-activity.mjs does.
+  await page.locator(".sp-undo-toast summary").click();
   await page.getByRole("button", { name: "Delete now", exact: true }).click();
   for (let tries = 0; tries < 50 && (await fetch(`${base}/api/conversations/${conversationId}`)).status !== 404; tries++) await page.waitForTimeout(100);
   await page.locator(".sp-chat-empty").getByRole("heading", { name: "What would you like to prepare?", exact: true }).waitFor();
@@ -180,10 +214,27 @@ try {
   await page.getByRole("button", { name: "Configure Spark", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
   const visibleSave = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };
+  // The editor as it opens, before anything in it is touched: where this check has always looked first.
+  await visibleSave();
+  // 2026-12-19, the redesign (840a18e8): Save bot stores a bot only when it was edited. Pressed over an untouched bot
+  // it closes the editor and sends nothing (app/BotSettings.tsx:87), where it used to post the same profile again
+  // (0e29acb:app/BotSettings.tsx:43-49). This check saved Spark untouched and waited for that request; it now edits
+  // the specialty first (the field of app/BotSettings.tsx:124), as scripts/ui-real-local.mjs and
+  // scripts/ui-desktop-feedback.mjs do, so Save at 800x480 still has to store the bot.
+  const specialty = "Saved at 800x480 by the real-services check.";
+  await dialog.getByLabel("Specialty", { exact: true }).fill(specialty);
   await visibleSave(); await dialog.locator(".sp-bot-settings-body").evaluate(node => { node.scrollTop = node.scrollHeight; }); await visibleSave();
   await capture("actual-small-bot-settings.png");
   const saved = page.waitForResponse(response => response.url().endsWith("/api/bots") && response.request().method() === "POST");
-  await save.click(); assert.equal((await saved).status(), 200); await dialog.waitFor({ state: "hidden" });
+  await save.click(); const stored = await saved; assert.equal(stored.status(), 200);
+  assert.equal((await stored.json()).bot.description, specialty, "Save at 800x480 must store the edited bot");
+  await dialog.waitFor({ state: "hidden" });
+  // What this check pressed until 2026-12-19: Save bot over a bot nobody edited. It must still be inside the window and
+  // close the editor at 800x480, whether or not the app sends the unchanged profile (it no longer does,
+  // app/BotSettings.tsx:87). Opened the same way again (app/BotMenu.tsx:34 and :47).
+  await picker.click();
+  await page.getByRole("button", { name: "Configure Spark", exact: true }).click();
+  await visibleSave(); await save.click(); await dialog.waitFor({ state: "hidden" });
   proof.checks.actualSaveFooter800x480 = true;
   assert.deepEqual(errors, []); proof.passed = true;
   console.log(`PASS real services: generated ${metadata.width}x${metadata.height} ${metadata.format}; actual preview, reopen, delete plan cleanup, paste upload, code actions, bot status and Save. Evidence: ${output}`);

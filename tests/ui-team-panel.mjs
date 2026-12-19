@@ -116,7 +116,8 @@ try {
   const input = page.getByRole('textbox', { name: 'Message', exact: true });
   await input.fill('Create a file named panel-fixture.txt with a short greeting.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  // The owner's new default is the visual Team map. Files now contains both the folder and the document.
+  // This check's own profile opens Team with a task (SPARK_TEAM_VIEW_ON_TASK above); as a user gets the app, Team stays
+  // closed until its button is pressed (scripts/ui-team-view-default.mjs). Files now contains both the folder and the document.
   const team = page.getByRole('tab', { name: 'Team', exact: true }), browser = page.getByRole('tab', { name: 'Browser' }), code = page.getByRole('tab', { name: /^Files\b/ });
   await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true');
   const map = page.locator('.sp-team-view[data-graph="true"] .sp-team-map');
@@ -326,6 +327,13 @@ try {
   await page.getByRole('button', { name: 'Cancel edit', exact: true }).click(); await page.getByRole('button', { name: 'Discard edits', exact: true }).click(); await editor.waitFor({ state: 'hidden' });
   await team.click(); await page.locator('.sp-team-node').first().waitFor();
   await page.getByRole('button', { name: 'Close task panel', exact: true }).click(); await team.waitFor({ state: 'hidden' });
+  // 2026-12-19: Session stands beside the chat whenever the task panel is closed (sessionShown in
+  // lib/client/taskPanelState.ts) and reads the same activity while the task works (app/SessionPanel.tsx), so the place
+  // of the closed panel is silent only once Session is hidden too. Its own control hides it for this chat, the next
+  // tasks included; the closed Team view must then leave nothing behind that still asks for the activity.
+  const session = page.getByRole('complementary', { name: 'Session', exact: true });
+  await session.waitFor();
+  await session.getByRole('button', { name: 'Hide session panel', exact: true }).click(); await session.waitFor({ state: 'detached' });
   await page.waitForTimeout(400); const before = polls; await page.waitForTimeout(2400); assert.equal(polls, before); checks.push('manual close stays closed and stops polling');
   await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.waitFor();
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click(); await page.locator('.sp-team-node .sp-team-status').filter({ hasText: 'Stopped' }).waitFor(); checks.push('real Stop stays available and updates graph');

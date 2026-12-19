@@ -156,7 +156,13 @@ try {
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   const base = new URL(page.url()).origin, api = await desktopApiFetch(app, base);
   if (!await page.getByRole("button", { name: `Choose bot: ${bot.name}`, exact: true }).isVisible()) await selectBot(page, bot.name);
-  await page.locator(`[data-conversation-id="${conversation.id}"]`).getByRole("button", { name: conversation.title, exact: true }).click();
+  // 2026-12-19: the row's button is named by the chat's title, as before. The redesigned history puts a marker into
+  // that button, read out as "Needs your review" after the title, when the chat's last run ended needs_review or waits
+  // for an approval (app/ChatHistory.tsx:78-80, from lastRunStatus and awaitingApproval of app/api/conversations/route.ts).
+  // The one run seeded here is terminal and has no approval rows, so its recorded status alone says which of the two
+  // names the row has. The match stays exact for both: a marker on a run that did not end needs_review fails it too.
+  const recordedChatName = run.status === "needs_review" ? `${conversation.title} Needs your review` : conversation.title;
+  await page.locator(`[data-conversation-id="${conversation.id}"]`).getByRole("button", { name: recordedChatName, exact: true }).click();
 
   const screenshot = async name => {
     phase = `${name}-screenshot`;
@@ -205,7 +211,7 @@ try {
   // A fresh main page restores the bot, not a selected completed chat. Reopen
   // this same recorded chat through its real sidebar before checking persistence.
   phase = "reopen-after-reload";
-  await page.locator(`[data-conversation-id="${conversation.id}"]`).getByRole("button", { name: conversation.title, exact: true }).click();
+  await page.locator(`[data-conversation-id="${conversation.id}"]`).getByRole("button", { name: recordedChatName, exact: true }).click();
   await check("after-reload");
   phase = "select-dark-through-settings";
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -215,14 +221,22 @@ try {
   await dark.click();
   assert.equal((await themeSaved).status(), 200, "The real appearance update succeeds");
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-  await page.waitForFunction(() => document.querySelector('.sp-theme-options button[aria-pressed="true"]')?.textContent?.trim() === "Dark");
+  // 2026-12-19: the pressed choice still reads "Dark". Each choice's preview was three empty bars and is now a small
+  // page drawn with words ("Review the draft", "Two edits", "Open draft.md": span.sp-theme-preview, aria-hidden,
+  // app/AgentSettings.tsx:424-426), so the button's whole text begins with them. The label is everything the button
+  // holds beside that preview (:427) and must be exactly "Dark", as the whole text had to be while the preview was empty.
+  await page.waitForFunction(() => {
+    const pressed = document.querySelector('.sp-theme-options button[aria-pressed="true"]');
+    const label = [...pressed?.childNodes ?? []].filter(node => !(node.nodeType === 1 && node.matches('.sp-theme-preview[aria-hidden="true"]')));
+    return label.map(node => node.textContent).join("").trim() === "Dark";
+  });
   const preferences = await page.evaluate(async () => (await fetch("/api/ui-preferences")).json());
   assert.equal(preferences.preferences.theme, "dark", "Actual Appearance UI saves the dark theme");
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
   await page.reload(); await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   phase = "reopen-dark-after-reload";
-  await page.locator(`[data-conversation-id="${conversation.id}"]`).getByRole("button", { name: conversation.title, exact: true }).click();
+  await page.locator(`[data-conversation-id="${conversation.id}"]`).getByRole("button", { name: recordedChatName, exact: true }).click();
   proof.checks.darkTheme = { changedThroughActualAppearanceUi: true, savedViaActualApi: true, preservedAfterReload: true };
   await check("dark-after-reload");
   phase = "verify-no-new-actions";
