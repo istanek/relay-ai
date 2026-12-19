@@ -41,6 +41,11 @@ export function observeTaskPanel(panel: TaskPanelState, runId: string, active: b
   // A run the renderer did not start (a reload, a chat opened while it works, a task that runs here): as above.
   return active ? { ...fresh(panel), runId } : panel;
 }
+/** Whether the task panel is drawn: it is open, and the window has room beside the chat or the user asked for it. */
+export const panelShown = (panel: TaskPanelState, canSplit: boolean) => panel.open && (canSplit || panel.manual === "panel");
+/** Whether Session stands beside the chat: asked for, or on an idle chat in a window with room for both. */
+export const sessionShown = (panel: TaskPanelState, canSplit: boolean) =>
+  !panel.open && (panel.manual === "session" || (canSplit && !panel.runId && !panel.pending && !panel.dismissed));
 export function previewTaskPanel(panel: TaskPanelState, target: ReviewTarget, explicit: boolean): TaskPanelState {
   const tab = target.kind === "browser" ? "browser" : "code";
   const cached = { ...panel, [tab]: target };
