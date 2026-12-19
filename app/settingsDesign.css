@@ -144,7 +144,7 @@
 }
 /* The transfer card's buttons stay 40px touch targets: the floor above outweighs the card's own (settingsExtras.module.css). */
 .sp-settings-card.relay-settings .sp-settings-body .relay-settings-pane .sp-bot-transfer button { min-height: 40px; }
-/* Local models' round "i" and the cross that dismisses a download keep their own sizes (localModels.css): the rule above outweighs theirs. */
+/* Local models' round "i" and the cross that dismisses a download keep their own sizes (localModels.css): the floor rule outweighs theirs. */
 .sp-settings-card.relay-settings .sp-settings-body .sp-lm button.sp-lm-info { min-height: auto; font-size: 11px; line-height: 1; }
 .sp-settings-card.relay-settings .sp-settings-body .sp-lm button.sp-lm-dismiss { min-height: auto; font-size: 16px; line-height: 1; }
 .relay-settings .sp-agent-fields { gap: 14px; }
