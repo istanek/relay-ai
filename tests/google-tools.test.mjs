@@ -327,7 +327,14 @@ test("JSON size limits cancel oversized responses without parsing private body c
 
 test("Calendar rejects unselected calendars and invalid or excessive time ranges before a request", async () => {
   const { run, calls } = setup(() => { throw new Error("Unexpected request"); });
-  await assert.rejects(run("calendar_list_events", { ...dates, calendar_id: "other@example.test" }), /not enabled/);
+  await assert.rejects(run("calendar_list_events", { ...dates, calendar_id: "other@example.test" }),
+    /this calendar is not enabled for agents\. Only the calendars enabled for this account are read\.$/);
+  // An account as Settings connects it has its primary calendar and no other, and Settings has no control that enables
+  // one: the refusal says so and no longer sends the user to "Settings > Google Workspace" for a choice that is not there.
+  const primaryOnly = setup(() => { throw new Error("Unexpected request"); }, { ...account, calendarIds: ["primary"] });
+  await assert.rejects(primaryOnly.run("calendar_list_events", { ...dates, calendar_id: "team@example.test" }),
+    /this calendar is not enabled for agents\. Only the primary calendar is read\.$/);
+  assert.equal(primaryOnly.calls.length, 0);
   for (const extra of [{ time_min: "2026-09-21T00:00:00" }, { time_min: "2026-02-30T00:00:00Z" }, { time_min: "2026-09-21T25:00:00Z" }, { time_min: "2026-09-22T00:00:00+02:00" }, { time_max: "2028-09-21T00:00:00Z" }]) {
     await assert.rejects(run("calendar_list_events", { ...dates, ...extra }), /RFC3339|range/);
   }

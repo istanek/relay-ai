@@ -388,7 +388,12 @@ export function createGoogleToolRunner(dependencies: Dependencies) {
     if (name === "calendar_list_events") {
       const requestedCalendar = (args.calendar_id as string | undefined) ?? "primary";
       const calendarId = requestedCalendar === connected.email && connected.calendarIds.includes("primary") && !connected.calendarIds.includes(requestedCalendar) ? "primary" : requestedCalendar;
-      if (!connected.calendarIds.includes(calendarId)) throw new Error("Google Calendar: this calendar is not enabled for agents. Enable it in Settings > Google Workspace first.");
+      if (!connected.calendarIds.includes(calendarId)) {
+        // Settings has no control that enables a calendar: an account is connected with its primary one
+        // (lib/integrations/googleWorkspace.ts), so the refusal says what is read and sends the user nowhere.
+        const read = connected.calendarIds.some(id => id !== "primary") ? "the calendars enabled for this account are" : "the primary calendar is";
+        throw new Error(`Google Calendar: this calendar is not enabled for agents. Only ${read} read.`);
+      }
       const min = dateTime(args.time_min as string, "time_min"), max = dateTime(args.time_max as string, "time_max");
       if (max <= min || max - min > 366 * 24 * 60 * 60 * 1000) throw new Error("Google Calendar time range must be positive and at most 366 days.");
       const data = await json(endpoint(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`, { timeMin: args.time_min as string, timeMax: args.time_max as string, maxResults: String(count), pageToken, singleEvents: "true", orderBy: "startTime", showDeleted: "false", fields: "summary,timeZone,nextPageToken,items(id,summary,description,location,start,end,status,htmlLink,organizer,attendees(displayName,email,responseStatus,self),recurringEventId)" }));
