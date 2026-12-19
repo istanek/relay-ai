@@ -148,7 +148,7 @@ trial below). A lesson about the same thing that says something else is kept (`s
 
 | The lesson | For example |
 |---|---|
-| names a value the note does not name: a word with a digit, a version counted as one word | "port 3211" against "port 3210", "Node 26.12.1" against "Node 26.12.0" |
+| names a value the note does not name anywhere: a word with a digit, a version counted as one word | "port 3211" against "port 3210", "Node 26.12.1" against "Node 26.12.0" |
 | denies more often or less often than the note: a word of denial in English or Czech, a verb with "n't", or a word that is a word of the other text behind "un", "non" or the Czech "ne" | "does not need" against "needs", "unavailable" against "available", "neběží" against "běží" |
 
 - Which notes an answer validly retires is worked out before its lessons are judged, and a lesson is known only by a
@@ -193,8 +193,17 @@ trial below). A lesson about the same thing that says something else is kept (`s
 - The record counts what is in memory: the lessons written and the notes set aside. It does so also when
   `MEMORY.md` cannot be written after the rows are; that is logged, and the next change writes the file again.
 - Not seen: an opposite said with another word ("enabled" and "disabled", "passes" and "fails"), a value written as a
-  word or a name ("npm" against "pnpm"), a denial in another language. Such a correction is kept when the answer
-  also retires the note it corrects; without that it is still left out as known.
+  word or a name ("npm" against "pnpm"), a denial in another language.
+- Not seen either: where a value or a denial stands. The rule compares which values the two texts name and how
+  often each denies, so it sees a value or a denial that one of them does not have at all, and none that only
+  stands elsewhere. Three cases of that: a value the note names for another thing ("the development server listens
+  on port 3211" against a note with port 3210 for the development server and port 3211 for the API server); two
+  values that changed places; and a denial at another place of the sentence ("not through npm run check; through
+  npm test" against "through npm run check, not through npm test"). To see them a rule would have to know what a
+  value or a denial is said of, and neighbouring words do not say it: the word before the value is "port" for both
+  servers.
+- Every correction the rule does not see is kept when the answer also retires the note it corrects; without that it
+  is still left out as known, and the note stays.
 - The rule can only make a lesson known less often than the share of words did. Where it is wrong, a lesson is kept
   beside a note that says the same. The sentence the app writes around an observation (a file, a browser action, the
   checks, a failure) denies once, so a lesson that denies nothing is not known by such a note.

@@ -1077,3 +1077,39 @@ test("a lesson's name is the app's label: one whose name a note has that says so
   assert.deepEqual([names.length, new Set(names).size, names.includes(kept.key), names.includes(written.key)], [3, 3, true, true]);
   assert.ok(listAgentMemories(root, "", "spark").some(note => note.value === `Agent-derived workspace lesson (recheck before reuse): ${PORT(3211)}\nEvidence message: ${last.id}`));
 });
+
+test("the rule of words sees a value or a denial the note does not have, not one that stands elsewhere: such a correction is kept by the retirement of its note", async () => {
+  // What the rule sees, beside what it does not. It compares which values two texts name and how often each denies.
+  const servers = (dev, api) => `In this workspace the development server listens on port ${dev} and the API server on port ${api}.`;
+  assert.equal(coveredByNote(PORT(3212), servers(3210, 3211)), false, "a value the note does not name at all");
+  assert.equal(coveredByNote(PORT(3210), servers(3210, 3211)), true, "what the note says of the same thing");
+  // The stated limits (saysOtherwise in lib/memory/lessonShape.ts): a value the note names for another thing, two
+  // values that changed places, and a denial at another place of the sentence. By its words each lesson is known.
+  const checks = "In this workspace the tests run through npm run check, not through npm test.";
+  const turned = "In this workspace the tests do not run through npm run check; they run through npm test.";
+  assert.equal(coveredByNote(PORT(3211), servers(3210, 3211)), true, "the note names 3211, for the other server");
+  assert.equal(coveredByNote(servers(3211, 3210), servers(3210, 3211)), true, "the same two values, the other way round");
+  assert.equal(coveredByNote(turned, checks), true, "one denial in each, at another place");
+  assert.equal(coveredByNote("In this workspace the build does not need a clean checkout, and the linter does.",
+    "In this workspace the build does need a clean checkout, and the linter does not."), true);
+  // Through the lesson check. Without a retirement such a correction is left out as known and the note stays, which
+  // is the limit; with the valid retirement of the note it corrects it is kept and stands in the note's place.
+  const cases = [
+    [servers(3210, 3211), PORT(3211), '{"stdout":" ready - started server on 127.0.0.1:3211","exitCode":0}', "started server on 127.0.0.1:3211"],
+    [checks, turned, '{"stdout":"npm error Missing script: check\\n> npm test\\nAll 212 tests passed","exitCode":0}', "Missing script: check"],
+  ];
+  for (const [old, lesson, output, quote] of cases) for (const retire of [false, true]) {
+    const root = setup(), t = task(root, "completed", "Start the development server and run the tests.");
+    const note = putAgentMemory({ scope: "workspace", key: "what the bot has", value: old }, root, { conversationId: t.conversation.id }, "spark");
+    const source = result(t, output);
+    await model(JSON.stringify({ lessons: [{ kind: "workspace", topic: "correction", note: lesson, sourceId: source.id, quote }],
+      retire: retire ? [{ id: note.id, reason: "This run's output shows otherwise.", sourceId: source.id, quote }] : [] }));
+    const outcome = await learn(t, root);
+    assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.leftOut],
+      retire ? ["saved", 1, 1, undefined] : ["no-new-lessons", 0, 0, { lessons: { known: 1 } }], `${lesson} ${retire ? "with" : "without"} the retirement`);
+    assert.deepEqual(listAgentMemories(root, "", "spark").map(item => item.value.split("\n")[0]),
+      [retire ? `Agent-derived workspace lesson (recheck before reuse): ${lesson}` : old]);
+    assert.deepEqual(listArchivedMemories(root, "spark").map(item => item.id), retire ? [note.id] : []);
+    closeDb();
+  }
+});

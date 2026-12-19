@@ -16,10 +16,11 @@
  *
  * - **Once, and a correction is not a repeat.** A lesson that a note of the bot already says is not kept again: the
  *   note holds the lesson's text (holdsLesson), or most of the lesson's longer words are in that note (aboutTheSame).
- *   A lesson about the same thing that says something else is kept: one that names a value the note does not name,
- *   or that denies where the note does not, or the reverse (saysOtherwise). Before the review "the server listens on
- *   port 3211" was left out as a repeat of the note with port 3210, which that same answer retired, and memory was
- *   left with neither. A note is read by what it says, never by its name.
+ *   A lesson about the same thing that says something else is kept: one that names a value the note does not name
+ *   at all, or that denies more often or less often than the note (saysOtherwise, which also says what such a rule
+ *   of words cannot see). Before the review "the server listens on port 3211" was left out as a repeat of the note
+ *   with port 3210, which that same answer retired, and memory was left with neither. A note is read by what it says,
+ *   never by its name.
  *
  * What the app does not check: whether a cue is a good one. That is not tried by running a task again. A note stays a
  * hypothesis to recheck, as its first words say.
@@ -169,7 +170,21 @@ function denials(text: string, other: string): number {
  *
  * What it does not see: an opposite said with another word ("enabled" and "disabled", "passes" and "fails"), a value
  * written in words or as a name ("two", "npm" against "pnpm"), and a denial in another language than the two above.
- * Such a correction is still kept when the same answer retires the note it corrects (lib/memory/learning.ts).
+ *
+ * Nor does it see where a value or a denial stands. It compares which values the two texts name and how often each
+ * denies, so it sees a value or a denial that one of them does not have at all, and none that only stands elsewhere:
+ *
+ * - a value the note names for another thing: "the development server listens on port 3211" against a note with
+ *   port 3210 for the development server and port 3211 for the API server;
+ * - two values that changed places, or the two things they are said of;
+ * - a denial at another place of the sentence: "not through npm run check; through npm test" against "through npm
+ *   run check, not through npm test".
+ *
+ * To see those a rule would have to know what a value or a denial is said of, and neighbouring words do not say it:
+ * the word before the value is "port" for both servers.
+ *
+ * Every such correction is still kept when the same answer retires the note it corrects (lib/memory/learning.ts).
+ * Without a retirement it is left out as known, and the note stays.
  *
  * It can only make a lesson known less often than the share of words alone does. Where it is wrong, a lesson is kept
  * beside a note that says the same, and no correction is lost. One case of that is known: the sentence the app writes
