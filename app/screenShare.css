@@ -65,6 +65,7 @@
 .rs-screen-actions button:disabled, .rs-screen-picker button:disabled { opacity: .5; cursor: default; }
 .rs-screen-actions button:focus-visible, .rs-screen-picker :focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
 .rs-screen-actions > [role=alert] { font-size: 13px; color: var(--sp-warning); max-height: 68px; overflow: auto; }
+.rs-screen-actions > .rs-screen-paired { font-size: 13px; }
 .rs-screen-actions a { color: inherit; }
 .rs-screen-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sp-success); flex-shrink: 0; }
 .rs-screen-live[data-paused="true"] .rs-screen-dot { background: var(--sp-warning); }
