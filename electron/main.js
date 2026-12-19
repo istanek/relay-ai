@@ -25,6 +25,7 @@ import { createPortableAppExport } from "./portable-export.js";
 import { startSpectreSupervisor } from "./spectre-supervisor.js";
 import { beginSession, endSession, uncaughtRecord } from "./session-record.js";
 import { withEnvironment } from "./launch-environment.js";
+import { failureAction, failureLinks } from "./start-failure.js";
 
 /**
  * The window, and the server under it.
@@ -612,12 +613,14 @@ function showFailure(error) {
   window.webContents.on("will-navigate", event => {
     event.preventDefault();
     if (restarting) return;
-    if (event.url === "about:blank?retry") {
+    // The page runs no script: a click on one of its two links arrives here as the address it would go to (start-failure.js).
+    const action = failureAction(event.url);
+    if (action === "retry") {
       restarting = true;
       // The next process takes what it inherits for the environment the user launched the app with (launch-environment.js).
       withEnvironment(process.env, globalThis.__sparkChatLaunchEnvironment, () => app.relaunch());
       app.quit();
-    } else if (event.url === "about:blank?copy") {
+    } else if (action === "copy") {
       void clipboard.writeText(`${displayName} ${app.getVersion()}\n${message}`)
         .then(() => "Details copied", () => "Select the details and copy manually")
         .then(result => window.webContents.executeJavaScript(`document.querySelector('[role=status]').textContent = ${JSON.stringify(result)}`))
@@ -637,7 +640,7 @@ function showFailure(error) {
       a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     </style>
     <h1>${displayName} could not start</h1><pre tabindex="0">${details}</pre>
-    <a href="about:blank?retry">Try again</a><a href="about:blank?copy">Copy details</a><p role="status"></p></html>`));
+    <a href="${failureLinks.retry}">Try again</a><a href="${failureLinks.copy}">Copy details</a><p role="status"></p></html>`));
 }
 
 // Startup reports its own failures (showFailure below); nothing else waits for it.
