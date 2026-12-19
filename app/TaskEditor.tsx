@@ -56,6 +56,20 @@ function useTaskDialog(onCancel: () => void, busy: boolean) {
     if (dirty.current) setDiscard(!discard);
     else onCancel();
   }
+  // Escape is answered at the key and never becomes the dialog's cancel. The browser lets a page refuse a cancel only
+  // once: the second Escape closed the dialog and left the editor mounted with nothing showing, its draft out of reach.
+  // On the window, because focus can be on nothing while the dialog shows (Dictation takes it out of an empty textarea
+  // on Escape). A held key counts once, and a dialog shown above this one keeps its own Escape.
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      const owner = event.target instanceof Element && event.target.closest("dialog");
+      if (event.key !== "Escape" || event.defaultPrevented || (owner && owner !== dialog.current)) return;
+      event.preventDefault();
+      if (!event.repeat) cancel();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  });
   return { dialog, discard, cancel, mark: () => { dirty.current = true; } };
 }
 
@@ -198,7 +212,7 @@ export default function TaskEditor({ task, live, error, bot, bots, endpoints, ch
       trigger_mail: watches("mail"), last_report: kind !== "once" && lastReport, same_chat: kind !== "once" && sameChat }); }
     finally { setBusy(false); }
   }
-  return <dialog ref={modal.dialog} className="sp-task-dialog" aria-labelledby="task-editor-title"
+  return <dialog ref={modal.dialog} className="sp-task-dialog" aria-labelledby="task-editor-title" closedby="none"
     onCancel={event => { event.preventDefault(); modal.cancel(); }}>
     <form className="sp-task-editor" onSubmit={submit} onChangeCapture={modal.mark}>
       <h2 id="task-editor-title">{task ? `Edit ${task.name}` : "New task"}</h2>
