@@ -27,6 +27,11 @@ a short excerpt. Opening a match selects that chat and scrolls to the message;
 your current draft is kept. Search runs locally and does not send history to a
 model. Internal tool records and hidden coding-worker chats are not searched.
 
+An empty chat offers three ways to begin under its message box: **Explore a topic**, **Build
+something** and **Work with a file**. Each writes the opening words of a request into the box
+and sends nothing. Below them, **Pick up where you left off** lists up to three of the bot's
+recent chats, one that waits for your approval first.
+
 Six bots come with a fresh profile. They are starting points, not fixtures — edit any of them,
 or make your own, up to 20.
 
