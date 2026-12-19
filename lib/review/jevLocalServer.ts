@@ -139,6 +139,19 @@ const serves = () => {
 /** A server that serves with no start under way: a start's own process has a port from its spawn, while its model still loads. */
 const running = () => serves() && !state().starting;
 const address = () => `http://127.0.0.1:${state().port}/v1`;
+/**
+ * The address of the server that answers one who asked for the model `file`, or for any model when none is named, as
+ * a question and the warm start name none: a model that runs is not started again. "" when no such server serves,
+ * and once the app has begun to quit. A start asks this about the server before it (`before`), after its wait for a
+ * stop that failed: it has spawned nothing itself, so the process in the state is that server, which counts although
+ * a start is under way.
+ */
+function serverFor(file?: string | null, before = false): string {
+  const current = state();
+  if (current.closed || !(before ? serves() : running()) || (file && file !== current.file)) return "";
+  current.used = Date.now();
+  return address();
+}
 
 /** A stop, or a start that waited for one, that failed because a server's process had not ended. `server` is that process. */
 class NotEnded extends Error {
@@ -300,7 +313,8 @@ export function startDecisionServer(file?: string): Promise<string> {
     current.named = true;
     return current.starting;
   }
-  if (running() && (!file || file === current.file)) { current.used = Date.now(); return Promise.resolve(address()); }
+  const there = serverFor(file);
+  if (there) return Promise.resolve(there);
   // The earlier start is told to stop here, before this start's own means of stopping takes its place in the state.
   const earlier = current.starting || current.stopping || current.pid ? ending() : null;
   // Made before the first wait of this start, so that a stop reaches it wherever it waits.
@@ -325,7 +339,8 @@ export function startDecisionServer(file?: string): Promise<string> {
       // or any model when nobody who asked named one, is what was asked for. Nothing failed, so no reason is kept.
       // Otherwise the start is refused, which is the answer to whoever named its model; whoever named none is given
       // the server that serves all the same (whateverServes).
-      if (serves() && (!current.named || current.target === current.file)) { current.used = Date.now(); return address(); }
+      const still = serverFor(current.named ? current.target : null, true);
+      if (still) return still;
       throw new NotEnded(NOT_REPLACED, current.pid!);
     }
     if (!model) throw new Error(file ? NOT_A_DECISION_MODEL : "No decision model is installed. Get one in Local models.");
@@ -359,10 +374,9 @@ export function startDecisionServer(file?: string): Promise<string> {
  */
 function whateverServes(start: Promise<string>): Promise<string> {
   const answer = start.catch(error => {
-    const current = state();
-    if (current.closed || !running()) throw error;
-    current.used = Date.now();
-    return address();
+    const there = serverFor();
+    if (!there) throw error;
+    return there;
   });
   // Like the start itself, an answer nobody waits for must not become an unhandled rejection.
   answer.catch(() => {});
@@ -424,13 +438,12 @@ async function end(): Promise<{ stopped: boolean }> {
 
 /**
  * The address for one question: the running server's at once, otherwise a start that is waited for up to `waitMs`.
- * None once the app has begun to quit: the server is being ended, or was, and none is started in its place.
+ * None once the app has begun to quit: the server is being ended, or was, and a start in its place is refused.
  */
 async function addressFor(waitMs: number, signal?: AbortSignal): Promise<string> {
-  const current = state();
-  if (current.closed) return "";
-  if (running()) { current.used = Date.now(); return address(); }
-  if (!current.starting && !decisionModels().length) return "";
+  const there = serverFor();
+  if (there) return there;
+  if (!state().starting && !decisionModels().length) return "";
   const start = startDecisionServer();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const waited = new Promise<string>(resolve => {
