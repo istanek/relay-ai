@@ -3,6 +3,7 @@ import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
 import { REGISTERED_NAMES, toolSpec } from "../tools/toolRegistry";
 import { recalled, recalls } from "../tools/recalledResults";
+import { botToolText } from "../team/botImage";
 
 /**
  * The registry's word on a tool's result: outsideText "always". A name the registry does not know has it too, like
@@ -46,6 +47,10 @@ const RECALL_DEPTH = 4;
  * - **Text the recall does not name** is not established to be the conversation's own either, and counts as from
  *   outside: a page of a history search that begins inside a message, whose line is on the page before. The price
  *   is that such a page of a command's long output is left out too; asked for by the message's id, every page is known.
+ *   Whether a page begins with a message it names is asked of the chat's record: the page has to go on as that
+ *   message is listed (`listed` below gives a message's text as history_recall does, through botToolText). A line
+ *   that only looks like a message's, inside a recall of an earlier history page, names nothing. Nor does the line of
+ *   a message that was changed since the page was made, which is the price of that.
  * - **A name without a message**, of an excerpt whose chat is gone, is a tool's and has the registry's word.
  * - **The name of an archive** is a tool's, or that of a record the app made itself and archived under a name of its
  *   own: the model's own call arguments, the marker of an image, the request a coding teammate was given. A name the
@@ -58,8 +63,11 @@ function recalledOutside(row: Pick<MessageRow, "name" | "content">, conversation
   let result: unknown;
   try { result = JSON.parse(splitHandle(row.content).content); } catch { return false; }
   if (!result || typeof result !== "object") return false;
-  const here = chats(conversationId);
-  return recalled(row.name, result as Record<string, unknown>, id => here.has(id.toLowerCase())).some(item => {
+  const here = chats(conversationId), listed = (id: string) => {
+    const message = here.get(id.toLowerCase());
+    return message && botToolText(message.name, message.content);
+  };
+  return recalled(row.name, result as Record<string, unknown>, listed).some(item => {
     if (item.tool === null) return true;
     const chat = item.chat || conversationId, message = item.message ? chats(chat).get(item.message.toLowerCase()) : undefined;
     if (message) return message.role === "tool" && (recalls(message.name) ? recalledOutside(message, chat, chats, depth + 1) : outsideTool(message.name));

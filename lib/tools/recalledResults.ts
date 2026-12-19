@@ -36,25 +36,52 @@ export const historyEntry = (row: { id: string; role: string; name?: string; con
  * and the page's text was learned from.
  */
 const HISTORY_HEAD = /(?:^\n{0,2}|\n\n)\[([^\]\s]+)\] ([a-z]+)(?: \(([^)\s]+)\))?: /g;
+type Head = { at: number; end: number; message: string; role: string; tool?: string };
 const word = (value: unknown) => typeof value === "string" ? value : "";
+/**
+ * The record a reader of a recall has of the chat the recall was made in: the text of a message as history_recall
+ * lists it under its head (the `content` of historyEntry), by the message's id. Undefined for an id that is no
+ * message of that chat.
+ */
+export type Listed = (id: string) => string | undefined;
+/**
+ * Whether a page begins with a message it names: its first head stands at its beginning, is the head of a message
+ * of the chat, and the page goes on as the listing of that message does (historyEntry). That is with the message's
+ * own text, as far as the page reaches. After that text comes nothing, what a cut left of the blank line, the line of
+ * an attached file, or the blank line and the next head.
+ *
+ * The text is asked of the record, because what looks like a head can stand inside a message. A recall of an earlier
+ * history page holds that page's heads in its own text, and a page that is cut exactly before one of them begins
+ * with it. What follows is then the recall's text and not the named message's: the head of a request, and a fetched
+ * page behind it. Until 2026-12-19 a head with a message's id at the beginning was enough, and such a page counted
+ * as the conversation's own.
+ */
+function beginsNamed(text: string, heads: readonly Head[], listed: Listed): boolean {
+  const first = heads[0], content = first && first.at === 0 ? listed(first.message) : undefined;
+  if (!first || content === undefined) return false;
+  const rest = text.slice(first.end), next = first.end + content.length;
+  if (!rest.startsWith(content)) return content.startsWith(rest);
+  const after = rest.slice(content.length);
+  return "\n\n".startsWith(after) || after.startsWith(ATTACHED) || heads.some(head => head.at === next);
+}
 /**
  * What a page of history_recall shows. It lists messages one after the other and cuts the list into pages of a fixed
  * length, so a page after the first usually begins inside a message, whose head is on the page before: that
  * beginning is text of a message the page does not name.
  */
-function historyPage(result: Record<string, unknown>, isMessage: (id: string) => boolean): Recalled[] {
+function historyPage(result: Record<string, unknown>, listed: Listed): Recalled[] {
   const query = word(result.query), text = word(result.text);
-  if (isMessage(query)) return [{ tool: "", message: query }];
+  if (listed(query) !== undefined) return [{ tool: "", message: query }];
   if (/^(?:run|contract):/.test(query)) return [];
-  const heads = [...text.matchAll(HISTORY_HEAD)].map(found => ({ at: found.index, message: found[1], role: found[2], tool: found[3] }));
+  const heads: Head[] = [...text.matchAll(HISTORY_HEAD)]
+    .map(found => ({ at: found.index, end: found.index + found[0].length, message: found[1], role: found[2], tool: found[3] }));
   const shown: Recalled[] = heads.filter(head => head.role === "tool" && head.tool).map(head => ({ tool: head.tool, message: head.message }));
-  const named = heads[0]?.at === 0 && isMessage(heads[0].message);
-  return !text || named ? shown : [{ tool: null }, ...shown];
+  return !text || beginsNamed(text, heads, listed) ? shown : [{ tool: null }, ...shown];
 }
 
 /**
- * What the result of each tool that returns earlier results says about them. isMessage: whether an id is a message of
- * the chat the recall was made in.
+ * What the result of each tool that returns earlier results says about them. listed: the messages of the chat the
+ * recall was made in, as history_recall lists them.
  *
  * - obs_recall names the tool of the archived result it returns a page of, and the archive (lib/prompt/observations.ts).
  *   A recalled image is no text and names nothing here.
@@ -63,7 +90,7 @@ function historyPage(result: Record<string, unknown>, isMessage: (id: string) =>
  *   contract ("contract:") the task's own terms: no result on any page.
  * - session_search returns excerpts of messages of the bot's chats, each with its role, its tool and its chat.
  */
-const READERS: Record<string, (result: Record<string, unknown>, isMessage: (id: string) => boolean) => Recalled[]> = {
+const READERS: Record<string, (result: Record<string, unknown>, listed: Listed) => Recalled[]> = {
   obs_recall: result => [{ tool: word(result.tool), archive: word(result.handle) }],
   history_recall: historyPage,
   session_search: result => (Array.isArray(result.matches) ? result.matches as Record<string, unknown>[] : [])
@@ -72,5 +99,5 @@ const READERS: Record<string, (result: Record<string, unknown>, isMessage: (id: 
 /** Whether a tool returns earlier results. */
 export const recalls = (tool: string): boolean => Object.hasOwn(READERS, tool);
 /** The earlier results a recall returned, as its result names them; none for a tool that returns none. */
-export const recalled = (tool: string, result: Record<string, unknown>, isMessage: (id: string) => boolean): Recalled[] =>
-  recalls(tool) ? READERS[tool](result, isMessage) : [];
+export const recalled = (tool: string, result: Record<string, unknown>, listed: Listed): Recalled[] =>
+  recalls(tool) ? READERS[tool](result, listed) : [];

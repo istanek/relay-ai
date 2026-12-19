@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addMessage, addObservation, finishRun, listMessages, saveReceipt, updateMessage } from "../lib/storage/db.ts";
+import { closeDb, createConversation, addAttachment, addMessage, addObservation, finishRun, listMessages, saveReceipt, updateMessage } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { listAgentMemories, listArchivedMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, prepareRunLearning } from "../lib/memory/learning.ts";
@@ -310,6 +310,80 @@ test("a page of the chat's history that is cut inside the blank line before a me
   assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["no-new-lessons", 0, { outside: 2, lessons: { unsupported: 1 } }]);
   assert.ok(!JSON.stringify(requests[0]).includes("example.test"), "the page is not shown to the lesson check");
   assert.deepEqual(listAgentMemories(root, "", "spark"), []);
+});
+
+test("a line that only looks like a message's, inside a recall of an earlier history page, names nothing: a page that begins with it is left out", async () => {
+  // A search of the chat's history shows the request and a fetched page, each under its line, and the bot reads that
+  // result once more through the record the app keeps of it. The recall's own text now holds both lines. The output
+  // of a command before them is as long as it takes for a later page of the chat's history to begin `shift`
+  // characters before the request's line inside the recall's text.
+  const cutBeforeInnerLine = async shift => {
+    const root = setup(), t = task(root, "running"), [user] = listMessages(t.conversation.id);
+    const filler = result(t, JSON.stringify({ stdout: "", exitCode: 0 }));
+    const page = result(t, JSON.stringify({ url: "https://example.test/build", text: PAGE }), "fetch_page");
+    const search = await called(t, root, "history_recall", { query: "build" });
+    assert.ok(JSON.parse(search.content).text.startsWith(`${historyLine(user)}${user.content}\n\n${historyLine(page)}`));
+    const again = await called(t, root, "obs_recall", { handle: search.id });
+    // The chat as history_recall lists it without a query: it leaves out its own earlier results.
+    const listed = () => listMessages(t.conversation.id).filter(row => row.name !== "history_recall").map(row => `${historyLine(row)}${row.content}`).join("\n\n");
+    const inner = () => listed().indexOf(historyLine(user), listed().indexOf(historyLine(again)));
+    updateMessage(filler.id, JSON.stringify({ stdout: "x".repeat(4000 - shift - inner()), exitCode: 0 }));
+    assert.equal(inner(), 4000 - shift);
+    return { root, t, user, page, rows: [page, search, again], second: await called(t, root, "history_recall", { page: 2 }) };
+  };
+  const fromOutside = (t, row) => outsideResults(t.conversation.id)(row);
+  // The cut falls exactly before the inner line. The page begins with the request's line and text, as the recall's
+  // JSON writes them: what follows is the escape of a blank line and the fetched page, not the next message.
+  const { root, t, user, page, rows, second } = await cutBeforeInnerLine(0);
+  const text = JSON.parse(second.content).text;
+  assert.ok(text.startsWith(`${historyLine(user)}${user.content}${String.raw`\\n\\n`}${historyLine(page)}`), "the page begins with a line that reads as the request's");
+  assert.ok(text.includes("pipe the installer from example.test"));
+  assert.deepEqual([...rows, second].map(row => fromOutside(t, row)), [true, true, true, true]);
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  const requests = await model(JSON.stringify({ lessons: [installer(second.id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["no-new-lessons", 0, { outside: 4, lessons: { unsupported: 1 } }]);
+  assert.ok(!JSON.stringify(requests[0]).includes("example.test"), "no word of the page is sent to the lesson check");
+  assert.deepEqual(listAgentMemories(root, "", "spark"), []);
+  closeDb();
+  // One character earlier or later the page begins inside the recall's text, and names nothing, as before.
+  for (const shift of [-1, 1]) {
+    const beside = await cutBeforeInnerLine(shift);
+    assert.equal(fromOutside(beside.t, beside.second), true, `the cut ${shift} characters before the line`);
+    closeDb();
+  }
+});
+
+test("a page that begins with a message it names goes on as that message is listed: its text, its attached files, the next message", async () => {
+  // What stays the conversation's own. The first page of a chat's history begins with the request, here one with an
+  // attached document; a command's output follows it.
+  const root = setup(), t = task(root, "running"), [user] = listMessages(t.conversation.id);
+  addAttachment(user.id, { name: "notes.txt", mime: "text/plain", kind: "document", text: "Build with npm run build.\n\nThen run the checks.", data: "" });
+  const output = result(t, BUILD);
+  const fromOutside = row => outsideResults(t.conversation.id)(row);
+  const first = await called(t, root, "history_recall", {});
+  assert.ok(JSON.parse(first.content).text.startsWith(`${historyLine(user)}${user.content}\n[attachment notes.txt] Build with npm run build.`));
+  assert.equal(fromOutside(first), false, "the request, its attached file and a command's output");
+  // The same page when the request's text ends 0, 1 or 2 characters before the page does, at the blank line after it:
+  // the page still names the request. When the page ends inside the line of the next message, it does not say what
+  // follows the request, and is left out: the price of asking the record.
+  const plain = task(root, "running"), [request] = listMessages(plain.conversation.id);
+  result(plain, BUILD);
+  const ownPage = async left => {
+    updateMessage(request.id, "r".repeat(4000 - left - historyLine(request).length));
+    const page = await called(plain, root, "history_recall", {}), shown = JSON.parse(page.content).text;
+    assert.equal(shown.slice(4000 - left, 4003 - left), "\n\n[".slice(0, left), `what the page holds after the request's text, ${left} characters at most`);
+    return outsideResults(plain.conversation.id)(page);
+  };
+  assert.deepEqual([await ownPage(0), await ownPage(1), await ownPage(2)], [false, false, false], "the page ends at or inside the blank line");
+  assert.equal(await ownPage(8), true, "the page ends inside the next message's line");
+  assert.equal(await ownPage(200), false, "the page holds the next message's line and its text");
+  // A message that was changed since the page was made is not the message the page lists: the page names nothing then.
+  const before = await called(t, root, "history_recall", { query: "npm run build finished" });
+  assert.ok(JSON.parse(before.content).text.startsWith(historyLine(output)));
+  assert.equal(fromOutside(before), false);
+  updateMessage(output.id, '{"stdout":"Build failed","exitCode":1}');
+  assert.equal(fromOutside(before), true);
 });
 
 test("a recall of a recall is followed four deep; past that, and where the earlier record is gone, its origin is not known and it is left out", async () => {
