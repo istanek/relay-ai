@@ -566,7 +566,15 @@ test("the notice of a task the user confirmed is not sent to the final review; a
   // Owner's decision of 2026-12-19: the notice excuses a run only when scheduling is all it did. A run that also
   // searched, or whose other action failed, has results Jev can read, and its answer is reviewed as any other.
   const confirmed = id => run("done", { status: "created", approved: true, task: { id, name: "Kolik je hodin" } });
-  for (const [label, name, state, result] of [["a search beside it", "web_search", "done", { results: [] }], ["a failed read beside it", "read_file", "error", { error: "No such file." }]]) {
+  for (const [label, name, state, result] of [["a search beside it", "web_search", "done", { results: [] }], ["a failed read beside it", "read_file", "error", { error: "No such file." }],
+    // Every other kind of work is a result Jev can read: a command, a file the run wrote, what a teammate returned, and
+    // a call the user cut short with a message of their own.
+    ["a command beside it", "run_command", "done", { exitCode: 0, stdout: "12:04" }],
+    ["a file written beside it", "write_file", "done", { path: "cas.txt", sha256: "b".repeat(64) }],
+    ["a teammate's work beside it", "delegate_tasks", "done", { workers: [{ title: "Kolik je hodin", status: "completed", answer: "Je 12:04." }] }],
+    ["a search the user cut short beside it", "web_search", "stopped", { error: "Interrupted by a new message.", cancelled: true }],
+    // A call that failed is read by its state, whatever its name: a plan the app refused is an error Jev can read, not bookkeeping.
+    ["a plan that was refused beside it", "update_plan", "error", { error: "Only one plan step can be in progress.", cancelled: false }]]) {
     const other = confirmed(label), before = jev.requests.length;
     addMessage(other.conversation.id, "tool", JSON.stringify(result), { runId: other.ctx.runId, name, state });
     await evaluateFinalAnswer(other.deps, other.round(NOTICE));
@@ -574,7 +582,11 @@ test("the notice of a task the user confirmed is not sent to the final review; a
   }
   // The run's own bookkeeping is not other work: a plan kept while scheduling leaves the notice as it was. Neither is a
   // schedule of the same run that was declined before the one that was confirmed.
-  for (const [label, name, state, result] of [["a plan beside it", "update_plan", "done", { ok: true }], ["a declined schedule beside it", "schedule_task", "error", { error: "The user declined this schedule." }]]) {
+  for (const [label, name, state, result] of [["a plan beside it", "update_plan", "done", { ok: true }], ["a declined schedule beside it", "schedule_task", "error", { error: "The user declined this schedule." }],
+    // Nor are the steps the run records itself (RUN_RECORDS): a response cut off at the limit that it recovered from, and
+    // Jev's review of an earlier answer of this run, which a message the user added meanwhile made the run answer again.
+    ["a recovered response beside it", "recover_output", "done", { detail: "The answer was cut off at the response limit.", instruction: "Continue exactly where it stopped.", noActionExecuted: true }],
+    ["a review of an earlier answer beside it", "review_answer", "warning", { status: "uncertain", detail: "Jev could not verify the answer.", decisions: {}, superseded_by_user_message: true }]]) {
     const other = confirmed(label), before = jev.requests.length;
     addMessage(other.conversation.id, "tool", JSON.stringify(result), { runId: other.ctx.runId, name, state });
     await evaluateFinalAnswer(other.deps, other.round(NOTICE));
