@@ -19,11 +19,14 @@ for (const [name, file] of Object.entries({ react: "react/cjs/react.production.j
 // 2026-11-13: the model library reports the step of its own save to the open Settings editor (586315a), so the
 // components import lib/client/settingsDraft; the fixture bundles it with them. Nothing listens here.
 // The redesigned library also registers pending token edits in SettingsDrafts. Render its real context without a provider.
+// 2026-12-19: the shortlist asks lib/client/starterPick which model it marks; the fixture bundles it with the component.
+// Recommendations are disabled here, so nothing is marked.
 for (const [name, file] of Object.entries({
   "./LocalModels": "app/LocalModels.tsx", "./ModelLibrary": "app/ModelLibrary.tsx",
   "./ModelFitCheck": "app/ModelFitCheck.tsx", "./ModelRecommendations": "app/ModelRecommendations.tsx",
   "./SettingsDrafts": "app/SettingsDrafts.tsx", "@/lib/models/modelFiles": "lib/models/modelFiles.ts",
-  "@/lib/models/modelCatalog": "lib/models/modelCatalog.ts", "@/lib/client/settingsDraft": "lib/client/settingsDraft.ts"
+  "@/lib/models/modelCatalog": "lib/models/modelCatalog.ts", "@/lib/client/settingsDraft": "lib/client/settingsDraft.ts",
+  "@/lib/client/starterPick": "lib/client/starterPick.ts"
 })) modules[name] = ts.transpileModule(readFileSync(join(root, file), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 }
 }).outputText;

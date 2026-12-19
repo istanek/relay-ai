@@ -284,6 +284,15 @@ try {
   await progressChip.waitFor();
   // The strip reports progress; the card's copy changes on every poll and is no live region.
   assert.equal(await progressChip.getAttribute("role"), null);
+  // The server names the 35B and no check is a complete fit: the provisional starter pick, in the words it had up to
+  // 3.2.0 (lib/client/starterPick.ts; the redesign had dropped it and the owner asked for it back). It is marked as the
+  // redesign marks a model, first in the list with the primary Review download, and the list goes on saying that no fit
+  // is confirmed. The captures of Get models below show it in light and dark, down to 380 px wide, and the checks of
+  // overflow there hold its badge, which is longer than "Recommended".
+  const starter = recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B" });
+  await starter.getByText("Starter pick · verify fit", { exact: true }).waitFor(); assert.equal(await recommendations.locator(".sp-starter-badge").count(), 1);
+  assert.equal(await recommendations.getByRole("article").first().getAttribute("aria-label"), "Qwen3.6 35B-A3B", "the starter pick stands first");
+  assert.match(await starter.getByRole("button", { name: /Review download/ }).getAttribute("class"), /sp-lm-primary/);
   const notices = recommendations.locator("[role=status], [aria-live=polite], [aria-live=assertive]");
   assert.deepEqual(await notices.allTextContents(), ["No confirmed fit. Check memory and disk space before downloading."]);
   const search = settings.getByRole("textbox", { name: "Search Hugging Face", exact: true });
