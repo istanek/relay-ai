@@ -1,0 +1,112 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { followRead } from "../lib/client/settingsDraft.ts";
+
+/**
+ * The redesign of 3.3.0 keeps a visited section of Settings mounted behind the others, so that what was typed into it
+ * stays. On main a section was mounted again each time it was opened and read its data then; kept mounted, Google
+ * Workspace, Voice, Obsidian and parts of Local models read once for as long as Settings stayed open (owner,
+ * 2026-12-19: "if it is a problem, feel free to put it back"). They read again each time they are shown, and a read
+ * leaves what the user changed and has not saved.
+ */
+const source = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+test("a read on return fills what nobody changed and leaves what the user changed", () => {
+  // A text field: the Google client ID.
+  assert.equal(followRead("", "", "one.apps.googleusercontent.com"), "one.apps.googleusercontent.com", "the first read fills the empty field");
+  assert.equal(followRead("one", "one", "two"), "two", "an untouched field takes what is saved now");
+  assert.equal(followRead("typed", "one", "one"), "typed", "a typed value stays when nothing else changed");
+  assert.equal(followRead("typed", "one", "two"), "typed", "and when what is saved changed under it");
+  assert.equal(followRead("", "one", "one"), "", "an emptied field stays empty: emptying it can be the change about to be saved");
+  // A choice: the speech model picked in Voice, against the one installed.
+  assert.equal(followRead("base", "base", "small"), "small");
+  assert.equal(followRead("large-v3-turbo", "base", "base"), "large-v3-turbo", "a model picked and not installed stays picked");
+  // A whole form, compared by value: Obsidian's folder and its switch.
+  const saved = { vault: "C:\\Notes", automaticBackup: false }, found = { vault: "C:\\Notes", automaticBackup: true };
+  assert.deepEqual(followRead({ ...saved }, saved, found), found, "a form nobody changed takes what is saved now, though it is another object");
+  const typed = { vault: "D:\\Vault", automaticBackup: false };
+  assert.equal(followRead(typed, saved, found), typed, "a form with a typed folder stays whole");
+  assert.notDeepEqual(followRead(typed, saved, found), found, "and is still an unsaved change against what was found");
+});
+
+/**
+ * app/useReadWhenShown.ts under the project's React. The harness renders no element, so the root's container needs
+ * no DOM: the three things React asks of it and of `window` while committing are given below.
+ */
+test("a section reads each time it is shown, a read is ended by leaving and by a save, and only a failed read's message is taken down", async () => {
+  globalThis.window ??= { HTMLIFrameElement: class {} };
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const React = await import("react"), { createRoot } = await import("react-dom/client");
+  const { useReadWhenShown } = await import("../app/useReadWhenShown.ts");
+  const container = { nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: null,
+    addEventListener() {}, removeEventListener() {} };
+  const reads = [], page = {};
+  const read = signal => new Promise((resolve, reject) => { reads.push({ signal, resolve, reject }); });
+  function Section({ active }) {
+    const [error, setError] = React.useState("");
+    Object.assign(page, { error, setError, saved: useReadWhenShown(active, read, setError) });
+    return null;
+  }
+  const root = createRoot(container);
+  const show = active => React.act(async () => { root.render(React.createElement(Section, { active })); });
+  const then = work => React.act(async () => { await work(); });
+
+  await show(true);
+  assert.equal(reads.length, 1, "shown: one read");
+  await then(() => reads[0].resolve());
+  await show(false);
+  assert.equal(reads.length, 1, "hidden, the section does not read");
+  await show(true); await show(true);
+  assert.equal(reads.length, 2, "shown again it reads again, once");
+
+  await show(false);
+  assert.equal(reads[1].signal.aborted, true, "leaving the section ends the read under way");
+  await then(() => reads[1].reject(new Error("late")));
+  assert.equal(page.error, "", "and what it answers after that is not shown");
+
+  await show(true);
+  await then(() => reads[2].reject(new Error("Could not be loaded.")));
+  assert.equal(page.error, "Could not be loaded.", "a read that fails says so");
+  await show(false);
+  assert.equal(page.error, "Could not be loaded.");
+  await show(true);
+  assert.equal(reads.length, 4, "the failed read is made again on return");
+  assert.equal(page.error, "", "and its message is taken down when the next read starts");
+  await then(() => reads[3].resolve());
+
+  // Save all saves a hidden section and, when that fails, shows the section so that the reason is read.
+  await show(false);
+  await then(() => page.setError("Finish or stop active agents before changing Google account access."));
+  await show(true);
+  assert.equal(page.error, "Finish or stop active agents before changing Google account access.", "the message of a save stays when the read starts");
+  await then(() => reads[4].resolve());
+  assert.equal(page.error, "Finish or stop active agents before changing Google account access.", "and when it answers");
+
+  await show(false); await show(true);
+  await then(() => reads[5].reject(new Error("Could not be loaded.")));
+  await then(() => page.setError("Choose an existing folder."));
+  await show(false); await show(true);
+  assert.equal(page.error, "Choose an existing folder.", "a save's message that replaced a failed read's is not taken down either");
+
+  assert.equal(reads.at(-1).signal.aborted, false);
+  await then(() => page.saved());
+  assert.equal(reads.at(-1).signal.aborted, true, "a save of the section's own ends the read under way");
+
+  await show(false); await show(true);
+  await React.act(async () => { root.unmount(); });
+  assert.equal(reads.at(-1).signal.aborted, true, "closing Settings ends it too");
+  assert.equal(reads.length, 8);
+});
+
+test("Google Workspace reads its accounts each time it is shown, and the read leaves a typed client ID and a save's message", () => {
+  const accounts = source("app/AccountsSettings.tsx");
+  assert.match(accounts, /const readShown = useCallback\(\(signal: AbortSignal\) => refresh\(signal, true\), \[refresh\]\);\s*useReadWhenShown\(active, readShown, setError\);/);
+  assert.doesNotMatch(accounts, /if \(!active \|\| loaded\) return;/, "not only until a read has succeeded");
+  // Every read that is applied, the sign-in poll's too, moves the client ID field by the rule.
+  assert.match(accounts, /setData\(value\); setClient\(field => \(\{ text: followRead\(field\.text, field\.saved, saved\), saved \}\)\);/);
+  assert.match(accounts, /if \(signal\.aborted \|\| version !== mutationVersion\.current\) return;/, "a read asked before a save answered is dropped");
+  assert.match(accounts, /if \(!keepMessage\) setError\(""\);/, "the read on return does not take down a message when it answers");
+  // An access selection survives a read because the card keeps it against what is saved (app/AccountsSettings.tsx AccountCard).
+  assert.match(accounts, /setAccess\(current => \{ if \(JSON\.stringify\(current\) !== previous\) return current;/);
+});

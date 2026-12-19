@@ -155,6 +155,32 @@ try {
   await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
   await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
   assert.deepEqual(data.accounts[0].grants, [{ botId: "spark", services: ["drive"] }, { botId: "coder", services: ["drive"] }]);
+  // The redesign keeps this section mounted behind the others while Settings is open, where main mounted it anew on
+  // every return, and it read its accounts once for the whole time. It reads them again each time it is shown
+  // (app/useReadWhenShown.ts): a sign-in that expired while MCP servers was shown is said on return, by one read, and
+  // a grant ticked before leaving and not saved is still ticked after that read.
+  const returnToAccounts = async () => {
+    await openSection("MCP servers"); await settings().getByRole("button", { name: "Add MCP server", exact: true }).waitFor();
+    // With an unsaved grant the section's name carries its mark, so it is not the exact name openSection looks for.
+    await settings().getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: /^Google Workspace/ }).click();
+  };
+  const unsavedGrant = accountCard().getByRole("checkbox", { name: "Sage: Drive & Docs", exact: true });
+  await unsavedGrant.check();
+  data.accounts = data.accounts.map(account => ({ ...account, status: "needs_reauth" }));
+  const getsBeforeReturn = accountGets;
+  await returnToAccounts();
+  await accountCard().getByText("Reconnect needed", { exact: true }).waitFor();
+  await accountCard().getByText("Google access has expired or was revoked. Reconnect this account to continue.", { exact: true }).waitFor();
+  assert.equal(accountGets, getsBeforeReturn + 1, "A return to the section reads the accounts once.");
+  assert.equal(await unsavedGrant.isChecked(), true, "The read on return must not discard an unsaved bot grant");
+  assert.equal(await accountCard().getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
+  await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("expired-on-return.png");
+  // Reconnected meanwhile: the next return says that too. The grant is unticked again, so nothing is left unsaved.
+  data.accounts = data.accounts.map(account => ({ ...account, status: "connected" }));
+  await returnToAccounts();
+  await accountCard().getByText("Connected", { exact: true }).waitFor();
+  assert.equal(await unsavedGrant.isChecked(), true);
+  await unsavedGrant.uncheck();
   await settings().getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await openSection("Google Workspace");
@@ -184,7 +210,7 @@ try {
   await accounts().getByRole("status").filter({ hasText: "Account removed locally" }).waitFor();
   await accounts().getByText("No Google account connected", { exact: true }).waitFor();
   assert.ok(!(await page.locator("body").innerText()).includes("private-ui-secret")); assert.deepEqual(errors, []);
-  console.log("PASS: Google Workspace and MCP servers sections, secure-storage empty state and disabled connect form, setup/secret clearing, explicit service and bot grants, sign-in/cancel/poll completion, reconnect scopes, save error recovery, connection refresh preserves unsaved bot grants, saved access survives reopening, clear no-bot-access state without implicit grants, disconnect, light/dark/narrow screenshots. Isolated mocked Google account API only.");
+  console.log("PASS: Google Workspace and MCP servers sections, secure-storage empty state and disabled connect form, setup/secret clearing, explicit service and bot grants, sign-in/cancel/poll completion, reconnect scopes, save error recovery, connection refresh preserves unsaved bot grants, an expired sign-in read on return to the section with an unsaved grant kept, saved access survives reopening, clear no-bot-access state without implicit grants, disconnect, light/dark/narrow screenshots. Isolated mocked Google account API only.");
 } catch (error) {
   console.error(log.slice(-4000)); if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-7000)); console.error(errors); } throw error;
 } finally {
