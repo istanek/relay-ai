@@ -195,9 +195,10 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   record the app keeps of it (`obs_recall`), from the chat's history or from a search of past chats, the same words
   were shown and could become a note. Such a recall is now left out and counted with the results from outside,
   also when it was made in another chat or is a recall of a recall. A recall of a command's output or of a file is
-  learned from as before. Where the app's records do not say whose text a recall returned, it is left out as well:
-  a later page of a history search that begins inside a long message, and a recall of a recall past the fourth in
-  a row.
+  learned from as before, on every page of a search of the chat's history: which messages a page shows is read from
+  the chat's record. Where the app's records do not say what a recall returned, it is left out as well: a recall of
+  a recall past the fourth in a row, a recall whose earlier record was deleted, and a page of the chat's history
+  after one of its messages was changed.
 - **Relay keeps the request at which a response went wrong.** When a model spends its whole response limit on
   thinking, an answer or a tool call is cut off at the limit, or an answer is held back because the task was not
   finished, the run goes on as before. Relay now also keeps

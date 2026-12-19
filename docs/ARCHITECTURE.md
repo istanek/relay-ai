@@ -184,8 +184,8 @@ Known debt: some evidence rules still name the tools whose results they read (se
   procedure that says the same. A lesson that a note already says is not kept again, while one that corrects a note's
   value is, in the place of the note its answer retires (`lib/memory/lessonShape.ts`; [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
   Text from outside the conversation is no evidence of a lesson, whether a tool returned it or a recall returned it
-  again (`lib/memory/learningEvidence.ts`); what a recall's result says it returned is read beside the tools
-  (`lib/tools/recalledResults.ts`).
+  again (`lib/memory/learningEvidence.ts`); how `history_recall` lists a chat and what a recall's result says it
+  returned are beside the tools (`lib/tools/recalledResults.ts`).
 
 ## 6. The harness core
 

@@ -112,29 +112,29 @@ model's own words.
   `obs_recall`, which the registry does not mark as outside text, so the page's words still reached the lesson check
   and a bot's memory. A recall is now read by what it returned (`outsideResults` in
   `lib/memory/learningEvidence.ts`; what the result of each recalling tool says it returned is read beside the
-  tools, in `lib/tools/recalledResults.ts`): `obs_recall` names the tool of the archived result; `history_recall`,
-  asked for one message by its id, returns that message, and otherwise shows each message under a line with its id
-  and tool; `session_search` gives each excerpt's tool, message and chat. A message is looked up in the chat it is
-  of, which can be another chat, and read by what it is there. A recall of a recall is followed, four deep. A recall
-  that returned an outside tool's result is left out and counted like that result, and so is a recall of a result
-  of a tool the registry does not know, as that result itself is. A recall of a command's output or of a file is
-  evidence as before. A recalled browser result is left out too, because nothing keeps it as an observation in the
-  app's words. This tightens the rule above. An independent review of the code on 18 December 2026 raised it as a
-  question of design, not as a defect.
-- **Where the records do not say whose text a recall returned, it counts as from outside.** That is a page of a
-  `history_recall` search that begins inside a message, whose line is on the page before; a recall of a recall past
-  the fourth in a row; and a recall whose earlier record is gone, its archive or the chat of its message. The price
-  is that such a later page of a command's long output, and the fifth recall in a row of a command's output, are
-  left out too. A message asked for by its id is known on every page.
-- **Whether a history page begins with a message it names is asked of the chat's record.** The page has to go on
-  as `history_recall` lists that message: with the message's own text as far as the page reaches, and after it with
-  nothing, the line of an attached file, or the blank line and the next message's line (`beginsNamed` in
-  `lib/tools/recalledResults.ts`). A line that only looks like a message's names nothing. Such lines stand inside
-  a recall of an earlier history page, and a page cut exactly before one began with the request's line and went on
-  with a fetched page; until 19 December 2026 the line alone was enough, and that page was learned from. The price:
-  a page that ends inside the line that follows its first message's text (the next message's line or an attached
-  file's, cut before it can be read), and a page that begins with a message whose text was changed since, are left
-  out too.
+  tools, in `lib/tools/recalledResults.ts`): `obs_recall` names the tool of the archived result; `session_search`
+  gives each excerpt's tool, message and chat; a page of `history_recall` shows messages of its chat (the next
+  point). A message is looked up in the chat it is of, which can be another chat, and read by what it is there. A
+  recall of a recall is followed, four deep. A recall that returned an outside tool's result is left out and
+  counted like that result, and so is a recall of a result of a tool the registry does not know, as that result
+  itself is. A recall of a command's output or of a file is evidence as before. A recalled browser result is left
+  out too, because nothing keeps it as an observation in the app's words. This tightens the rule above. An
+  independent review of the code on 18 December 2026 raised it as a question of design, not as a defect.
+- **Which messages a page of the chat's history shows is asked of the chat's record.** `history_recall` lists the
+  chat's messages for a query one after the other and cuts the list into pages of 4,000 characters, so a page after
+  the first usually begins inside a message, and its own text does not say whose it is. Its result holds the query
+  and the number of the page. The rule lists the chat again with the tool's own listing (`historyListing` in
+  `lib/tools/recalledResults.ts`), and where that listing holds the page's text at the page's place, the messages
+  that stand there are the messages the page shows (`historyPage`). So a page of a command's output or of a file is
+  evidence wherever it is cut, and a page that shows any part of a fetched page, or of a recall of one, is left
+  out. Nothing is read from the page's own text: a line inside a message that only looks like a message's line
+  names nothing.
+- **Where the records do not say what a recall returned, it counts as from outside**, and the line in the chat
+  counts it with those results. That is a recall of a recall past the fourth in a row; a recall whose earlier
+  record is gone, its archive or the chat of its message; and a page of history that the chat, listed again, does
+  not hold at its place, because a message before the page's end was changed or removed since the page was made (a
+  message added since does not move a page). The price is that the fifth recall in a row of a command's output,
+  and a history page of the chat's own messages after one of them was changed, are left out too.
 - A record the app made itself and archived is no tool's result, and a recall of it is evidence as before: the
   model's own call arguments, the request a coding teammate was given. An archive's name that the registry does not
   know is a tool's when a tool result of its chat has that name.
