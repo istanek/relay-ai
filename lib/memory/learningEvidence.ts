@@ -30,15 +30,21 @@ export const outsideEvidence = (tool: string): boolean => tool !== "browser" && 
 type Chat = { messages: ReadonlyMap<string, MessageRow>; listing: Listing };
 type Chats = (conversationId: string) => Chat;
 /**
- * A chat, read from the database once: its messages, and how history_recall lists it for a query. The listing that
- * was made last is kept, so the pages of one search that a run read one after the other share it.
+ * A chat as one check reads it: its messages, read from the database once, and how history_recall lists it for a
+ * query. The listing that was made last is kept, so the pages of one search that a run read one after the other
+ * share it.
  *
  * - Why one is kept: a listing is the whole chat written out, and a run that paged through its chat ends with a
  *   result for every page. Made anew for each of them, the listings of a long run in a large chat held the server
  *   for seconds when the run ended.
  * - Why only one: a listing can be as large as the chat, and a run can search its chat in hundreds of ways. Kept for
  *   each query, the listings of 120 searches of a chat of twelve million characters held more than a gigabyte.
- * - The price: after a result of another search, the chat is listed again for the next page.
+ * - The price: after a result of another search, the chat is listed again for the next page, so two searches read in
+ *   turn are listed for every page. The listing that is replaced is garbage of the chat's size until the next full
+ *   collection: over 200 such changes in that chat the process grew by about 300 MB while the check ran, where it
+ *   grew by about 20 MB with no listing kept. All of it is released when the check returns.
+ * - For one check only: the messages are read here, the files attached to the chat's requests with each listing
+ *   (historyListing), pictures included. A chat read here is not to be held while the chat or its files change.
  */
 function readChat(conversationId: string): Chat {
   const rows = listMessages(conversationId);

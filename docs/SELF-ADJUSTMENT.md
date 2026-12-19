@@ -128,10 +128,13 @@ model's own words.
   that stand there are the messages the page shows (`historyPage`). So a page of a command's output or of a file is
   evidence wherever it is cut, and a page that shows any part of a fetched page, or of a recall of one, is left
   out. Nothing is read from the page's own text: a line inside a message that only looks like a message's line
-  names nothing. Listing a chat is work in proportion to its length, done when the run ends: the pages of one
-  search that the run read one after the other share one listing (`readChat` in `lib/memory/learningEvidence.ts`),
-  and each other search of the run has the chat listed for itself. Only the last listing is kept, because a
-  listing can be as large as the chat.
+  names nothing. Listing a chat is work in proportion to its length, and each listing reads the files attached to
+  the chat's requests again, pictures included. It is done when the run ends, for each bot's own results, and once
+  more when the lesson check's answer proposes a procedure. The pages of one search that the run read one after
+  the other share one listing (`readChat` in `lib/memory/learningEvidence.ts`); after a page of another search the
+  chat is listed again, so two searches read in turn are listed for every page. One listing is kept for each chat
+  the check reads, the last, because a listing can be as large as the chat. A listing that was replaced stays in
+  memory until the server next collects it, and all of it is let go when the check returns.
 - **Where the records do not say what a recall returned, it counts as from outside**, and the line in the chat
   counts it with those results. That is a recall of a recall past the fourth in a row; a recall whose earlier
   record is gone, its archive or the chat of its message; and a page of history that the chat, listed again, does
