@@ -169,6 +169,11 @@ test("Local models reads the measured speed and the engine line each time it is 
   assert.match(library, /if \(!controller\.signal\.aborted\) \{ answered\.current = asked; setChecking\(false\); \}/);
   assert.match(library, /\}, \[phase, asked, shown\]\);/);
   // Left as the redesign has them: the recommendations read when Get models first opens, when the window changes and
-  // on their own Refresh button. A read empties the list while it runs, and a plain one answers from the same caches.
+  // on their own Refresh button, and a read empties the list while it runs. A plain read is not all from caches: the
+  // Hugging Face manifests are (five minutes, lib/models/modelRecommendations.ts), but the hardware is probed again
+  // after 15 seconds and free memory and free disk are read each time (lib/models/modelHardware.ts), and the fit is
+  // worked out from them. So on main a return showed "RAM available", "disk free" and each model's fit as they were
+  // then; here they are as old as the last of those three reads. Review download checks the fit and the disk again
+  // (app/ModelFitCheck.tsx) before anything downloads.
   assert.match(source("app/ModelRecommendations.tsx"), /\}, \[refresh, windowEpoch\]\);/);
 });
