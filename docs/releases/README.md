@@ -280,6 +280,53 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   decision models, a question that starts one therefore ends the note on the row of another. And a model's file
   can no longer be deleted in the first moments of its start, or while its server is still ending. Tried with
   simulated servers only; the row was not looked at in the running app.
+- **Relay has a new interface.** The window, Settings, Tasks, the Team view, the portable Fixer and the Chrome
+  extension's popup were redrawn, and the app has a new icon and start screen. What a control does is as before unless
+  an entry here says otherwise; the entries below say what moved and what it is called now.
+- **The sidebar is one list.** **New chat**, **Search** (Ctrl K), **Tasks** and **Agents**, then **Recent chats**,
+  with **Settings** at the foot. A chat is renamed or deleted from **•••** beside it, where × was. In a window
+  narrower than 900 px the list opens as a drawer.
+- **The header holds the working folder, the chat's name, Team, the agent, the model and Chat options.** The working
+  folder moved there from under the message box. **Chat options** (•••) has **Show session panel**, **Agent settings**
+  and **Export chat to Obsidian**.
+- **Session stands beside the chat.** A panel named **Session** shows the model and its connection, the working
+  folder, how much of the model's window is used, the team of the task, the plan and the changed files. It stands
+  beside the chat whenever the Team view is closed and the window has room for both, on an empty chat too. **Hide
+  session panel** hides it for that chat, also for its next tasks; another chat shows it again, and so does **Chat
+  options → Show session panel**.
+- **One menu for what you attach.** **Add source** in the message box offers **Attach files**, **Chrome**,
+  **Screenshot** and **Share screen**. **Approvals: ask** or **auto** is inside the message box.
+- **A new chat shows where you left off.** Under "What would you like to prepare?" it lists up to three recent chats,
+  one that waits for your approval first. Without a usable model it says what is missing and offers **Try again**,
+  **Choose model**, **Connect a service** or **Run locally**.
+- **Settings fills the window and can be searched.** Its sections are listed on the left in four groups, with **Search
+  settings** and **Back to chat**. **Jev, X & search** is now **Answer checks** and **Search**. **Accounts and MCP**
+  is **Google Workspace** and **MCP servers**. The transfer of bots and tasks is **Import & export**, which also holds
+  the portable Fixer. Backups, restore and the changes Relay made by itself moved from Diagnostics to **Backup &
+  restore**. **Save settings** saves and leaves Settings open, and **Done** closes it. A section with unsaved changes
+  is marked, what you typed stays while you look at another section, and leaving Settings with unsaved changes asks
+  whether to save or discard them.
+- **The approval card has three answers.** **Stop task**, **Reject and stop** and **Approve once**. **Approve and stop
+  asking** is replaced by **Change approvals for all agents…**, then **Switch to Auto…**, then **Approve and enable
+  Auto for all**. **Approve and allow for this task** is under **Allow this command for future runs of this task…**.
+  While a card waits it stands in place of the conversation and the message box.
+- **Team is a map.** The Team view draws the agents of a task with arrows for assigned tasks, delivered results and
+  shared context, grouped **By task** or **By agent**. A finished task can be played again with **Replay**, or **Step
+  through** when the system asks for reduced motion. **Show timeline** gives the list in time order. A card shows an
+  agent's portrait, name and state; its model, its role and its delegated runs are in the details of the selected
+  card. The side panel's third tab is called **Files**.
+- **Tasks is a table.** One row for a task with its status, next run and last result; **More** opens its instructions,
+  schedule controls, allowed commands and recent runs. **New task** and **Edit task** open the editor as a dialog that
+  asks before it discards changes. Pause and Resume are **Pause all schedules** and **Resume all schedules**.
+- **Deleting a chat says what goes.** The dialog lists what is removed with the chat; the two choices are under **Also
+  remove notes or backup copies…**. The Undo bar has **Options** with **Delete now**.
+- **An answer shows its files and its evidence.** The files a run delivered are rows with **Preview**, **Changes** or
+  **Open**, with **Reference material** apart. The counts of checks and sources under an answer open that part of Run
+  details.
+- **What the new interface no longer shows.** While a task is being routed the message box counts the seconds and no
+  longer says that the model is still loading or busy. **Local models → Get models** marks a model **Recommended**
+  only when its check is a complete fit; the provisional starter pick is no longer shown. A bot's **History** tab is
+  **Versions**, and a PDF opens with **PDF details**.
 - **The Chrome extension is 0.3.9: reload it after this update.** The Relay Tab extension has the redesigned popup,
   and while a tab is shared the popup offers **Stop sharing**, which ends the share from Chrome and keeps the
   pairing. Download the extension again (**Download extension** in the Chrome pairing dialog), replace the files in
