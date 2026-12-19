@@ -72,6 +72,11 @@ try {
   const saved = page.waitForResponse(r => r.url().endsWith('/api/agent-settings') && r.request().method() === 'POST');
   await region.getByRole('button', { name: 'Save settings', exact: true }).click();
   assert.equal((await saved).status(), 200);
+  // 2026-12-19: the redesign of 3.3.0 keeps Settings open after Save settings (app/AgentSettings.tsx:211, save() closes
+  // only when it was asked for on leaving, :263). With nothing unsaved the footer offers Done in its place
+  // (app/AgentSettings.tsx:601-603), and Done closes Settings, as scripts/ui-settings-footer.mjs does it. On main the
+  // save itself closed Settings (0e29acb:app/AgentSettings.tsx:223), which is what the wait below was written for.
+  await region.getByRole('button', { name: 'Done', exact: true }).click();
   await region.waitFor({ state: 'hidden' });
   record('Saved an actual Connections UI edit with the existing encrypted key retained');
   await close(); await launch();

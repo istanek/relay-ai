@@ -50,7 +50,11 @@ try {
   const bots = (await api('/api/bots')).bots, spark = bots.find(bot => bot.id === 'spark');
   await api('/api/bots', { ...spark, endpoint: 'actual', model, handoffs: false, tools: ['read_file', 'write_file', 'set_task_contract', 'verify_task'] });
   const { conversation } = await api('/api/conversations', { title: 'Real HTML version conflict', bot_id: 'spark' });
-  await page.reload(); await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
+  // 2026-12-19: since the redesign of 3.3.0 a history row has two direct buttons, the chat itself (.sp-rail-item,
+  // app/ChatHistory.tsx:75) and "Actions for <title>" (.rs-more, app/ChatHistory.tsx:83), where the chat was its only
+  // one (0e29acb:app/page.tsx). The chat is the one opened, here and after the run below.
+  const chat = page.locator(`[data-conversation-id="${conversation.id}"] .sp-rail-item`);
+  await page.reload(); await chat.click();
   // A trusted renderer request exercises the real API/server lifecycle. Read
   // observations below are from the real DB, never fabricated model responses.
   await page.evaluate(({ conversationId, content, model }) => {
@@ -107,7 +111,7 @@ try {
   assert.equal(sourceChecks.length, 4); assert.ok(sourceChecks.every(result => result.passed));
   assert.ok(proof.run.receipt.contract.checks.every(check => check.target === 'index.html'), 'Verification must not rewrite the original contract.');
   proof.checks.structuredAcceptancePassed = sourceChecks;
-  await page.reload(); await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
+  await page.reload(); await chat.click();
   const artifact = page.getByRole('button', { name: `Review ${version.path}`, exact: true }).first();
   await artifact.waitFor(); await artifact.click();
   const review = page.getByRole('complementary', { name: 'Code review', exact: true }); await review.waitFor();

@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { tempWorkspace } from "../tests/helpers.mjs";
+import { tempWorkspace, appWindow } from "../tests/helpers.mjs";
 
 if (!process.argv.includes("--run")) {
   console.log("Prepared only. Coordinate the fresh build and local runtime before --run.");
@@ -92,7 +92,11 @@ try {
   stage = "launch-actual-electron";
   app = await _electron.launch({ executablePath: join(root, "node_modules", "electron", "dist", "electron.exe"), args: [join(root, "electron", "main.js")], cwd: profile, env, timeout: 60000 });
   proof.actualElectronMain = true;
-  const page = await app.firstWindow(); page.setDefaultTimeout(30000);
+  // 2026-12-19: not the redesign. electron/main.js opens a splash before the app window (createSplash, :670, then
+  // createWindow, :677) and closes it once the app is shown, so firstWindow() handed back the splash, where no Settings
+  // button ever appears. The app window is taken as every other script that starts the real shell takes it
+  // (appWindow, tests/helpers.mjs:84). The cleanup below still asks for firstWindow(): by then the splash is closed.
+  const page = await appWindow(app); page.setDefaultTimeout(30000);
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   const api = (path, body) => page.evaluate(async ({ path, body }) => {
     const response = await fetch(path, body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -107,7 +111,9 @@ try {
   assert.equal(summary.configuration.secureStorageAvailable, true);
   stage = "explicit-isolated-gmail-grant";
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 split the section "Accounts and MCP" in two (app/SettingsNavigation.tsx:19-20):
+  // the accounts are under "Google Workspace" (app/AgentSettings.tsx:399).
+  await page.getByRole("button", { name: "Google Workspace", exact: true }).click();
   const accounts = page.getByRole("region", { name: "Google Workspace accounts", exact: true }), account = accounts.locator(".sp-account-card");
   await account.getByText("No bot can use this account yet.", { exact: true }).waitFor();
   await account.locator('input[id$="-spark-gmail"]').check();

@@ -87,7 +87,10 @@ try {
   } });
   await page.getByText('Finding models…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByText('Loading settings...', { exact: true }).waitFor({ state: 'hidden' });
+  // 2026-12-19, found while following the redesign of 3.3.0 but older than it: the text ends in one character, "…"
+  // (app/AgentSettings.tsx:579; on main too), not in three dots. Nothing ever matched the three dots, so this wait
+  // was over at once and Settings was closed before its values had been read.
+  await page.getByText('Loading settings…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   const api = (path,body) => page.evaluate(async ({path,body})=>{const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw new Error(JSON.stringify(data));return data;},{path,body});
   for (const id of ['spark','coder']) await api('/api/bots',{action:'model',id,endpoint:'localtest',model});

@@ -57,8 +57,20 @@ try {
   await page.reload();
   await page.locator(`.sp-rail-row[data-conversation-id="${conversation.id}"] .sp-rail-item`).click();
   await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
-  await page.locator('[aria-label="Changed files"]').getByRole('button', { name: 'Review lifecycle.txt', exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 lists the files under an answer as rows of one block, .sp-result-files (fileRow
+  // and RunFiles in app/RunReceiptView.tsx:30-36, 79-89); the group labelled "Changed files" is gone. The row's button
+  // keeps its name, and the only file of a run is the row that leads the block, outside "N more files".
+  await page.locator('.sp-result-files').getByRole('button', { name: 'Review lifecycle.txt', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'Code review', exact: true });
+  // 2026-12-19: since the redesign of 3.3.0 Refresh is in the reader's "More file actions" menu, a <details> that stays
+  // closed until it is asked for (app/CodeReview.tsx:137-154); it stood in the toolbar. Opened and closed again as
+  // fileAction in scripts/ui-code-review.mjs does it.
+  const refreshFile = async () => {
+    const menu = panel.locator('details.sp-reader-actions'), trigger = menu.getByLabel('More file actions', { exact: true });
+    if (!await menu.evaluate(node => node.open)) await trigger.click();
+    await menu.getByRole('button', { name: 'Refresh code file' }).click();
+    if (await menu.evaluate(node => node.open)) await trigger.press('Escape');
+  };
   await panel.getByRole('button', { name: 'Current file', exact: true }).click();
   await panel.getByRole('region', { name: 'Code content', exact: true }).waitFor();
   assert.ok((await panel.locator('.sp-review-source').innerText()).includes(saved.trim()));
@@ -66,10 +78,14 @@ try {
   // An actual external deletion while the real recorded file is open, not a
   // mocked HTTP error or a constructed history row.
   unlinkSync(path);
-  await panel.getByRole('button', { name: 'Refresh code file' }).click();
+  await refreshFile();
   await panel.getByText('This file is no longer in the workspace.', { exact: false }).waitFor();
   assert.equal(await panel.getByRole('alert').count(), 0);
   assert.equal(await panel.getByRole('button', { name: 'Edit file', exact: true }).isEnabled(), false);
+  // 2026-12-19, NOT FOLLOWED, for the owner to decide: the redesign of 3.3.0 gives the missing-file notice a Try again
+  // button of its own (app/CodeReview.tsx:157-159). Before it only a read error had one, and this line says a file
+  // removed outside is not shown as that error. The assertion is left as main had it, so on a build of the redesign the
+  // script stops here, before the checks of the recorded change and of the restored file below.
   assert.equal(await panel.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
   report.checks.removed = true;
   await panel.getByRole('button', { name: 'Changes', exact: true }).click();
@@ -88,7 +104,7 @@ try {
   });
   writeFileSync(`${output}.png`, Buffer.from(capture, 'base64'));
   writeFileSync(path, 'Restored file content');
-  await panel.getByRole('button', { name: 'Refresh code file' }).click();
+  await refreshFile();
   await panel.locator('.sp-review-source').getByText('Restored file content', { exact: true }).waitFor();
   assert.equal(await panel.getByText('This file is no longer in the workspace.', { exact: false }).count(), 0);
   assert.equal(await panel.getByRole('button', { name: 'Edit file', exact: true }).isEnabled(), true);

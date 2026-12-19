@@ -104,7 +104,9 @@ try {
   // JS/CSS in an incomplete build cannot produce a false desktop-test pass.
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('region', { name: 'Settings', exact: true }).waitFor();
-  await page.getByText('Loading settings...', { exact: true }).waitFor({ state: 'hidden' });
+  // 2026-12-19, not the redesign: the app's text ends with the ellipsis character (app/AgentSettings.tsx), so the three
+  // periods matched nothing and this never waited for Settings to load.
+  await page.getByText('Loading settings…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   sample({ event: 'desktop_ready', interactiveSettings: true, build });
   conversationId = (await page.evaluate(async () => (await (await fetch('/api/conversations', { method: 'POST', headers: { 'content-type': 'application/json' },

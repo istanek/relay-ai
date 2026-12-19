@@ -83,7 +83,9 @@ try {
     contextTokens: 32768, maxOutputTokens: 4096, approvalMode: 'auto', reducerEndpoint: '', reducerModel: '' });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const settingsPanel = page.getByRole('region', { name: 'Settings', exact: true });
-  await settingsPanel.getByRole('button', { name: 'Jev, X & search', exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 split the section "Jev, X & search" in two (app/SettingsNavigation.tsx:10 and :14):
+  // Jev and the explanation waited for below (app/AgentSettings.tsx:506) are under "Answer checks".
+  await settingsPanel.getByRole('button', { name: 'Answer checks', exact: true }).click();
   await settingsPanel.getByText('Uncertainty alone does not start a correction.', { exact: false }).waitFor();
   await settingsPanel.getByRole('button', { name: 'Close settings', exact: true }).click();
   proof.checks.settingsRecoveryExplanation = true;
@@ -114,7 +116,11 @@ try {
   phase = 'actual-ui-delivery';
   await page.reload(); await selectBot(page, spark.name);
   await page.locator(`[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
-  const website = page.getByRole('group', { name: 'Website', exact: true }).first(); await website.waitFor();
+  // 2026-12-19: the redesign of 3.3.0 lists the files under an answer as rows (fileRow and RunFiles in
+  // app/RunReceiptView.tsx:26-37 and :79) where main had a group named "Website". A verified website's row carries the
+  // caption "Website" (:32, :58) and the same two buttons (:33, app/ArtifactPreview.tsx:22); found as
+  // scripts/ui-architecture-integration.mjs finds it.
+  const website = page.locator('.sp-result-files .sp-result-file').filter({ has: page.locator('small', { hasText: /^Website$/ }) }).first(); await website.waitFor();
   assert.equal(await website.getByRole('button', { name: 'Open night-coffee.html in default app', exact: true }).isVisible(), true);
   await website.getByRole('button', { name: 'Review night-coffee.html', exact: true }).click();
   await page.getByRole('complementary', { name: 'Code review', exact: true }).getByRole('heading', { name: 'night-coffee.html', exact: true }).waitFor();

@@ -75,7 +75,10 @@ try {
   await page.getByText('Finding models…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('region', { name: 'Settings', exact: true }).waitFor();
-  await page.getByText('Loading settings...', { exact: true }).waitFor({ state: 'hidden' });
+  // 2026-12-19: not the redesign. The text ends in one character, "…" (app/AgentSettings.tsx:579; on main too), not in
+  // three dots. Nothing ever matched the three dots, so this wait was over at once, whether or not Settings had read
+  // its values yet.
+  await page.getByText('Loading settings…', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Close settings', exact: true }).click();
   monitor = new DatabaseSync(join(temp.path, 'history.db'), { readOnly: true });
   for (const name of ['basic', 'reject', 'repair']) {

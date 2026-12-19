@@ -180,7 +180,15 @@ try {
 
   progress("ordinary-delete");
   const deletion = page.waitForResponse(item => new URL(item.url()).pathname === `/api/conversations/${conversationId}` && item.request().method() === "DELETE");
-  await page.locator(`[data-conversation-id="${conversationId}"]`).getByRole("button", { name: "Delete Real image Stop regression", exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 put Rename and Delete of a chat into its row's menu, which "Actions for <title>"
+  // opens (app/ChatHistory.tsx:83-94); Delete stood in the row itself (0e29acb:app/page.tsx:1597-1604). Delete now is
+  // inside the Undo toast's closed "Options" (app/page.tsx:1743-1747), where it stood in the toast itself
+  // (0e29acb:app/page.tsx:1776). Both are opened first, as scripts/ui-delete-last-chat.mjs and
+  // scripts/ui-run-activity.mjs delete a chat.
+  const row = page.locator(`[data-conversation-id="${conversationId}"]`);
+  await row.getByRole("button", { name: "Actions for Real image Stop regression", exact: true }).click();
+  await row.getByRole("button", { name: "Delete Real image Stop regression", exact: true }).click();
+  await page.locator(".sp-undo-toast summary").click();
   await page.getByRole("button", { name: "Delete now", exact: true }).click();
   const deleted = await deletion; assert.equal(deleted.status(), 200); assert.equal(deleted.request().postData(), null);
   assert.equal((await fetch(`${base}/api/conversations/${conversationId}`)).status, 404);

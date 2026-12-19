@@ -119,14 +119,24 @@ try {
   proof.checks.downloadAfterReload = await download(page.getByRole('link', { name: 'Stáhnout PDF pro tisk', exact: true }), 'after-reload.pdf');
   await page.getByRole('button', { name: /^Working folder: / }).click();
   await page.getByRole('menuitem', { name: 'Show files', exact: true }).click();
-  const browser = page.getByRole('dialog', { name: 'Workspace', exact: true });
-  for (const folder of path.split('/').slice(0, -1)) await browser.getByRole('button', { name: new RegExp(folder) }).click();
-  await browser.getByRole('button', { name: new RegExp(basename(sourcePdf).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).click();
-  await browser.getByRole('link', { name: 'Download PDF', exact: true }).waitFor();
-  assert.equal(await browser.locator('pre').count(), 0);
-  await browser.getByRole('button', { name: 'Open preview', exact: true }).click();
-  const document = page.getByRole('region', { name: 'PDF document', exact: true });
+  // 2026-12-19: the redesign of 3.3.0 made Workspace a region of the task panel's Files tab (app/WorkspaceBrowser.tsx:66,
+  // app/TaskPanel.tsx:67-69); it was a dialog with a preview pane of its own (0e29acb:app/WorkspaceBrowser.tsx). Its
+  // entries are the buttons of its list. The folder trail above the list now holds a button for the root and for each
+  // folder already entered (app/WorkspaceBrowser.tsx:67-71, 79-87), so an entry is looked for in the list alone.
+  const browser = page.getByRole('region', { name: 'Workspace', exact: true }), entries = browser.locator('.sp-explorer-list');
+  for (const folder of path.split('/').slice(0, -1)) await entries.getByRole('button', { name: new RegExp(folder) }).click();
+  await entries.getByRole('button', { name: new RegExp(basename(sourcePdf).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).click();
+  // 2026-12-19: choosing a file opens it in the reader, which takes the explorer's place in the same tab
+  // (app/WorkspaceBrowser.tsx:83-84, app/TaskPanel.tsx:70-72), as in scripts/ui-smoke.mjs and scripts/ui-code-review.mjs.
+  // The explorer's own preview and its "Open preview" button are gone, so that step is NOT FOLLOWED: there is nothing
+  // to press between the two. The Download PDF link, which was read in that preview first and again in the panel after
+  // "Open preview", is read once, in the reader; the absence of a text <pre>, which was read in that preview only, is
+  // read in the reader as well. A PDF's reader is the region "PDF details" (app/ArtifactPreview.tsx:44); it was
+  // "PDF document".
+  const reader = page.getByRole('complementary', { name: 'Code review', exact: true });
+  const document = reader.getByRole('region', { name: 'PDF details', exact: true });
   await document.getByRole('link', { name: 'Download PDF', exact: true }).waitFor();
+  assert.equal(await reader.locator('pre').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Edit file', exact: true }).count(), 0);
   assert.equal(await page.getByRole('region', { name: 'Code content', exact: true }).count(), 0);
   proof.checks.documentDownload = await download(document.getByRole('link', { name: 'Download PDF', exact: true }), 'document-download.pdf');

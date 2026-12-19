@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { tempWorkspace, launchFolder } from "../tests/helpers.mjs";
+import { tempWorkspace, launchFolder, appWindow } from "../tests/helpers.mjs";
 
 // Opt-in live verification. Only encrypted Google settings are copied from the
 // installed profile; all UI writes and tool provenance stay in a disposable DB.
@@ -59,7 +59,11 @@ try {
       LLM_MAX_TOKENS: "4096", LLM_MAX_ROUNDS: "4", LLM_ENABLE_THINKING: "false", AGENT_MAX_RUN_SECONDS: "180" });
   }
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "electron/main.js")], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
-  const page = await app.firstWindow(); page.setDefaultTimeout(25000);
+  // 2026-12-19: not the redesign. electron/main.js opens a splash before the app window (createSplash, :670, then
+  // createWindow, :677) and closes it once the app is shown, so firstWindow() handed back the splash, where no Settings
+  // button ever appears. The app window is taken as every other script that starts the real shell takes it
+  // (appWindow, tests/helpers.mjs:84).
+  const page = await appWindow(app); page.setDefaultTimeout(25000);
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   const api = (path, body) => page.evaluate(async ({ path, body }) => {
     const response = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
@@ -87,7 +91,9 @@ try {
   await about.getByText(version, { exact: true }).waitFor(); await about.getByText("@Igor Stanek™", { exact: true }).waitFor();
   proof.aboutVersion = version; proof.aboutCredit = true;
   stage = "real-transfer-export";
-  await page.getByRole("button", { name: "Bots & tasks transfer", exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 named the section "Bots & tasks transfer" "Import & export"
+  // (app/SettingsNavigation.tsx:25); the bots' export and import are its first part (app/AgentSettings.tsx:388-390).
+  await page.getByRole("button", { name: "Import & export", exact: true }).click();
   const exportPath = join(temp.path, "exported.json");
   await app.evaluate(({ BrowserWindow }, path) => {
     globalThis.liveSettingsDownload = "waiting";
@@ -99,6 +105,11 @@ try {
   let download;
   for (let i = 0; i < 100; i++) { download = await app.evaluate(() => globalThis.liveSettingsDownload); if (download !== "waiting") break; await page.waitForTimeout(100); }
   assert.equal(download, "completed");
+  // 2026-12-19: not followed, and not the redesign. The three counts below (4 exported, "Imported 4 bots", 8 afterwards)
+  // were written for the four presets (lib/team/botTypes.ts:21-24). A fresh profile started without
+  // SPARK_DEFAULT_TEAM=presets, as this one is (every SPARK_ variable is removed above), starts with the bundled team of
+  // six (lib/team/bots.ts:24, lib/team/defaultBots.ts), and the export carries every bot (lib/team/botTransfer.ts:33).
+  // Left as written: which team this check runs with is the owner's decision.
   const exported = JSON.parse(readFileSync(exportPath, "utf8")); assert.equal(exported.bots.length, 4);
   assert.ok(!JSON.stringify(exported).includes(sourceSettings.accounts[0].email), "Bot transfer must exclude account identity");
   proof.exportedBots = exported.bots.length;
@@ -114,7 +125,9 @@ try {
   assert.equal((await api("/api/bots")).bots.length, 8); proof.previewThenConfirmedImport = true;
   }
   stage = "google-explicit-access-save";
-  await page.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 split the section "Accounts and MCP" in two (app/SettingsNavigation.tsx:19-20):
+  // the accounts are under "Google Workspace" (app/AgentSettings.tsx:399). It is reopened by the same name below.
+  await page.getByRole("button", { name: "Google Workspace", exact: true }).click();
   const accounts = page.getByRole("region", { name: "Google Workspace accounts", exact: true });
   const account = accounts.locator(".sp-account-card"); await account.waitFor();
   await account.getByText("No bot can use this account yet.", { exact: true }).waitFor();
@@ -125,7 +138,7 @@ try {
   await accounts.getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
   assert.deepEqual((await api("/api/accounts")).accounts[0].grants, [{ botId: "spark", services: ["gmail"] }]);
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Google Workspace", exact: true }).click();
   await account.waitFor(); assert.equal(await gmailGrant.isChecked(), true);
   proof.googleGrantSavedAndReopened = true;
   if (!agentOnly) {
