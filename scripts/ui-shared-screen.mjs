@@ -354,10 +354,11 @@ async function narrowSharingLayout() {
   await closeDetails();
 }
 async function send(text) { lastPrompt=text;providerRun={step:0,completedAt:0}; await page.getByRole('textbox',{name:'Message',exact:true}).fill(text);await page.getByRole('button',{name:/^Send message$|^Send$/}).click(); }
-// 2026-12-19, follows the redesign (840a18e8): in Relay a waiting approval card has the chat panel to itself and hides
-// the message box with its Stop button (app/relay.css:219-220), so right after Reject and stop a hidden Stop button
-// does not yet say the run ended. The Send button, which the same control becomes (app/page.tsx:1673,
-// app/portable/page.tsx:483), is back only when the card is gone and the run has ended.
+// 2026-12-19: the run has ended when the Stop button is gone and the Send button, which the same control becomes
+// (app/page.tsx, aria-label "Stop agent" or "Send message"; app/portable/page.tsx), is back. The second wait was added
+// for the redesign (840a18e8), where a waiting approval card had the chat panel to itself and hid the message box with
+// its Stop button, so that right after Reject and stop a hidden Stop button did not yet say the run had ended. On the
+// owner's word the card stands above the message box again and hides nothing; both waits hold as they did.
 async function idle() {
   await page.getByRole('button',{name:/^Stop agent$|^Stop run$/}).waitFor({state:'hidden',timeout:45000});
   await page.getByRole('button',{name:/^Send message$|^Send$/}).waitFor({timeout:45000});

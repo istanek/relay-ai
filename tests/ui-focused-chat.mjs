@@ -370,6 +370,12 @@ try {
   await page.getByRole('button',{name:'Approvals: ask',exact:true}).waitFor();
   await message.fill('APPROVAL_UI Save the fixture file.');await page.getByRole('button',{name:'Send message',exact:true}).click();
   const approval=page.getByRole('region',{name:'Approval required',exact:true});await approval.waitFor();
+  // 2026-12-19, the owner's word: a waiting approval card stands between the conversation and the message box again
+  // (app/relay.css); the redesign of 3.3.0 had given it the whole chat panel. The request stays on screen above the
+  // card, and the message box under it can still queue a message or stop the task.
+  check(await page.locator('.sp-stream .sp-said').filter({hasText:'APPROVAL_UI Save the fixture file.'}).first().isVisible(),'The request stays on screen while its approval card waits');
+  check(await message.isVisible()&&await message.isEditable(),'The message box stays on screen and usable while an approval card waits');
+  check(await page.getByRole('button',{name:'Stop agent',exact:true}).isVisible(),'The message box keeps its Stop while an approval card waits');
   await capture('approval');
   await approval.getByRole('button',{name:'Approve once',exact:true}).click();
   await page.getByRole('button',{name:'Send message',exact:true}).waitFor();

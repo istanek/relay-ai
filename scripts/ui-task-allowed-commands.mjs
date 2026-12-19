@@ -93,10 +93,53 @@ try {
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await page.getByRole("button", { name: "Review approval", exact: true }).click();
   const card = page.getByRole("region", { name: "Approval required" });
+  // 2026-12-19, the owner's word ("Karta schválení zakrývá konverzaci i pole zprávy … tohle bych potreboval opravit"):
+  // a waiting card stands between the conversation and the message box, as before the redesign, which had given it the
+  // whole chat panel (app/relay.css). What the run was asked stays readable above the card, the message box stays under
+  // it with the chat's Stop, and the card with its answers is in the window without scrolling.
+  await card.waitFor();
+  await page.locator(".sp-stream").getByText(prompt).first().waitFor();
+  const stands = await page.evaluate(() => {
+    const box = selector => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      return rect ? { top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) } : null;
+    };
+    return { conversation: box(".sp-panel > .sp-stream"), card: box(".sp-panel .sp-tool-approval"), answers: box(".sp-tool-approval > footer"),
+      messageBox: box(".sp-panel .sp-composer"), window: window.innerHeight };
+  });
+  assert.ok(stands.conversation && stands.card && stands.answers && stands.messageBox, JSON.stringify(stands));
+  assert.ok(stands.conversation.height >= 60, `The conversation keeps room to be read above the card: ${JSON.stringify(stands)}`);
+  assert.ok(stands.conversation.bottom <= stands.card.top + 1 && stands.card.bottom <= stands.messageBox.top + 1,
+    `The card stands under the conversation and above the message box: ${JSON.stringify(stands)}`);
+  assert.ok(stands.card.top >= 0 && stands.answers.bottom <= stands.card.bottom + 1 && stands.messageBox.bottom <= stands.window + 1,
+    `The card, its answers and the message box are in the window without scrolling: ${JSON.stringify(stands)}`);
+  assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), true, "The message box stays usable while a card waits");
+  assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).isVisible(), true, "The message box keeps the chat's Stop");
   const allow = card.getByRole("button", { name: "Approve and allow for this task", exact: true });
-  // Standing permission is a separate choice in the redesigned approval, outside the one-time actions.
-  await card.getByText("Allow this command for future runs of this task…", { exact: true }).click();
+  // 2026-12-19, the owner's word ("„Approve and allow for this task“ je schované v rozbalení. tohle bych potreboval
+  // opravit"): the answer is a button of the card as soon as the card stands there, and nothing is opened first. The
+  // redesign had put it into the closed disclosure "Allow this command for future runs of this task…", which this check
+  // used to open. Standing permission is still a choice apart from the one-time answers: it has a row of its own above
+  // the footer, with what it does beside it, and it is neither the card's main button nor focused.
   await allow.waitFor();
+  const standing = card.getByRole("group", { name: "Allow this command for future runs of this task", exact: true });
+  await standing.getByText(/^Allowing it for the task lets later runs of Vendor digest run this exact command/).waitFor();
+  assert.equal(await standing.getByRole("button").count(), 1, "The row holds this one answer");
+  const placed = await allow.evaluate(button => {
+    const approval = button.closest(".sp-tool-approval"), rect = button.getBoundingClientRect(), around = approval.getBoundingClientRect();
+    const sentence = document.getElementById(button.getAttribute("aria-describedby") ?? ""), note = sentence?.getBoundingClientRect();
+    // noteWhole: in this window the card's details have height to give, so the sentence is as high as its text and does
+    // not scroll. With the details' flex-shrink at 99 it lost a fraction of a pixel and drew a scrollbar (app/relay.css).
+    return { disclosure: button.closest("details") !== null, scrollingDetails: button.closest(".rs-decision") !== null,
+      onCard: rect.top >= around.top && rect.bottom <= around.bottom && rect.bottom <= window.innerHeight,
+      uncovered: document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === button,
+      noteOnCard: Boolean(note) && note.height > 0 && note.top >= around.top && note.bottom <= around.bottom,
+      noteWhole: Boolean(sentence) && sentence.scrollHeight <= sentence.clientHeight && sentence.scrollWidth <= sentence.clientWidth,
+      focused: document.activeElement === button, main: button.classList.contains("sp-approve-once") };
+  });
+  assert.deepEqual(placed, { disclosure: false, scrollingDetails: false, onCard: true, uncovered: true, noteOnCard: true, noteWhole: true,
+    focused: false, main: false },
+    "The answer and what it does are on the card, whole, without opening or scrolling anything, and the answer is neither focused nor the main button");
   const text = await card.innerText();
   assert.match(text, /Approval required even in Auto mode/);
   assert.match(text, /This scheduled run has read outside content/);
