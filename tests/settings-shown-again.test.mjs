@@ -137,3 +137,28 @@ test("Obsidian reads each time it is shown, fills only a form nobody changed, an
   assert.match(obsidian, /endRead\(\); setForm\(\{ shown: saved, saved \}\);/, "a save ends a read asked before it");
   assert.match(obsidian, /Boolean\(form\.saved && JSON\.stringify\(form\.shown\) !== JSON\.stringify\(form\.saved\)\)/, "the unsaved change is the form against what is saved");
 });
+
+test("Local models reads the measured speed and the engine line each time it is shown, and the startup preference until a read succeeded", () => {
+  const page = source("app/LocalModelsPage.tsx"), library = source("app/ModelLibrary.tsx");
+  // The window facts already did (14c70d37); they are what the three below follow.
+  assert.match(page, /\}, \[serverKey, factsRevision, active\]\);/);
+  // The speed is measured from runs, which go on while Settings is open. It is kept with its model, so the line stays
+  // while the same model's speed is read again and is not shown for another model.
+  assert.match(page, /if \(!active \|\| !servingModel\) return;/);
+  assert.match(page, /setMeasured\(\{ model: servingModel, speed: data\.speed \?\? null \}\)/);
+  assert.match(page, /\}, \[servingModel, active\]\);\s*const speed = measured && measured\.model === servingModel \? measured\.speed : undefined;/);
+  // Only its own switch changes the startup preference: read until one read has succeeded, and no further.
+  assert.match(page, /const startupUnread = autoRestore === null;\s*useEffect\(\(\) => \{\s*if \(!active \|\| !startupUnread\) return;/);
+  assert.match(page, /\}, \[active, startupUnread\]\);/);
+  assert.match(page, /useEffect\(\(\) => \(\) => startupRequest\.current\?\.abort\(\), \[\]\);/, "a save of the switch is not ended by a look at another section");
+  // The engine line is told when the section is shown, and only the read Check again asked for goes to GitHub at once.
+  assert.match(page, /<ModelLibrary view=\{current\} shown=\{active\} /);
+  assert.match(library, /<EngineBuild busy=\{disabled \|\| busy \|\| active\} phase=\{install\?\.phase\} shown=\{shown\}/);
+  assert.match(library, /useEffect\(\(\) => \{\s*if \(!shown\) return;\s*const controller = new AbortController\(\);/);
+  assert.match(library, /runtime=1\$\{asked > answered\.current \? "&fresh=1" : ""\}/);
+  assert.match(library, /if \(!controller\.signal\.aborted\) \{ answered\.current = asked; setChecking\(false\); \}/);
+  assert.match(library, /\}, \[phase, asked, shown\]\);/);
+  // Left as the redesign has them: the recommendations read when Get models first opens, when the window changes and
+  // on their own Refresh button. A read empties the list while it runs, and a plain one answers from the same caches.
+  assert.match(source("app/ModelRecommendations.tsx"), /\}, \[refresh, windowEpoch\]\);/);
+});

@@ -55,22 +55,28 @@ type RuntimeUpdate = { installed: { release: string; backend: string; arch: stri
  *
  * Updating is a button, never automatic: a new llama.cpp build can change how a model answers.
  */
-function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string; onUpdate: () => void }) {
+function EngineBuild({ busy, phase, shown, onUpdate }: { busy: boolean; phase?: string; shown: boolean; onUpdate: () => void }) {
   const [state, setState] = useState<RuntimeUpdate | null>(null), [asked, setAsked] = useState(0), [checking, setChecking] = useState(false);
+  // The last Check again whose read has answered: only the read that button asked for goes to GitHub at once.
+  const answered = useRef(0);
   // Read again when a setup ends: this line said b10360 and "not installed by this app" while the strip above it
   // already said Ready, because it only ever read once. Reported after a successful install, with the old path
   // still in the field below - which is worse than stale text, because saving that field would switch back.
+  // Read again each time Local models is shown, too: Settings keeps the section mounted behind the others, where
+  // main mounted it anew, and a hand-placed engine reports its build only once the local model has started. Hidden,
+  // the line does not read; what changed meanwhile is read on return.
   useEffect(() => {
+    if (!shown) return;
     const controller = new AbortController();
     // Check again asks GitHub at once; otherwise a read that just failed stands for a minute.
-    fetch(`/api/model-library?runtime=1${asked ? "&fresh=1" : ""}`, { signal: controller.signal })
+    fetch(`/api/model-library?runtime=1${asked > answered.current ? "&fresh=1" : ""}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(data => { if (data) setState(data); })
       .catch(() => { /* Offline, or a hand-picked server with no record: the line simply does not appear. */ })
       // The same answer twice looks like a button that does nothing: the button says that it is asking.
-      .finally(() => { if (!controller.signal.aborted) setChecking(false); });
+      .finally(() => { if (!controller.signal.aborted) { answered.current = asked; setChecking(false); } });
     return () => controller.abort();
-  }, [phase, asked]);
+  }, [phase, asked, shown]);
   if (!state?.installed) return null;
   const { installed, latest, updatable, unknown } = state;
   const build = installed.release || "build unknown";
@@ -93,8 +99,11 @@ function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string;
           {checking ? "Checking…" : "Check again"}</button></>}</p>;
 }
 
-export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null, managedVllm = false }: {
+export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary,
+  windowTokens = null, managedVllm = false, shown = true }: {
   onDownloaded: () => void; disabled?: boolean;
+  /** Whether Local models is the section shown: Settings keeps it mounted behind the others, and the engine line reads again each time it is shown. */
+  shown?: boolean;
   /** The Local models view shown; standalone the library shows Get models. "panel" moves focus into a view the clicked control leaves. */
   view?: View; onView?: (view: View, focus?: "panel") => void;
   installed?: OfflineModel[]; onLoad?: (model: OfflineModel) => void;
@@ -394,7 +403,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         {!managedVllm && <section className="sp-lm-card" aria-labelledby="sp-lm-runtime-title">
           <h3 id="sp-lm-runtime-title">Runtime</h3>
           <p>{host} · {settings?.runtimeInstalled ? "llama.cpp executable found" : "Native llama.cpp installs when needed"}</p>
-          <EngineBuild busy={disabled || busy || active} phase={install?.phase} onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
+          <EngineBuild busy={disabled || busy || active} phase={install?.phase} shown={shown}
+            onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
           {settings?.native?.automatic && !settings.runtimeInstalled && !installing && <button type="button" disabled={disabled || busy || active} onClick={() => void post({ action: "install-runtime" }, "advanced")}>Set up native runtime</button>}
           {installStatus("advanced")}
           <label className="sp-agent-field"><span>llama-server executable</span><input aria-label="llama-server executable" value={exe} onChange={event => setExe(event.target.value)} /></label>
