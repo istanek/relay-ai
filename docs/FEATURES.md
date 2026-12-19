@@ -49,9 +49,10 @@ If the deletion fails, Relay restores the chat to the list and explains why. Por
 The sidebar **Agents** button and the agent's name in the header open the roster.
 Use **Chat options → Agent settings** for the selected agent's profile, instructions, memory, teammates,
 model, permissions and versions. **Team** in the header opens the current task's map. On a desktop,
-a new chat shows **Session** beside the message box. Starting work or opening a chat with a previous
-run brings up **Team**. Close it for the current task or clear **Open Team with chats and new tasks**
-to change the default. On narrow screens, open **Team** when you need it. Running chats and chats
+a new chat shows **Session** beside the message box. **Team** stays closed until you open it; left
+open, it stays open for the next task. Tick **Open Team with chats and new tasks**, at the foot of
+the Team view, to have it open by itself when work starts and when you open a chat with a previous
+run. On narrow screens, open **Team** when you need it. Running chats and chats
 waiting for review have status indicators. **Tasks** opens the schedules. Open a row for its
 instructions, permissions, history and schedule controls.
 
