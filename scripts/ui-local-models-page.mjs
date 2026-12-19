@@ -97,8 +97,12 @@ const rings = () => page.evaluate(() => {
       if (p.overflowX === "visible" && p.overflowY === "visible") continue;
       const box = parent.getBoundingClientRect(), left = box.left + parent.clientLeft, top = box.top + parent.clientTop;
       const sides = { left: left - (rect.left - grow), right: rect.right + grow - (left + parent.clientWidth) };
-      if (parent !== body || nav.contains(node)) sides.top = top - (rect.top - grow);
-      if (parent !== body) sides.bottom = rect.bottom + grow - (top + parent.clientHeight);
+      // A clipping box around the scroller (the redesign's .sp-settings-content, app/settingsDesign.css:88) reaches at
+      // least as far up and down as the scroller does, so there it cuts nothing the scroller's own moving edge does not
+      // cut first: only its sides count. On main that box clipped nothing.
+      const around = parent !== body && parent.contains(body);
+      if (!around && (parent !== body || nav.contains(node))) sides.top = top - (rect.top - grow);
+      if (!around && parent !== body) sides.bottom = rect.bottom + grow - (top + parent.clientHeight);
       for (const [side, amount] of Object.entries(sides)) if (amount > 0.5) cut.push(`${name(node)}: ${side} ${amount.toFixed(1)} px by ${parent.className || parent.tagName}`);
     }
   }
