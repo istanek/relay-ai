@@ -47,6 +47,11 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState(""), [factsRevision, setFactsRevision] = useState(0);
   const [connected, setConnected] = useState<boolean | null>(null), [speed, setSpeed] = useState<LocalSpeed | null | undefined>(undefined);
   const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
+  // Shown again, the running model's card starts over, as it did while the page was mounted anew on every return: its
+  // "Saved · used the next time a model loads" belongs to the visit that saved, and would stand where a later read's
+  // note belongs (the connection was removed meanwhile).
+  const [visit, setVisit] = useState({ count: 0, active });
+  if (visit.active !== active) setVisit({ count: visit.count + (active ? 1 : 0), active });
   const [autoRestore, setAutoRestore] = useState<boolean | null>(null), [startupSaving, setStartupSaving] = useState(false), [startupError, setStartupError] = useState("");
   const startupRequest = useRef<AbortController | null>(null);
   // A decision model answers Jev and cannot chat: it has a section of its own below the chat models.
@@ -147,7 +152,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     {current !== "get" && <label className="sp-check-field"><input type="checkbox" checked={autoRestore === true} disabled={autoRestore === null || startupSaving} onChange={event => void saveStartup(event.target.checked)} /><span>Load the last local model when Relay AI starts</span></label>}
     {startupError && <p className="sp-modal-warn" role="alert">{startupError}</p>}
     <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
-      <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
+      <RunningModelCard key={visit.count} server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
         onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} onWindowFailed={() => setFactsRevision(value => value + 1)} />
       <div className="sp-lm-section-head">
         <h3>Installed {scanned && <span className="sp-lm-count">{chat.length}</span>}</h3>
