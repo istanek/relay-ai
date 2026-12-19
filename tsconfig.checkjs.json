@@ -19,6 +19,7 @@
     "electron/portable-mode.js",
     "electron/screen-sharing.js",
     "electron/screen-transports.js",
+    "electron/start-failure.js",
     "electron/window-catalog.js",
     "extensions/relay-tab/client.js"
   ]
