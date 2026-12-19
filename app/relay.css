@@ -225,6 +225,12 @@
    scroll, and the plan and the task line give way before the card does. */
 .sp-panel:has(.sp-tool-approval) > .sp-stream { min-height: min(15dvh, 120px); }
 .sp-panel:has(.sp-tool-approval) > :is(.sp-agent-plan, .sp-context-note) { flex-shrink: 99; }
+/* Where the window has the height, each of the two keeps its first line (a line of the shell, its padding and border
+   from app/interface.css) and scrolls: with less than a line they were strips of cut text between conversation and card. */
+@media (min-height: 740px) {
+  .sp-panel:has(.sp-tool-approval) > .sp-agent-plan { min-height: calc(1.45em + 15px); }
+  .sp-panel:has(.sp-tool-approval) > .sp-context-note { min-height: calc(1.45em + 8px); }
+}
 .sp-panel > .sp-composer-wrap:has(.sp-tool-approval) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .sp-composer-wrap:has(.sp-tool-approval) > :not(.sp-tool-approval) { flex-shrink: 0; }
 .sp-panel .sp-tool-approval {

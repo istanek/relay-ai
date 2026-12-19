@@ -63,6 +63,30 @@ test("an approval card that waits stands between the conversation and the messag
   assert.match(declared(".sp-panel:has(.sp-tool-approval) > .sp-stream", "min-height"), /^min\(\d+dvh, \d+px\)$/, "the conversation's share");
 });
 
+test("beside a waiting card the plan and the task line give way to the card, but keep a line where the window has the height", () => {
+  // The plan and the "Task: …" line stand between the conversation and the card. They give way before the card does,
+  // and without a limit they were left, in a window of the usual height beside a card at its limit, as two strips with
+  // a few pixels of cut text: the plan at its padding and border, the task line at its padding. Where the window has
+  // the height each keeps its first line and scrolls; in a lower window they still give way to nothing, because there
+  // the card needs every pixel for its answers.
+  const relay = read("app/relay.css"), base = read("app/interface.css");
+  assert.equal(declared(".sp-panel:has(.sp-tool-approval) > :is(.sp-agent-plan, .sp-context-note)", "flex-shrink"), "99", "they give way first");
+  const floors = new RegExp(String.raw`@media \(min-height: (\d+)px\) \{\s*`
+    + String.raw`\.sp-panel:has\(\.sp-tool-approval\) > \.sp-agent-plan \{ min-height: calc\(([\d.]+)em \+ (\d+)px\); \}\s*`
+    + String.raw`\.sp-panel:has\(\.sp-tool-approval\) > \.sp-context-note \{ min-height: calc\(([\d.]+)em \+ (\d+)px\); \}\s*\}`).exec(relay);
+  assert.ok(floors, "the limits of the plan and the task line beside a card were not found in app/relay.css");
+  // A line is the shell's line height; around it the plan has its padding and the border that ends the conversation
+  // above it, the task line its padding. A limit under that cuts the line, one over it takes height from the card.
+  const line = /^\.sp-shell \{[^}]*line-height: ([\d.]+);/m.exec(relay)?.[1];
+  const plan = /^\.sp-agent-plan \{[^}]*border-top: (\d+)px [^}]*padding: (\d+)px 0;/m.exec(base);
+  const note = /^\.sp-context-note \{[^}]*padding: (\d+)px 0;/m.exec(base);
+  assert.ok(line && plan && note, "the line height, the plan's or the task line's padding was not read from the stylesheets");
+  assert.deepEqual([floors[2], Number(floors[3])], [line, Number(plan[1]) + 2 * Number(plan[2])], "the plan keeps one line");
+  assert.deepEqual([floors[4], Number(floors[5])], [line, 2 * Number(note[1])], "the task line keeps one line");
+  // Lower than the window in which the message box and the card's header are made smaller, the limits would be wrong.
+  assert.ok(Number(floors[1]) > 620, "the limits hold only where the window has the height");
+});
+
 test("Approve and allow for this task is a button of the card beside what it does, and no easier to press", () => {
   // The owner's word of 2026-12-19: "„Approve and allow for this task“ je schované v rozbalení. tohle bych potreboval
   // opravit." The redesign of 3.3.0 had put the answer and its explanation into a closed disclosure, "Allow this command
