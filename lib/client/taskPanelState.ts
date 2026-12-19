@@ -34,7 +34,13 @@ export function observeTaskPanel(panel: TaskPanelState, runId: string, active: b
   if (panel.pending) return { ...panel, pending: false, runId };
   // Opening a saved chat follows its last run even if it is finished. A tab or editor the user
   // picked while loading keeps its target when the snapshot arrives.
-  if (!panel.runId && !panel.locked && !panel.open && !panel.dismissed) return { ...fresh(panel), runId };
+  if (!panel.runId && !panel.locked && !panel.open && !panel.dismissed) {
+    // A run still at work, and any chat while the choice is on, starts as a new attempt does. Otherwise the last run
+    // has ended and the panel is closed without being dismissed: the picture or document that run left, which the
+    // page hands over next (snapshotPreview), then opens it on Files, as before the redesign. Nothing to show leaves
+    // it closed, with Session beside the chat.
+    return active || teamView.opensOnTask ? { ...fresh(panel), runId } : { ...panel, runId };
+  }
   if (active && (panel.locked || (panel.manual === "panel" && panel.tab !== "team") || (!panel.runId && panel.dismissed))) {
     return { ...panel, runId };
   }
@@ -62,6 +68,11 @@ export function closeTaskPanel(panel: TaskPanelState, showSession?: boolean): Ta
   const { sessionHidden, ...rest } = panel, hidden = showSession === undefined ? sessionHidden : !showSession;
   return { ...rest, open: false, dismissed: true, manual: showSession ? "session" : undefined, ...(hidden ? { sessionHidden: true } : {}) };
 }
+/**
+ * Keeps a preview for its tab. One the user asked for opens the panel on that tab. One that comes by itself opens only
+ * a panel that is closed and was not dismissed: that of a saved chat whose last run has ended (observeTaskPanel), or of
+ * a chat with no run yet. Otherwise it changes neither whether the panel is open nor its tab.
+ */
 export function previewTaskPanel(panel: TaskPanelState, target: ReviewTarget, explicit: boolean): TaskPanelState {
   const tab = target.kind === "browser" ? "browser" : "code";
   const cached = { ...panel, [tab]: target };

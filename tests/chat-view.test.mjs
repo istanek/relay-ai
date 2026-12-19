@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
-import { sessionShown, teamView } from "../lib/client/taskPanelState.ts";
-import { newTurn } from "../lib/client/chatTurns.ts";
+import { panelShown, sessionShown, teamView } from "../lib/client/taskPanelState.ts";
+import { newTurn, snapshotPreview } from "../lib/client/chatTurns.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#000" }, mia = { id: "mia", name: "Mia", avatar: "M", color: "#111" };
 const run = (id, status = "completed", extra = {}) => ({ id, conversation_id: "c1", status, workspace: "C:\\ws", endpoint: "test", model: "m", started: 1, ended: status === "running" ? null : 2, error: "", stats: "", receipt: "", ...extra });
@@ -370,6 +371,74 @@ test("Session stands beside the chat whenever the panel is closed, until the use
   assert.deepEqual([wide(state), compact(state)], [true, true]);
   state = reduce(state, { type: 'previewClosed', showSession: false }, { type: 'detach' });
   assert.equal(wide(state), true, "another chat starts with Session");
+});
+
+// Owner's word of 2026-12-19 on the redesigned interface: "Vygenerovaný obrázek se v znovu otevřeném chatu sám neotevře
+// - tohle oprav". Before the redesign the panel of a chat whose last run had ended was closed without being dismissed,
+// so the picture or document that run left opened it on its own tab (0e29acb: lib/client/taskPanelState.ts:31 and :40,
+// for the snapshot that app/page.tsx:721 opens and the preview of app/page.tsx:727-728). The redesign dismissed that
+// panel (840a18e8), and the picture waited behind a closed panel until the user opened it.
+const hero = { path: "images\\hero.png", operation: "generate_image", sha256: "3" };
+const pictured = id => run(id, "completed", { receipt: JSON.stringify({ changes: [hero] }) });
+const picture = runId => ({ kind: "file", path: hero.path, root: "C:\\ws", runId, sha256: hero.sha256 });
+/** What app/page.tsx does when a chat is opened: the view is cleared, the snapshot opens, then the preview it brings. */
+function openChat(state, opened) {
+  const loaded = reduce(state, { type: "detach" }, { type: "opened", snapshot: opened, turns: [] });
+  const target = snapshotPreview(opened.runs, opened.codePreview);
+  return target ? reduce(loaded, { type: "previewShown", target }) : loaded;
+}
+
+test("a reopened chat opens the picture its last run left: on Files, in Session's place, with Team closed", () => {
+  assert.equal(teamView.opensOnTask, false);
+  const history = snapshot([run("older"), pictured("latest")]), image = picture("latest");
+  let state = openChat(EMPTY_CHAT_VIEW, history);
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.code, state.reviewTarget], [true, "code", image, image]);
+  assert.deepEqual([panelShown(state.panel, true), sessionShown(state.panel, true)], [true, false], "the picture stands where Session stood");
+  assert.deepEqual([panelShown(state.panel, false), sessionShown(state.panel, false)], [false, false],
+    "a window with no room for both keeps the chat: only what the user asks for takes its place");
+  // Closed, it gives the place back to Session and stays closed for the visit, whatever the chat's next reading brings.
+  state = reduce(state, { type: "previewClosed" }, { type: "polled", snapshot: history, turns: [] }, { type: "previewShown", target: { ...image } });
+  assert.deepEqual([state.panel.open, sessionShown(state.panel, true), state.reviewTarget], [false, true, null]);
+  assert.deepEqual(state.panel.code, image, "the picture is still one click away, under Files");
+  // Coming back to the chat opens it again.
+  state = openChat(state, history);
+  assert.deepEqual([state.panel.open, state.panel.tab, state.reviewTarget], [true, "code", image]);
+  // Team was not asked for: the user's own press shows it, in the same panel, and Files keeps the picture.
+  state = reduce(state, { type: "panelTab", tab: "team" });
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.code], [true, "team", image]);
+});
+
+test("a reopened chat opens by itself only for what its last, ended run left", t => {
+  // Nothing to show: closed, and Session stands beside the chat.
+  let state = openChat(EMPTY_CHAT_VIEW, snapshot([run("older"), run("latest")]));
+  assert.deepEqual([state.panel.open, state.panel.dismissed, state.panel.runId, sessionShown(state.panel, true)], [false, false, "latest", true]);
+  // An earlier run's picture stays with its own turn once a later run has ended without one.
+  state = openChat(EMPTY_CHAT_VIEW, snapshot([pictured("older"), run("latest")]));
+  assert.deepEqual([state.panel.open, state.panel.code, state.reviewTarget], [false, null, null]);
+  // A run still at work: the panel starts as for any new attempt, closed, and what the run is writing is kept for Files.
+  const draft = { id: "p", runId: "live", root: "C:\\ws", path: "index.html", content: "<h1>", phase: "generating", operation: "write" };
+  state = openChat(EMPTY_CHAT_VIEW, snapshot([pictured("older"), run("live", "running")], { codePreview: draft }));
+  assert.deepEqual([state.panel.open, state.panel.dismissed, state.panel.code?.kind, sessionShown(state.panel, true)], [false, true, "draft", true]);
+  // Session hidden while the chat was still loading: that close is kept, and the picture waits under Files.
+  const history = snapshot([pictured("latest")]);
+  state = reduce(EMPTY_CHAT_VIEW, { type: "previewClosed", showSession: false }, { type: "opened", snapshot: history, turns: [] },
+    { type: "previewShown", target: snapshotPreview(history.runs, undefined) });
+  assert.deepEqual([state.panel.open, sessionShown(state.panel, true), state.panel.code], [false, false, picture("latest")]);
+  // "Open Team with chats and new tasks": Team is what the user asked a chat to open with, and the picture is one tab away.
+  openTeamWithTasks(t);
+  state = openChat(EMPTY_CHAT_VIEW, history);
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.code], [true, "team", picture("latest")]);
+});
+
+test("the page hands a reopened chat's preview to the panel right after its snapshot", () => {
+  // app/page.tsx has no component harness here, so the order the two cases above replay is pinned at its source.
+  const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const open = page.slice(page.indexOf("const openConversation = useCallback("), page.indexOf("const openSearchResult = "));
+  const opened = open.indexOf('dispatch({ type: "opened", snapshot: data, turns: loadedTurns });');
+  const shown = open.indexOf("const target = browser ?? snapshotPreview(data.runs, data.codePreview);");
+  assert.ok(opened > 0 && shown > opened, "the snapshot opens, then its preview is looked for");
+  assert.match(open.slice(shown), /^const target = browser \?\? snapshotPreview\(data\.runs, data\.codePreview\);\s+if \(target\) showAutomaticReview\(target\);/);
+  assert.match(page, /const showAutomaticReview = useCallback\([^\n]*dispatch\(\{ type: "previewShown", target \}\);/, "and it is shown as an automatic preview");
 });
 
 test('a closed task panel caches changed files without reopening and resuming it restores live previews', () => {
