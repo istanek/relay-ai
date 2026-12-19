@@ -93,8 +93,8 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 
 ![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation on two levels with the team board, the coding loop, the limits on work without the user, scheduled tasks and reasoning control), tools, persisted state and the experience the app counts and acts on, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2026-12.svg)
 
-*Component overview of release 3.2.0, 17 December 2026
-([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark what was added since release 3.1.0.*
+*Component overview of release 3.3.0, 19 December 2026
+([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark what was added since release 3.2.0.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on
   127.0.0.1 and opens the window on that address.
