@@ -182,7 +182,11 @@ Known debt: some evidence rules still name the tools whose results they read (se
 - **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
   `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
   A lesson about how to work is kept with the situation it applies to, and gives way to a
-  procedure that says the same (`lib/memory/lessonShape.ts`; [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
+  procedure that says the same. A lesson that a note already says is not kept again, while one that corrects a note's
+  value is, in the place of the note its answer retires (`lib/memory/lessonShape.ts`; [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
+  Text from outside the conversation is no evidence of a lesson, whether a tool returned it or a recall returned it
+  again (`lib/memory/learningEvidence.ts`); how `history_recall` lists a chat and what a recall's result says it
+  returned are beside the tools (`lib/tools/recalledResults.ts`).
 
 ## 6. The harness core
 

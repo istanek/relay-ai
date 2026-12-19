@@ -172,6 +172,47 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   output has an escape, another result of the run than the one named, and, for a lesson in the model's own words,
   two exact parts joined by "...". All of this comes from a trial of the lesson check on a real model, described in
   [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
+- **A corrected fact is no longer lost as a repeat.** When a run found that something a bot had noted had changed,
+  say the development server's port from 3210 to 3211, the lesson check left the new note out, because it shared
+  nearly all its words with the old one, and set the old note aside, because the run contradicted it. The bot was
+  left with neither, and the line in the chat still said that the check had saved something. A lesson that names
+  another number or version than a note, or denies what the note says, is now kept. When the check also retires the
+  old note, the new one takes its place in one step, whatever its words, and the old one can be restored in
+  Settings → Identity & memory. In a full memory the retired note makes the room for it. That step is the whole of
+  the check's answer or none of it: when any lesson of the answer cannot be written, because the bot's memory is
+  full, nothing is retired, and the line in the chat says so, for example
+  "1 contradicted note not retired, because a lesson could not be written; 2 proposed lessons left out (2 not
+  written: memory is full)". A corrected note is then written beside the old one where
+  there is room, or counted as not written; it is never called already known by the note it corrects. A lesson
+  whose name a note already has that says something else, as when the bot rewrote a learned note, is written
+  beside it under another name and holds nothing back. When the check does not keep the new note at all, for
+  example because its quote is not in the run's results or its text is one a note cannot hold, the old note is
+  still set aside, because the run contradicted it, and the line in the chat counts both. A note that the check
+  retires and proposes again in the same words stays as it was, whatever the note is called. A real repeat is still
+  left out. An opposite said with another word, such as "enabled" and "disabled", and a number or a denial that the
+  old note also has at another place, are kept only when the check also retires the old note.
+- **The lesson check counts what it saved when the memory file cannot be written.** A bot's notes are also written
+  to the file `MEMORY.md`. When that file could not be written after a lesson was saved, the lesson check's line in
+  the chat said that nothing was saved, although the note was in the bot's memory. The line now counts what was
+  saved and retired, and the file is written again with the next change of memory.
+- **A quote that says nothing supports no lesson.** A lesson, and a note the lesson check retires, each rest on an
+  exact quote of at least eight characters from a result of the run. The length was counted on the quote as the model
+  wrote it. A quote made only of the signs for line breaks reads as nothing and was found in any result, so the check
+  could keep a lesson and set a note aside with no evidence at all. Such a quote is also refused where a result is
+  written with the same signs in a row, as a command's output with blank lines is, and where a result holds another
+  result and so writes the signs of those signs, as one that is read again from the chat's records does: the length
+  is now counted on the quote as it reads, with those signs read as the spacing they stand for until none is left
+  to read, before anything is
+  compared, for a whole quote and for each part of a quote with "...".
+- **A page read again from the chat's records is not learned from either.** What a bot read on the web, in a search
+  or from an MCP server is not shown to the lesson check. When the bot read such a result a second time, from the
+  record the app keeps of it (`obs_recall`), from the chat's history or from a search of past chats, the same words
+  were shown and could become a note. Such a recall is now left out and counted with the results from outside,
+  also when it was made in another chat or is a recall of a recall. A recall of a command's output or of a file is
+  learned from as before, on every page of a search of the chat's history: which messages a page shows is read from
+  the chat's record. Where the app's records do not say what a recall returned, it is left out as well: a recall of
+  a recall past the fourth in a row, a recall whose earlier record was deleted, and a page of the chat's history
+  after one of its messages was changed.
 - **Relay keeps the request at which a response went wrong.** When a model spends its whole response limit on
   thinking, an answer or a tool call is cut off at the limit, or an answer is held back because the task was not
   finished, the run goes on as before. Relay now also keeps

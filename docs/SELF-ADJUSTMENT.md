@@ -108,13 +108,131 @@ model's own words.
 
 - A browser result is kept as an observation in the app's own words, as before, and Jev's review was never evidence.
 - A chat with Google sources is not learned from at all, as before.
-- Not covered: a result of another tool that repeats outside text, such as the output of a command the model ran
-  after it read a page. The app's rule for actions after outside content (`lib/tools/untrustedContent.ts`) is about
-  the whole task; the lesson check looks at each result's own tool.
+- **A recall of such a result is such a result.** A page read again through `obs_recall` is a result of
+  `obs_recall`, which the registry does not mark as outside text, so the page's words still reached the lesson check
+  and a bot's memory. A recall is now read by what it returned (`outsideResults` in
+  `lib/memory/learningEvidence.ts`; what the result of each recalling tool says it returned is read beside the
+  tools, in `lib/tools/recalledResults.ts`): `obs_recall` names the tool of the archived result; `session_search`
+  gives each excerpt's tool, message and chat; a page of `history_recall` shows messages of its chat (the next
+  point). A message is looked up in the chat it is of, which can be another chat, and read by what it is there. A
+  recall of a recall is followed, four deep. A recall that returned an outside tool's result is left out and
+  counted like that result, and so is a recall of a result of a tool the registry does not know, as that result
+  itself is. A recall of a command's output or of a file is evidence as before. A recalled browser result is left
+  out too, because nothing keeps it as an observation in the app's words. This tightens the rule above. An
+  independent review of the code on 18 December 2026 raised it as a question of design, not as a defect.
+- **Which messages a page of the chat's history shows is asked of the chat's record.** `history_recall` lists the
+  chat's messages for a query one after the other and cuts the list into pages of 4,000 characters, so a page after
+  the first usually begins inside a message, and its own text does not say whose it is. Its result holds the query
+  and the number of the page. The rule lists the chat again with the tool's own listing (`historyListing` in
+  `lib/tools/recalledResults.ts`), and where that listing holds the page's text at the page's place, the messages
+  that stand there are the messages the page shows (`historyPage`). So a page of a command's output or of a file is
+  evidence wherever it is cut, and a page that shows any part of a fetched page, or of a recall of one, is left
+  out. Nothing is read from the page's own text: a line inside a message that only looks like a message's line
+  names nothing. Listing a chat is work in proportion to its length, done when the run ends: the pages of one
+  search that the run read one after the other share one listing (`readChat` in `lib/memory/learningEvidence.ts`),
+  and each other search of the run has the chat listed for itself. Only the last listing is kept, because a
+  listing can be as large as the chat.
+- **Where the records do not say what a recall returned, it counts as from outside**, and the line in the chat
+  counts it with those results. That is a recall of a recall past the fourth in a row; a recall whose earlier
+  record is gone, its archive or the chat of its message; and a page of history that the chat, listed again, does
+  not hold at its place, because a message before the page's end was changed or removed since the page was made (a
+  message added since does not move a page). The price is that the fifth recall in a row of a command's output,
+  and a history page of the chat's own messages after one of them was changed, are left out too.
+- A record the app made itself and archived is no tool's result, and a recall of it is evidence as before: the
+  model's own call arguments, the request a coding teammate was given. An archive's name that the registry does not
+  know is a tool's when a tool result of its chat has that name.
+- Not covered: an archived result of a tool the registry does not know, once its chat no longer holds the message
+  it was the result of; and what repeats outside text in its own words, such as the output of a command the model
+  ran after it read a page, an answer in recalled history, or the model's own call arguments. The app's rule for
+  actions after outside content (`lib/tools/untrustedContent.ts`) is about the whole task; the lesson check looks at
+  each result's own tool and, for a recall, at the tool of what it returned.
 
 **What is left out is said.** The record of the lesson check in the chat counts the lessons the model proposed that did
 not become a note, by why: already known, without a situation, said by the procedure, not supported by its quote, of
-a kind its evidence does not allow, not well-formed. A check that keeps less than it did can be seen there.
+a kind its evidence does not allow, not well-formed, and not written because memory is full. It also counts the
+notes that were not retired because a lesson could not be written. A check that keeps less than it did can be seen
+there.
+
+**A correction is not a repeat.** A lesson is left out as known when a note the bot keeps already says it: four
+fifths of the lesson's longer words are in that note, three fifths for a method lesson against a method note (the
+trial below). A lesson about the same thing that says something else is kept (`saysOtherwise` in
+`lib/memory/lessonShape.ts`):
+
+| The lesson | For example |
+|---|---|
+| names a value the note does not name anywhere: a word with a digit, a version counted as one word | "port 3211" against "port 3210", "Node 26.12.1" against "Node 26.12.0" |
+| denies more often or less often than the note: a word of denial in English or Czech, a verb with "n't", or a word that is a word of the other text behind "un", "non" or the Czech "ne" | "does not need" against "needs", "unavailable" against "available", "neběží" against "běží" |
+
+- Which notes an answer validly retires is worked out before its lessons are judged, and a lesson is known only by a
+  note that stays.
+- **What an answer retires and what it keeps is one change** (`keepAnswer` in `lib/memory/learning.ts`,
+  `reviseAgentMemories` in `lib/memory/agentMemory.ts`). Every note the answer validly retires is set aside
+  and every lesson the check keeps is written, the notes first, or nothing happens. So a correction stands in the
+  place of the note it corrects whatever its words, and it finds room in a full scope: a retired note of the
+  workspace makes room for one lesson, a retired note for all chats makes none. Every lesson of the answer has to
+  find room: an answer that retires one note of a full workspace and keeps two lessons changes nothing, because
+  nothing says which of the two is the correction.
+- **A lesson the check keeps that cannot be written holds the retirements.** Its scope is then full even without
+  the retired notes: whether memory takes the lesson's text is asked before, and its name is one no note has. Then
+  no note is retired by that answer, because that lesson may be the correction of any of them, and a run does not
+  end with neither the old note nor the new. The record says what was held: the lessons that
+  were not written are counted among those left out, and the retirements that were not made are counted
+  (`retirementsHeld`).
+- **After a held change the lessons are judged as they were the first time.** Each is judged beside the notes the
+  answer does not retire, as memory holds them then, and written by itself where memory has a place for it, under
+  a name that is free then. A note whose retirement is held is still no reason to call a lesson known: the run
+  contradicts it, and it only waits. So a correction is written beside the note it corrects, or counted as not
+  written; it is never left out as already known by the note it corrects.
+- **A lesson's name is the app's label, and no state of memory an answer waits for.** The check names a lesson's
+  note after its text: "learned:", the topic and a digest of the text (`lessonName` in `lib/memory/learning.ts`).
+  The name stays when the bot rewrites the note with its memory tool. A lesson whose name a note has that says
+  something else takes its next name, a digest of the text and a number, of the same shape (`freeName`), and is
+  written beside that note. The name of a note that the same answer retires is taken as well: Restore is refused
+  while a note of the same name exists, and a note the app sets aside by itself has to have a way back. Before, a
+  note of the lesson's name made the lesson known, whatever that note had come to say.
+- **Whether memory takes a lesson's text is asked of memory, before the lesson is kept** (`memoryTakes` in
+  `lib/memory/agentMemory.ts`). A note may not hold a character that is no text (a zero-width space, a mark of
+  writing direction, a NUL) or what reads as a credential, in its words or in its name, which is the lesson's topic
+  and a digest of its text. Such a lesson is not well-formed: it is left out and counted, and it holds no
+  retirement. A cue memory does not take is not kept: a fact is kept without it, and a method lesson is then left
+  out as one without a situation. Before, the check tested less than memory does: such a lesson was kept, memory
+  refused it at the write, and the record counted it neither as saved nor as left out.
+- **A retirement stands on its own quote.** When the check does not keep a lesson at all, there is no replacement
+  to wait for, and the retirement is made: the run's evidence contradicts the note whatever the model made of its
+  lesson. That is so when the lesson's quote is not in the evidence, when it is a method lesson without a
+  situation, not well-formed or of a kind its evidence does not allow, and when the procedure or a note that stays
+  already says it. The record counts the retired note and the lesson left out, with why, and the note can be
+  restored. An answer may so leave memory without a note on the matter; it does not leave a note the run contradicted.
+- A note that the answer retires and gives again word for word, in a lesson it keeps, is neither contradicted nor
+  new. It stays as it was, and the lesson is left out as known. That is told by what the note says, whatever it is
+  called (`isLesson` and `holdsLesson` in `lib/memory/lessonShape.ts`). The lesson check names a note after its
+  text, and the name stays when the bot rewrites the note with its memory tool. Before, a note of the lesson's name
+  counted as a note that already says the lesson, also when it had come to say something else: the corrected value
+  was left out as known by the very note its answer retired. Such a note is now retired like any other, and the
+  lesson is written under its next name, so the old one can be restored beside it.
+- The record counts what is in memory: the lessons written and the notes set aside. It does so also when
+  `MEMORY.md` cannot be written after the rows are; that is logged, and the next change writes the file again.
+- Not seen: an opposite said with another word ("enabled" and "disabled", "passes" and "fails"), a value written as a
+  word or a name ("npm" against "pnpm"), a denial in another language.
+- Not seen either: where a value or a denial stands. The rule compares which values the two texts name and how
+  often each denies, so it sees a value or a denial that one of them does not have at all, and none that only
+  stands elsewhere. Three cases of that: a value the note names for another thing ("the development server listens
+  on port 3211" against a note with port 3210 for the development server and port 3211 for the API server); two
+  values that changed places; and a denial at another place of the sentence ("not through npm run check; through
+  npm test" against "through npm run check, not through npm test"). To see them a rule would have to know what a
+  value or a denial is said of, and neighbouring words do not say it: the word before the value is "port" for both
+  servers.
+- Every correction the rule does not see is kept when the answer also retires the note it corrects; without that it
+  is still left out as known, and the note stays.
+- The rule can only make a lesson known less often than the share of words did. Where it is wrong, a lesson is kept
+  beside a note that says the same. The sentence the app writes around an observation (a file, a browser action, the
+  checks, a failure) denies once, so a lesson that denies nothing is not known by such a note.
+- A lesson whose topic ends in a word such as "password" or "secret" is not well-formed by memory's rule, because
+  the note's name then reads as a credential: the word, a colon and the digest. Nothing is lost but that lesson.
+- Until this, a corrected value was lost. A bot had the note "In this workspace the development server listens on
+  port 3210"; a run showed port 3211, and the answer proposed the note with 3211 and retired the old one. The new
+  note was left out as known, the old one was set aside, and the record said "saved" with neither in memory (found
+  by an independent review of the code on 18 December 2026, like the shortest quote below).
 
 **A trial with a real model, 18 December 2026.** Twelve finished runs of the owner's were put to the lesson check with
 the request as it was in 3.2.0 and with the request above, by one model on two servers (the trial's files are not in
@@ -144,14 +262,40 @@ another result of the run than the one they named. So the quote check changed (`
 | A quote may differ from its evidence by | Where |
 |---|---|
 | Letter case and spacing | Everywhere, as before |
-| A JSON escape against the character it stands for | Everywhere |
+| A JSON escape against the character it stands for: a line break, a tab or a page break, which are spacing; a quotation mark, a backslash, a slash, a backspace; any character written by its number | Everywhere |
 | An elision, "..." or "…", between parts of twelve characters or more that are each in the evidence, in order | Only where the quote supports a lesson in the model's own words, or a procedure |
 | Which result it names | A lesson rests on the result of the run that holds its quote |
 
-Its words still have to be the evidence's own, in order. Where the quote becomes the note's text (an observed
-failure, a file, checks or browser observation) and where it retires a note, it has to be one run of the evidence,
-because what an elision leaves out can be the word that turns the sentence round; of a quote with an elision the
-longest part that is there is kept.
+By nothing else. Its characters still have to be the evidence's own, in order, also those that say nothing: a
+zero-width space, a soft hyphen or a control character is in a quote only where the evidence has it. Where the quote
+becomes the note's text (an observed failure, a file, checks or browser observation) and where it retires a note, it
+has to be one run of the evidence, because what an elision leaves out can be the word that turns the sentence round;
+of a quote with an elision the longest part that is there is kept. It is kept as the model wrote it, so its letter
+case and its spacing, of whatever kind, and an escape it wrote for spacing are the model's and not the evidence's.
+
+A quote says something from eight characters, and each part of a quote with an elision from twelve. Both are counted
+once, on the quote as it reads, before anything is compared: with its escapes read until none is left, and without
+case, spacing and characters that are no text (control and format characters, such as a backspace or a zero-width
+space). That reading is for the count alone; what is compared is the table above.
+
+- They were first counted on the quote as the model wrote it. Four escapes of a line break are eight characters as
+  written and none as they read, and an empty text is found in every result, so such a quote kept a lesson and
+  retired a note whatever the run's results said.
+- A count in each reading that is compared would not do. As written the four escapes are still eight characters,
+  and they are found wherever a result is stored with the same escapes in a row: a command's output with three
+  blank lines, or with one blank line on Windows (`\r\n\r\n`).
+- Nor would one reading of the escapes. A result that holds another result is written with escapes of escapes:
+  what `obs_recall`, `history_recall` and `session_search` return is an earlier result's JSON inside their own, and
+  so is the output of a command that printed JSON. There the same blank line is the twelve characters
+  `\\r\\n\\r\\n`, which read once are the eight above and are found as they are written. So the escapes are read
+  until none is left, for the count only; the comparison reads one level, as before, so a quote is only refused
+  sooner.
+- The reading for the count is not the reading that is compared. Were control and format characters spacing in the
+  comparison too, a quote could hold characters its evidence does not have: Unicode tag characters, which no
+  reader sees and a model reads as letters, a soft hyphen, a bell. Where the quote becomes a note's text, the note
+  would hold them. Such a quote is in no result.
+- A path whose backslash stands before b, f, n, r or t is counted as holding an escape, at every level, so a quote
+  of such a path counts shorter than it is. It is refused sooner, never taken sooner.
 
 A third pass over the same runs, with the quote check as above: the lessons left out as unsupported fell from 6 and
 4 to 1 and 1, and the notes at the end were 6 and 7. What remained was one method kept three times on the second
@@ -189,8 +333,9 @@ makes no model request.
   note that was merged from one of its notes (below).
 - The lesson check after a run could already retire a note of the agent's that the run's own evidence
   contradicted, and deleted it. It now sets the note aside the same way, with the reason "what a later run found
-  contradicted it", so that this change of memory can be taken back too. That check has its own switch (automatic
-  learning, for each bot) and is not part of the daily pass.
+  contradicted it", so that this change of memory can be taken back too. The lessons of the same answer are written
+  in the same change, so one that corrects the note stands in its place ("A correction is not a repeat", above).
+  That check has its own switch (automatic learning, for each bot) and is not part of the daily pass.
 
 What it cannot do: retire a note a newer one contradicts. "Supplied to a run" is read from the runs that are still
 kept: a note last supplied in a chat you deleted looks unused.

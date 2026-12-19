@@ -8,6 +8,7 @@ import { botToolText } from "../team/botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { runReviewSummary } from "../review/reviewPresentation";
 import { replaceFile } from "../platform/replaceFile";
+import { describeError, log } from "../platform/log";
 import { maskKnownSecrets } from "../security/secretValues";
 import { rankMemory } from "./memoryRanking";
 
@@ -35,6 +36,24 @@ function validateNote(text: unknown, max: number) {
   if (typeof text !== "string" || text.length > max || /[\0\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(text)) throw new Error(`Use plain text up to ${max} characters.`);
   if (safeText(text) !== text || /(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*\S{8,}/i.test(text)) throw new Error("Store credentials in Connections, not agent memory.");
   return text;
+}
+/**
+ * A note's name and its words as memory keeps them, without the spacing around them. Throws, with the reason, when
+ * memory does not take them: each is plain text within its length that holds no credential (validateNote), and
+ * neither is empty.
+ */
+function noteText(note: { key: unknown; value: unknown }): { key: string; value: string } {
+  const key = validateNote(note.key, 100).trim(), value = validateNote(note.value, 800).trim();
+  if (!key || !value) throw new Error("Memory needs a short key and a fact or preference.");
+  return { key, value };
+}
+/**
+ * Whether memory takes a note's name and its words (noteText), for a caller that has to know before it writes: the
+ * lesson check judges a lesson before the one change that writes it (lib/memory/learning.ts). What this does not
+ * answer depends on what memory holds at the write: a note of that name, or a full scope.
+ */
+export function memoryTakes(note: { key: unknown; value: unknown }): boolean {
+  try { noteText(note); return true; } catch { return false; }
 }
 export function agentDocument(name: AgentDocument) {
   const home = agentHome(), path = home ? join(home, name) : null;
@@ -85,10 +104,23 @@ export function listAgentMemories(workspace: string, query = "", botId = "spark"
     .all(memoryBotId(botId), scopeFor(workspace)) as unknown as AgentMemoryEntry[];
   return rows.filter(row => `${row.key} ${row.value}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
 }
-export function putAgentMemory(input: { scope: "global" | "workspace"; key: string; value: string; expectedUpdated?: number }, workspace: string, source?: { conversationId: string; runId?: string }, botId = source?.runId ? runMemoryBot(source.runId) : source ? getConversation(source.conversationId)?.bot_id || "spark" : "spark") {
+type NoteInput = { scope: "global" | "workspace"; key: string; value: string; expectedUpdated?: number };
+type NoteSource = { conversationId: string; runId?: string };
+/**
+ * Writes one note for a person or a model: Settings and the memory tool. MEMORY.md is then written from the rows, and
+ * a file that cannot be written throws although the row is written, so the caller is told the error. The lesson
+ * check's own change answers the other way (reviseAgentMemories), because its record counts what is in memory. The two
+ * differ on purpose: to make this writer answer alike would change what the memory tool and Settings are told.
+ */
+export function putAgentMemory(input: NoteInput, workspace: string, source?: NoteSource,
+  botId = source?.runId ? runMemoryBot(source.runId) : source ? getConversation(source.conversationId)?.bot_id || "spark" : "spark") {
+  const saved = writeNote(input, workspace, source, botId);
+  exportAgentMemories(botId); return saved;
+}
+/** Writes a note's row and, for a run, the record of what the run wrote. The rows only: the caller exports the files. */
+function writeNote(input: NoteInput, workspace: string, source: NoteSource | undefined, botId: string): AgentMemoryEntry {
   memoryBotId(botId);
-  const key = validateNote(input.key, 100).trim(), value = validateNote(input.value, 800).trim();
-  if (!key || !value) throw new Error("Memory needs a short key and a fact or preference.");
+  const { key, value } = noteText(input);
   const scope = input.scope === "global" ? "global" : scopeFor(workspace);
   const previous = db().prepare("SELECT * FROM agent_memories WHERE bot_id = ? AND scope = ? AND key = ?").get(botId, scope, key) as AgentMemoryEntry | undefined;
   if (previous && input.expectedUpdated !== previous.updated) throw new Error("This memory already exists or changed. List it and pass expected_updated to replace it.");
@@ -107,7 +139,7 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
     db().prepare(`INSERT INTO agent_memory_activity(run_id,bot_id,writes) VALUES(?,?,?)
       ON CONFLICT(run_id,bot_id) DO UPDATE SET writes=excluded.writes`).run(source.runId, botId, JSON.stringify(next));
   }
-  exportAgentMemories(botId); return saved;
+  return saved;
 }
 /**
  * What a conversation taught, counted by the bot that learned it.
@@ -187,24 +219,73 @@ export const markMemoryUpkeep = (now: number) => setSetting("memory.upkeep.last"
 
 /**
  * Sets a note aside instead of deleting it. Only a note the agent wrote that has no copy in project knowledge: a
- * user's note and a shared one are never the upkeep's to move. False when the note is not such a note any more, or,
- * where the caller says what it read (expectedUpdated), was changed since.
+ * user's note and a shared one are never the upkeep's to move. False when the note is not such a note any more.
  */
-export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"], keptId = "", now = Date.now(), expectedUpdated?: number): boolean {
+export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"], keptId = "", now = Date.now()): boolean {
   const handle = db();
   handle.exec("BEGIN IMMEDIATE");
   try {
     const note = movableNote(id);
-    if (!note || (expectedUpdated !== undefined && note.updated !== expectedUpdated)) { handle.exec("COMMIT"); return false; }
+    if (!note) { handle.exec("COMMIT"); return false; }
     setAside(note, reason, keptId, now);
     handle.exec("COMMIT");
   } catch (error) { handle.exec("ROLLBACK"); throw error; }
   return true;
 }
-/** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
+/**
+ * The lesson check's change of a bot's memory after a run (lib/memory/learning.ts): the notes the run's evidence
+ * contradicted are set aside, with the reason "contradicted", and the lessons the check keeps are written. One
+ * change, all of it or nothing: a note that cannot be written (a full scope, a name that exists, text memory does
+ * not take) throws as putAgentMemory does and leaves in memory every note that would have been set aside, so a
+ * correction never ends with neither the old note nor the new. The old notes go first, so that the new ones find
+ * room in a full scope: a note of the workspace that is set aside makes room for one lesson, a note for all chats
+ * makes none.
+ *
+ * `contradicted` names each note as it was read. One that is no longer this bot's own note without a copy in project
+ * knowledge, or that was changed since, stays where it is, and the new notes are written beside it. Returns the ids
+ * of the notes that were set aside.
+ *
+ * What it returns is what is in memory. The rows are the memory, and MEMORY.md is written from them, whole, after
+ * every change. A file that cannot be written after the rows are does not undo them, so it is logged and is no failed
+ * write: the caller counts what was made, and the next change writes the file again. At e52151b the lesson check
+ * wrote through putAgentMemory and archiveAgentMemory and counted a change only after the file was written, so its
+ * record left out a note that was in memory, or one that was set aside.
+ */
+export function reviseAgentMemories(contradicted: readonly Pick<AgentMemoryEntry, "id" | "updated">[], inputs: readonly NoteInput[],
+  workspace: string, source: NoteSource, botId: string): string[] {
+  if (!contradicted.length && !inputs.length) return [];
+  const handle = db(), aside: string[] = [], now = Date.now();
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    for (const old of contradicted) {
+      const current = movableAsRead(old, botId);
+      if (!current) continue;
+      setAside(current, "contradicted", "", now); aside.push(current.id);
+    }
+    for (const input of inputs) writeNote(input, workspace, source, botId);
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+  try { exportAgentMemories(botId); } catch (error) { log("warn", "memory.export_failed", { botId, ...describeError(error) }); }
+  return aside;
+}
+/**
+ * A note the app may move by itself: the agent's own, without a copy in project knowledge. A user's note is never
+ * the app's to move. Nor is a shared one: sharing is an explicit user choice, and setting the note aside must not
+ * take the project's copy with it, which the user may also have edited. Explicit Forget still can.
+ */
 function movableNote(id: string): AgentMemoryEntry | undefined {
   return db().prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
     AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
+}
+/**
+ * A note of a bot as it was read, when it is still that note and one the app may move (movableNote): the note as it
+ * is now. Undefined when it is gone, another bot's, no longer movable or was changed since: it is then no longer the
+ * note the reader meant. The lesson check asks this before it judges its lessons (lib/memory/learning.ts), and the
+ * change itself asks it again inside its transaction (reviseAgentMemories).
+ */
+export function movableAsRead(read: Pick<AgentMemoryEntry, "id" | "updated">, botId: string): AgentMemoryEntry | undefined {
+  const note = movableNote(read.id);
+  return note && note.bot_id === botId && note.updated === read.updated ? note : undefined;
 }
 /** Moves the note, as it is, from memory to the archive. Inside the caller's transaction. */
 function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], keptId: string, now: number) {
@@ -232,8 +313,7 @@ function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], kept
  */
 export function mergeAgentMemories(first: Pick<AgentMemoryEntry, "id" | "updated">, second: Pick<AgentMemoryEntry, "id" | "updated">,
   merged: { keep: string } | { key: string; value: string }, now = Date.now()): AgentMemoryEntry | null {
-  const text = "keep" in merged ? null : { key: validateNote(merged.key, 100).trim(), value: validateNote(merged.value, 800).trim() };
-  if (text && (!text.key || !text.value)) throw new Error("Memory needs a short key and a fact or preference.");
+  const text = "keep" in merged ? null : noteText(merged);
   const handle = db();
   let id: string;
   handle.exec("BEGIN IMMEDIATE");

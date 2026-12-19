@@ -4,7 +4,7 @@ import { db, getRun } from "../storage/db";
 import { memoryBotId, memorySafeText, messagesForMemoryBot } from "./agentMemory";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import type { RunReceipt } from "../types";
-import { outsideEvidence, quoteSupported } from "./learningEvidence";
+import { outsideResults, quoteSupported } from "./learningEvidence";
 
 export type ProcedureEvidence = { sourceId: string; quote: string };
 export type ProcedureBody = {
@@ -48,10 +48,11 @@ export function saveLearnedProcedure(input: Record<string, unknown>, root: strin
   if (!run || run.status !== "completed" || hasGoogleSources(run.conversation_id) || scope(run.workspace) !== scope(root)) return null;
   if (!safe(input.title, 100) || !safe(input.when, 400) || !Array.isArray(input.steps) || input.steps.length < 2 || input.steps.length > 8
     || !input.steps.every(step => safe(step, 400)) || !Array.isArray(input.checks) || !input.checks.length || input.checks.length > 5 || !input.checks.every(check => safe(check, 300))) return null;
+  const fromOutside = outsideResults(run.conversation_id);
   const rows = messagesForMemoryBot(runId, botId).filter(row => {
     if (row.role !== "tool" || row.state !== "done" || ["memory", "learn_run", "read_skill", "update_plan", "handoff_to_bot", "delegate_tasks", "review_answer"].includes(row.name)) return false;
-    // Text from outside the conversation is no evidence of a way of working (lib/memory/learningEvidence.ts).
-    if (outsideEvidence(row.name)) return false;
+    // Text from outside the conversation, or a recall of it, is no evidence of a way of working (lib/memory/learningEvidence.ts).
+    if (fromOutside(row)) return false;
     try { const value = JSON.parse(row.content); return value.passed !== false && value.ok !== false && !value.cancelled && !value.timedOut
       && !(typeof value.exitCode === "number" && value.exitCode !== 0); } catch { return true; }
   });

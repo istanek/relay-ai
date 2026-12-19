@@ -8,7 +8,8 @@ import { runFamilyIds } from "../agent/runFamily";
 
 type Job = { conversationId: string; controller: AbortController; done: Promise<void> };
 const WHY_LEFT_OUT: Record<LeftOutReason, string> = { known: "already known", cue: "without a situation", procedure: "said by the procedure",
-  unsupported: "not supported by its quote", kind: "of a kind its evidence does not allow", invalid: "not well-formed" };
+  unsupported: "not supported by its quote", kind: "of a kind its evidence does not allow", invalid: "not well-formed",
+  unwritten: "not written: memory is full" };
 /** What did not become a note, in the words of the lesson check's record in the chat: so that learning cannot get smaller unseen. */
 function leftOutDetail(leftOut: LearningOutcome["leftOut"]): string {
   const reasons = (Object.keys(WHY_LEFT_OUT) as LeftOutReason[]).filter(why => leftOut?.lessons?.[why]);
@@ -66,6 +67,9 @@ export function startRunLearning(plans: LearningSnapshot[]) {
           : [`${learned.saved} source-linked lesson${learned.saved === 1 ? "" : "s"} saved for this bot`,
             learned.procedures ? `${learned.procedures} procedure proposed` : "",
             learned.retired ? `${learned.retired} contradicted note${learned.retired === 1 ? "" : "s"} retired` : "",
+            // A retirement waits for the lessons of its answer: one of them may be the correction (keepAnswer in learning.ts).
+            learned.retirementsHeld ? `${learned.retirementsHeld} contradicted note${learned.retirementsHeld === 1 ? "" : "s"} not retired, `
+              + "because a lesson could not be written" : "",
             leftOutDetail(learned.leftOut)].filter(Boolean).join("; ");
         addMessage(conversationId, "assistant", "", { runId, botSnapshot: JSON.stringify({ id: plan.botId }), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) });
         addMessage(conversationId, "tool", JSON.stringify(learned), { runId, botSnapshot: JSON.stringify({ id: plan.botId }), toolCallId: id, name: "learn_run", detail, state: "done" });
