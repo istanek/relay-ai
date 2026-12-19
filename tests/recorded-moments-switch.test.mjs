@@ -1,13 +1,15 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, getRun, listMessages } from "../lib/storage/db.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
+import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/storage/db.ts";
+import { adjustFromExperienceOffAt, harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { runChat } from "../lib/agent/llm.ts";
 import { beginRun } from "../lib/agent/runs.ts";
+import { setAutonomyPaused } from "../lib/team/autonomy.ts";
 import { markGuardMoment, noteSentRequest, takePendingMoments } from "../lib/models/sentRequest.ts";
 import { keepRecordedMoments, listMoments } from "../lib/review/recordedMoments.ts";
 import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
+import { PATCH as approvalModeRoutePatch } from "../app/api/tool-approvals/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -182,4 +184,55 @@ test("off across a daily pass: the kept moments go, and a run that worked meanwh
   assert.deepEqual(keepRecordedMoments(t0 + 2000 + DAY, runExists), []);
   assert.deepEqual(keepRecordedMoments(t0 + 1000 + 2 * DAY, runExists), []);
   assert.deepEqual(listMoments(dir), []);
+});
+
+test("off with no time stored, as a profile has it whose switch was saved off before the time was kept: nothing is written and the kept moments go", async () => {
+  const { root, dir } = await setup();
+  const { conversation, run } = begun(root), t0 = Date.now();
+  const mark = at => { noteSentRequest(run.id, URL_SENT, BODY, at); return markGuardMoment(run.id, origin(run, conversation)); };
+  assert.equal(mark(t0), true);
+  assert.equal(keepRecordedMoments(t0 + 1000, runExists).length, 1);
+  // The settings row alone says off, as the app saved it before it stored the time, and as a backup of that day
+  // brings it back: no time is stored, and nothing held in memory was let go.
+  setSetting("harness.settings", JSON.stringify({ ...harnessSettings(), adjustFromExperience: false }));
+  assert.equal(harnessSettings().adjustFromExperience, false); assert.equal(adjustFromExperienceOffAt(), 0);
+  // Off is enough for the tick: a request that is marked all the same is not written.
+  assert.equal(mark(t0 + 2000), true);
+  assert.deepEqual(keepRecordedMoments(t0 + 5000, runExists), [], "off writes nothing, with or without a stored time");
+  assert.equal(listMoments(dir).length, 1, "the kept moment waits for the daily pass");
+  // The app starts with the switch off: nothing is held in memory, and the first tick after a start is a pass.
+  delete globalThis.sparkSentRequests; delete globalThis.sparkPendingMoments; delete globalThis.sparkMomentPassNext;
+  assert.deepEqual(keepRecordedMoments(t0 + 60_000, runExists), []);
+  assert.deepEqual(listMoments(dir), [], "off removes every kept moment, with or without a stored time");
+});
+
+test("a save with the switch on stores no time: pausing work without you, the approval mode and a save of the settings remove no kept moment", async () => {
+  const { root, dir } = await setup();
+  const { conversation, run } = begun(root), t0 = Date.now();
+  const mark = at => { noteSentRequest(run.id, URL_SENT, BODY, at); return markGuardMoment(run.id, origin(run, conversation)); };
+  assert.equal(mark(t0), true);
+  assert.equal(keepRecordedMoments(t0 + 1000, runExists).length, 1);
+  // The run is over, and it still exists: the settings route saves only while no run is running.
+  finishRun(run.id, "completed");
+  // The settings are saved whole by whoever changes one of them: the Tasks panel, the approval mode in the chat, Settings.
+  setAutonomyPaused(true); setAutonomyPaused(false);
+  const mode = await approvalModeRoutePatch(new Request("http://localhost/api/tool-approvals",
+    { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalMode: "ask" }) }));
+  const saved = await settingsRoutePost(await withSettingsRevision(new Request("http://localhost/api/agent-settings",
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...harnessSettings(), maxOutputTokens: 512 }) })));
+  assert.deepEqual([mode.status, saved.status], [200, 200]);
+  switchTo(true, t0 + 2000);
+  const { approvalMode, maxOutputTokens, adjustFromExperience } = harnessSettings();
+  assert.deepEqual({ approvalMode, maxOutputTokens, adjustFromExperience }, { approvalMode: "ask", maxOutputTokens: 512, adjustFromExperience: true });
+  assert.equal(adjustFromExperienceOffAt(), 0, "the switch was never off, so no time says when it last was");
+  assert.deepEqual(keepRecordedMoments(t0 + 1000 + DAY, runExists), []);
+  assert.deepEqual(listMoments(dir).map(moment => moment.at), [t0], "the daily pass after those saves leaves what was kept");
+  // Once the switch was off, the time stored is that of the save that turned it off: a later save with it on does not move it.
+  switchTo(false, t0 + DAY + 2000); switchTo(true, t0 + DAY + 2001);
+  assert.equal(mark(t0 + DAY + 3000), true);
+  assert.equal(keepRecordedMoments(t0 + DAY + 5000, runExists).length, 1);
+  setAutonomyPaused(true); setAutonomyPaused(false); switchTo(true, t0 + DAY + 6000);
+  assert.equal(adjustFromExperienceOffAt(), t0 + DAY + 2000);
+  assert.deepEqual(keepRecordedMoments(t0 + 1000 + 2 * DAY, runExists), []);
+  assert.deepEqual(listMoments(dir).map(moment => moment.at), [t0 + DAY + 3000], "a request sent after the switch was on again stays over those saves");
 });
