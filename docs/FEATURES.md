@@ -301,8 +301,9 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   transfer, including later deliveries on the same connection. Finished tasks with recorded transfer
   times have **Replay** below the map. It plays the recorded order with shortened pauses. **Stop replay**
   ends playback. With reduced motion enabled, use **Step through** to inspect one transfer at a time.
-  Select an agent to see its connections, task, model and status, or follow a connection to its other
-  participant. Repeated assignments are grouped and each has a link to its chat. **Show timeline**
+  Each agent's card on the map names the model it runs on; a long name is cut short there. Select an
+  agent to see its connections, task and status and the model's name in full, or follow a connection
+  to its other participant. Repeated assignments are grouped and each has a link to its chat. **Show timeline**
   lists individual assignments in time order. **Show map** returns to the diagram.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using

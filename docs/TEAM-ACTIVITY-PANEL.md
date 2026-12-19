@@ -84,8 +84,9 @@ actually started below it. It runs no tool and calls no model. A run without wor
 with workers the root card is the **Orchestrator**. No card is created for a worker that might start later.
 
 **Map and timeline.** The Team tab opens on the **Team map** (`app/TeamMap.tsx`). A card on it is a portrait with
-the bot's name and one line: its status or, once it has completed, its role, its task or the number of its
-assignments (`mapCaption`). What else is known of a card is in the details under the map, which show the selected
+the bot's name, one line (its status or, once it has completed, its role, its task or the number of its assignments,
+`mapCaption`) and, where the model of its run is known, a second line that names the model and its connection
+(`teamModelLabel`). What else is known of a card is in the details under the map, which show the selected
 card and, while none is selected, a working teammate or the first card. Under the map a legend names the kinds of
 arrows that are drawn: **Task**, **Handoff**, **Result** and **Context**. A task that was handed over has a
 **Handoff** arrow from its earlier owner, drawn as a portrait that is no run (`mapHandoffs`,
@@ -129,14 +130,19 @@ The details of a card of that lower level say whom it reads for where another ca
 can stand on both levels, and the lines alone did not say which card was whose. The role recorded for each run is
 unchanged and is what the card's details list.
 
-**The model of a card.** A card's details name the model its run was started with and that model's
-connection, for example `glm-5.3-flash · GB300`, so a card that waits for a model says which one once it is selected. The name of the
-connection is the one in Settings; the connection's ID stands in once it is no longer configured. A bot with several
-runs shows the model of the run its card shows, and an assignment whose model differs says so in the details. The
-session panel's team lines carry the same line.
+**The model of a card.** A card names the model its run was started with and that model's connection, for example
+`glm-5.3-flash · GB300`, on the map itself, under its one line (owner's decision, 2026-12-19: the model belongs on
+the card, and only the model), so a card that waits for a model says which one without being selected. A name longer
+than the card is cut with an ellipsis (`app/teamPanel.css`), and the details of the selected card give it whole, as
+**Model: …**. A retrieved source, an earlier owner's portrait and a run recorded without a model have no such line.
+Once a card of the map has it, the rows stand that line further apart, and an arrow that leaves or reaches a card
+from below passes under it (`teamMapLayout`). The name of the connection is the one in Settings; the connection's ID
+stands in once it is no longer configured. A bot with several runs shows the model of the run its card shows, and an
+assignment whose model differs says so in the details. The session panel's team lines carry the same line.
 
 **Subagents in a card's details.** The details of a card answer three questions: whether its agent has started
-others, how many, and what they are doing. The card itself shows only the portrait, the name and its one line.
+others, how many, and what they are doing. The card itself shows only the portrait, the name, its one line and its
+model.
 
 - A bot whose runs started others has a line that counts them, for example `4 subagents · 2 working · 1 waiting for
   approval · 1 done`; the parts that are zero are left out. A copy of the owner counts as one of its subagents.
@@ -185,7 +191,7 @@ At the foot of the Team view, a footer shows the stage of the whole task: Intake
 - `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot, the level below a teammate that
   delegates, the rows of delegated runs and the count of subagents.
 - `tests/team-map-layout.test.mjs` and `tests/team-transfers.test.mjs`: where the map places its cards and arrows,
-  and which transfers it plays.
+  the room it keeps for a card's model line and what that line says, and which transfers it plays.
 - `tests/delegation-commands.test.mjs`: a real delegation records what each teammate may do.
 - `tests/team-board.test.mjs`: the line for notes read from the team board.
 - `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).
