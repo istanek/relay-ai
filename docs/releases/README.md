@@ -295,7 +295,9 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   session panel** hides it for that chat, also for its next tasks; another chat shows it again, and so does **Chat
   options → Show session panel**.
 - **One menu for what you attach.** **Add source** in the message box offers **Attach files**, **Chrome**,
-  **Screenshot** and **Share screen**. **Approvals: ask** or **auto** is inside the message box.
+  **Screenshot** and **Share screen**. While a screen or a Chrome tab is shared, the bar above the message box has
+  **Details**, **Stop control** while control is on, and **Stop sharing**; the preview and the permission to control
+  the window or the tab are under **Details**. **Approvals: ask** or **auto** is inside the message box.
 - **A new chat shows where you left off.** Under "What would you like to prepare?" it lists up to three recent chats,
   one that waits for your approval first. Without a usable model it says what is missing and offers **Try again**,
   **Choose model**, **Connect a service** or **Run locally**.
@@ -323,10 +325,12 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
 - **An answer shows its files and its evidence.** The files a run delivered are rows with **Preview**, **Changes** or
   **Open**, with **Reference material** apart. The counts of checks and sources under an answer open that part of Run
   details.
-- **What the new interface no longer shows.** While a task is being routed the message box counts the seconds and no
-  longer says that the model is still loading or busy. **Local models → Get models** marks a model **Recommended**
-  only when its check is a complete fit; the provisional starter pick is no longer shown. A bot's **History** tab is
-  **Versions**, and a PDF opens with **PDF details**.
+- **What the new interface no longer shows.** An empty chat has no start suggestions (**Explore a topic**, **Build
+  something**, **Work with a file**). While a task is being routed the message box counts the seconds and no longer
+  says that the model is still loading or busy. After a Chrome browser is paired, Relay does not say so by itself:
+  **Add source** shows **Paired · idle** beside **Chrome**. **Local models → Get models** marks a model
+  **Recommended** only when its check is a complete fit; the provisional starter pick is no longer shown. A bot's
+  **History** tab is **Versions**, and a PDF opens with **PDF details**.
 - **The Chrome extension is 0.3.9: reload it after this update.** The Relay Tab extension has the redesigned popup,
   and while a tab is shared the popup offers **Stop sharing**, which ends the share from Chrome and keeps the
   pairing. Download the extension again (**Download extension** in the Chrome pairing dialog), replace the files in
