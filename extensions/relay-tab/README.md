@@ -5,7 +5,7 @@ choose **Load unpacked**, and select this `relay-tab` folder. Chrome explains th
 debugger and tab permissions during installation. For an update, replace these
 files and choose **Reload** for the extension.
 
-Pair once: in Relay choose **Chrome > Pair Chrome browser**, copy its
+Pair once: in Relay choose **Add source > Chrome > Pair Chrome browser**, copy its
 short-lived code and choose **Pair browser** in this extension. Pairing works on
 any tab, including `chrome://extensions`, without reading or controlling it.
 The code is valid once for two minutes. Browser pairing is confirmed after the
