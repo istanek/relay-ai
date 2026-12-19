@@ -332,7 +332,9 @@ test("a merged note that was rewritten in a later chat still goes with any chat 
   assert.deepEqual((await taught(chatA.id)).keys, ["Suite / Running tests", "Running tests"]);
   await remove(chatA.id);
   assert.deepEqual(readable(root, A_ONLY), []);
-  assert.deepEqual([kept(root), aside(root)], [[["Suite", FROM_B]], []]);
+  // Until the second review of this branch (2026-12-19) this said that chat B's note returned to memory. The merged
+  // note was written again after the merge, so the note behind it stays set aside (the tests after the next one).
+  assert.deepEqual([kept(root), aside(root)], [[], [["Suite", "merged", merged.id]]]);
 });
 
 /** What Edit in Settings > Identity & memory sends: the note keeps its name and its id and is the user's from then on, with no source chat. */
@@ -358,13 +360,90 @@ test("a merged note that the user rewrote in Settings still goes with any chat i
     const body = await remove(chatA.id);
     assert.equal(body.forgotten, 2, item.words);
     assert.deepEqual(readable(root, A_ONLY), [], `${item.words}: no sentence of chat A's can be read again`);
-    assert.deepEqual([kept(root), aside(root)], [[["Suite", FROM_B]], []], `${item.words}: the note is gone, and what chat B taught is back as its own note`);
+    // Until the second review of this branch (2026-12-19) this said that chat B's note returned to memory. The user
+    // wrote the merged note again, so the note behind it stays set aside: the old words do not come back by themselves.
+    assert.deepEqual([kept(root), aside(root)], [[], [["Suite", "merged", merged.id]]], `${item.words}: the note is gone, and what chat B taught stays in the list`);
   }
   // Without the tick the user's note stays, as every note does.
   const root = setup(), { chatA, merged } = pair(root);
   await rewrittenInSettings(root, merged, cases[1].value);
   assert.equal((await remove(chatA.id, "")).forgotten, 0);
   assert.deepEqual(kept(root), [[merged.key, cases[1].value]]);
+});
+
+/** What a later change makes of chat B's sentence in the merged note. */
+const CORRECTED = "It takes about twenty minutes since the new tests.";
+/** A run in a later chat writes the note again, as the memory tool does with expected_updated. */
+const rewrittenLater = (root, note, value, chat = createConversation("PRIVATE later chat", "spark")) =>
+  putAgentMemory({ scope: "workspace", key: note.key, value, expectedUpdated: note.updated }, root, { conversationId: chat.id });
+
+test("a merged note changed after the merge goes with its chat, and the notes behind it stay set aside: the change is not undone", async () => {
+  // The merged note stood for the notes set aside for it as the merge wrote it. A change since, by the user in Settings
+  // or by a run in a later chat, may have corrected what they say. Brought back by themselves they would put the old
+  // sentence into the bot's memory again without a word (second review of this branch, 2026-12-19).
+  const changes = [
+    { by: "the user in Settings", change: (root, note) => rewrittenInSettings(root, note, BOTH.replace(B_ONLY, CORRECTED)) },
+    { by: "a run in a later chat", change: (root, note) => rewrittenLater(root, note, BOTH.replace(B_ONLY, CORRECTED)) },
+  ];
+  for (const item of changes) {
+    const root = setup(), { chatA, b, merged } = pair(root);
+    await item.change(root, merged);
+    assert.deepEqual(kept(root), [[merged.key, BOTH.replace(B_ONLY, CORRECTED)]], item.by);
+    const backup = backupDatabase({ force: true }), copy = join(backupFolder(), backup.file);
+    const body = await remove(chatA.id, "?forget=1&backups=1");
+    assert.equal(body.forgotten, 2, `${item.by}: the merged note and chat A's own note`);
+    assert.deepEqual([readable(root, A_ONLY), readable(root, CORRECTED)], [[], []], `${item.by}: the merged note is forgotten as it was last written`);
+    assert.deepEqual(readable(root, B_ONLY), ["set aside", "table agent_memory_archive"], `${item.by}: the sentence that was corrected is not in memory or its files again`);
+    assert.deepEqual([kept(root), aside(root)], [[], [["Suite", "merged", merged.id]]], `${item.by}: chat B's own note stays in the list`);
+    // The backup the chat was removed from ends as the app does.
+    const saved = new DatabaseSync(copy, { readOnly: true });
+    try {
+      assert.deepEqual(["agent_memories", "agent_memory_archive"].map(table => saved.prepare(`SELECT value FROM ${table}`).all().map(row => row.value)),
+        [[], [FROM_B]], item.by);
+    } finally { saved.close(); }
+    // Restore is the user's to press, and puts chat B's note back as it was.
+    assert.deepEqual({ ...restoreAgentMemory(b.id, root) }, { ...b }, item.by);
+    assert.deepEqual([kept(root), aside(root)], [[["Suite", FROM_B]], []], item.by);
+  }
+});
+
+test("merged twice: a note returns only while every note between it and memory is as the merge wrote it", async () => {
+  // The last merged note was corrected by the user: neither chat B's note nor chat C's returns when chat A is forgotten.
+  let root = setup(), made = twice(root);
+  await rewrittenInSettings(root, made.again, ALL.replace(B_ONLY, CORRECTED));
+  await remove(made.chatA.id);
+  assert.deepEqual([readable(root, A_ONLY), readable(root, CORRECTED), kept(root), aside(root)],
+    [[], [], [], [["Suite", "merged", made.merged.id], ["Types", "merged", made.again.id]]]);
+
+  // The first merged note was corrected in a later chat and then merged with chat C's note. The second is as the merge
+  // wrote it, so chat C's note returns. Chat B's stays set aside: the note that stood for it had been changed.
+  root = setup(); made = pair(root);
+  const fixed = rewrittenLater(root, made.merged, BOTH.replace(B_ONLY, CORRECTED));
+  const c = learned(root, "Types", FROM_C, createConversation("PRIVATE chat C", "spark"));
+  assert.ok(mergeAgentMemories(c, fixed, { key: "Types / Suite / Running tests", value: `${fixed.value} ${C_ONLY}` }));
+  await remove(made.chatA.id);
+  assert.deepEqual([readable(root, A_ONLY), readable(root, CORRECTED), kept(root), aside(root)], [[], [], [["Types", FROM_C]], [["Suite", "merged", made.merged.id]]]);
+});
+
+test("the chat that changed a note is forgotten: the notes set aside for that note stay set aside, as they did before notes returned", async () => {
+  // The note is the later chat's now and goes with it. Whether someone else had changed it before that chat did cannot
+  // be told, so the notes behind a changed note stay in the list here too.
+  let root = setup();
+  const { merged } = pair(root), later = createConversation("PRIVATE later chat", "spark");
+  rewrittenLater(root, merged, BOTH.replace(B_ONLY, CORRECTED), later);
+  assert.deepEqual(await taught(later.id), { memories: 1, keys: [merged.key] });
+  await remove(later.id);
+  assert.deepEqual([readable(root, CORRECTED), kept(root), aside(root)], [[], [], [["Running tests", "merged", merged.id], ["Suite", "merged", merged.id]]]);
+
+  // One note already said it all and was kept as it was, and a later chat rewrote it: the same.
+  root = setup();
+  const other = learned(root, "Czech", "Answers are in Czech.", createConversation("PRIVATE chat A", "spark"));
+  const whole = learned(root, "Language", "The answers are in Czech language.", createConversation("PRIVATE chat B", "spark"));
+  assert.equal(mergeAgentMemories(whole, other, { keep: whole.id }).id, whole.id);
+  const chatL = createConversation("PRIVATE chat L", "spark");
+  rewrittenLater(root, whole, "The answers are in English since March.", chatL);
+  await remove(chatL.id);
+  assert.deepEqual([kept(root), aside(root)], [[], [["Czech", "merged", whole.id]]]);
 });
 
 for (const shape of ["made since the record exists", "made before the record existed"]) {

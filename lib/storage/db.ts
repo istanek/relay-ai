@@ -710,8 +710,9 @@ const hasToolOperations = (handle: DatabaseSync) => hasTable(handle, "tool_opera
  * rewritten later, by a run in another chat or by the user in Settings (putAgentMemory keeps the id and replaces
  * only the note's own source), because nothing says how much of the merged text the new text keeps. So a merged note
  * that the user rewrote is still forgotten with any of its chats, whereas a note of one chat is no chat's once the
- * user rewrote it. A chat that is deleted without forgetting takes its rows along, as it clears a note's own source:
- * what it taught stays.
+ * user rewrote it. The notes that were set aside for a rewritten note do not return with its going (returningNotes).
+ * A chat that is deleted without forgetting takes its rows along, as it clears a note's own source: what it taught
+ * stays.
  *
  * A database from before the record gets it here, once, in the moment the table is made, from what its archive says
  * (archivedLineage). Not again: for a note merged since, the record is exact and the archive is not.
@@ -855,18 +856,28 @@ export function conversationLessons(handle: DatabaseSync, conversationIds: reado
  * it: their own notes, which hold no text of the forgotten chat, come back where Restore would put them
  * (archivedNoteReturns), the newest first, and stay set aside otherwise. Only for a note that was in use, in memory
  * itself or through the note it was merged into: one that was set aside as unused or contradicted stood for nothing.
+ *
+ * And only while the note that stood for it is as it was in the moment the other was set aside, on every step of
+ * that way. A note written again since (putAgentMemory: by the user in Settings or by a run's memory tool) may have
+ * corrected what the notes behind it say, and nothing keeps what it said before. Brought back by themselves they
+ * would put the corrected sentence into the bot's memory again without a word, so they stay set aside, where Restore
+ * is the user's to press. Whoever wrote it again: an earlier change cannot be told from the last one.
  */
 function returningNotes(handle: DatabaseSync, lessons: Pick<ConversationLessons, "notes" | "aside">): ConversationLesson[] {
   if ((!lessons.notes.length && !lessons.aside.length) || !hasTable(handle, "agent_memory_archive")) return [];
   const inMemory = new Set(lessons.notes.map(note => note.id)), setAside = new Set(lessons.aside.map(note => note.id));
   const gone = JSON.stringify([...inMemory, ...setAside]);
-  const rows = handle.prepare(`SELECT id, bot_id, key, kept_id FROM agent_memory_archive WHERE reason='merged'
-    AND (id IN (SELECT value FROM json_each(?)) OR kept_id IN (SELECT value FROM json_each(?))) ORDER BY updated DESC, id`)
-    .all(gone, gone) as (ConversationLesson & { kept_id: string })[];
-  const mergedInto = new Map(rows.filter(row => setAside.has(row.id)).map(row => [row.id, row.kept_id]));
-  const wasInUse = (id: string, above: readonly string[] = []): boolean =>
-    inMemory.has(id) || (mergedInto.has(id) && !above.includes(id) && wasInUse(mergedInto.get(id)!, [...above, id]));
-  return rows.filter(row => !setAside.has(row.id) && wasInUse(row.kept_id)).map(row => ({ id: row.id, bot_id: row.bot_id, key: row.key }));
+  // unchanged: the note that stands for this one was not written again after this one was set aside for it. A note the
+  // merge made was written in that moment, and a note kept as it was is older.
+  type SetAsideNote = ConversationLesson & { kept_id: string; unchanged: number | null };
+  const rows = handle.prepare(`SELECT a.id, a.bot_id, a.key, a.kept_id, a.archived >= ${KEPT_NOTE_UPDATED} AS unchanged FROM agent_memory_archive a
+    WHERE a.reason='merged' AND (a.id IN (SELECT value FROM json_each(?)) OR a.kept_id IN (SELECT value FROM json_each(?)))
+    ORDER BY a.updated DESC, a.id`).all(gone, gone) as SetAsideNote[];
+  const forgotten = new Map(rows.filter(row => setAside.has(row.id)).map(row => [row.id, row]));
+  // Whether the note this one was set aside for still stood for it: unchanged, and in memory or itself stood for.
+  const stoodFor = (row: SetAsideNote, above: readonly string[] = []): boolean => Boolean(row.unchanged) && (inMemory.has(row.kept_id)
+    || (forgotten.has(row.kept_id) && !above.includes(row.kept_id) && stoodFor(forgotten.get(row.kept_id)!, [...above, row.kept_id])));
+  return rows.filter(row => !setAside.has(row.id) && stoodFor(row)).map(row => ({ id: row.id, bot_id: row.bot_id, key: row.key }));
 }
 
 /**

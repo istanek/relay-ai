@@ -125,7 +125,8 @@ export function conversationMemories(conversationIds: readonly string[]): { id: 
 
 /**
  * Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one or got one back: where a merged
- * note goes, the notes of other chats that were set aside for it return (returningNotes in lib/storage/db.ts).
+ * note goes that is as the merge wrote it, the notes of other chats that were set aside for it return (returningNotes
+ * in lib/storage/db.ts).
  */
 export function forgetConversationMemories(conversationIds: readonly string[]): number {
   const handle = db();
@@ -223,7 +224,8 @@ function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], kept
  * - `merged.key` and `merged.value`: a new note of the agent's replaces both. It has the source of the newer of the
  *   two and the date the older was first written. It holds sentences of both, so every chat either came from is put
  *   on record as a chat it was merged from (recordMergedNote in lib/storage/db.ts): forgetting what any of them
- *   taught removes it, and the notes of the other chats that were set aside for it return to memory.
+ *   taught removes it, and the notes of the other chats that were set aside for it return to memory. They stay set
+ *   aside when the new note was written again after the merge: it may have corrected what they say.
  *
  * Null, and nothing changes, when either note is no longer the agent's own note without a copy in project knowledge,
  * was changed since it was read (`updated`), the two are not of one bot and scope, or a third note has the new name.
