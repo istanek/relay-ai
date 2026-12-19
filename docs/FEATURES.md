@@ -309,8 +309,10 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision
   has 25 seconds of the model's own time, not of the queue. A model that must load first, because
-  its router put it to sleep or has not started it, is waited for as well, for up to three minutes,
-  and the composer says how long it has waited for the routing service. It compares the requested topic,
+  its router put it to sleep or has not started it, is waited for as well, for up to three minutes.
+  Meanwhile a card under the message box says how long it has waited for the routing service and,
+  from eight seconds, why: **Choosing who handles this task… its model is still loading or busy.**
+  The decision compares the requested topic,
   depth, deliverable and evidence needs, so quick news and deep technical research can reach
   different specialists.
   Before switching to a different bot, a confirmation shows the current and suggested bots'
