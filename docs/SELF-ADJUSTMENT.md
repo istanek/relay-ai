@@ -128,7 +128,10 @@ model's own words.
   that stand there are the messages the page shows (`historyPage`). So a page of a command's output or of a file is
   evidence wherever it is cut, and a page that shows any part of a fetched page, or of a recall of one, is left
   out. Nothing is read from the page's own text: a line inside a message that only looks like a message's line
-  names nothing.
+  names nothing. Listing a chat is work in proportion to its length, done when the run ends: the pages of one
+  search that the run read one after the other share one listing (`readChat` in `lib/memory/learningEvidence.ts`),
+  and each other search of the run has the chat listed for itself. Only the last listing is kept, because a
+  listing can be as large as the chat.
 - **Where the records do not say what a recall returned, it counts as from outside**, and the line in the chat
   counts it with those results. That is a recall of a recall past the fourth in a row; a recall whose earlier
   record is gone, its archive or the chat of its message; and a page of history that the chat, listed again, does
