@@ -28,7 +28,7 @@ export default function BotAvatar({ bot = DEFAULT_BOT }: { bot?: BotIdentity }) 
     : { color: bot.color, borderColor: image ? "transparent" : bot.color };
   return <span className="sp-bot-avatar" style={style} aria-hidden="true">
     {image ? <img src={image} width={96} height={96} alt="" draggable={false}
-      style={stock ? { filter: "grayscale(1) sepia(.2) contrast(.94)" } : undefined} />
+      style={stock ? { filter: "saturate(.85)" } : undefined} />
       : glyph ? <svg viewBox="0 0 24 24" width="68%" height="68%" fill="none" stroke="currentColor"
         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={glyph} /></svg>
         : bot.avatar}
