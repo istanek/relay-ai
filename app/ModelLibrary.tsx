@@ -122,7 +122,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const [hasSearched, setHasSearched] = useState(false), [searching, setSearching] = useState(false), [searchError, setSearchError] = useState("");
   const [outcomes, setOutcomes] = useState<Outcome[]>([]), [getOpened, setGetOpened] = useState(view === "get");
   const queryInput = useRef<HTMLInputElement>(null), panel = useRef<HTMLElement>(null), reviewHeading = useRef<HTMLHeadingElement>(null), opener = useRef<HTMLElement | null>(null);
-  const kick = useRef<() => void>(() => {});
+  const kick = useRef<() => void>(() => {}), posting = useRef(false);
   const [mutating, setMutating] = useState(false), [error, setError] = useState<{ text: string; at: Place | "all" } | null>(null);
   const [token, setToken] = useState(""), [saved, setSaved] = useState("");
   // The llama-server path as its field shows it, with the path the server last reported: the field follows that one
@@ -212,7 +212,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
     return () => { controller.abort(); searchController.current?.abort(); repoController.current?.abort(); clearTimeout(timer); };
   }, []);
   const post = async (body: Record<string, unknown>, at: Place) => {
-    setMutating(true); setError(null); setSaved("");
+    posting.current = true; setMutating(true); setError(null); setSaved("");
     try {
       const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json();
       if (!response.ok) { if (data.assessment) { setFit({ key: fitKey, assessment: data.assessment }); setRiskAccepted(""); } throw new Error(data.error); }
@@ -228,13 +228,16 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
     finally {
       // Only these change what Installed lists; a transfer reports its own completion.
       if (body.action === "import" || body.action === "show-model") callback.current();
-      setMutating(false); kick.current();
+      posting.current = false; setMutating(false); kick.current();
     }
   };
+  // Save all saves one draft after the other, and the second one's save runs before React has rendered the end of the
+  // first: asked from mutating, it refused itself. The ref says at once whether a request is under way.
+  const free = () => !posting.current && !searching;
   useSectionDraft("local", "Hugging Face token", Boolean(token),
-    async () => !busy && Boolean(await post({ action: "settings", token }, "advanced")), () => onView?.("advanced"));
+    async () => free() && Boolean(await post({ action: "settings", token }, "advanced")), () => onView?.("advanced"));
   useSectionDraft("local", "Local runtime path", Boolean(!managedVllm && settings && exe !== runtimePath.saved),
-    async () => !disabled && !busy && Boolean(exe) && Boolean(await post({ action: "settings", llamaExecutable: exe }, "advanced")),
+    async () => !disabled && free() && Boolean(exe) && Boolean(await post({ action: "settings", llamaExecutable: exe }, "advanced")),
     () => onView?.("advanced"));
   const search = async () => {
     if (mutating || !query.trim()) return;

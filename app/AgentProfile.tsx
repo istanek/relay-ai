@@ -1,6 +1,6 @@
 "use client";
 import { DraftNavigation, useSectionDraft } from "./SettingsDrafts";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { AgentMemoryEntry } from "@/lib/types";
 import type { LearnedProcedure } from "@/lib/memory/learnedProcedures";
 import ProjectKnowledge, { ShareProjectNoteButton } from "./ProjectKnowledge";
@@ -15,7 +15,11 @@ type BotOption = { id: string; name: string; avatar: string };
 export default function AgentProfile({ workspace, botId, onOpenConversation, initialProject }: {
   initialProject?: boolean; workspace?: string; botId?: string; onOpenConversation: (id: string) => void }) {
   const [data, setData] = useState<Data | null>(null), [section, setSection] = useState(initialProject ? "project" : botId ? "memory" : "soul");
-  const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, showBusy] = useState(false);
+  // Whether a request of this editor is under way, known at once. Save all saves one draft after the other, and the
+  // second one's save runs before React has rendered the end of the first: asked from busy, it refused itself.
+  const working = useRef(false);
+  const setBusy = (value: boolean) => { working.current = value; showBusy(value); };
   const [revision, setRevision] = useState(0);
   const [projectOpened, setProjectOpened] = useState(Boolean(initialProject));
   const guard = useContext(DraftNavigation);
@@ -80,12 +84,12 @@ export default function AgentProfile({ workspace, botId, onOpenConversation, ini
     finally { setBusy(false); }
   };
   const edited = (name: string) => Boolean(drafts[name] && drafts[name].content !== data?.documents.find(doc => doc.name === name)?.content);
-  const saveDoc = (name: string) => !busy ? mutate({ action: "document", name, ...drafts[name] }) : Promise.resolve(false);
+  const saveDoc = (name: string) => !working.current ? mutate({ action: "document", name, ...drafts[name] }) : Promise.resolve(false);
   useSectionDraft("identity", "About you", edited("USER.md"), () => saveDoc("USER.md"), () => setSection("user"));
   useSectionDraft("identity", "Shared instructions", edited("SOUL.md"), () => saveDoc("SOUL.md"), () => setSection("soul"));
   useSectionDraft("identity", "Private note", noteDirty, async () => {
     if (!note.key.trim() || !note.value.trim()) { setError("Enter both a topic and a note."); return false; }
-    return !busy && mutate({ action: "remember", ...note });
+    return !working.current && mutate({ action: "remember", ...note });
   }, () => setSection("memory"));
   const copyToProfile = (item: AgentMemoryEntry) => {
     if (!userDocument || inProfile(item)) return;
