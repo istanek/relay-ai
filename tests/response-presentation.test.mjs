@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { presentResponses, presentLiveSteps, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/client/responsePresentation.ts";
+import { answerPart, presentResponses, presentLiveSteps, turnActionsPartId, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/client/responsePresentation.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#888" };
 const mia = { id: "mia", name: "Mia", avatar: "M", color: "#999" };
@@ -145,6 +145,32 @@ test("a long answer followed by a tool call and a closing line stays on screen w
   assert.deepEqual(done.history.map(item => [item.id, item.content]), [["preamble", "Podívám se do konfigurace."], ["long", ""]],
     "the short preamble still folds; the long reply leaves only its reasoning in the activity");
   assert.equal(done.history[1].thinking, "reasoning behind it");
+});
+
+test("Regenerate stands with the answer's actions, and in a row of its own when the turn has no answer to carry it", () => {
+  // A finished turn as app/TurnResponses.tsx presents it. The row of actions under an ordinary reply is the only one
+  // the button was given to, so a turn without such a reply offered no Regenerate at all (review of the redesign, 3.3.0).
+  const carrier = parts => turnActionsPartId(presentResponses(parts, false, false).visible);
+  assert.equal(carrier([part("preamble", "Let me check the files."), part("answer", "Final result")]), "answer");
+  // A run that failed, or was stopped, before its first words: the page gives the turn one part with no text.
+  assert.equal(carrier([part("turn-1")]), undefined);
+  assert.equal(carrier([part("first", "", "Fixture reasoning"), part("second", "  ", "Fixture reasoning")]), undefined, "reasoning alone is no answer");
+  assert.equal(carrier([{ ...part("only", "Half an answer"), withdrawn: "Replaced: the provider interrupted this response." }]), undefined,
+    "a withdrawn round is shown folded, without a row of actions");
+  // A review asked for a revision and the run ended before one came: the answer stands as an earlier version, in a
+  // card of its own that has no place for the turn's actions.
+  const correction = { source: "jev", action: "repair" };
+  const held = { ...part("original", "The first answer"), corrected: "Jev asked for a repair.", reviewCorrection: correction };
+  assert.equal(answerPart(presentResponses([held], false, false).visible).earlierVersion, "unfinished");
+  assert.equal(carrier([held]), undefined);
+  // The revision, once it is there, is the answer and carries them.
+  assert.equal(carrier([held, { ...part("revised", "The repaired answer"), reviewRevision: { ...correction, previousMessageId: "original" } }]), "revised");
+
+  // app/TurnResponses.tsx has no component harness here, so this pins its wiring at the source: one id decides both places.
+  const responses = readFileSync(new URL("../app/TurnResponses.tsx", import.meta.url), "utf8");
+  assert.match(responses, /const turnActionsId = turnActionsPartId\(visible\);/);
+  assert.match(responses, /\{part\.id === turnActionsId && regenerate\}/);
+  assert.match(responses, /\{regenerate && !turnActionsId && <div className="sp-message-actions sp-regenerate">\{regenerate\}<\/div>\}/);
 });
 
 test("a chat being opened shows placeholder lines, not the empty greeting", () => {

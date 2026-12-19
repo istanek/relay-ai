@@ -11,7 +11,7 @@ import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, isPdf, isHtml, OpenFileButton } from "./ArtifactPreview";
-import { artifactFromRun, declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/client/chatTurns";
+import { artifactFromRun, declaredArtifactsFromRun, recordedOpenPaths, websiteArtifactsFromRun } from "@/lib/client/chatTurns";
 import { verificationScope } from "@/lib/review/verificationScope";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/review/reviewPresentation";
@@ -22,7 +22,8 @@ const NO_STAGES: Stage[] = [];
 
 type ReviewAction = (target: ReviewFile) => void;
 
-function fileRow(target: ReviewFile, open: ReviewAction | undefined, type: string, website = false) {
+/** `recorded`: Open is held to the bytes the run recorded (recordedOpenPaths); every other row opens the file as it is now. */
+function fileRow(target: ReviewFile, open: ReviewAction | undefined, type: string, website = false, recorded = false) {
   const action = isPdf(target.path) ? "PDF details" : isMarkdown(target.path) || isImage(target.path) ? "Preview"
     : isHtml(target.path) ? "Source" : target.view === "changes" ? "Changes" : "Review";
   const icon = isImage(target.path) ? ICONS.photo : website ? ICONS.globe : ICONS.docs;
@@ -31,7 +32,7 @@ function fileRow(target: ReviewFile, open: ReviewAction | undefined, type: strin
     <div><small>{type}</small><strong>{target.path}</strong></div>
     {open && <button type="button" aria-label={`${type === "Reference" ? "Preview" : "Review"} ${target.path}`}
       onClick={() => open(target)}>{action}</button>}
-    <OpenFileButton target={target} label={website ? "Open website ↗" : "Open ↗"} />
+    <OpenFileButton target={recorded ? target : { ...target, sha256: undefined }} label={website ? "Open website ↗" : "Open ↗"} />
   </div>;
 }
 
@@ -44,6 +45,7 @@ function RunFiles({ run, receipt, open }: { run: AgentRun; receipt: RunReceipt; 
   const outputs = new Map<string, ReturnType<typeof fileRow>>();
   const changes = new Map(receipt.changes.map(change => [pathKey(change.path), change]));
   const browser = new Set(receipt.artifacts?.filter(item => item.producer === "browser").map(item => pathKey(item.path)));
+  const recorded = recordedOpenPaths(run, receipt);
   for (const file of [...sites, ...declaredArtifactsFromRun(run, receipt)]) {
     const path = pathKey(file.path);
     if (outputs.has(path)) continue;
@@ -53,7 +55,7 @@ function RunFiles({ run, receipt, open }: { run: AgentRun; receipt: RunReceipt; 
     const preview = website || isMarkdown(path) || isImage(path) || isPdf(path);
     const target: ReviewFile = { ...file, changeId, view: preview || !changeId ? "current" : "changes" };
     if (!website && (browser.has(path) || change?.operation === "browser")) references.set(path, target);
-    else outputs.set(path, fileRow(target, open, website ? "Website" : "Output", website));
+    else outputs.set(path, fileRow(target, open, website ? "Website" : "Output", website, recorded.has(path)));
   }
   for (const [path, change] of changes) {
     if (outputs.has(path) || references.has(path)) continue;
@@ -82,7 +84,7 @@ function RunFiles({ run, receipt, open }: { run: AgentRun; receipt: RunReceipt; 
     </details>}
     {!!references.size && <details>
       <summary>Reference material · {references.size}</summary>
-      {Array.from(references.values(), file => fileRow(file, open, "Reference"))}
+      {Array.from(references, ([path, file]) => fileRow(file, open, "Reference", false, recorded.has(path)))}
     </details>}
   </div>;
 }

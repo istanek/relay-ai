@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { needsRoutingConfirmation, routingDecisionGate } from "../lib/client/routingConfirmation.ts";
 
 test("a different assigned bot requires a user choice", () => {
@@ -36,4 +37,14 @@ test("leaving the chat or unmounting cancels a pending offer without approving i
   assert.equal(await gate.result, "cancel");
   assert.equal(gate.choose("transfer"), false);
   assert.equal(await routingDecisionGate(controller.signal).result, "cancel");
+});
+test("what routing has to say stands under the message box whenever there is something to say", () => {
+  // Cancel routing in a chat that already had a run said nothing where the user was looking. The redesign showed the
+  // notice under the message box only while a run worked or in a chat without one; otherwise it was a footnote of the
+  // Team view, which stays closed until the user opens it (review before 3.3.0). The same took away "Automatic routing
+  // is unavailable; continuing with ..." once that run had finished. app/page.tsx has no component harness here, so
+  // this pins its wiring at the source; scripts/ui-coding-orchestration.mjs reads the notice in the window.
+  const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /setCodingRoutingNotice\("Routing cancelled\. Your message is still in the composer\."\);/);
+  assert.match(page, /\{codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">\{codingRoutingNotice\}<\/p>\}/);
 });

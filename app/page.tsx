@@ -1678,7 +1678,7 @@ export default function Home() {
               </div>
               {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}
               {routingChecking && <RoutingProgress onCancel={cancelRouting} />}
-              {codingRoutingNotice && (running || !activeId || !shownRun) && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
+              {codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
               <div className="sp-composer-meta">
                 {!routingBusy && <span className="sp-composer-hint">
                   {running ? "Enter to queue · Ctrl+Enter to send now" : "Enter to send · Shift+Enter for a new line · Esc then C to dictate"}

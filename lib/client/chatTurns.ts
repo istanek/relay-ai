@@ -102,6 +102,19 @@ export function declaredArtifactsFromRun(run: AgentRun, saved?: RunReceipt | nul
   } catch { return []; }
 }
 
+/**
+ * The files under an answer that Open hands to the desktop only as the bytes the run recorded (POST /api/artifacts
+ * refuses one that has changed since): its verified websites, and the outputs it declared without recording a change
+ * of them. Every other file listed there - one the run changed, a picture it only looked at - opens as it is now. A
+ * later turn usually writes the same file again, and Open on the earlier turn would otherwise refuse it. The row's
+ * review button keeps the recorded hash either way, and the panel says when the file has changed since.
+ */
+export function recordedOpenPaths(run: AgentRun, receipt: RunReceipt): Set<string> {
+  const changed = new Set(receipt.changes.map(change => change.path.replaceAll("\\", "/")));
+  const unchanged = declaredArtifactsFromRun(run, receipt).filter(file => !changed.has(file.path));
+  return new Set([...websiteArtifactsFromRun(run, receipt), ...unchanged].map(file => file.path));
+}
+
 export function artifactFromRun(run: AgentRun): ReviewTarget | null {
   if (run.status === "running" || !run.receipt) return null;
   const website = websiteArtifactsFromRun(run)[0];
