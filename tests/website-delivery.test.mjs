@@ -90,6 +90,23 @@ test("Open under an answer is held to the recorded bytes for a verified website 
   assert.deepEqual([...recordedOpenPaths({ ...run, status: "failed" }, receipt)].sort(), ["chart.png", "report.pdf", "screenshots/shot.png"],
     "a run that did not complete advertises no website");
 
+  // Turn 1 plots trend.png with a script (a declared output of run_command, so no change of it is recorded) and looks at
+  // it with view_image; turn 2 runs the script again. Before the redesign the picture stood in two rows under turn 1:
+  // Outputs, whose Open refused the changed file, and Pictures, whose Open opened it as it is now. The redesign left one
+  // row, and the rule above gave it the hash, so nothing opened it any more. The one row follows the Pictures row: a
+  // decision taken with the second review before 3.3.0, which the exclusion of viewed pictures in the rule carries alone.
+  for (const name of ["trend.png", "trend.JPG", "trend.jpeg", "trend.webp", "trend.gif"]) {
+    const plotted = { ...receipt, artifacts: [...receipt.artifacts, { path: `plots\\${name}`, sha256: hash, bytes: 10, producer: "run_command" }] };
+    assert.ok(recordedOpenPaths(run, plotted).has(`plots/${name}`), `${name}: made by a command and not looked at, it stands for its bytes`);
+    plotted.viewed = [...receipt.viewed, { path: `plots/${name}`, sha256: hash }];
+    assert.deepEqual([...recordedOpenPaths(run, plotted)].sort(), ["chart.png", "report.pdf", "screenshots/shot.png", "site/index.html"],
+      `${name}: made by a command and then looked at, it opens as it is now`);
+  }
+  // Only a picture had that second row, so a viewed entry that is no picture releases nothing; and a picture among the
+  // reference rows is released like one among the outputs, however its path was written.
+  receipt.viewed = [{ path: "reference.png", sha256: hash }, { path: "report.pdf", sha256: hash }, { path: "screenshots\\shot.png" }];
+  assert.deepEqual([...recordedOpenPaths(run, receipt)].sort(), ["chart.png", "report.pdf", "site/index.html"]);
+
   // app/RunReceiptView.tsx has no component harness here, so this pins its wiring at the source: the row's review
   // button gets the target with its hash, and Open gets the hash only for a path the rule names.
   const view = readFileSync(new URL("../app/RunReceiptView.tsx", import.meta.url), "utf8");
