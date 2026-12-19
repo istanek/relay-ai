@@ -102,16 +102,25 @@ export function declaredArtifactsFromRun(run: AgentRun, saved?: RunReceipt | nul
   } catch { return []; }
 }
 
+/** The pictures the rows under an answer know (isImage in app/ArtifactPreview.tsx) and view_image reads. */
+const PICTURE = /\.(png|jpe?g|webp|gif)$/i;
+
 /**
  * The files under an answer that Open hands to the desktop only as the bytes the run recorded (POST /api/artifacts
  * refuses one that has changed since): its verified websites, and the outputs it declared without recording a change
- * of them. Every other file listed there - one the run changed, a picture it only looked at - opens as it is now. A
- * later turn usually writes the same file again, and Open on the earlier turn would otherwise refuse it. The row's
- * review button keeps the recorded hash either way, and the panel says when the file has changed since.
+ * of them or looking at them as a picture. Every other file listed there - one the run changed, a picture it looked
+ * at - opens as it is now. A later turn usually writes the same file again, and Open on the earlier turn would
+ * otherwise refuse it. The row's review button keeps the recorded hash either way, and the panel says when the file
+ * has changed since.
+ *
+ * A picture a command made and the run then looked at is both a declared output and a viewed picture. Before the
+ * redesign it had two rows, one refusing a changed file and one opening it. The one row it has now follows the
+ * second, so nothing that could be opened then is refused now; following the first instead is this one exclusion.
  */
 export function recordedOpenPaths(run: AgentRun, receipt: RunReceipt): Set<string> {
   const changed = new Set(receipt.changes.map(change => change.path.replaceAll("\\", "/")));
-  const unchanged = declaredArtifactsFromRun(run, receipt).filter(file => !changed.has(file.path));
+  const seen = new Set((receipt.viewed ?? []).map(picture => picture.path.replaceAll("\\", "/")).filter(path => PICTURE.test(path)));
+  const unchanged = declaredArtifactsFromRun(run, receipt).filter(file => !changed.has(file.path) && !seen.has(file.path));
   return new Set([...websiteArtifactsFromRun(run, receipt), ...unchanged].map(file => file.path));
 }
 
