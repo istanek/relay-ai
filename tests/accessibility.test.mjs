@@ -43,6 +43,10 @@ test("the task editor answers Escape itself, and the browser may not close its d
   assert.match(editor, /<dialog ref=\{modal\.dialog\}[^>]* closedby="none"/);
   assert.match(editor, /event\.key !== "Escape" [^;]*return;\s*event\.preventDefault\(\);\s*if \(!event\.repeat\) cancel\(\);/);
   assert.match(editor, /window\.addEventListener\("keydown", escape\);/);
+  // An Escape that only cancels an input method's composition is not a wish to leave. Windows and Linux report it with
+  // the key "Process"; macOS keeps the key "Escape" and says so with isComposing or keyCode 229, and each such press
+  // raised "Discard unsaved changes?". The listener leaves it alone: it returns before it prevents the default.
+  assert.match(editor, /event\.key !== "Escape" \|\| event\.isComposing \|\| event\.keyCode === 229 \|\|[^;]*return;\s*event\.preventDefault\(\);/);
 });
 
 test("an approval card announces itself, and replies carry their own language", () => {
