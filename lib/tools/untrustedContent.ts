@@ -248,7 +248,7 @@ export function allowedForTask(tool: string, args: Record<string, unknown>, runI
   const hold = taskCommandHold(task.id);
   if (hold) {
     return { waits: `${mine} the task's allowed commands are on hold: a run of it that had read outside content wrote ${hold.path}.`
-      + " Look at that file, then lift the hold under the task in Tasks." };
+      + " Look at that file, then lift the hold under More on the task in Tasks." };
   }
   const changed = changedFile(storedFiles(row.files), workspace, resolveInside);
   return { waits: changed ? `${mine} ${changed}.` : null };

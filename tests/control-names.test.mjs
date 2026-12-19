@@ -60,6 +60,11 @@ test("an approval card says where an allowed command is removed as the Tasks pan
   // Both cards that allow a command say it: the schedule card, and "Approve and allow for this task".
   const places = [...said("app/ToolApproval.tsx").matchAll(/remove (?:it|an allowed command) (under [^.<]+)\./g)].map(match => match[1]);
   assert.deepEqual(places, [`under ${opens} on the task in Tasks`, `under ${opens} on the task in Tasks`]);
+  // A run is sent to the same place twice: by the refusal when the task's list is full, and by the reason an allowed
+  // command waits while the list is on hold. The hold is lifted where the commands are removed.
+  assert.ok(said("lib/tools/toolApprovals.ts").includes(`allowed commands; remove one under ${opens} on the task in Tasks.`), "the full list");
+  assert.ok(said("lib/tools/untrustedContent.ts").includes(`then lift the hold under ${opens} on the task in Tasks.`), "the hold");
+  assert.ok(read("app/TaskAllowedCommands.tsx").includes(">Lift the hold</button>"), "the button that lifts the hold stands among the commands");
 });
 
 test("a sentence that asks for Chrome to be paired again names the way to it", async () => {
