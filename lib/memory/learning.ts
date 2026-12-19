@@ -7,7 +7,7 @@ import { combinedSignal } from "../platform/limits";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import type { AgentMemoryEntry } from "../types";
 import { saveLearnedProcedure, type LearnedProcedure } from "./learnedProcedures";
-import { coveredByMethodNote, coveredByNote, coveredByProcedure, lessonCue, lessonValue, LESSON_CHARS } from "./lessonShape";
+import { coveredByMethodNote, coveredByNote, coveredByProcedure, holdsLesson, isLesson, lessonCue, lessonValue, LESSON_CHARS } from "./lessonShape";
 import { EVIDENCE_PROMPT, NOTHING_PROMPT, PROCEDURE_FIRST_PROMPT, SHAPE_PROMPT } from "./lessonShape";
 import { log } from "../platform/log";
 import { learningEvidenceScope, learningRequestIndex, outsideResults, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
@@ -151,10 +151,10 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
   return "status" in prepared ? prepared : learnFromSnapshot(prepared, signal);
 }
 
-/** A lesson to keep. digest: of its text without case and spacing, which is also the end of the name it is kept under. */
-type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; digest: string; content: string; sourceId: string; cue: string | null };
-/** What a lesson is judged against: a note's name and its text. */
-type NoteText = Pick<AgentMemoryEntry, "key" | "value">;
+/** A lesson to keep. key: the name it is kept under, which ends with a digest of its text without case and spacing. */
+type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; content: string; sourceId: string; cue: string | null };
+/** What a lesson is judged against: a note's text. Not its name: a note can come to say something else under the name it has. */
+type NoteText = Pick<AgentMemoryEntry, "value">;
 /**
  * What one proposed lesson comes to: the note to keep, or why it is left out. recallable: the answer's procedure, if a
  * later run can read it. notes: what the bot has and keeps, and the lessons of this answer that are kept before this
@@ -197,11 +197,12 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   if (own && kind === "method" && !cue) return { leave: "cue" };
   if (own && kind === "method" && recallable.some(item => coveredByProcedure(note, item))) return { leave: "procedure" };
   const digest = createHash("sha256").update(normalize(content)).digest("hex").slice(0, 12);
-  // The same text again, or the same lesson in mostly the same words as a note the bot already has and keeps.
-  const same = (item: NoteText) => item.key.endsWith(digest) || item.value.includes(content);
+  // The same text again, or the same lesson in mostly the same words as a note the bot already has and keeps
+  // (lib/memory/lessonShape.ts). Both by what the note says: until 2026-12-19 a note whose name ended with this digest
+  // also made the lesson known, and a note the bot had rewritten under that name did so with another text.
   const said = kind === "method" ? coveredByMethodNote : coveredByNote;
-  if (notes.some(item => same(item) || (own && said(note, item.value)))) return { leave: "known" };
-  return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, digest, content, sourceId: source.id, cue };
+  if (notes.some(item => holdsLesson(content, item.value) || (own && said(note, item.value)))) return { leave: "known" };
+  return { kind, key: `learned:${kind === "failure" ? topic.trim() : bounded.topic}:${digest}`, content, sourceId: source.id, cue };
 }
 
 /**
@@ -255,11 +256,15 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     return { kept, left: judged(() => [...staying, ...kept.map(asNote)], lesson => { kept.push(lesson); return undefined; }) };
   };
   let { kept, left } = keptBeside();
-  // A note the answer retires and gives again, word for word, in a lesson it keeps is neither contradicted nor new
-  // (its name ends with the digest of that text: the lesson check kept it from the same words). It is not retired, and
-  // the lesson is then known by it. Otherwise the note would be set aside and written once more under its own name:
-  // the record would count a contradicted note, and the one set aside could not be restored beside its twin.
-  const givenAgain = () => retiring.filter(note => kept.some(lesson => note.key.endsWith(lesson.digest)));
+  // A note the answer retires and gives again, word for word, in a lesson it keeps is neither contradicted nor new:
+  // what the note says is the lesson's text and no more (isLesson). It is not retired, and the lesson is then known by
+  // it. Otherwise the note would be set aside and written once more: the record would count a contradicted note, and
+  // one the lesson check had written could not be restored beside its twin of the same name.
+  //
+  // By the note's text, whatever its name. Until 2026-12-19 it was told by the name, which ends with the digest of the
+  // text the lesson check first kept. A note the bot had rewritten under that name was so taken for the lesson given
+  // again and stayed, and the corrected value was left out as known by the very note its answer validly retired.
+  const givenAgain = () => retiring.filter(note => kept.some(lesson => isLesson(lesson.content, note.value)));
   for (let again = givenAgain(); again.length; again = givenAgain()) {
     retiring = retiring.filter(note => !again.includes(note));
     ({ kept, left } = keptBeside());

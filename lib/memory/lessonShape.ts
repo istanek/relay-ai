@@ -14,11 +14,12 @@
  *
  * One more rule is the app's own, of the trial with a real model of 2026-12-18 and of a review of the code after it:
  *
- * - **Once, and a correction is not a repeat.** A lesson that a note of the bot already says is not kept again: most
- *   of the lesson's longer words are in that note (aboutTheSame). A lesson about the same thing that says something
- *   else is kept: one that names a value the note does not name, or that denies where the note does not, or the
- *   reverse (saysOtherwise). Before the review "the server listens on port 3211" was left out as a repeat of the
- *   note with port 3210, which that same answer retired, and memory was left with neither.
+ * - **Once, and a correction is not a repeat.** A lesson that a note of the bot already says is not kept again: the
+ *   note holds the lesson's text (holdsLesson), or most of the lesson's longer words are in that note (aboutTheSame).
+ *   A lesson about the same thing that says something else is kept: one that names a value the note does not name,
+ *   or that denies where the note does not, or the reverse (saysOtherwise). Before the review "the server listens on
+ *   port 3211" was left out as a repeat of the note with port 3210, which that same answer retired, and memory was
+ *   left with neither. A note is read by what it says, never by its name.
  *
  * What the app does not check: whether a cue is a good one. That is not tried by running a task again. A note stays a
  * hypothesis to recheck, as its first words say.
@@ -131,6 +132,22 @@ function saidBy(value: string): string {
   const begins = value.match(LESSON_NOTE);
   if (!begins) return value;
   return value.slice(begins[0].length).split("\n").filter(line => !line.startsWith(CUE_LINE) && !line.startsWith(EVIDENCE_LINE)).join("\n");
+}
+/**
+ * Whether a note holds a lesson's text: the same words again, without case and spacing, with or without more around
+ * them. By what the note says, never by its name. The lesson check names a note after its text
+ * (lib/memory/learning.ts), and the name stays when the bot rewrites the note with its memory tool: until 2026-12-19 a
+ * lesson was known by a note of its name alone, also when that note had come to say something else.
+ */
+export function holdsLesson(lesson: string, existing: string): boolean {
+  return plain(existing).includes(plain(lesson));
+}
+/**
+ * Whether a note is a lesson's text and no more: what the note says (saidBy) is the lesson, without case and spacing.
+ * Such a note is the lesson given again. One that says more is another note, which the lesson may correct.
+ */
+export function isLesson(lesson: string, existing: string): boolean {
+  return plain(saidBy(existing)) === plain(lesson);
 }
 /** The values a text names: its words that hold a digit. A number with its unit and a version are one word ("41s", "26.12.1"). */
 const valuesOf = (text: string): Set<string> =>
