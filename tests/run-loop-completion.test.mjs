@@ -611,6 +611,20 @@ test("the notice of a task the user confirmed is not sent to the final review; a
     assert.equal(jev.requests.length, excused ? before : before + 1, label);
     assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, excused ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined, label);
   }
+  // In a chat that has a contract whose checks are stale the harness verifies by itself before the review
+  // (dispatchVerification in lib/agent/runLoopCompletion.ts). That checks the chat's earlier work: the run only scheduled.
+  // A verification the bot calls is its work, and so is the harness's own when it failed.
+  const checks = [["the harness's own verification", "done", "verify", true], ["its verification on Continue", "done", "resume_verify", true],
+    ["a verification the bot called", "done", null, false], ["the harness's verification that failed", "error", "verify", false]];
+  for (const [label, state, kind, excused] of checks) {
+    const other = confirmed(label), before = jev.requests.length;
+    const toolCallId = kind ? recordRunCall(other.ctx, other.speaker, kind, "verify_task", label).id : "call_2";
+    addMessage(other.conversation.id, "tool", JSON.stringify(state === "done" ? { passed: true, results: [] } : { error: "The checks could not run." }),
+      { runId: other.ctx.runId, name: "verify_task", state, toolCallId });
+    await evaluateFinalAnswer(other.deps, other.round(NOTICE));
+    assert.equal(jev.requests.length, excused ? before : before + 1, label);
+    assert.deepEqual(buildReceipt(other.ctx.runId).jevReview, excused ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined, label);
+  }
 });
 
 test("a picture beside anything Jev can read does not keep the answer from it", async () => {
