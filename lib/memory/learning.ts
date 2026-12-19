@@ -261,42 +261,46 @@ function retirable(candidate: Record<string, unknown>, snapshot: LearningSnapsho
   return read && source && supported(source.excerpt, candidate.quote) && reasoned ? movableAsRead(read, snapshot.botId) : undefined;
 }
 
+/** How many proposed lessons are left out, by why. */
+type LeftOut = Partial<Record<LeftOutReason, number>>;
+/** One answer of the lesson check, as far as it changes the bot's notes: the lessons and the retirements it proposes. */
+type Answer = Pick<ReturnType<typeof parseLearning>, "lessons" | "retire">;
+/** Of some notes, those that are not among `retired`. */
+const without = (notes: readonly AgentMemoryEntry[], retired: readonly AgentMemoryEntry[]) => notes.filter(note => !retired.some(item => item.id === note.id));
 /**
- * What the lesson check's answer changes in the bot's memory: the notes it validly retires and the lessons it keeps.
- * recallable: the answer's procedure, if a later run can read it. Returns what was made and what was not: how many
- * lessons were written, the names of the notes that were set aside, how many lessons were left out, by why, and how
- * many valid retirements were held back (held).
+ * An answer's lessons in order, each judged beside `notes` (judgeLesson). keep: what is done with a lesson that is
+ * kept; it answers with why when the lesson is left out after all. Returns how many were left out, by why.
  */
-function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "retire">, snapshot: LearningSnapshot, recallable: readonly LearnedProcedure[],
-  signal?: AbortSignal): { saved: number; retiredNotes: string[]; left: Partial<Record<LeftOutReason, number>>; held: number } {
-  const { conversationId, runId, workspace, botId } = snapshot, retiredNotes: string[] = [];
-  let saved = 0, held = 0;
+function judgeLessons(answer: Answer, snapshot: LearningSnapshot, recallable: readonly LearnedProcedure[], notes: () => readonly NoteText[],
+  keep: (lesson: KeptLesson) => LeftOutReason | undefined): LeftOut {
+  const left: LeftOut = {};
+  for (const candidate of answer.lessons.slice(0, 3)) {
+    const lesson = judgeLesson(candidate, snapshot, recallable, notes()), why = "leave" in lesson ? lesson.leave : keep(lesson);
+    if (why) left[why] = (left[why] ?? 0) + 1;
+  }
+  return left;
+}
+
+/**
+ * What the lesson check's answer is to change in the bot's memory, decided before anything is written. memory: the
+ * bot's notes as they are now. recallable: the answer's procedure, if a later run can read it. Returns the notes the
+ * answer validly retires, the lessons that are kept beside the notes that stay, each under its name, and how many
+ * lessons are left out, by why. It writes nothing.
+ */
+function planAnswer(answer: Answer, snapshot: LearningSnapshot, recallable: readonly LearnedProcedure[],
+  memory: readonly AgentMemoryEntry[]): { retiring: AgentMemoryEntry[]; kept: KeptLesson[]; left: LeftOut } {
   // Which notes the answer validly retires is settled before its lessons are judged: such a note is no reason to call
   // a lesson known (judgeLesson). A retirement stands on its own quote, whatever becomes of the answer's lessons.
-  const memory = () => listAgentMemories(workspace, "", botId), now = memory();
   let retiring = answer.retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot) ?? [])
     .filter((note, index, all) => all.findIndex(item => item.id === note.id) === index);
-  // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept; it
-  // answers with why when the lesson is left out after all. Returns how many were left out, by why.
-  const judged = (notes: () => readonly NoteText[], keep: (lesson: KeptLesson) => LeftOutReason | undefined) => {
-    const left: Partial<Record<LeftOutReason, number>> = {};
-    for (const candidate of answer.lessons.slice(0, 3)) {
-      const lesson = judgeLesson(candidate, snapshot, recallable, notes()), why = "leave" in lesson ? lesson.leave : keep(lesson);
-      if (why) left[why] = (left[why] ?? 0) + 1;
-    }
-    return left;
-  };
-  const source = { conversationId, runId };
-  // Of some notes, those the answer does not retire: what its lessons are judged beside.
-  const notRetired = (notes: readonly AgentMemoryEntry[]) => notes.filter(note => !retiring.some(item => item.id === note.id));
   // The lessons that are kept beside the notes that stay when `retiring` are set aside, each under a name that no
   // note has that is in memory before the change, a retired one either (freeName).
   const keptBeside = () => {
-    const staying = notRetired(now), kept: KeptLesson[] = [];
-    const keep = (lesson: KeptLesson) => { kept.push(freeName(lesson, [...now, ...kept.map(asNote)])); return undefined; };
-    return { kept, left: judged(() => [...staying, ...kept.map(asNote)], keep) };
+    const staying = without(memory, retiring), kept: KeptLesson[] = [];
+    const keep = (lesson: KeptLesson) => { kept.push(freeName(lesson, [...memory, ...kept.map(asNote)])); return undefined; };
+    return { kept, left: judgeLessons(answer, snapshot, recallable, () => [...staying, ...kept.map(asNote)], keep) };
   };
-  let { kept, left } = keptBeside();
+  let lessons = keptBeside();
   // A note the answer retires and gives again, word for word, in a lesson it keeps is neither contradicted nor new:
   // what the note says is the lesson's text and no more (isLesson). It is not retired, and the lesson is then known by
   // it. Otherwise the note would be set aside and written once more under its next name: the record would count a
@@ -304,11 +308,25 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   //
   // By the note's text, whatever its name: a note the bot rewrote under the name the lesson check gave it says
   // something else, and is retired like any other.
-  const givenAgain = () => retiring.filter(note => kept.some(lesson => isLesson(lesson.content, note.value)));
+  const givenAgain = () => retiring.filter(note => lessons.kept.some(lesson => isLesson(lesson.content, note.value)));
   for (let again = givenAgain(); again.length; again = givenAgain()) {
     retiring = retiring.filter(note => !again.includes(note));
-    ({ kept, left } = keptBeside());
+    lessons = keptBeside();
   }
+  return { retiring, ...lessons };
+}
+
+/**
+ * Makes what the lesson check's answer changes in the bot's memory (planAnswer): in one change, or, when memory does
+ * not take that, lesson by lesson with every retirement held. Returns what was made and what was not: how many
+ * lessons were written, the names of the notes that were set aside, how many lessons were left out, by why, and how
+ * many valid retirements were held back (held).
+ */
+function keepAnswer(answer: Answer, snapshot: LearningSnapshot, recallable: readonly LearnedProcedure[],
+  signal?: AbortSignal): { saved: number; retiredNotes: string[]; left: LeftOut; held: number } {
+  const { conversationId, runId, workspace, botId } = snapshot, source = { conversationId, runId };
+  const memory = () => listAgentMemories(workspace, "", botId);
+  const { retiring, kept, left } = planAnswer(answer, snapshot, recallable, memory());
   signal?.throwIfAborted();
   try {
     // What the answer changes is one change (reviseAgentMemories): the notes it retires are set aside and the
@@ -317,8 +335,7 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     // Set aside, not deleted (agent_memory_archive): a retirement the app makes by itself can be taken back in
     // Settings > Identity & memory, like the notes its daily upkeep sets aside. A concurrent edit keeps the note.
     const setAside = reviseAgentMemories(retiring, kept.map(asNote), workspace, source, botId);
-    saved = kept.length;
-    for (const note of retiring.filter(item => setAside.includes(item.id))) retiredNotes.push(note.key);
+    return { saved: kept.length, retiredNotes: retiring.filter(note => setAside.includes(note.id)).map(note => note.key), left, held: 0 };
   } catch {
     // A lesson the check keeps could not be written: its scope is full even without the retired notes. Whether memory
     // takes its text was asked when it was judged, its name is one no note read above has (freeName), and nothing is
@@ -335,13 +352,13 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     //
     // What was held is said: the retirements that were not made are counted, and so is each lesson memory did not
     // write, as left out. At e52151b a lesson memory did not write was counted nowhere.
-    held = retiring.length;
-    left = judged(() => notRetired(memory()), lesson => {
+    let saved = 0;
+    const leftNow = judgeLessons(answer, snapshot, recallable, () => without(memory(), retiring), lesson => {
       const named = freeName(lesson, memory());
       try { reviseAgentMemories([], [asNote(named)], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }
     });
+    return { saved, retiredNotes: [], left: leftNow, held: retiring.length };
   }
-  return { saved, retiredNotes, left, held };
 }
 
 /** Deleted/rewound history or newly protected account data must never be recreated by a late response. */
