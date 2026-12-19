@@ -119,7 +119,9 @@ try {
   assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone")], ["Jev: possible concern", "warning"]);
   assert.equal(await page.getByText("Failed", { exact: true }).count(), 0);
   assert.equal(await page.locator(".sp-receipt[open]").count(), 0);
-  assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "12px");
+  // 2026-12-19: the redesigned top bar names the chat after its working folder, at 14px (app/relay.css:70,
+  // `.sp-topbar .sp-page-title`). The 12px pinned here until then was app/focusedChat.css:49, which the redesign removed.
+  assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "14px");
   await shot("design-light.png");
   await page.getByRole("button", { name: "View details" }).click();
   // The badge's reason, once the banner's button has opened the details (2026-11-12, as above).
@@ -145,6 +147,34 @@ try {
 
   assert.equal(await page.locator(".sp-connected, .sp-tools").count(), 0);
   await input.fill("Draft stays here while I edit Settings.");
+  // 2026-12-19: the model menu is used here, before Settings, with the draft already in the message box. Until the
+  // redesign it was opened over the open Settings ("Opening the model picker while Settings is open remains possible");
+  // Settings now owns the window and the top bar with the Model button is not shown under it (app/relay.css:103 for
+  // .rs-settings, set by app/ResizableChatLayout.tsx:64), which is asserted below as the redesign's own
+  // scripts/ui-local-model-connection.mjs asserts it: "The model picker belongs to chat."
+  await page.getByRole("button", { name: "Model", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Choose model" });
+  const groupNames = await picker.getByRole("group").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
+  assert.equal(groupNames.at(-1), "Local (llama.cpp)");
+  // The first connection that has models opens by itself (app/ModelPicker.tsx:131; scripts/ui-model-picker.mjs checks
+  // the same): it lists the provider's two models and is collapsed by its own button.
+  const firstGroup = picker.getByRole("group", { name: "Ollama · Local network", exact: true });
+  assert.equal(await firstGroup.getByRole("option").count(), 2, "the first connection with models opens by itself");
+  await firstGroup.getByRole("button", { name: "Collapse Ollama · Local network", exact: true }).click();
+  // Collapsed groups list no models; the Reasoning select's own options are not model options.
+  assert.equal(await picker.locator(".sp-model-options").getByRole("option").count(), 0);
+  await picker.getByLabel("Search models").fill("grok");
+  await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on NVIDIA Inference", exact: true }).click());
+  await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on Ollama · Local network", exact: true }).click());
+  assert.equal((await preferences()).pinnedModels.length, 2, "pins identify a connection and model together");
+  await picker.getByLabel("Search models").fill("");
+  const pinnedModels = picker.getByRole("listbox", { name: "Pinned models", exact: true });
+  assert.equal(await pinnedModels.getByRole("option").count(), 2);
+  await shot("design-models.png");
+  // With the search cleared the first connection is open again and shows this model with the same button, so the pin
+  // is removed where it is listed as pinned.
+  await saveAction(() => pinnedModels.getByRole("button", { name: "Unpin xai/xai/grok-4.6 on Ollama · Local network", exact: true }).click());
+  await picker.getByLabel("Search models").press("Escape");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.locator(".sp-connection-heading").first().waitFor();
@@ -158,27 +188,15 @@ try {
   assert.equal(await settings.getByLabel("Base URL", { exact: true }).isVisible(), false);
   assert.equal(await settings.getByRole("button", { name: "Save settings", exact: true }).isVisible(), true);
   await shot("design-settings.png");
-  // Opening the model picker while Settings is open remains possible.
-  await page.getByRole("button", { name: "Model", exact: true }).click();
-  const picker = page.getByRole("dialog", { name: "Choose model" });
-  const groupNames = await picker.getByRole("group").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
-  assert.equal(groupNames.at(-1), "Local (llama.cpp)");
-  // Collapsed groups list no models; the Reasoning select's own options are not model options.
-  assert.equal(await picker.locator(".sp-model-options").getByRole("option").count(), 0);
-  await picker.getByLabel("Search models").fill("grok");
-  await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on NVIDIA Inference", exact: true }).click());
-  await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on Ollama · Local network", exact: true }).click());
-  assert.equal((await preferences()).pinnedModels.length, 2, "pins identify a connection and model together");
-  await picker.getByLabel("Search models").fill("");
-  assert.equal(await picker.getByRole("listbox", { name: "Pinned models", exact: true }).getByRole("option").count(), 2);
-  await shot("design-models.png");
-  await saveAction(() => picker.getByRole("button", { name: "Unpin xai/xai/grok-4.6 on Ollama · Local network", exact: true }).click());
-  await picker.getByLabel("Search models").press("Escape");
+  // The model menu belongs to the chat: while Settings is open its button is not shown (see above).
+  assert.equal(await page.getByRole("button", { name: "Model", exact: true }).isVisible(), false);
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await saveAction(() => settings.getByRole("button", { name: "Dark", exact: true }).click());
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   assert.match(await (await sessionFetch(env, url)).text(), /data-theme="dark"/, "the first HTML render already has the saved theme");
-  await settings.getByRole("button", { name: "Done", exact: true }).click();
+  // 2026-12-19: with unsaved edits the footer offers Save settings in place of Done (app/AgentSettings.tsx:601-603), so
+  // Settings is left by its Close button, which asks about the unsaved connection name as Done did (requestClose, :194).
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click();
   await settings.getByRole("group", { name: "Unsaved changes", exact: true }).getByRole("button", { name: "Discard changes", exact: true }).click();
   assert.equal(await input.inputValue(), "Draft stays here while I edit Settings.");
   await input.fill(""); await shot("design-dark.png");
@@ -191,10 +209,16 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
   await saveAction(() => settings.getByRole("button", { name: "System", exact: true }).click());
+  // 2026-12-19: the redesign's theme colours are light-dark() pairs and System declares both schemes (app/interface.css:33,
+  // `:root[data-theme="system"] { color-scheme: light dark; }`), where a media query used to switch color-scheme itself
+  // to dark. The property now reads "light dark" under either system setting; what follows the system is the colour
+  // the pairs resolve to. The page's background is --sp-surface (app/interface.css:42), light-dark(#fffefa, #222523)
+  // (app/interface.css:5).
+  const systemLook = () => page.locator("html").evaluate(node => { const style = getComputedStyle(node); return [style.colorScheme, style.backgroundColor]; });
   await page.emulateMedia({ colorScheme: "dark" });
-  assert.equal(await page.locator("html").evaluate(node => getComputedStyle(node).colorScheme), "dark");
+  assert.deepEqual(await systemLook(), ["light dark", "rgb(34, 37, 35)"]);
   await page.emulateMedia({ colorScheme: "light" });
-  assert.equal(await page.locator("html").evaluate(node => getComputedStyle(node).colorScheme), "light");
+  assert.deepEqual(await systemLook(), ["light dark", "rgb(255, 254, 250)"]);
   await saveAction(() => settings.getByRole("button", { name: "Light", exact: true }).click());
   await settings.getByRole("button", { name: "Connections", exact: true }).click();
   await settings.locator(".sp-connection-heading").nth(1).click();

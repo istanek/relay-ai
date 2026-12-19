@@ -155,7 +155,13 @@ async function captureThemeSurfaces() {
     const choice = settings.getByRole("group", { name: "Color theme", exact: true }).getByRole("button", { name: theme[0].toUpperCase() + theme.slice(1), exact: true });
     await choice.click();
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
-    await settings.getByText("Applies to the whole app, including chats, settings and code.", { exact: true }).waitFor();
+    // 2026-12-19: one sentence became two in the redesign. Until then the note under the choices read "Saving…" while
+    // the choice was being saved and "Applies to the whole app, including chats, settings and code." after, so waiting
+    // for it waited for the save. The note is a fixed sentence now and the footer's status carries the saving: "Saving…",
+    // then "Appearance saves automatically." (app/AgentSettings.tsx: the Appearance section and the footer). Both are
+    // waited for, so the check still goes on only once the section is shown and the choice is saved.
+    await settings.getByText("Choose how Relay looks in chats, settings and file previews.", { exact: true }).waitFor();
+    await settings.getByText("Appearance saves automatically.", { exact: true }).waitFor();
     if (theme === "light") await page.evaluate(async () => { const wallpaper = new Image(); wallpaper.src = "/backgrounds/spark-light.webp"; await wallpaper.decode(); });
     assert.equal(await choice.getAttribute("aria-pressed"), "true");
     await shot(`kiosk-appearance-${theme}.png`);
@@ -181,15 +187,35 @@ async function captureThemeSurfaces() {
     if (await passage.getAttribute("open") === null) await passage.locator(":scope > summary").click();
     await checks.scrollIntoViewIfNeeded();
     assert.equal(await checks.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, "Source details must wrap within the reading column.");
+    // 2026-12-19: the redesign draws the open receipt's header without a fill of its own
+    // (.sp-run-result .sp-receipt[open] > summary { background: transparent } in app/workDesign.css, over the
+    // var(--sp-surface) that app/interface.css gave it): the receipt is a flat disclosure in the reading column. The
+    // surface that keeps the header readable is then the one it is drawn on, the first thing painted at or behind it,
+    // which is the chat stream's (.sp-stream { background: var(--sp-panel) }, app/interface.css). That surface has to
+    // be an opaque colour in every theme, as the header's own fill had to be: a translucent pane under it fails here,
+    // and so does a picture. A picture is looked for by itself, because the element that carries one can have an
+    // opaque colour under it (.sp-shell { background: var(--sp-surface) var(--sp-wallpaper) … }, app/interface.css,
+    // is where a wallpaper would be painted): the header's own fill kept it readable over that too.
     const receiptHeader = await receipt.locator(":scope > summary").evaluate(node => {
-      const color = getComputedStyle(node).backgroundColor;
-      return { position: getComputedStyle(node).position, alpha: color === "transparent" ? 0 : color.startsWith("rgba(") ? Number(color.slice(5, -1).split(",")[3]) : 1 };
+      // A computed fill is "rgb(…)", "rgba(…, a)" or, for a mixed colour, a function that ends in "/ a)".
+      const alpha = element => {
+        const color = getComputedStyle(element).backgroundColor, mixed = color.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+        return color === "transparent" ? 0 : color.startsWith("rgba(") ? Number(color.slice(5, -1).split(",")[3]) : mixed ? Number(mixed[1]) / (mixed[2] ? 100 : 1) : 1;
+      };
+      const picture = element => getComputedStyle(element).backgroundImage;
+      let surface = node;
+      while (surface.parentElement && alpha(surface) === 0 && picture(surface) === "none") surface = surface.parentElement;
+      return { position: getComputedStyle(node).position, alpha: alpha(surface), picture: picture(surface) };
     });
     assert.equal(receiptHeader.alpha, 1, "The receipt header retains its readable theme surface.");
+    assert.equal(receiptHeader.picture, "none", "The surface under the receipt header is a plain colour, not a picture.");
     assert.equal(receiptHeader.position, "static", "The receipt header scrolls normally rather than covering source passages.");
     await shot(`kiosk-source-details-${theme}.png`);
     const colors = await page.evaluate(() => { const style = getComputedStyle(document.documentElement); return { bg: style.getPropertyValue("--sp-bg").trim(), surface: style.getPropertyValue("--sp-surface").trim(), sidebar: getComputedStyle(document.querySelector(".sp-sidebar")).backgroundColor }; });
-    if (theme === "black") { assert.ok(["#000", "#000000"].includes(colors.bg)); assert.equal(colors.surface, "#0a0a0a"); assert.equal(colors.sidebar, "rgb(16, 16, 16)"); }
+    // 2026-12-19: the redesigned black theme (:root[data-theme="black"] in app/interface.css): --sp-surface is #0e0e0e
+    // where it was #0a0a0a, and the sidebar's fill (.sp-body > .sp-sidebar { background: var(--sp-pane-side) }) is
+    // --sp-pane-side: #080808 where it was #101010.
+    if (theme === "black") { assert.ok(["#000", "#000000"].includes(colors.bg)); assert.equal(colors.surface, "#0e0e0e"); assert.equal(colors.sidebar, "rgb(8, 8, 8)"); }
     assert.equal((await (await sessionFetch(env, url + "/api/ui-preferences")).json()).preferences.theme, theme);
     proof.push({ theme, settingsFit: true, sourceDetailsFit: true, receiptHeaderOpaque: true, receiptHeaderScrollsNormally: true, saved: true, colors });
   }
@@ -482,6 +508,9 @@ try {
   assert.ok(scheduled, "the scheduled run finished completed"); assert.deepEqual([scheduled.consecutive_failures, scheduled.last_error], [0, ""]);
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   const tasks = page.getByRole("region", { name: "Autonomous tasks", exact: true });
+  // 2026-12-19: the redesigned task list is a table of rows, and a row keeps its schedule controls, its details and
+  // its recent runs under More (TaskRow in app/TasksPanel.tsx); until then every card showed them at once.
+  await tasks.getByRole("button", { name: "More · Unverified digest", exact: true }).click();
   await tasks.getByText("Recent runs (1)", { exact: true }).click();
   await tasks.getByRole("button", { name: /· completed · Jev: not verified$/ }).waitFor();
   await shot("tasks-dark.png");
@@ -517,8 +546,16 @@ try {
     // without a notice, Continue alone, its reason only the "Technical detail" line of Run details; it now has the
     // banner "Review needed" with that reason, and the line is not repeated in Run details (asserted below).
     assert.equal(await page.locator(".sp-run-outcome").count(), recovery ? 1 : 0, "A run that stopped for review has one banner; a completed one none.");
-    if (recovery === "gather_evidence") assert.match(await page.locator(".sp-run-outcome").innerText(),
-      /Review needed · The same review finding remains without new supporting evidence\. Automatic semantic recovery stopped\./);
+    // 2026-12-19: the redesigned banner has its title and its reason in elements of their own, a <strong> and a <p>
+    // (app/RunReceiptView.tsx), where it had them on one line joined by " · ". Each is read where it is, whole; and the
+    // banner's text as it is drawn still has the title and then the reason, as that one line had: an element that is
+    // in the page without being shown has its text in textContent and not in the banner's innerText.
+    if (recovery === "gather_evidence") {
+      assert.deepEqual([await page.locator(".sp-run-outcome strong").textContent(), await page.locator(".sp-run-outcome p").textContent()],
+        ["Review needed", "The same review finding remains without new supporting evidence. Automatic semantic recovery stopped."]);
+      assert.match(await page.locator(".sp-run-outcome").innerText(),
+        /Review needed\s+The same review finding remains without new supporting evidence\. Automatic semantic recovery stopped\./);
+    }
     if (scenario.decision) {
       await check.getByText("Provider report", { exact: true }).waitFor();
       assert.equal(await check.getByRole("link", { name: "Launch announcement", exact: true }).getAttribute("href"), SOURCE_URL);

@@ -93,7 +93,10 @@ try {
     cwd: launchFolder(join(temp.path, "profile")), env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
-  await page.locator(`[data-conversation-id="${fixture.chat}"] > button`).click();
+  // 2026-12-19: the redesigned history row has two direct buttons, the chat itself (data-navigate) and "Actions for
+  // <title>" (app/ChatHistory.tsx:75-87), where it had one. The chat is the one opened, as before; the redesign's own
+  // checks name it the same way (ui-diagnostics-tools.mjs, ui-run-activity.mjs, ui-conversation-reset.mjs).
+  await page.locator(`[data-conversation-id="${fixture.chat}"] > button[data-navigate]`).click();
   await page.locator(".sp-receipt > summary").first().click();
   const runUsage = page.locator('details[aria-label="Jev usage"]');
   await runUsage.locator(":scope > summary").filter({ hasText: "4 requests" }).waitFor();

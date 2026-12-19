@@ -73,9 +73,13 @@ try {
   });
   const settings = () => page.getByRole("region", { name: "Settings", exact: true });
   const accounts = () => settings().getByRole("region", { name: "Google Workspace accounts", exact: true });
+  // The redesign of 3.3.0 split the section "Accounts and MCP" in two (app/SettingsNavigation.tsx): "Google Workspace"
+  // holds the accounts and "MCP servers" the servers, each under its own heading.
+  const openSection = name => settings().getByRole("button", { name, exact: true }).click();
+  const noSecureStorage = () => accounts().getByText("Google sign-in needs secure storage. Open Relay on a desktop with system key storage enabled.", { exact: true });
   async function openSettings() {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await settings().getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+    await openSection("Google Workspace");
     await accounts().getByText("No Google account connected", { exact: true }).waitFor();
   }
   async function capture(name) {
@@ -86,16 +90,31 @@ try {
     writeFileSync(join(output, name), Buffer.from(png, "base64"));
   }
   await openSettings();
-  assert.equal(await settings().getByRole("heading", { name: "Accounts and MCP", exact: true }).count(), 1);
+  assert.equal(await settings().getByRole("heading", { name: "Google Workspace", exact: true }).count(), 1);
+  // "Add MCP server" moved with the servers to their own section: it is looked for there, then the check returns.
+  await openSection("MCP servers"); await settings().getByRole("button", { name: "Add MCP server", exact: true }).waitFor();
+  assert.equal(await settings().getByRole("heading", { name: "MCP servers", exact: true }).count(), 1);
   assert.equal(await settings().getByRole("button", { name: "Add MCP server", exact: true }).count(), 1);
-  assert.equal(await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).isDisabled(), true);
-  await accounts().getByText(/Google sign-in requires the Spark desktop app/).waitFor(); await capture("setup-unavailable.png");
+  await openSection("Google Workspace"); await accounts().getByText("No Google account connected", { exact: true }).waitFor();
+  // Before an OAuth client is saved the redesign shows no connect form at all (app/AccountsSettings.tsx renders
+  // .sp-account-connect only when configured), where main showed it disabled: nothing offers a sign-in here. That the
+  // form is disabled without secure storage is asserted below, once the client is saved and the form exists.
+  assert.equal(await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).count(), 0);
+  await noSecureStorage().waitFor(); await capture("setup-unavailable.png");
   await settings().getByRole("button", { name: "Done", exact: true }).click(); data.configuration.secureStorageAvailable = true; await openSettings();
+  // The setup instructions and their fields no longer open by themselves for a first connection (the redesign's <details> has no open attribute).
+  const setup = accounts().locator("details.sp-account-setup");
+  if (!await setup.evaluate(element => element.open)) await setup.locator(":scope > summary").filter({ hasText: /^Set up your Google connection$/ }).click();
   await accounts().getByLabel("Desktop OAuth client ID", { exact: true }).fill("fixture-desktop.apps.googleusercontent.com");
   await accounts().getByLabel("Client secret (if provided by Google)", { exact: true }).fill("private-ui-secret");
   await accounts().getByRole("button", { name: "Save Google setup", exact: true }).click();
   await accounts().getByRole("status").filter({ hasText: "Google connection setup saved." }).waitFor();
   assert.equal(await accounts().getByLabel("Client secret (if provided by Google)", { exact: true }).inputValue(), "");
+  // The connect form exists now. Secure storage that is not available keeps it disabled, as before the client was saved on main.
+  await settings().getByRole("button", { name: "Done", exact: true }).click(); data.configuration.secureStorageAvailable = false; await openSettings();
+  assert.equal(await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).isDisabled(), true);
+  await noSecureStorage().waitFor();
+  await settings().getByRole("button", { name: "Done", exact: true }).click(); data.configuration.secureStorageAvailable = true; await openSettings();
   const newServices = () => accounts().locator(".sp-account-connect").getByRole("group", { name: "Google services", exact: true });
   await newServices().getByRole("checkbox", { name: /^Drive & Docs/ }).uncheck(); await newServices().getByRole("checkbox", { name: /^Calendar/ }).uncheck();
   assert.equal(await accounts().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).isDisabled(), true);
@@ -138,7 +157,7 @@ try {
   assert.deepEqual(data.accounts[0].grants, [{ botId: "spark", services: ["drive"] }, { botId: "coder", services: ["drive"] }]);
   await settings().getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await settings().getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  await openSection("Google Workspace");
   await accountCard().waitFor();
   assert.equal(await accountCard().getByRole("checkbox", { name: "Forge: Drive & Docs", exact: true }).isChecked(), true, "Saved grants survive reopening Settings");
   await accountCard().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).uncheck();
@@ -165,7 +184,7 @@ try {
   await accounts().getByRole("status").filter({ hasText: "Account removed locally" }).waitFor();
   await accounts().getByText("No Google account connected", { exact: true }).waitFor();
   assert.ok(!(await page.locator("body").innerText()).includes("private-ui-secret")); assert.deepEqual(errors, []);
-  console.log("PASS: Accounts and MCP navigation, secure-storage empty state, setup/secret clearing, explicit service and bot grants, sign-in/cancel/poll completion, reconnect scopes, save error recovery, connection refresh preserves unsaved bot grants, saved access survives reopening, clear no-bot-access state without implicit grants, disconnect, light/dark/narrow screenshots. Isolated mocked Google account API only.");
+  console.log("PASS: Google Workspace and MCP servers sections, secure-storage empty state and disabled connect form, setup/secret clearing, explicit service and bot grants, sign-in/cancel/poll completion, reconnect scopes, save error recovery, connection refresh preserves unsaved bot grants, saved access survives reopening, clear no-bot-access state without implicit grants, disconnect, light/dark/narrow screenshots. Isolated mocked Google account API only.");
 } catch (error) {
   console.error(log.slice(-4000)); if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-7000)); console.error(errors); } throw error;
 } finally {

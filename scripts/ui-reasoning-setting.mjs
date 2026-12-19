@@ -55,9 +55,18 @@ try {
     if (!(await advanced.evaluate(element => element.open))) await advanced.locator("summary").click();
     return card;
   };
+  // Before the redesign a save that brought a new key notice kept Settings open, so the wait for the closed editor failed
+  // on it (`if (!notice || notice === keyNotice) { onClose(); return; }`). Done now closes Settings whatever the save
+  // answered, so the same condition is asserted on the answer: no key notice, or the one Settings opened with.
+  const keyNotice = async () => (await page.evaluate(async () => (await fetch("/api/agent-settings")).json())).keyNotice;
+  const noNewKeyNotice = async (response, opened) => {
+    const notice = (await response.json()).keyNotice;
+    assert.ok(!notice || notice === opened, `the save brought a key notice: ${notice}`);
+  };
 
   // Present directly under the cap, Auto by default.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  let opened = await keyNotice();
   let card = await openConnection("Fixture");
   const reasoning = card.getByRole("combobox", { name: "Reasoning", exact: true });
   assert.equal(await reasoning.inputValue(), "auto");
@@ -70,6 +79,9 @@ try {
   const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
   assert.equal((await saved).status(), 200);
+  await noNewKeyNotice(await saved, opened);
+  // Since the redesign Save settings keeps the editor open; Done, offered once nothing is unsaved, closes it.
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   await settings.waitFor({ state: "hidden" });
   assert.match(readFileSync(configFile, "utf8"), /^LLM_TEST_REASONING=high$/m);
 
@@ -77,6 +89,7 @@ try {
   await page.reload();
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  opened = await keyNotice();
   card = await openConnection("Fixture");
   assert.equal(await card.getByRole("combobox", { name: "Reasoning", exact: true }).inputValue(), "high");
   const api = await page.evaluate(async () => (await fetch("/api/agent-settings")).json());
@@ -99,6 +112,9 @@ try {
   const savedLocal = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
   assert.equal((await savedLocal).status(), 200);
+  await noNewKeyNotice(await savedLocal, opened);
+  // As above: the saved editor stays open until Done.
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   await settings.waitFor({ state: "hidden" });
   assert.match(readFileSync(configFile, "utf8"), /^LLM_LOCAL_REASONING=low$/m);
   assert.match(readFileSync(configFile, "utf8"), /^LLM_TEST_REASONING=high$/m, "the other connection keeps its own level");

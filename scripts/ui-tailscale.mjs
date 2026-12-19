@@ -186,6 +186,11 @@ try {
   assert.ok(connection); assert.equal(connection.baseUrl, remote.url); assert.equal(connection.type, "openai");
   assert.equal(connection.keyConfigured, true); assert.equal(saves, 1);
   assert.ok(readFileSync(env.SPARK_CHAT_CONFIG_FILE, "utf8").includes(remote.url), "only the isolated profile is written");
+  // 2026-12-19: since the redesign of 3.3.0 Save settings keeps Settings open on what was saved, and the footer offers
+  // Done in its place, which closes it (app/AgentSettings.tsx: save() closes only from the leave bar, closeAfterSave).
+  // Until 3.2.0 a successful save closed Settings by itself. Done is there only once nothing is unsaved, the helper's
+  // form included (dirty counts hasRemoteConnectionForm), so pressing it also shows that the saved form is no longer an edit.
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   await settings.waitFor({ state: "detached" });
   assert.equal(await page.locator(".sp-model-current strong").innerText(), "test-model", "saving does not replace the selected model");
   // No page reload or out-of-band model-list fetch: the Save event must refresh the real picker.
@@ -223,6 +228,8 @@ try {
   assert.equal(addedConfig.connections.endpoints.length, 3, "Add followed by Save creates no duplicate helper connection");
   assert.equal(addedConfig.connections.endpoints.find(item => item.label === "Remote added fixture")?.baseUrl, secondaryUrl);
   assert.equal(saves, 2);
+  // As after the direct Save above: Settings stays open on what was saved, and Done closes it.
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   await settings.waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Model", exact: true }).click();
   await page.getByLabel("Search models", { exact: true }).fill("remote-added-model");

@@ -43,6 +43,10 @@ const openLocalModels = async () => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  // Since the redesign the startup preference stands on Installed and Advanced, not on Get models
+  // (app/LocalModelsPage.tsx), and this empty library opens Get models again each time Settings
+  // opens (app/page.tsx resets the picked view): pick Installed, where the preference is.
+  await settings.getByRole("tab", { name: /^Installed/ }).click();
   const checkbox = settings.getByRole("checkbox", { name: "Load the last local model when Relay AI starts", exact: true });
   await checkbox.waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('input[type="checkbox"]')].some(input => input.closest("label")?.textContent?.includes("Load the last local model when Relay AI starts") && !input.disabled));

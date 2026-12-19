@@ -83,7 +83,9 @@ try {
   await page.getByRole("button", { name: "Open Mia task", exact: true }).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
   await page.reload(); await activeBot(page, "Mia").waitFor();
-  await page.locator(`[data-conversation-id="${chat.id}"] > button`).click();
+  // A history row holds two buttons since the redesign: the one that opens the chat (data-navigate) and "Actions for <title>"
+  // (app/ChatHistory.tsx). The row is opened by the first, as before.
+  await page.locator(`[data-conversation-id="${chat.id}"] > button[data-navigate]`).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
   assert.equal(await page.getByText("Earlier reply from Picaso.", { exact: true }).count(), 0, "Reloaded from the database, the recipient's view still starts at the takeover");
   await page.getByRole("button", { name: "View Picaso history", exact: true }).click();

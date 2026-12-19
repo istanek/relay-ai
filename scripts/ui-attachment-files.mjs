@@ -184,6 +184,10 @@ try {
     const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
     await page.getByRole("button", { name: "Save settings", exact: true }).click();
     assert.equal((await saved).status(), 200);
+    // 2026-12-19, the redesigned Settings: Save settings keeps the editor open on what was saved, and the footer then
+    // offers Done in its place, which closes it (app/AgentSettings.tsx: save() closes only from the leave bar). Until
+    // 3.2.0 a successful save closed Settings by itself. Done is there only once nothing is unsaved.
+    await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("region", { name: "Settings", exact: true }).waitFor({ state: "hidden" });
   };
   let toggle = await openAgentSettings();

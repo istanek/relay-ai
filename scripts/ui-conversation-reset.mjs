@@ -155,12 +155,20 @@ try {
   } });
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   const open = async id => { await rail(id).click(); await page.getByText(`${id} reply`, { exact: true }).waitFor(); };
+  // 2026-12-19: the redesign took "Context ≈ N%" out of the line under the message box; how full the model's window is
+  // now has the Context section of the Session panel, which is there only once a request measured it
+  // (app/SessionPanel.tsx). Session stands beside an empty chat (sessionShown in lib/client/taskPanelState.ts), so a
+  // reading kept from the chat that was left would show there: clean() looks there as well.
+  const session = page.getByRole("complementary", { name: "Session", exact: true });
   const clean = async () => {
-    await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
+    // The empty chat's heading has new words (app/ChatStart.tsx), as scripts/ui-real-services.mjs reads it.
+    await page.locator(".sp-chat-empty").getByRole("heading", { name: "What would you like to prepare?", exact: true }).waitFor();
     assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-task-panel,.sp-code-review,.sp-turn").count(), 0, "Empty chat must not retain a plan, task, activity, review, or response");
     assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
     assert.equal(await page.getByRole("region", { name: "Approval required", exact: true }).count(), 0);
     assert.doesNotMatch(await page.locator(".sp-composer-meta").innerText(), /Context ≈/, "Context usage belongs only to the previous run");
+    await session.waitFor();
+    assert.equal(await session.getByRole("region", { name: "Context", exact: true }).count(), 0, "Context usage belongs only to the previous run");
     assert.equal(await input.isEnabled(), true);
   };
   const waitFor = async (condition, message) => {
@@ -183,9 +191,20 @@ try {
   await bot("Elon").click(); await page.getByText("partial reply", { exact: true }).waitFor();
   holdList = true;
   await waitFor(() => pendingList, "A pre-delete sidebar response must be held");
+  // 2026-12-19: Rename and Delete of a chat are in its row's menu, which "Actions for <title>" opens
+  // (app/ChatHistory.tsx); scripts/ui-run-activity.mjs deletes a chat the same way.
+  const remove = async id => {
+    const row = page.locator(`[data-conversation-id="${id}"]`);
+    await row.getByRole("button", { name: `Actions for ${id} task`, exact: true }).click();
+    await row.getByRole("button", { name: `Delete ${id} task`, exact: true }).click();
+  };
   // A deleted chat waits ten seconds for Undo (lib/storage/undoableDelete.ts); Delete now in its toast sends it at once.
-  const deleteNow = () => page.getByRole("button", { name: "Delete now", exact: true }).click();
-  await page.getByRole("button", { name: "Delete partial task", exact: true }).click(); await deleteNow(); await clean();
+  // The toast keeps Delete now under its Options since the redesign (app/page.tsx).
+  const deleteNow = async () => {
+    await page.locator(".sp-undo-toast summary").click();
+    await page.getByRole("button", { name: "Delete now", exact: true }).click();
+  };
+  await remove("partial"); await deleteNow(); await clean();
   await waitFor(() => deleted.includes("partial"), "Delete now must send the DELETE"); assert.equal(await input.inputValue(), "");
   await capture("deleted-chat-clean.png");
   await pendingList(); pendingList = null;
@@ -203,14 +222,14 @@ try {
 
   // A stopped image action with an unknown outcome keeps its evidence until the user explicitly reviews it.
   await open("stopped-image");
-  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await deleteNow();
+  await remove("stopped-image"); await deleteNow();
   const recovery =page.getByRole("dialog", { name: "Review before deleting chat", exact: true });
   await recovery.waitFor(); assert.ok((await recovery.innerText()).includes(unknownReason));
   assert.ok((await recovery.innerText()).includes("generate_image"));
   assert.deepEqual(reviewedRuns, [], "Attempting deletion must not automatically release an unknown action");
   await recovery.getByRole("button", { name: "Cancel deletion", exact: true }).last().click();
   assert.ok(snapshots.has("stopped-image")); assert.deepEqual(reviewedRuns, []);
-  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await deleteNow(); await recovery.waitFor();
+  await remove("stopped-image"); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
   await recovery.waitFor({ state: "hidden" }); await page.getByText("stopped-image reply", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Review and finish deleting", exact: true }).click(); await recovery.waitFor();
@@ -222,8 +241,11 @@ try {
   assert.equal(await rail("stopped-image").count(), 0); assert.ok(snapshots.has("other"));
 
   // The existing Run details release control works too, and Delete and forget survives the recovery round trip.
-  await open("forget-image"); await page.getByRole("button", { name: "Delete forget-image task", exact: true }).click();
+  await open("forget-image"); await remove("forget-image");
   const confirmation = page.getByRole("dialog", { name: "Delete chat", exact: true }); await confirmation.waitFor();
+  // 2026-12-19: what else a deletion takes with it is under "Also remove notes or backup copies…" in the dialog
+  // (app/page.tsx), opened as in scripts/ui-run-activity.mjs.
+  await confirmation.locator(".rs-delete-options > summary").click();
   await confirmation.getByRole("checkbox", { name: "Also forget what was learned here", exact: true }).check();
   await confirmation.getByRole("button", { name: "Delete and forget", exact: true }).click(); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
@@ -238,13 +260,13 @@ try {
   assert.ok(deleteAttempts.filter(attempt => attempt.id === "forget-image").every(attempt => attempt.forget), "Recovery must preserve the selected memory deletion scope");
 
   // Other server conflicts retain their actionable reason instead of the old generic retry message.
-  await open("delete-denied"); await page.getByRole("button", { name: "Delete delete-denied task", exact: true }).click(); await deleteNow();
+  await open("delete-denied"); await remove("delete-denied"); await deleteNow();
   await page.getByText(/“delete-denied task” was not deleted\. Stop the running agent and its workers before deleting this conversation\./).waitFor();
   assert.ok(snapshots.has("delete-denied")); assert.equal(await recovery.count(), 0);
 
   // DELETE can finish after the user has already selected a different chat.
   await open("delete-race"); holdDelete = "delete-race";
-  await page.getByRole("button", { name: "Delete delete-race task", exact: true }).click(); await deleteNow();
+  await remove("delete-race"); await deleteNow();
   await waitFor(() => pendingDelete, "DELETE must be waiting");
   await open("other"); await pendingDelete(); pendingDelete = null;
   await rail("delete-race").waitFor({ state: "hidden" });
@@ -314,6 +336,15 @@ try {
   const finished = snapshots.get("other");
   finished.runs[0].receipt = JSON.stringify({ changes: [{ path: imagePath, operation: "generate_image", sha256: "fixture-sha" }], commands: [], sources: [], failures: [] });
   await bot("Elon").click(); await open("other");
+  // 2026-12-19: since the redesign a chat with a recorded run reopens on Team (observeTaskPanel in
+  // lib/client/taskPanelState.ts; "with the choice on, Team opens for a new task, a live chat and a finished chat" in
+  // tests/chat-view.test.mjs), and a preview does not switch the tabs of an open panel. Before, the panel of a finished
+  // chat opened on its image by itself. Now the image waits under Files, which is marked as having content, and is read
+  // when that tab is selected, as scripts/ui-artifacts.mjs and scripts/ui-agent-browser.mjs read theirs.
+  const codeTab = page.getByRole("tab", { name: "Files" });
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await codeTab.locator('[aria-label="Content available"]').waitFor();
+  await codeTab.click();
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
   assert.equal(artifactReads.at(-1).runId, "other-run");
   await page.getByRole("button", { name: "Close task panel", exact: true }).click();
@@ -330,7 +361,6 @@ try {
   // previewTaskPanel in lib/client/taskPanelState.ts). Counting the review while Team is shown would pass with the
   // stale image kept behind the tab, and the current run's image is not in the page until its tab is selected: the
   // tab is selected in both cases, as the stream steps above already do.
-  const codeTab = page.getByRole("tab", { name: "Files" });
   await codeTab.click(); await page.getByRole("region", { name: "Workspace", exact: true }).waitFor();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "Stale preview run IDs must be ignored");
   const beforeLatest = artifactReads.length;
@@ -343,6 +373,9 @@ try {
   later.status = "completed"; later.ended = Date.now();
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   await open("other");
+  // 2026-12-19: this finished chat reopens on Team as well, where an image reopened by mistake would wait behind Files
+  // and out of the page. The tab is selected before the review is counted, as for the working run above.
+  await codeTab.click(); await page.getByRole("region", { name: "Workspace", exact: true }).waitFor();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "A newer completed run without artifacts must not reopen the first run's image");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.deepEqual(stops, [], "Leaving a chat only detaches its observer; background work continues");

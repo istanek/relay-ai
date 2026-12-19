@@ -104,6 +104,9 @@ try {
     await actualRow.getByRole("button", { name: `Actions for ${actual.conversation.title}`, exact: true }).click();
     await actualRow.getByRole("button", { name: `Delete ${actual.conversation.title}`, exact: true }).click();
     // Deleted after ten seconds of Undo (lib/storage/undoableDelete.ts); Delete now sends it at once.
+    // 2026-12-19, the redesign (840a18e8): Delete now is inside the toast's closed "Options" (app/page.tsx:1743-1747),
+    // where it stood in the toast itself (0e29acb:app/page.tsx:1776). Opened first, as scripts/ui-run-activity.mjs:213 does.
+    await page.locator(".sp-undo-toast summary").click();
     await page.getByRole("button", { name: "Delete now", exact: true }).click();
     for (let tries = 0; tries < 50 && (await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status !== 404; tries++) await page.waitForTimeout(100);
     // The new empty chat reports the state of this deliberately offline model endpoint.
@@ -138,6 +141,8 @@ try {
   await localRow.getByRole("button", { name: "Actions for Actual local deletion check", exact: true }).click();
   await localRow.getByRole("button", { name: "Delete Actual local deletion check", exact: true }).click();
   const deleted = page.waitForResponse(response => response.url().endsWith(`/api/conversations/${conversation.id}`) && response.request().method() === "DELETE");
+  // Delete now is under the toast's "Options", as above (app/page.tsx:1743-1747).
+  await page.locator(".sp-undo-toast summary").click();
   await page.getByRole("button", { name: "Delete now", exact: true }).click(); assert.equal((await deleted).status(), 200);
   await page.locator(`[data-conversation-id="${conversation.id}"]`).waitFor({ state: "hidden" });
   assert.equal((await fetch(`${base}/api/conversations/${conversation.id}`)).status, 404);
@@ -147,16 +152,35 @@ try {
   await page.getByLabel("Chat options", { exact: true }).click();
   await page.getByRole("button", { name: "Agent settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
+  const visible = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };
+  // The editor as it opens, before anything in it is touched: where this check has always looked first. The edit below
+  // scrolls the body to its field in a window this short (the field is the last of the Profile tab, app/BotSettings.tsx:124,
+  // inside the scrolling .sp-bot-settings-body, app/bots.css:35), so Save is looked at here, before that scroll, as well.
+  await visible();
+  // 2026-12-19, the redesign (840a18e8): Save bot stores a bot only when it was edited. Pressed over an untouched bot
+  // it closes the editor and sends nothing (app/BotSettings.tsx:87), where it used to post the same profile again
+  // (0e29acb:app/BotSettings.tsx:43-49). This check saved the bot untouched and waited for that request; it now edits
+  // the specialty first (the field of app/BotSettings.tsx:124), so Save at 800x480 still has to store the bot.
+  const specialty = "Saved at 800x480 by the local check.";
+  await dialog.getByLabel("Specialty", { exact: true }).fill(specialty);
   // The copied real history can refer to cloud accounts intentionally absent
   // from this credential-free profile. Save its bot with this app's default.
   if (sourceDb) {
     await dialog.getByRole("tab", { name: "Model", exact: true }).click();
     await dialog.getByRole("combobox", { name: "Connection", exact: true }).selectOption("");
   }
-  const visible = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };
   await visible(); await dialog.locator(".sp-bot-settings-body").evaluate(node => { node.scrollTop = node.scrollHeight; }); await visible();
   await capture("actual-small-save-footer.png");
-  const saved = page.waitForResponse(response => response.url().endsWith("/api/bots") && response.request().method() === "POST"); await save.click(); assert.equal((await saved).status(), 200); await dialog.waitFor({ state: "hidden" });
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/bots") && response.request().method() === "POST"); await save.click();
+  const stored = await saved; assert.equal(stored.status(), 200);
+  assert.equal((await stored.json()).bot.description, specialty, "Save at 800x480 must store the edited bot");
+  await dialog.waitFor({ state: "hidden" });
+  // What this check pressed until 2026-12-19: Save bot over a bot nobody edited. It must still be inside the window and
+  // close the editor at 800x480, whether or not the app sends the unchanged profile (it no longer does,
+  // app/BotSettings.tsx:87). Opened the same way again (app/ChatStart.tsx:28 and :33-35, app/page.tsx:1555).
+  await page.getByLabel("Chat options", { exact: true }).click();
+  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
+  await visible(); await save.click(); await dialog.waitFor({ state: "hidden" });
   proof.checks.actualBotSave800x480 = true; assert.deepEqual(errors, []); proof.passed = true;
   console.log(`PASS actual main.js/local API: synthetic paste-event image upload, draft preservation, text paste handler, create/delete, Save at 800x480. Native existing-clipboard check: ${JSON.stringify(proof.checks.nativeClipboardPaste)}. No model or external service requests. Evidence: ${output}`);
 } catch (error) { proof.passed = false; proof.error = String(error); proof.pageErrors = errors; throw error; }
