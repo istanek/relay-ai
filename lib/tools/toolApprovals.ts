@@ -135,7 +135,7 @@ function allowForTask(request: ToolApprovalRequest) {
   if (taskCommandHold(task.id)) throw refuse("The task's allowed commands were put on hold while this command waited.");
   const rows = allowedTaskCommands(task.id);
   if (rows.length >= ALLOWED_TASK_COMMANDS && !rows.some(row => row.command === command)) {
-    throw refuse(`This task already has ${ALLOWED_TASK_COMMANDS} allowed commands; remove one under the task in Tasks.`);
+    throw refuse(`This task already has ${ALLOWED_TASK_COMMANDS} allowed commands; remove one under More on the task in Tasks.`);
   }
   const changed = changedFile(offer.files, request.workspace, resolveInside, "when this card was raised");
   if (changed) throw refuse(`While this command waited, a file it names changed: ${changed}.`);
