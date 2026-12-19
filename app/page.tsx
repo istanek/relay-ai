@@ -1518,8 +1518,8 @@ export default function Home() {
     setWorkspaceBrowserOpen(true);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
   };
-  const panelStop = stopOffered(showStop, !!delegation) && <button type="button" className="rs-panel-stop" disabled={stopping} onClick={() => void stop()}>
-    {stopping ? "Stopping…" : "Stop"}</button>;
+  const panelStop = stopOffered(showStop, !!delegation, historicalBotView) && <button type="button" className="rs-panel-stop"
+    disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping…" : "Stop"}</button>;
   const sessionPanel = sessionVisible && !loadingChat && <SessionPanel key={runId || shownRun?.id || "no-run"} onHide={() => showSession(false)}
     stopTask={panelStop} model={pickedModel?.model ?? ""} context={contextInfo}
     connection={endpoints?.find(endpoint => endpoint.id === pickedModel?.endpoint)?.label ?? ""} folder={shownRun?.workspace || workspace?.root || ""}
