@@ -38,16 +38,24 @@ way, wherever it waits, and then waits until the server's process is gone, with 
 the chat model's server (`lib/models/serverProcess.ts`). When the start itself began the engine's setup, the stop
 cancels that setup too; a setup that was already under way goes on. The app forgets a process only when it has
 ended: one that is still alive after the wait (`LLAMA_STOP_TIMEOUT_MS`, ten seconds unless set) stays the running
-server, the stop fails with that reason, and no second server is started beside it. A start that has been told to
+server, the stop fails with that reason, and no second server is started beside it. A start that waited for that
+stop is not begun: when the server that is still there serves the model the start was for, or the start named none,
+as a question does, it is given that server, and a start of another model is refused. A start that has been told to
 stop is not joined by a later one, which waits for its end. Once the app has begun to quit, the module is
 closed for good before the server is stopped: nothing is started after that, and a question gets no address, which
 is a local service that did not answer. The state the row reads (`decisionServerState`) is about one model: the
 server's while it serves or is being stopped (`stopping`), else the model that is being started, which a start
-names from its first moment. Why the last start or stop failed is kept there with the model it is about (`error`,
-`errorFile`) until the next start or stop begins, and a reason about a server that did not end goes when that
-server's process has; the row shows it (`lib/client/decisionModelRow.ts`) and keeps no copy. A model's file counts
-as in use (`decisionModelInUse`) while a start for it is under way or the process spawned for it has not ended, and
-is not deleted then. After a start the server must list the
+names from its first moment. Why a start or a stop failed is kept there as two things, because both may hold at
+once and be about two models. Why the last start failed is kept with the model that was to run (`error`,
+`errorFile`) until the next start or stop begins. That a stop which was asked for, by **Stop**, by the ten minutes
+without a question or by the quit, did not end the server is kept with that server's process and said while the
+server serves (`stopError`, which is about the state's model; `error` says it too when no start has failed
+since). A stop that is the first step of a start says nothing of the server: that failure is the start's. A stop
+that fails answers only after the start that waited for it has been dealt with, so the state read on its answer
+names no start that is already over. What is about a server that did not end goes when that server's process
+has. The row shows what is about its model, the server's word first (`lib/client/decisionModelRow.ts`), and keeps
+no copy. A model's file counts as in use (`decisionModelInUse`) while a start for it is under way or the process
+spawned for it has not ended, and is not deleted then. After a start the server must list the
 model, and where it says what it puts out, that must include `decisions`. A model that is not ready in time or
 cannot start is a local service that did not answer, with what follows from that below. It gets no key and no pinned model: the server
 answers with the model it loaded, and the review records that name. The questions, thresholds and routing are the

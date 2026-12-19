@@ -192,6 +192,15 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   ended, instead of asking for a **Stop** that is no longer there. And a model's file cannot be deleted while its
   server is starting, running or still ending. Tried with simulated servers only; the row was not looked at in
   the running app.
+- **A decision model that did not stop says so on its own row, whatever else was asked meanwhile.** When **Stop**
+  fails because the model's server has not ended in time, a question of Jev's or **Run** on another decision model
+  may have come while the stop was waiting. The row of the stopped model then showed **Starting…** or **Run**
+  beside its note for a moment, and after that the note of the other request in place of its own: that a second
+  server was not started and the model should be run again, under a model that runs. That row now shows the model
+  as running, with **Stop** and the note that it did not stop, until the server has ended, and **Run** on another
+  model says on its own row that it was not started. A question, or **Run** of the model that is still running, is
+  given that server instead of being refused. Tried with simulated servers only; the row was not looked at in the
+  running app.
 
 ## Published releases
 
