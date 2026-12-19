@@ -175,29 +175,25 @@ trial below). A lesson about the same thing that says something else is kept (`s
   and its change. Then no note is retired by that answer, because that lesson may be the correction of any of them,
   and a run does not end with neither the old note nor the new. The record says what was held: the lessons that
   were not written are counted among those left out, and the retirements that were not made are counted
-  (`retirementsHeld`). Until 19 December 2026 neither was: the line in the chat said "0 source-linked lessons saved
-  for this bot" and no more.
+  (`retirementsHeld`).
 - **After a held change the lessons are judged as they were the first time.** Each is judged beside the notes the
   answer does not retire, as memory holds them then, and written by itself where memory has a place for it, under
   a name that is free then. A note whose retirement is held is still no reason to call a lesson known: the run
   contradicts it, and it only waits. So a correction is written beside the note it corrects, or counted as not
-  written. Until 19 December 2026 the second judging was made against every note in memory, and a correction the
-  rule of words does not see ("pnpm" for "npm") was left out as already known by the very note it corrects, while
-  one with another number was written beside it.
+  written; it is never left out as already known by the note it corrects.
 - **A lesson's name is the app's label, and no state of memory an answer waits for.** The check names a lesson's
   note after its text: "learned:", the topic and a digest of the text (`lessonName` in `lib/memory/learning.ts`).
   The name stays when the bot rewrites the note with its memory tool. A lesson whose name a note has that says
   something else takes its next name, a digest of the text and a number, of the same shape (`freeName`), and is
   written beside that note. The name of a note that the same answer retires is free, and the lesson takes it.
-  Until 19 December 2026 such a lesson could not be written, on any run that proposed it again, and each time it
-  held every retirement of its answer, of notes it had nothing to do with too.
+  Before, a note of the lesson's name made the lesson known, whatever that note had come to say.
 - **Whether memory takes a lesson's text is asked of memory, before the lesson is kept** (`memoryTakes` in
   `lib/memory/agentMemory.ts`). A note may not hold a character that is no text (a zero-width space, a mark of
   writing direction, a NUL) or what reads as a credential, in its words or in its name, which is the lesson's topic
   and a digest of its text. Such a lesson is not well-formed: it is left out and counted, and it holds no
-  retirement. A cue memory does not take is not kept, and the lesson is kept without it. Until 19 December 2026 the
-  check tested less than memory does, so such a lesson was kept, failed at the write and held every retirement of
-  its answer, also of notes it had nothing to do with.
+  retirement. A cue memory does not take is not kept: a fact is kept without it, and a method lesson is then left
+  out as one without a situation. Before, the check tested less than memory does: such a lesson was kept, memory
+  refused it at the write, and the record counted it neither as saved nor as left out.
 - **A retirement stands on its own quote.** When the check does not keep a lesson at all, there is no replacement
   to wait for, and the retirement is made: the run's evidence contradicts the note whatever the model made of its
   lesson. That is so when the lesson's quote is not in the evidence, when it is a method lesson without a
@@ -207,9 +203,9 @@ trial below). A lesson about the same thing that says something else is kept (`s
 - A note that the answer retires and gives again word for word, in a lesson it keeps, is neither contradicted nor
   new. It stays as it was, and the lesson is left out as known. That is told by what the note says, whatever it is
   called (`isLesson` and `holdsLesson` in `lib/memory/lessonShape.ts`). The lesson check names a note after its
-  text, and the name stays when the bot rewrites the note with its memory tool. Until 19 December 2026 a note of
-  the lesson's name counted as the lesson given again, and as a note that already says it, also when it had come to
-  say something else: the corrected value was left out as known by the very note its answer retired. Such a note
+  text, and the name stays when the bot rewrites the note with its memory tool. Before, a note of the lesson's name
+  counted as a note that already says the lesson, also when it had come to say something else: the corrected value
+  was left out as known by the very note its answer retired. Such a note
   is now retired and the lesson written under the same name, so restoring the old one is refused until the new one
   is renamed or forgotten. When the answer does not retire it, the lesson is written beside it under its next name.
 - The record counts what is in memory: the lessons written and the notes set aside. It does so also when
@@ -283,20 +279,19 @@ space). That reading is for the count alone; what is compared is the table above
 - They were first counted on the quote as the model wrote it. Four escapes of a line break are eight characters as
   written and none as they read, and an empty text is found in every result, so such a quote kept a lesson and
   retired a note whatever the run's results said.
-- A first fix counted them in each reading that was compared. As written the four escapes were still eight
-  characters, and they are found wherever a result is stored with the same escapes in a row: a command's output
-  with three blank lines, or with one blank line on Windows (`\r\n\r\n`).
-- A second fix counted them once, with the quote's escapes read once. A result that holds another result is written
-  with escapes of escapes: what `obs_recall`, `history_recall` and `session_search` return is an earlier
-  result's JSON inside their own, and so is the output of a command that printed JSON. There the same blank line is
-  the twelve characters `\\r\\n\\r\\n`, which read once are the eight above and are found as they are
-  written. The escapes are now read until none is left, for the count only; the comparison reads one level, as
-  before, so a quote is only refused sooner.
-- For a day, from 18 to 19 December 2026, the reading for the count was also the reading that was compared. Control
-  and format characters were then spacing in the comparison, so a quote could hold characters its evidence does not
-  have: Unicode tag characters, which no reader sees and a model reads as letters, a soft hyphen, a bell. Such a
-  quote was supported, and where it becomes a note's text the note held those characters. The two readings are
-  apart now, and such a quote is in no result, as before that day.
+- A count in each reading that is compared would not do. As written the four escapes are still eight characters,
+  and they are found wherever a result is stored with the same escapes in a row: a command's output with three
+  blank lines, or with one blank line on Windows (`\r\n\r\n`).
+- Nor would one reading of the escapes. A result that holds another result is written with escapes of escapes:
+  what `obs_recall`, `history_recall` and `session_search` return is an earlier result's JSON inside their own, and
+  so is the output of a command that printed JSON. There the same blank line is the twelve characters
+  `\\r\\n\\r\\n`, which read once are the eight above and are found as they are written. So the escapes are read
+  until none is left, for the count only; the comparison reads one level, as before, so a quote is only refused
+  sooner.
+- The reading for the count is not the reading that is compared. Were control and format characters spacing in the
+  comparison too, a quote could hold characters its evidence does not have: Unicode tag characters, which no
+  reader sees and a model reads as letters, a soft hyphen, a bell. Where the quote becomes a note's text, the note
+  would hold them. Such a quote is in no result.
 - A path whose backslash stands before b, f, n, r or t is counted as holding an escape, at every level, so a quote
   of such a path counts shorter than it is. It is refused sooner, never taken sooner.
 

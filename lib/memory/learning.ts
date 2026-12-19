@@ -173,10 +173,8 @@ const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: less
  *
  * A note that has the lesson's first name and holds its text makes the lesson known, and it never comes here
  * (judgeLesson). So a note found here under that name says something else: the bot rewrote a note the check had
- * written, with its memory tool, which keeps the name. That is no state of memory an answer has to wait for. Until
- * 2026-12-19 it was treated as one: the lesson could not be written beside that note, on any run that proposed it
- * again, and each time it held every retirement of its answer, of notes it had nothing to do with too. At e52151b
- * the lesson was called known by the name, wrongly, and those retirements were made.
+ * written, with its memory tool, which keeps the name. That is no state of memory an answer has to wait for, and no
+ * reason to call the lesson known. At e52151b the lesson was called known by the name, wrongly.
  */
 function freeName(lesson: KeptLesson, present: readonly Pick<AgentMemoryEntry, "scope" | "key">[]): KeptLesson {
   const taken = new Set(present.filter(note => note.scope !== "global").map(note => note.key));
@@ -229,9 +227,8 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
   // asked here, before the one change that writes the lesson. A lesson memory would refuse for its text is not
   // well-formed, and what can still fail at the write is the state of memory alone: a full scope, or a note written
   // under the lesson's name in the same moment (keepAnswer).
-  // Until 2026-12-19 the check tested less than memory does: no character that is no text, and the name not at all.
-  // Such a lesson was kept, failed at the write and held every retirement of its answer, of notes it had nothing to
-  // do with too.
+  // At e52151b the check tested less than memory does: no character that is no text, and the name not at all. Such a
+  // lesson was kept, memory refused it at the write, and the record counted it neither as saved nor as left out.
   if (!memoryTakes(asNote(lesson(null)))) return { leave: "invalid" };
   // A cue is kept when it is safe, fits, and memory takes the note with it as well.
   const fits = given && !FORBIDDEN.test(given) && content.length + given.length <= LESSON_CHARS && memoryTakes(asNote(lesson(given)));
@@ -305,9 +302,8 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   // it. Otherwise the note would be set aside and written once more: the record would count a contradicted note, and
   // one the lesson check had written could not be restored beside its twin of the same name.
   //
-  // By the note's text, whatever its name. Until 2026-12-19 it was told by the name, which ends with the digest of the
-  // text the lesson check first kept. A note the bot had rewritten under that name was so taken for the lesson given
-  // again and stayed, and the corrected value was left out as known by the very note its answer validly retired.
+  // By the note's text, whatever its name: a note the bot rewrote under the name the lesson check gave it says
+  // something else, and is retired like any other.
   const givenAgain = () => retiring.filter(note => kept.some(lesson => isLesson(lesson.content, note.value)));
   for (let again = givenAgain(); again.length; again = givenAgain()) {
     retiring = retiring.filter(note => !again.includes(note));
@@ -333,15 +329,11 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     // holds them now, and each is written by itself where memory has a place for it, under a name that is free now.
     //
     // A note whose retirement is held is still no reason to call a lesson known: the run's evidence contradicts it,
-    // and it only waits. So a correction is written beside the note it corrects, or counted as not written. Until
-    // 2026-12-19 the lessons were judged again against every note in memory. A correction the rule of words does not
-    // see (lib/memory/lessonShape.ts) was then left out as "already known" by the very note it corrects, which is
-    // what judging a lesson beside the notes that stay was to end (judgeLesson); one with another number was written
-    // beside it.
+    // and it only waits. So a correction is written beside the note it corrects, or counted as not written, and is
+    // never left out as known by the very note it corrects (judgeLesson).
     //
     // What was held is said: the retirements that were not made are counted, and so is each lesson memory did not
-    // write, as left out. Until 2026-12-19 neither was: an answer with a correction and one more lesson, in a full
-    // scope, changed nothing, and the record said "0 source-linked lessons saved for this bot" and no more.
+    // write, as left out. At e52151b a lesson memory did not write was counted nowhere.
     held = retiring.length;
     left = judged(() => notRetired(memory()), lesson => {
       const named = freeName(lesson, memory());

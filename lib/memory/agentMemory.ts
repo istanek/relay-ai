@@ -245,9 +245,9 @@ export function archiveAgentMemory(id: string, reason: ArchivedMemory["reason"],
  *
  * What it returns is what is in memory. The rows are the memory, and MEMORY.md is written from them, whole, after
  * every change. A file that cannot be written after the rows are does not undo them, so it is logged and is no failed
- * write: the caller counts what was made, and the next change writes the file again. Until 2026-12-19 it threw here,
- * and the lesson check reported that it had saved and retired nothing while memory held the new note and the archive
- * the old one (the review of the fix of finding 3, defect 6).
+ * write: the caller counts what was made, and the next change writes the file again. At e52151b the lesson check
+ * wrote through putAgentMemory and archiveAgentMemory and counted a change only after the file was written, so its
+ * record left out a note that was in memory, or one that was set aside.
  */
 export function putAgentMemoriesInPlaceOf(inputs: readonly NoteInput[], replaced: readonly Pick<AgentMemoryEntry, "id" | "updated">[],
   workspace: string, source: NoteSource, botId: string, now = Date.now()): { notes: AgentMemoryEntry[]; setAside: string[] } {

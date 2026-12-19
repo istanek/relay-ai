@@ -151,23 +151,22 @@ const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(pa
  * Then the excerpt is compared as it is written and as it reads, with a part as the model gave it and, should it have
  * copied the escapes, as it reads. These read one level of escapes, as before: a quote of a result inside a result is
  * found when it is copied as either of the two writes it. They are compared without case and spacing and by nothing
- * else (plain): the reading for the count is not the reading that is compared. From 2026-12-18 to 2026-12-19 it was.
- * Control and format characters then were spacing in the comparison too, so a quote could hold characters the
- * excerpt does not have: Unicode tag characters, which no reader sees and a model reads as letters, a soft hyphen,
- * a bell. Such a quote was supported, and where the quote becomes a note's text (quoteRun) the note held them, as
- * an observation in the app's words. Before that fix and after this one, such a quote is in no excerpt.
+ * else (plain): the reading for the count is not the reading that is compared. Were control and format characters
+ * spacing in the comparison too, a quote could hold characters the excerpt does not have: Unicode tag characters,
+ * which no reader sees and a model reads as letters, a soft hyphen, a bell. Where the quote becomes a note's text
+ * (quoteRun), the note would hold them. Such a quote is in no excerpt.
  *
- * The count has been wrong three times (an independent review of e52151b, finding 4, and two reviews of its fixes):
+ * Why the count is made on the quote as it reads, once, with its escapes read to the end:
  *
  * - Until 2026-12-18 it was made on the quote as the model wrote it, while the comparison read its escapes. Four
  *   escapes of a line break are eight characters as written and none as they read, and an empty text is found in every
- *   excerpt: such a quote supported a lesson and retired a note, whatever the run's result said.
- * - Then it was made in each reading that was compared. In the reading as written the four escapes were still eight
+ *   excerpt: such a quote supported a lesson and retired a note, whatever the run's result said (an independent
+ *   review of e52151b, finding 4).
+ * - A count in each reading that is compared would not do. In the reading as written the four escapes are still eight
  *   characters, and they are found wherever a result is stored with the same escapes in a row: three blank lines, or
  *   one blank line of PowerShell output (\r\n\r\n). The cause is a quote without content, not a reading of it.
- * - Then it was made once, on the quote with its escapes read once. In a result that holds another result the same
- *   blank line is written \\r\\n\\r\\n: twelve characters, which read once are the eight of \r\n\r\n and were counted
- *   as those, and which are found as they are written. So the escapes are read to the end for the count.
+ * - Nor would one reading of the escapes. In a result that holds another result the same blank line is written
+ *   \\r\\n\\r\\n: twelve characters, which read once are the eight of \r\n\r\n and are found as they are written.
  */
 function held(excerpt: string, parts: readonly string[], least: number): boolean {
   if (!parts.length || parts.some(part => said(readThrough(part)).length < least)) return false;
