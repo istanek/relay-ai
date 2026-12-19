@@ -36,6 +36,16 @@ function validateNote(text: unknown, max: number) {
   if (safeText(text) !== text || /(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*\S{8,}/i.test(text)) throw new Error("Store credentials in Connections, not agent memory.");
   return text;
 }
+/**
+ * A note's name and its words as memory keeps them, without the spacing around them. Throws, with the reason, when
+ * memory does not take them: each is plain text within its length that holds no credential (validateNote), and
+ * neither is empty.
+ */
+function noteText(note: { key: unknown; value: unknown }): { key: string; value: string } {
+  const key = validateNote(note.key, 100).trim(), value = validateNote(note.value, 800).trim();
+  if (!key || !value) throw new Error("Memory needs a short key and a fact or preference.");
+  return { key, value };
+}
 export function agentDocument(name: AgentDocument) {
   const home = agentHome(), path = home ? join(home, name) : null;
   let content: string;
@@ -95,8 +105,7 @@ export function putAgentMemory(input: NoteInput, workspace: string, source?: Not
 /** Writes a note's row and, for a run, the record of what the run wrote. The rows only: the caller exports the files. */
 function writeNote(input: NoteInput, workspace: string, source: NoteSource | undefined, botId: string): AgentMemoryEntry {
   memoryBotId(botId);
-  const key = validateNote(input.key, 100).trim(), value = validateNote(input.value, 800).trim();
-  if (!key || !value) throw new Error("Memory needs a short key and a fact or preference.");
+  const { key, value } = noteText(input);
   const scope = input.scope === "global" ? "global" : scopeFor(workspace);
   const previous = db().prepare("SELECT * FROM agent_memories WHERE bot_id = ? AND scope = ? AND key = ?").get(botId, scope, key) as AgentMemoryEntry | undefined;
   if (previous && input.expectedUpdated !== previous.updated) throw new Error("This memory already exists or changed. List it and pass expected_updated to replace it.");
@@ -277,8 +286,7 @@ function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], kept
  */
 export function mergeAgentMemories(first: Pick<AgentMemoryEntry, "id" | "updated">, second: Pick<AgentMemoryEntry, "id" | "updated">,
   merged: { keep: string } | { key: string; value: string }, now = Date.now()): AgentMemoryEntry | null {
-  const text = "keep" in merged ? null : { key: validateNote(merged.key, 100).trim(), value: validateNote(merged.value, 800).trim() };
-  if (text && (!text.key || !text.value)) throw new Error("Memory needs a short key and a fact or preference.");
+  const text = "keep" in merged ? null : noteText(merged);
   const handle = db();
   let id: string;
   handle.exec("BEGIN IMMEDIATE");
