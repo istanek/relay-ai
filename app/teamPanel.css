@@ -83,6 +83,11 @@
   font-size: 12px; color: var(--sp-muted); background: var(--sp-bg); padding: 0 3px; line-height: 18px;
 }
 .sp-team-map strong { margin-top: 9px; font-size: 14px; color: var(--sp-ink); font-weight: 620; line-height: 20px; }
+/* The model a card's agent runs on: a third line, cut where the card ends. Its height is MODEL_LINE in lib/client/teamMapLayout.ts. */
+.sp-team-map .sp-team-model {
+  max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 11px; color: var(--sp-muted); background: var(--sp-bg); padding: 0 3px; line-height: 16px;
+}
 .sp-team-view .working { --team-state: var(--sp-accent); }
 .sp-team-view .completed { --team-state: var(--sp-success); }
 .sp-team-view .attention { --team-state: var(--sp-warning); }

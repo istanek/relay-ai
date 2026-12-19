@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { teamCurve, teamLanes, teamLinks, teamMapLayout } from "../lib/client/teamMapLayout.ts";
 
@@ -178,4 +179,104 @@ test("a crowded team wraps inside both compact and wide panels and every arrow h
       assert.doesNotMatch(path, /NaN|undefined|Infinity/);
     }
   }
+});
+
+// The owner's word of 2026-12-19 on the redesigned map: each card names the model its agent runs on, and only that;
+// the role and the count of subagents stay in the details, and the Session panel lists a task's subagents. Before the
+// redesign a card had the line; the redesign's card was a portrait, a name and one line, with the model in the
+// details of the selected card. The app has no component harness here, so what the card says is read at the source.
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+/** The rule of a card's model line in the stylesheet, and the height it gives the line. */
+function modelLine() {
+  const rule = /\.sp-team-map \.sp-team-model \{([^}]*)\}/.exec(read("app/teamPanel.css"))?.[1] ?? "";
+  return { rule, height: Number(/line-height: (\d+)px/.exec(rule)?.[1]) };
+}
+const model = { model: "glm-5.3-flash", connection: "GB300" };
+/** The same task with a model recorded for every run; a retrieved source is no run and has none. */
+const named = data => ({ ...data, nodes: data.nodes.map(node => node.state === "source" ? node : { ...node, ...model }) });
+/** The heights at which a curve starts and ends. */
+const heights = path => { const coords = path.match(/-?\d+(?:\.\d+)?/g).map(Number); return [coords[1], coords.at(-1)]; };
+/** Under a portrait of 27 px radius: 8 px of clearance, then the name and the one line every card has. */
+const RADIUS = 27, CLEARANCE = 8, TEXT = 9 + 20 + 18;
+
+test("a card that names its model has a third line: the rows stand that line further apart and arrows below a card pass under it", () => {
+  const line = modelLine().height;
+  assert.ok(line > 0, "the height of the model line was not read from app/teamPanel.css");
+  const plain = { runId: owner.id, nodes: [owner, agent("a"), agent("b"), agent("c")],
+    edges: [assignment("owner", "a"), assignment("owner", "b"), assignment("a", "c")] };
+  // One column, two and four: the narrowest panel, a usual one and a wide one, none taller than the map needs.
+  for (const width of [210, 340, 970]) {
+    const before = teamMapLayout(plain, width), after = teamMapLayout(named(plain), width);
+    const rows = new Set([...after.points.values()].map(point => point.row)).size;
+    assert.equal(rows, width === 210 ? 4 : 3);
+    assert.equal(after.portraitScale, before.portraitScale);
+    assert.equal(after.height, before.height + rows * line, "a line more under every row, the last included");
+    for (const [id, point] of after.points) {
+      const old = before.points.get(id);
+      assert.deepEqual([point.x, point.width, point.row, point.column], [old.x, old.width, old.row, old.column], "each card keeps its place in its row");
+      assert.equal(point.y, old.y + point.row * line);
+    }
+    const [top, a, c] = ["owner", "a", "c"].map(id => after.points.get(id));
+    const [start, end] = heights(teamCurve(top, a, width, 0));
+    const [oldStart, oldEnd] = heights(teamCurve(before.points.get("owner"), before.points.get("a"), width, 0));
+    assert.equal(start, top.y + RADIUS + CLEARANCE + TEXT + line, "an arrow to the row below starts under the model line");
+    assert.equal(end - start, oldEnd - oldStart, "and has the room between the rows it had");
+    assert.equal(heights(teamCurve(a, top, width, 1.8))[1], start, "a result that comes back ends under the line too");
+    assert.equal(heights(teamCurve(a, c, width, 0))[0], a.y + RADIUS + CLEARANCE + TEXT + line, "also where the arrow goes round a row between");
+  }
+  // A tall, wide stage enlarges the portraits; the lines under them keep their size and the routes still clear them.
+  const wide = teamMapLayout(named(plain), 970, 700), radius = RADIUS * wide.portraitScale;
+  assert.equal(wide.height, 700);
+  assert.equal(wide.portraitScale, 1.35);
+  const upper = wide.points.get("a"), lower = wide.points.get("c");
+  for (const [from, to] of [[upper, lower], [lower, upper]]) {
+    const [first, last] = heights(teamCurve(from, to, 970, 1.8)).sort((x, y) => x - y);
+    assert.ok(first >= upper.y + radius + TEXT + line + 7, "the route clears all three text lines");
+    assert.ok(last <= lower.y - radius - 7, "the route clears the enlarged portrait");
+  }
+});
+
+test("a card without a known model keeps its two lines, and a row keeps room for the line once one of its cards has it", () => {
+  const line = modelLine().height, under = point => point.y + RADIUS + CLEARANCE + TEXT;
+  // A retrieved source stands in the last row and names no model: nothing is kept free under it.
+  const sourced = { runId: owner.id, nodes: [owner, agent("worker"), agent("archive", "source")],
+    edges: [assignment("owner", "worker"), { id: "source", from: "archive", to: "owner", kind: "context", label: "Context retrieved" }] };
+  const before = teamMapLayout(sourced, 340), after = teamMapLayout(named(sourced), 340);
+  assert.equal(after.height, before.height + 2 * line, "the rows of the two runs get the line, the row of the source does not");
+  const top = after.points.get("owner"), archive = after.points.get("archive");
+  assert.deepEqual(heights(teamCurve(archive, top, 340, 0)), [archive.y - RADIUS - CLEARANCE, under(top) + line],
+    "the source's context leaves its portrait as before and reaches the owner under the owner's model line");
+  // In one row an arrow passes under its neighbours' text, so it starts under their model line also where its own card has none.
+  const mixed = { runId: owner.id, nodes: [{ ...owner, ...model }, { ...agent("a"), ...model }, agent("b"), agent("d")],
+    edges: [assignment("owner", "a"), assignment("owner", "b"), assignment("b", "d")] };
+  const { points } = teamMapLayout(mixed, 340);
+  assert.equal(points.get("a").y, points.get("b").y);
+  assert.equal(heights(teamCurve(points.get("b"), points.get("d"), 340, 0))[0], under(points.get("b")) + line);
+  // The layout follows what the card shows (teamModelLabel): a run of which only the connection is known has the line.
+  // The rows then stand the line further apart everywhere, and a row without it keeps its arrows close to its text.
+  const partly = { ...sourced, nodes: sourced.nodes.map(node => node.id === "worker" ? { ...node, connection: "GB300" } : node) };
+  const some = teamMapLayout(partly, 340), first = some.points.get("owner");
+  assert.equal(some.height, after.height);
+  assert.equal(some.points.get("worker").y - first.y, after.points.get("worker").y - top.y);
+  assert.equal(heights(teamCurve(first, some.points.get("worker"), 340, 0))[0], under(first));
+});
+
+test("the card says its model as the Session panel does, on one line the stylesheet cuts, and in the name a screen reader says", () => {
+  const map = read("app/TeamMap.tsx"), { rule } = modelLine();
+  // One label in three places: the card, the details of the selected card and the Session panel's line of a teammate.
+  assert.match(map, /const model = teamModelLabel\(node\);/);
+  assert.match(read("app/SessionPanel.tsx"), /\{teamModelLabel\(mate\) && <em>\{teamModelLabel\(mate\)\}<\/em>\}/);
+  assert.match(read("app/TeamActivityView.tsx"), /\{teamModelLabel\(node\) && <p className="sp-team-assignment" data-team-model>Model: \{teamModelLabel\(node\)\}<\/p>\}/,
+    "the details of the selected card keep their line");
+  // On the card itself, under its one line, selected or not; where no model is known there is no line and no placeholder.
+  assert.match(map, /<span className=\{`sp-team-status \$\{node\.state\}`\}>\{subtitle\}<\/span>\s*\{model && <span className="sp-team-model">\{model\}<\/span>\}\s*<\/button>/);
+  // The card is a button whose aria-label is its whole name: the model comes after what it said before.
+  assert.match(map, /aria-label=\{\[\.\.\.new Set\(\[node\.bot\.name, node\.role, subtitle, node\.status\]\), \.\.\.\(model \? \[model\] : \[\]\)\]\.join\(", "\)\}/);
+  // A name longer than the card is cut by the stylesheet with an ellipsis. The interface has no tooltips
+  // (tests/accessibility.test.mjs), so the whole name is in the details of the card and in the Session panel.
+  for (const declaration of ["max-width: 100%", "overflow: hidden", "white-space: nowrap", "text-overflow: ellipsis"]) {
+    assert.ok(rule.includes(declaration), `.sp-team-map .sp-team-model has no "${declaration}"`);
+  }
+  // Only the model: the count of subagents and the delegated runs are not drawn on a card of the map.
+  assert.doesNotMatch(map, /subagents|\.tasks\b|assignmentSummary/);
 });
