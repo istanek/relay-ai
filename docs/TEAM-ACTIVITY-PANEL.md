@@ -4,9 +4,12 @@ The resizable side panel beside the chat has three tabs: **Team**, **Browser** a
 (`app/TaskPanel.tsx`, state in `lib/client/taskPanelState.ts`). Its **Team** tab shows who is working on the task
 and how the runs relate. A task that starts does not open the panel (owner's decision, 2026-12-18; until then every
 prompt opened it on Team): the header's **Team** button does. The chat's own Stop and approval controls are separate from this
-panel; only in a narrow window, where the panel takes the chat's place, does the panel's header carry the chat's Stop,
-and while an approval card waits, the chat, with its conversation, the card and the message box, is shown in
-the panel's place. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's
+panel; only in a narrow window, where the panel takes the chat's place, does the panel's header, and the session
+panel's, carry the chat's Stop, and while an approval card waits, the chat, with its conversation, the card and the
+message box, is shown in the panel's place. Two views carry no such Stop at any width (`stopOffered` in
+`lib/client/runStop.ts`): a delegated session, whose task is stopped in the parent chat, and a handoff's history,
+whose task is stopped in the recipient's chat (owner's decision, 2026-12-19: as before the redesign). The header
+has no activity overview of all chats any more (removed 2026-12-11 on the owner's
 decision: for the open chat it repeated what this panel and the session panel say). An action that waits for the
 user's approval has its card in the task's chat, a teammate's action included, so it needs no second sign; while it
 waits, the card stands between the conversation and the message box, which both stay in use (`app/relay.css`). Other
