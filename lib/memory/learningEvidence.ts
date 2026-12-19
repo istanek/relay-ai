@@ -49,8 +49,9 @@ const RECALL_DEPTH = 4;
  *   is that such a page of a command's long output is left out too; asked for by the message's id, every page is known.
  *   Whether a page begins with a message it names is asked of the chat's record: the page has to go on as that
  *   message is listed (`listed` below gives a message's text as history_recall does, through botToolText). A line
- *   that only looks like a message's, inside a recall of an earlier history page, names nothing. Nor does the line of
- *   a message that was changed since the page was made, which is the price of that.
+ *   that only looks like a message's, inside a recall of an earlier history page, names nothing. The price of that:
+ *   nor does the line of a message that was changed since the page was made, or of one whose text is followed by a
+ *   line the page's end cut (lib/tools/recalledResults.ts, beginsNamed).
  * - **A name without a message**, of an excerpt whose chat is gone, is a tool's and has the registry's word.
  * - **The name of an archive** is a tool's, or that of a record the app made itself and archived under a name of its
  *   own: the model's own call arguments, the marker of an image, the request a coding teammate was given. A name the

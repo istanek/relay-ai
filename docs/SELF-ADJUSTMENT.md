@@ -132,8 +132,9 @@ model's own words.
   `lib/tools/recalledResults.ts`). A line that only looks like a message's names nothing. Such lines stand inside
   a recall of an earlier history page, and a page cut exactly before one began with the request's line and went on
   with a fetched page; until 19 December 2026 the line alone was enough, and that page was learned from. The price:
-  a page that ends inside the line of the message after its first, and a page that begins with a message whose
-  text was changed since, are left out too.
+  a page that ends inside the line that follows its first message's text (the next message's line or an attached
+  file's, cut before it can be read), and a page that begins with a message whose text was changed since, are left
+  out too.
 - A record the app made itself and archived is no tool's result, and a recall of it is evidence as before: the
   model's own call arguments, the request a coding teammate was given. An archive's name that the registry does not
   know is a tool's when a tool result of its chat has that name.

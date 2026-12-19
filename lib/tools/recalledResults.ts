@@ -55,6 +55,11 @@ export type Listed = (id: string) => string | undefined;
  * with it. What follows is then the recall's text and not the named message's: the head of a request, and a fetched
  * page behind it. Until 2026-12-19 a head with a message's id at the beginning was enough, and such a page counted
  * as the conversation's own.
+ *
+ * Where the record does not say that the page goes on as the message does, the page names nothing. That is also so,
+ * and is the price, for a page that ends inside the line that follows its first message's text (the next head, or
+ * the line of an attached file, cut before it can be read), and for a message whose text was changed since the page
+ * was made.
  */
 function beginsNamed(text: string, heads: readonly Head[], listed: Listed): boolean {
   const first = heads[0], content = first && first.at === 0 ? listed(first.message) : undefined;
