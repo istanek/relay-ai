@@ -47,11 +47,15 @@ export function createRunStopIntents(storage?: Pick<Storage, "getItem" | "setIte
 }
 
 /**
- * Whether a view of a chat offers Stop: the chat has something to stop, and it is not a delegated session. A delegated
- * session is read-only: its task is continued or stopped in the parent chat, as its banner says, and stop() in
- * app/page.tsx does nothing in one, so a Stop drawn there would be a button without an effect.
+ * Whether a view of a chat offers Stop: the chat has something to stop, and the view is the one the task is worked in.
+ * Two views are not. A delegated session is read-only: its task is continued or stopped in the parent chat, as its
+ * banner says, and stop() in app/page.tsx does nothing in one, so a Stop drawn there would be a button without an
+ * effect. A handoff's history is the part of a bot that gave the task to another: it has no message box, the task goes
+ * on in the recipient's chat, as its banner says, and that chat is where it is stopped. Stop pressed in the history
+ * did stop the task; it is not offered there because the app had none there before the redesign (owner's decision of
+ * 2026-12-19), at any window width.
  */
-export const stopOffered = (stoppable: boolean, delegated: boolean) => stoppable && !delegated;
+export const stopOffered = (stoppable: boolean, delegated: boolean, handoffHistory: boolean) => stoppable && !delegated && !handoffHistory;
 
 /** Run cancellation goes out first. Screen/Chrome cleanup must never delay it or mask its error. */
 export async function requestRunStop(runId: string, stopSharing: () => Promise<unknown> | undefined,
