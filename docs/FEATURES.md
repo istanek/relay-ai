@@ -993,12 +993,14 @@ without evidence and mark the chat **Review needed**. A request that also carrie
 run with any result in text, is still reviewed. A run that failed or stopped before its answer was
 never sent and does not say this.
 
-An answer that says a task was scheduled is not sent either. When a bot schedules work, a
+An answer that only says a task was scheduled is not sent either. When a bot schedules work, a
 follow-up in this chat, a new chat or a repeating task, and you confirm it on its card, its answer
 only tells you so: the request is not answered yet, and Jev read that as an answer that does not
-address the request and marked the chat **Review needed**. Such a run now shows **Jev: Not
-checked**; the work itself is reviewed when the task runs. A schedule you declined creates nothing
-and the answer is reviewed as any other.
+address the request and marked the chat **Review needed**. A run that did nothing but schedule now
+shows **Jev: Not checked**; the work itself is reviewed when the task runs. A run that did other
+work beside scheduling, such as a search, a file it read or wrote, a command, or an action that
+failed or was stopped, is reviewed as any other. A schedule you declined creates nothing and the
+answer is reviewed as any other.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;
