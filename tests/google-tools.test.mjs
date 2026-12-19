@@ -335,6 +335,9 @@ test("Calendar rejects unselected calendars and invalid or excessive time ranges
   await assert.rejects(primaryOnly.run("calendar_list_events", { ...dates, calendar_id: "team@example.test" }),
     /this calendar is not enabled for agents\. Only the primary calendar is read\.$/);
   assert.equal(primaryOnly.calls.length, 0);
+  // A list that holds nothing reads nothing, the primary calendar included: the refusal does not claim that one is read.
+  const none = setup(() => { throw new Error("Unexpected request"); }, { ...account, calendarIds: [] });
+  await assert.rejects(none.run("calendar_list_events", dates), /this calendar is not enabled for agents\. Only the calendars enabled for this account are read\.$/);
   for (const extra of [{ time_min: "2026-09-21T00:00:00" }, { time_min: "2026-02-30T00:00:00Z" }, { time_min: "2026-09-21T25:00:00Z" }, { time_min: "2026-09-22T00:00:00+02:00" }, { time_max: "2028-09-21T00:00:00Z" }]) {
     await assert.rejects(run("calendar_list_events", { ...dates, ...extra }), /RFC3339|range/);
   }
