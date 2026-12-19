@@ -84,23 +84,32 @@ export default function SpeechSettings({ active = true }: { active?: boolean }) 
   const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const read = useCallback(async () => {
+  // A read given a signal can be abandoned: once the signal is aborted, neither its answer nor its failure reaches the
+  // page. The poll of an install gives none, and each of its answers is shown.
+  const read = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch("/api/speech?voices=1", { cache: "no-store" });
+      const response = await fetch("/api/speech?voices=1", { cache: "no-store", signal });
       const next = await response.json();
+      if (signal?.aborted) return null;
       if (!response.ok) throw new Error(next.error || "Could not read the speech settings.");
       setStatus(next);
       if (next.installed?.model) setChosen(next.installed.model);
       setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
       setDraft(current => current ?? next.voice);
       return next as Status;
-    } catch (failure) { setError((failure as Error).message); return null; }
+    } catch (failure) { if (!signal?.aborted) setError((failure as Error).message); return null; }
   }, []);
 
   // Read when the section is shown, and again each time it is shown until a read has succeeded: the section stays
-  // mounted behind the others, where a read that failed used to stand until Settings was closed.
+  // mounted behind the others, where a read that failed used to stand until Settings was closed. Leaving the section
+  // before the read has answered abandons it, so the read started on the way back is the only one that fills the page.
   const unread = !status;
-  useEffect(() => { if (active && unread) { setError(""); void read(); } }, [active, unread, read]);
+  useEffect(() => {
+    if (!active || !unread) return;
+    const controller = new AbortController(); setError("");
+    void read(controller.signal);
+    return () => controller.abort();
+  }, [active, unread, read]);
 
   // Polled only while something is happening: a download has a number that moves, and an idle page should not ask.
   useEffect(() => {
