@@ -43,8 +43,8 @@ test("an approval card that waits stands between the conversation and the messag
   assert.ok(hidden.length > 0, "the rules that hide something for a card were not read from the stylesheets");
   // What a waiting card still takes the place of. In a window too narrow for two panes the chat, with its card, is shown
   // and not the Session or task panel that had its place (".sp-panel:not" is the chat without a card there). The
-  // start of an empty chat and its list of recent chats are not the conversation.
-  const allowed = new Set([".sp-panel:not", ".rs-compact-session", ".sp-review-pane", ".rs-start", ".rs-resume"]);
+  // start of an empty chat, its three start suggestions and its list of recent chats are not the conversation.
+  const allowed = new Set([".sp-panel:not", ".rs-compact-session", ".sp-review-pane", ".rs-start", ".sp-start-suggestions", ".rs-resume"]);
   for (const selector of hidden) assert.ok(allowed.has(subject(selector)), `a waiting card hides "${selector}"`);
 
   // The card is drawn where it was: after the conversation, in the block that holds the message box, before the box.
