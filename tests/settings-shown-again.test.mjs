@@ -22,6 +22,10 @@ test("a read on return fills what nobody changed and leaves what the user change
   // A choice: the speech model picked in Voice, against the one installed.
   assert.equal(followRead("base", "base", "small"), "small");
   assert.equal(followRead("large-v3-turbo", "base", "base"), "large-v3-turbo", "a model picked and not installed stays picked");
+  // The voice provider the select of Voice shows, against the one saved. A select nobody moved takes the provider
+  // saved now: left on the one saved before, it was an unsaved change nobody made, and Save settings wrote it back.
+  assert.equal(followRead("windows", "windows", "openai"), "openai", "a provider select nobody moved follows the provider saved now");
+  assert.equal(followRead("elevenlabs", "windows", "openai"), "elevenlabs", "one the user moved stays where they put it");
   // A whole form, compared by value: Obsidian's folder and its switch.
   const saved = { vault: "C:\\Notes", automaticBackup: false }, found = { vault: "C:\\Notes", automaticBackup: true };
   assert.deepEqual(followRead({ ...saved }, saved, found), found, "a form nobody changed takes what is saved now, though it is another object");
@@ -117,7 +121,10 @@ test("Voice reads each time it is shown, keeps the model picked and a voice bein
   assert.doesNotMatch(voice, /if \(!active \|\| !unread\) return;/, "not only until a read has succeeded");
   // After the first read, a read of a visit moves the picked speech model and the voice draft only while nobody changed them.
   assert.match(voice, /setChosen\(current => followRead\(current, installed, next\.installed\?\.model \?\? "base"\)\);/);
-  assert.match(voice, /if \(!before\.voiceEdited\) setDraft\(current => current && providerVoice\(next, current\.provider\)\);/);
+  // The voice nobody is editing is filled for the provider the rule gives: the saved one, or the one the user moved the select to.
+  assert.match(voice, /const installed = before\.status\.installed\?\.model \?\? "base", provider = before\.status\.voice\.provider;/);
+  assert.match(voice, /if \(!before\.voiceEdited\) setDraft\(current => current && providerVoice\(next, followRead\(current\.provider, provider, next\.voice\.provider\)\)\);/);
+  assert.doesNotMatch(voice, /providerVoice\(next, current\.provider\)/, "not for whatever the select shows: the saved provider can change elsewhere");
   assert.match(voice, /useLayoutEffect\(\(\) => \{ shown\.current = \{ status, voiceEdited \}; \}\);/, "what the page shows is known to a read that answers later");
   // The poll of an install still shows each of its answers as they are.
   assert.match(voice, /if \(next\.installed\?\.model\) setChosen\(next\.installed\.model\);\s*setDraft\(current => current \?\? next\.voice\);/);

@@ -100,9 +100,10 @@ export default function SpeechSettings({ active = true }: { active?: boolean }) 
     setStatus(next);
     setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
     if (before?.status) {
-      const installed = before.status.installed?.model ?? "base";
+      const installed = before.status.installed?.model ?? "base", provider = before.status.voice.provider;
       setChosen(current => followRead(current, installed, next.installed?.model ?? "base"));
-      if (!before.voiceEdited) setDraft(current => current && providerVoice(next, current.provider));
+      // The select follows the provider saved now while it still shows the one saved before; one the user moved stays.
+      if (!before.voiceEdited) setDraft(current => current && providerVoice(next, followRead(current.provider, provider, next.voice.provider)));
     } else {
       if (next.installed?.model) setChosen(next.installed.model);
       setDraft(current => current ?? next.voice);
