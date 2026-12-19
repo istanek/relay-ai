@@ -34,6 +34,17 @@ test("the page's own dialogs take focus, keep it, close on Escape and give it ba
   assert.equal([...read("WorkingFolder.tsx").matchAll(/useDialogFocus\(/g)].length, 1, "Working folder, which has its own module");
 });
 
+test("the task editor answers Escape itself, and the browser may not close its dialog under it", () => {
+  // The redesign made the editor a native <dialog> and refused its cancel. A browser lets a page refuse a cancel only
+  // once, so a second Escape closed the dialog while the editor stayed mounted: the draft was out of reach and New task
+  // did nothing (review of the 3.3.0 merge, 2026-12-19). Escape is taken at the key, wherever the focus is, and
+  // closedby="none" leaves the closing to the editor.
+  const editor = read("TaskEditor.tsx");
+  assert.match(editor, /<dialog ref=\{modal\.dialog\}[^>]* closedby="none"/);
+  assert.match(editor, /event\.key !== "Escape" [^;]*return;\s*event\.preventDefault\(\);\s*if \(!event\.repeat\) cancel\(\);/);
+  assert.match(editor, /window\.addEventListener\("keydown", escape\);/);
+});
+
 test("an approval card announces itself, and replies carry their own language", () => {
   assert.match(read("ToolApproval.tsx"), /<header role="alert"><strong>\{title\}<\/strong>/);
   assert.match(read("portable/PortableApproval.tsx"), /className="pf-approval-heading" role="alert"/);
