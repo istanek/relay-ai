@@ -98,7 +98,7 @@ function CurrentFileReview({ target, onEditLockChange, switcher }: {
         return;
       }
       if (!response.ok) throw new Error(data.error || "Could not read this file.");
-      if (data.root !== target.root) throw new Error("The working folder has changed. Reopen the file from Workspace.");
+      if (data.root !== target.root) throw new Error("The working folder has changed. Reopen the file from Files.");
       if (!controller.signal.aborted) {
         // A file may shrink while open; return to the beginning instead of
         // showing only its last line with no way to page back.
