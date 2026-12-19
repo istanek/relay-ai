@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { unsavedSections } from "../lib/client/settingsDraft.ts";
+import { followSaved, unsavedSections } from "../lib/client/settingsDraft.ts";
 
 /**
  * An API key, an endpoint or a limit typed into Settings vanished when Settings closed under it: Escape in the field,
@@ -50,4 +50,36 @@ test("a chat, a new chat, a bot, Tasks or a file does not close Settings over un
   }
   assert.match(page, /leaveAsked=\{settingsLeaveAsked\} onDirtyChange=\{onSettingsDirty\}/);
   assert.doesNotMatch(page, /setAgentSettingsOpen\(false\); void openConversation\(id\);/, "nothing closes Settings before the guard runs");
+});
+
+/**
+ * Local models > Advanced: after the app installed or updated the engine, the llama-server path field kept the old
+ * path, counted as an unsaved change by itself, and Save settings wrote the old path back, or was refused for a path
+ * that never existed and then held every other save (review of the redesign, 2026-12-19).
+ */
+test("the runtime path field follows a path the server changed, and only a typed path is a draft", () => {
+  const draft = field => field.text !== field.saved;
+  const standard = "C:\\Relay\\runtimes\\llama.cpp\\llama-server.exe", build = "C:\\Relay\\runtimes\\llama.cpp\\b13465-cuda\\llama-server.exe";
+  const newer = "C:\\Relay\\runtimes\\llama.cpp\\b13500-cuda\\llama-server.exe", own = "D:\\llama\\llama-server.exe";
+
+  const read = followSaved({ text: "", saved: "" }, standard);
+  assert.deepEqual(read, { text: standard, saved: standard }, "the first read fills the empty field");
+  const installed = followSaved(read, build);
+  assert.deepEqual(installed, { text: build, saved: build }, "the engine was installed: the field shows the new path");
+  assert.equal(draft(installed), false, "and a path the user did not type is no unsaved change");
+  // The poll reports the same path many times, then the update's path: each report starts from the one before it.
+  const updated = [build, build, newer, newer].reduce(followSaved, installed);
+  assert.deepEqual(updated, { text: newer, saved: newer });
+
+  const typed = { ...updated, text: own };
+  assert.deepEqual(followSaved(typed, newer), { text: own, saved: newer }, "a path the user typed stays through a poll");
+  const afterInstall = followSaved(typed, build);
+  assert.deepEqual(afterInstall, { text: own, saved: build }, "and through an install that changes the saved one");
+  assert.equal(draft(afterInstall), true, "it is the draft Save settings writes");
+  assert.deepEqual(followSaved({ ...updated, text: "" }, newer), { text: newer, saved: newer }, "a cleared field shows the saved path again");
+
+  // app/ModelLibrary.tsx has no component harness here, so these pin its wiring at the source.
+  const library = readFileSync(new URL("../app/ModelLibrary.tsx", import.meta.url), "utf8");
+  assert.match(library, /setRuntimePath\(field => followSaved\(field, data\.settings\.llamaExecutable\)\)/, "every read of the library goes through the rule");
+  assert.match(library, /useSectionDraft\("local", "Local runtime path", Boolean\(!managedVllm && settings && exe !== runtimePath\.saved\),/);
 });

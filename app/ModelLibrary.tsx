@@ -1,6 +1,6 @@
 "use client";
 import { useSectionDraft } from "./SettingsDrafts";
-import { reportSettingsStep } from "@/lib/client/settingsDraft";
+import { followSaved, reportSettingsStep } from "@/lib/client/settingsDraft";
 import { useEffect, useRef, useState } from "react";
 import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/models/modelLibrary";
 import type { RuntimeInstall } from "@/lib/models/nativeRuntime";
@@ -122,8 +122,13 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const [hasSearched, setHasSearched] = useState(false), [searching, setSearching] = useState(false), [searchError, setSearchError] = useState("");
   const [outcomes, setOutcomes] = useState<Outcome[]>([]), [getOpened, setGetOpened] = useState(view === "get");
   const queryInput = useRef<HTMLInputElement>(null), panel = useRef<HTMLElement>(null), reviewHeading = useRef<HTMLHeadingElement>(null), opener = useRef<HTMLElement | null>(null);
-  const lastExe = useRef(""), kick = useRef<() => void>(() => {});
-  const [mutating, setMutating] = useState(false), [error, setError] = useState<{ text: string; at: Place | "all" } | null>(null), [exe, setExe] = useState(""), [token, setToken] = useState(""), [saved, setSaved] = useState("");
+  const kick = useRef<() => void>(() => {});
+  const [mutating, setMutating] = useState(false), [error, setError] = useState<{ text: string; at: Place | "all" } | null>(null);
+  const [token, setToken] = useState(""), [saved, setSaved] = useState("");
+  // The llama-server path as its field shows it, with the path the server last reported: the field follows that one
+  // (followSaved) until the user types a path of their own, and only a typed path is the unsaved draft.
+  const [runtimePath, setRuntimePath] = useState({ text: "", saved: "" }), exe = runtimePath.text;
+  const setExe = (text: string) => setRuntimePath(field => ({ ...field, text }));
   const searchController = useRef<AbortController | null>(null), repoController = useRef<AbortController | null>(null), callback = useRef(onDownloaded), finished = useRef(new Set<string>());
   const selected = runtimes.find(item => item.id === runtime)!;
   const busy = mutating || searching;
@@ -179,7 +184,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       let delay = 10000;
       try {
         const response = await fetch("/api/model-library", { signal: controller.signal, cache: "no-store" }); const data = await response.json(); if (!response.ok) throw new Error(data.error);
-        setSettings(data.settings); setExe(value => !value || value === lastExe.current ? data.settings.llamaExecutable : value); lastExe.current = data.settings.llamaExecutable; setJobs(data.downloads); setExternal(data.externalModels);
+        setSettings(data.settings); setRuntimePath(field => followSaved(field, data.settings.llamaExecutable));
+        setJobs(data.downloads); setExternal(data.externalModels);
         setError(current => current?.at === "all" ? null : current);
         const ended: Outcome[] = [];
         for (const job of data.downloads as DownloadJob[]) {
@@ -214,7 +220,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       if (data.settings) {
         reportSettingsStep(data); setSettings(data.settings);
         if (body.token || body.removeToken) { setToken(""); setSaved(body.removeToken ? "Token removed." : "Token saved."); }
-        if (body.llamaExecutable) setExe(data.settings.llamaExecutable);
+        if (body.llamaExecutable) setRuntimePath({ text: data.settings.llamaExecutable, saved: data.settings.llamaExecutable });
       }
       if (data.native) setSettings(value => value ? { ...value, native: data.native } : value);
       return data;
@@ -227,7 +233,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   };
   useSectionDraft("local", "Hugging Face token", Boolean(token),
     async () => !busy && Boolean(await post({ action: "settings", token }, "advanced")), () => onView?.("advanced"));
-  useSectionDraft("local", "Local runtime path", Boolean(!managedVllm && settings && settings.llamaExecutable !== exe),
+  useSectionDraft("local", "Local runtime path", Boolean(!managedVllm && settings && exe !== runtimePath.saved),
     async () => !disabled && !busy && Boolean(exe) && Boolean(await post({ action: "settings", llamaExecutable: exe }, "advanced")),
     () => onView?.("advanced"));
   const search = async () => {
