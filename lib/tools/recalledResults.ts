@@ -20,8 +20,11 @@ export const historyLine = (row: { id: string; role: string; name?: string }): s
 /** How the line of a file attached to a message begins, under the message's own text. */
 const ATTACHED = "\n[attachment ";
 /** The line history_recall shows of each file attached to a message: its name and, of a document, its text. */
-export const historyAttachment = (file: { name: string; kind: string; text: string }): string =>
+const historyAttachment = (file: { name: string; kind: string; text: string }): string =>
   `${ATTACHED}${file.name}] ${file.kind === "document" ? file.text : "[image]"}`;
+/** A message as history_recall lists it: its head, its text, and a line for each file attached to it. */
+export const historyEntry = (row: { id: string; role: string; name?: string; content: string },
+  files: readonly { name: string; kind: string; text: string }[]): string => `${historyLine(row)}${row.content}${files.map(historyAttachment).join("")}`;
 /**
  * The heads of the messages in a text history_recall wrote (historyLine): the id, the role and, of a tool result, the
  * tool. A head stands after the blank line between two messages, or at the very beginning of the text. A page can be
