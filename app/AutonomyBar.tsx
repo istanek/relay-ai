@@ -12,22 +12,26 @@ export default function AutonomyBar({ state, busy, onAction }: {
 }) {
   const [confirming, setConfirming] = useState(false);
   if (!state) return null;
-  const used = state.requestsPerHour ? `${state.requestsLastHour} of ${state.requestsPerHour} model requests used in the last hour.`
-    : `${state.requestsLastHour} model requests in the last hour; no hourly limit is set.`;
-  const [headline, detail] = state.paused ? ["Work without you is paused.", "Scheduled tasks and requested runs wait until you resume it."]
-    : state.limitReached ? ["Work without you reached its hourly limit.", "Scheduled tasks wait until the hour has room. The limit is in Settings → Agent."]
-      : ["Work without you is on.", "Scheduled tasks start by themselves."];
-  return <div className="sp-autonomy" role="group" aria-label="Work without you">
+  const used = state.requestsPerHour ? `${state.requestsLastHour} of ${state.requestsPerHour} model requests in the past hour.`
+    : `${state.requestsLastHour} model requests in the past hour. No hourly limit.`;
+  const headline = state.paused ? "Schedules paused" : state.limitReached ? "Hourly limit reached" : "Schedules enabled";
+  return <div className="sp-autonomy" role="group" aria-label="All agents">
     <p role="status" className={state.paused || state.limitReached ? "sp-autonomy-held" : undefined}>
-      <strong>{headline}</strong> {detail} <small>{used}</small></p>
+      <strong>{headline} · All agents</strong>
+      <small>{state.paused ? "Scheduled and requested runs wait until you resume. "
+        : state.limitReached ? "Tasks wait for capacity. Adjust the limit in Settings → Agent. " : ""}{used}</small>
+    </p>
     <div className="sp-task-actions">
-      {state.paused ? <button type="button" disabled={busy} onClick={() => onAction("autonomy_resume")}>Resume</button>
-        : <button type="button" disabled={busy} onClick={() => onAction("autonomy_pause")}>Pause</button>}
       {confirming ? <>
-        <span>Stop every running task and chat, and pause?</span>
-        <button type="button" disabled={busy} onClick={() => { setConfirming(false); onAction("stop_everything"); }}>Confirm stop</button>
+        <span role="alert">Stop all running tasks and chats, then pause scheduling for every agent?</span>
+        <button type="button" className="sp-task-danger" disabled={busy}
+          onClick={() => { setConfirming(false); onAction("stop_everything"); }}>Confirm stop</button>
         <button type="button" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
-      </> : <button type="button" disabled={busy} onClick={() => setConfirming(true)}>Stop everything</button>}
+      </> : <>
+        {state.paused ? <button type="button" disabled={busy} onClick={() => onAction("autonomy_resume")}>Resume all schedules</button>
+          : <button type="button" disabled={busy} onClick={() => onAction("autonomy_pause")}>Pause all schedules</button>}
+        <button type="button" className="sp-task-danger" disabled={busy} onClick={() => setConfirming(true)}>Stop everything</button>
+      </>}
     </div>
   </div>;
 }

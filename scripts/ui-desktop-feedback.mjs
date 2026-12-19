@@ -135,7 +135,9 @@ try {
   assert.ok(catalog.conversations[0].lastRunEnded > 0);
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 480));
-  await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+  // The redesigned header puts the active profile in Chat options.
+  await page.locator(".rs-options summary").click();
+  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
   const save = dialog.getByRole("button", { name: "Save bot", exact: true });
   const assertSaveVisible = async () => {

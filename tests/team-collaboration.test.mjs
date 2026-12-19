@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/agent/runs.ts';
-import { taskContext } from '../lib/team/taskCoordinator.ts';
+import { recordTaskHandoff, taskContext } from '../lib/team/taskCoordinator.ts';
 import { teamActivitySnapshot } from '../lib/team/teamActivitySnapshot.ts';
 import { recordRunContext } from '../lib/agent/runContextEvents.ts';
 import { startRunActivity } from '../lib/agent/runActivity.ts';
@@ -99,6 +99,7 @@ test('actual workers, approval and Stop are shown without converting child compl
   let graph = teamActivitySnapshot(parent.run.id);
   assert.equal(graph.nodes.length, 2); assert.equal(graph.nodes[0].status, 'Coordinating');
   assert.equal(graph.edges[0].from, parent.run.id); assert.equal(graph.edges[0].to, child.run.id);
+  assert.deepEqual(graph.edges[0].signals, [{ id: child.run.id, at: child.run.started }]);
   db().prepare("INSERT INTO task_approvals VALUES (?,?,?,?,?,?,'pending',?,?,NULL,NULL,'')").run('approval', child.run.id, taskContext(child.run.id).taskId, '{}', 'digest', 'binding', Date.now(), Date.now() + 60000);
   graph = teamActivitySnapshot(parent.run.id); assert.equal(graph.nodes[1].status, 'Waiting for your approval');
   db().prepare('UPDATE runs SET cancel_requested=? WHERE id=?').run(Date.now(), child.run.id);
@@ -111,6 +112,7 @@ test('actual workers, approval and Stop are shown without converting child compl
   recordRunContext(parent.run.id, delivery.id, 'delegate_tasks', payload);
   recordRunContext(parent.run.id, delivery.id, 'delegate_tasks', payload);
   graph = teamActivitySnapshot(parent.run.id); assert.equal(graph.edges.filter(edge => edge.label === 'Result delivered').length, 1);
+  assert.deepEqual(graph.edges.find(edge => edge.label === 'Result delivered').signals, [{ id: delivery.id, at: delivery.created }]);
   finishRun(parent.run.id, 'stopped'); graph = teamActivitySnapshot(parent.run.id); assert.equal(graph.running, false); assert.notEqual(graph.phase, 'done');
 });
 
@@ -128,6 +130,24 @@ test('retrieved context points to its recorded author, stores no content, dedupl
   assert.ok(!JSON.stringify(graph).includes('PRIVATE')); assert.ok(!JSON.stringify(db().prepare('SELECT * FROM run_context_events').all()).includes('PRIVATE'));
   db().prepare('DELETE FROM messages WHERE id=?').run(source.id);
   assert.equal(teamActivitySnapshot(receiver.run.id).nodes.length, 1);
+});
+
+test('repeated searches are separate recorded deliveries on one edge, including a search with multiple excerpts', () => {
+  const receiver = begin(setup()), source = createConversation('Source');
+  const matches = ['First', 'Second'].map(text => ({ id: addMessage(source.id, 'assistant', text).id }));
+  const payload = { matches };
+  const delivered = [1000, 2000].map(at => {
+    const delivery = message(receiver, 'session_search', payload);
+    db().prepare('UPDATE messages SET created=? WHERE id=?').run(at, delivery.id);
+    recordRunContext(receiver.run.id, delivery.id, 'session_search', payload);
+    return { id: delivery.id, at };
+  });
+  const before = db().prepare('SELECT total_changes() AS n').get().n;
+  const graph = teamActivitySnapshot(receiver.run.id);
+  assert.equal(graph.edges.length, 1);
+  assert.deepEqual(graph.edges[0].signals, delivered);
+  assert.deepEqual(teamActivitySnapshot(receiver.run.id).edges, graph.edges);
+  assert.equal(db().prepare('SELECT total_changes() AS n').get().n, before);
 });
 
 test('failed tools, unrelated child ids and another run’s delivery cannot create collaboration edges', () => {
@@ -149,6 +169,55 @@ test('Continue excludes previous workers and a recorded speaker transfer updates
   addMessage(next.run.conversation_id, 'assistant', '', { runId: next.run.id, botSnapshot: JSON.stringify({ id: 'mia', name: 'Mia', avatar: 'M', color: '#aa88ff' }) });
   const graph = teamActivitySnapshot(next.run.id);
   assert.equal(graph.nodes.length, 1); assert.equal(graph.nodes[0].bot.name, 'Mia'); assert.match(graph.nodes[0].detail, /Task transferred/);
+  // The Team map shows the original sender without counting a second run.
+  assert.equal(graph.nodes[0].transferredFrom.name, 'Spark');
+  assert.equal(graph.nodes[0].transferredAt, undefined, 'an earlier speaker change alone has no transfer timestamp');
+});
+
+test('a same-run transfer uses the recorded time of the change in ownership', () => {
+  const owner = begin(setup());
+  recordTaskHandoff(owner.run.id, { fromBotId: 'spark', toBotId: 'mia', endpoint: 'test', model: 'fixture' });
+  const event = db().prepare("SELECT created FROM task_events WHERE run_id=? AND type='task_owner_transferred'").get(owner.run.id);
+  const actor = { id: 'mia', name: 'Mia', avatar: 'M', color: '#aa88ff' };
+  addMessage(owner.run.conversation_id, 'assistant', '', { runId: owner.run.id, botSnapshot: JSON.stringify(actor) });
+  const [node] = teamActivitySnapshot(owner.run.id).nodes;
+  assert.equal(node.transferredAt, event.created);
+});
+
+test('ownership follows each recorded handoff before the next reply, including returns and repeated routes', () => {
+  const { run } = begin(setup());
+  const read = () => teamActivitySnapshot(run.id).nodes[0];
+  const transfer = (fromBotId, toBotId) =>
+    recordTaskHandoff(run.id, { fromBotId, toBotId, endpoint: 'test', model: 'fixture' });
+  transfer('spark', 'mia');
+  const first = read();
+  assert.equal(first.bot.id, 'mia');
+  const reply = (id, name) => addMessage(run.conversation_id, 'assistant', '', {
+    runId: run.id, botSnapshot: JSON.stringify({ id, name, avatar: name[0], color: '#aa88ff', instructions: 'PRIVATE' }),
+  });
+  reply('mia', 'Mia at the time');
+  transfer('mia', 'einstein');
+  assert.equal(read().bot.id, 'einstein', 'the last message still belongs to Mia');
+  reply('einstein', 'Einstein at the time');
+  transfer('einstein', 'spark');
+  const returned = read();
+  assert.equal(returned.bot.id, 'spark');
+  assert.equal(returned.transferredFrom.name, 'Einstein at the time');
+  assert.equal(returned.handoffs[1].from.name, 'Mia at the time');
+  assert.equal(returned.handoffs[0].id, first.handoffs[0].id);
+  assert.equal(returned.handoffs.length, 3);
+  transfer('spark', 'mia');
+  const final = read();
+  assert.equal(final.bot.id, 'mia');
+  assert.equal(final.transferredFrom.id, 'spark');
+  assert.deepEqual(final.handoffs.map(({ from, to }) => [from.id, to.id]), [
+    ['spark', 'mia'], ['mia', 'einstein'], ['einstein', 'spark'], ['spark', 'mia'],
+  ]);
+  const events = db().prepare("SELECT sequence,created FROM task_events WHERE run_id=? AND type='task_owner_transferred' ORDER BY sequence").all(run.id);
+  assert.deepEqual(final.handoffs.map(({ id, at }) => [id, at]), events.map(event => [`handoff:${run.id}:${event.sequence}`, event.created]));
+  assert.equal(final.transferredAt, events[3].created);
+  assert.deepEqual(read().handoffs, final.handoffs);
+  assert.ok(!JSON.stringify(final.handoffs).includes('PRIVATE'));
 });
 
 // What a delegated run may do in the working folder is recorded when it is delegated (lib/team/delegation.ts). The

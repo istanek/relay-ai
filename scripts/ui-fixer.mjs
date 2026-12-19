@@ -93,11 +93,13 @@ const folder = () => settings().getByRole("textbox", { name: "Read-only folder 1
 const addFolder = () => settings().getByRole("button", { name: "Add folder", exact: true });
 const fixerTab = () => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Fixer", exact: true });
 async function selectFixer() {
-  await page.getByRole("button", { name: "Your team", exact: true }).click();
+  // The new sidebar selects an agent. Chat options opens the current agent's settings.
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
   await fixerTab().click();
 }
 async function openSettings() {
-  await page.getByRole("button", { name: "Bot settings", exact: true }).click(); await settings().waitFor();
+  await page.getByLabel("Chat options", { exact: true }).click();
+  await page.getByRole("button", { name: "Agent settings", exact: true }).click(); await settings().waitFor();
   await settings().getByRole("tab", { name: "Tools & access", exact: true }).click();
   await repair().scrollIntoViewIfNeeded();
 }
@@ -180,12 +182,18 @@ try {
   proof.savedAccess = { repairSettingAndFolderPersistAfterReload: true, protectedModeCannotBeRemoved: true };
 
   const remove = settings().getByRole("button", { name: "Remove read-only folder 1", exact: true });
-  await remove.focus();
-  const appearance = await remove.evaluate(element => {
+  // The unframed remove icon now gains the shared focus ring when reached by keyboard.
+  const appearance = () => remove.evaluate(element => {
     const style = getComputedStyle(element);
     return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, background: style.backgroundColor, outline: style.outlineStyle, svg: Boolean(element.querySelector("svg")) };
   });
-  assert.deepEqual(appearance, { border: "0px", radius: "0px", background: "rgba(0, 0, 0, 0)", outline: "none", svg: true });
+  const icon = { border: "0px", radius: "0px", background: "rgba(0, 0, 0, 0)", outline: "none", svg: true };
+  await folder().focus();
+  assert.deepEqual(await appearance(), icon);
+  await page.keyboard.press("Tab");
+  assert.ok(await remove.evaluate(element => element.matches(":focus-visible")));
+  assert.deepEqual(await appearance(), { ...icon, outline: "solid" });
+  assert.equal(await remove.evaluate(element => getComputedStyle(element).outlineWidth), "2px");
   for (const theme of ["dark", "light"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await capture(`settings-${theme}.png`);
@@ -222,10 +230,14 @@ try {
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   const card = page.getByRole("region", { name: "Approval required", exact: true });
   for (let index = 1; index <= 2; index++) {
-    await card.getByText(fixtureCommand(index), { exact: true }).waitFor();
+    // The new approval shows the command in both the announcement and the full review.
+    await card.getByRole("alert").getByText(fixtureCommand(index), { exact: true }).waitFor();
+    await card.getByRole("region", { name: "Review this action" }).getByText(fixtureCommand(index), { exact: true }).waitFor();
     assert.equal(await card.getByText("Approval required even in Auto mode", { exact: true }).count(), 1);
     assert.match(await card.innerText(), /computer access settings.*every repair command or installation, even in Auto mode/);
     assert.equal(await card.getByRole("button", { name: "Approve and stop asking", exact: true }).count(), 0);
+    assert.equal(await card.getByText("Change approvals for all agents…", { exact: true }).count(), 0);
+    assert.equal(await card.getByRole("button", { name: /Auto/, includeHidden: true }).count(), 0);
     if (index === 1) await capture("repair-approval.png");
     await card.getByRole("button", { name: "Approve once", exact: true }).click();
   }

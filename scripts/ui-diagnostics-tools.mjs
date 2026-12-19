@@ -1,4 +1,5 @@
 import "../tests/register.mjs";
+import { configureBot, selectBot } from "./bot-menu-driver.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -120,16 +121,15 @@ try {
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
 
   // The receipt: the model's own generation rate beside the whole-run figure, which also counts tools.
-  await page.locator(`[data-conversation-id="${speedChat}"] > button`).click();
+  await page.locator(`[data-conversation-id="${speedChat}"] > button[data-navigate]`).click();
   await page.locator("summary", { hasText: "Run details" }).first().click();
   const receipt = await page.locator(".sp-stats").first().innerText();
   assert.match(receipt, /42\.5 tok\/s generation · 26\.7 tok\/s overall · 30\.0s/);
   await capture("receipt.png");
 
   // Bot settings: Elon ships with a limited toolset, edited by group.
-  await page.getByRole("button", { name: /^Choose bot:/ }).click();
-  await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Elon", exact: true }).click();
-  await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+  await selectBot(page, "Elon");
+  await configureBot(page, "Elon");
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
   await dialog.getByRole("tab", { name: "Tools & access", exact: true }).click();
   const limit = dialog.getByRole("checkbox", { name: "Limit this bot to selected tool groups", exact: true });
@@ -166,6 +166,8 @@ try {
   assert.equal(await localCard.getByRole("combobox", { name: "Server context window", exact: true }).inputValue(), String(minimum));
   await localCard.getByText(`which asks for 8,192 tokens, below the ${raised[1]} the agent's tools and a short reply need, so the window is ${raised[1]}`, { exact: false }).waitFor();
   await localCard.scrollIntoViewIfNeeded(); await capture("local-window-raised.png");
+  // A changed global field exposes Save settings. The inherited context window stays untouched.
+  await localCard.getByRole("textbox", { name: "Name", exact: true }).fill("Fixture local server");
   const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Save settings", exact: true }).click();
   assert.equal((await saved).status(), 200, "a small LLAMA_MAX_CTX no longer fails every settings save");

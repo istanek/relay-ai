@@ -135,7 +135,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
       <li>The server context window is how much text the model reads at once. A change applies at the next Load or Reload.</li>
       <li>GGUF models run in this app. Safetensors need a separate server, such as vLLM.</li>
     </ul></div>
-    <label className="sp-check-field"><input type="checkbox" checked={autoRestore === true} disabled={autoRestore === null || startupSaving} onChange={event => void saveStartup(event.target.checked)} /><span>Load the last local model when Relay AI starts</span></label>
+    {current !== "get" && <label className="sp-check-field"><input type="checkbox" checked={autoRestore === true} disabled={autoRestore === null || startupSaving} onChange={event => void saveStartup(event.target.checked)} /><span>Load the last local model when Relay AI starts</span></label>}
     {startupError && <p className="sp-modal-warn" role="alert">{startupError}</p>}
     <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
       <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
@@ -164,6 +164,9 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
           libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
       </>}
     </section>
+    {current === "get" && <p className="sp-modal-note">
+      Download saves the files. Load starts the model and selects it for {botName} and as the shared default.
+    </p>}
     <ModelLibrary view={current} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
       loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
   </div>;

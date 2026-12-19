@@ -5,6 +5,22 @@ import { portableJson, type PortableConfig } from "./portableTypes";
 import { normalizePortableConnectionImport } from "@/lib/integrations/portableConnectionImport";
 
 type ConnectionTest = { status: string; message: string; model: string; latencyMs: number };
+type SetupStep = "choose" | "saved" | "import" | "manual";
+
+function ConnectionChoices({ stored, locked, choose }: { stored: boolean; locked: boolean; choose(step: SetupStep): void }) {
+  return <div className="pf-choices">
+    {stored && <button type="button" onClick={() => choose("saved")}>
+      <strong>{locked ? "Unlock connection" : "Manage saved key"}</strong>
+      <span>{locked ? "Use the password from your export." : "Lock or remove the saved connection."}</span>
+    </button>}
+    <button type="button" onClick={() => choose("import")}>
+      <strong>Import connection from Relay AI</strong><span>Use an encrypted file and its password.</span>
+    </button>
+    <button type="button" onClick={() => choose("manual")}>
+      <strong>Connect manually</strong><span>Set the server, model and optional API key.</span>
+    </button>
+  </div>;
+}
 
 export default function PortableSettings({ config, onSaved, onClose }: {
   config: PortableConfig; onSaved: (value: PortableConfig) => void; onClose: () => void;
@@ -29,6 +45,9 @@ export default function PortableSettings({ config, onSaved, onClose }: {
   const [importPassword, setImportPassword] = useState("");
   const [unlockPassword, setUnlockPassword] = useState("");
   const [testing, setTesting] = useState(false);
+  const [step, setStep] = useState<SetupStep>(config.vault?.locked ? "saved" : config.configured ? "manual" : "choose");
+  const [forget, setForget] = useState(false);
+  const [discard, setDiscard] = useState<"close" | "choose" | null>(null);
   const [testResult, setTestResult] = useState<ConnectionTest | null>(null);
   const clearTest = useCallback(() => {
     testRevision.current += 1;
@@ -46,6 +65,20 @@ export default function PortableSettings({ config, onSaved, onClose }: {
   const connectionChanged = keyChanged || connection.baseUrl !== config.connection.baseUrl
     || connection.model !== config.connection.model || connection.type !== config.connection.type
     || connection.label !== config.connection.label;
+  const dirty = step === "manual" && (connectionChanged || commands !== config.bot.computerAccess.commands
+    || JSON.stringify(folders) !== JSON.stringify(config.bot.computerAccess.readFolders));
+  const changeStep = (next: SetupStep) => {
+    if (busy || picking) return;
+    if (dirty) { setDiscard("choose"); return; }
+    setError(""); setForget(false); setImportPassword(""); setUnlockPassword("");
+    setStep(next); clearTest();
+    requestAnimationFrame(() => { heading.current?.focus(); dialog.current?.querySelector(".pf-settings-body")?.scrollTo(0, 0); });
+  };
+  const close = () => {
+    if (busy || picking) return;
+    if (dirty) setDiscard("close");
+    else onClose();
+  };
   const testDisabledReason = config.vault?.locked ? "Unlock the saved connection first."
     : connectionChanged ? "Save your connection changes before testing."
     : config.requiresKey && !config.connection.hasKey ? "Import the encrypted connection or save its API key before testing."
@@ -83,7 +116,7 @@ export default function PortableSettings({ config, onSaved, onClose }: {
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || picking || testController.current) return;
+    if (busy || picking || testController.current || step !== "manual") return;
     clearTest();
     setBusy(true); setError("");
     try {
@@ -129,31 +162,38 @@ export default function PortableSettings({ config, onSaved, onClose }: {
     finally { setPicking(false); }
   };
   return <dialog ref={dialog} className="pf-settings" aria-labelledby="portable-settings-title"
-    onCancel={event => { event.preventDefault(); if (!busy && !picking) onClose(); }}>
+    onCancel={event => { event.preventDefault(); if (discard) setDiscard(null); else close(); }}>
     <form onSubmit={event => void save(event)}>
-      <header><div><span className="pf-eyebrow">PORTABLE SETUP</span><h2 id="portable-settings-title" ref={heading} tabIndex={-1}>Connection & access</h2></div>
-        <button type="button" className="pf-icon-button pf-close" aria-label="Close settings" disabled={busy || picking} onClick={onClose}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m6 6 12 12M18 6 6 18" /></svg></button></header>
+      <header><h2 id="portable-settings-title" ref={heading} tabIndex={-1}>Connection & access</h2>
+        <button type="button" className="pf-icon-button pf-close" aria-label="Close settings" disabled={busy || picking} onClick={close}>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
       <div className="pf-settings-body">
-        {config.vault?.stored && <fieldset disabled={busy || picking || testing} className="pf-vault">
+        {step === "choose" && <ConnectionChoices stored={config.vault?.stored} locked={config.vault?.locked} choose={changeStep} />}
+        {step === "saved" && config.vault?.stored && <fieldset disabled={busy || picking || testing} className="pf-vault">
           <legend>Saved encrypted connection</legend>
           {config.connection.label && <p>{config.connection.label}</p>}
           {config.vault.locked ? <>
             <p className="pf-note">Unlock the connection exported from Relay AI to use the same API key.</p>
             <label>Connection password<input type="password" autoComplete="current-password" value={unlockPassword} maxLength={1024}
-              onChange={event => setUnlockPassword(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (unlockPassword) void vaultAction("unlock"); } }} /></label>
+              onChange={event => setUnlockPassword(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); if (unlockPassword) void vaultAction("unlock"); } }} /></label>
             <button type="button" className="pf-primary" disabled={!unlockPassword} onClick={() => void vaultAction("unlock")}>{busy ? "Unlocking." : "Unlock connection"}</button>
           </> : <>
             <p className="pf-note">Your saved key is unlocked for this launch. You can lock it now; closing Fixer also locks it.</p>
             <button type="button" onClick={() => void vaultAction("lock")}>Lock connection</button>
           </>}
-          <button type="button" className="pf-text-button pf-forget" onClick={() => void vaultAction("forget")}>Forget saved key</button>
-          <p className="pf-note">Forget clears Fixer’s saved connection. Encrypted export files remain. It does not revoke the API key with your provider. Import the original encrypted export to restore it.</p>
+          {forget ? <div role="group" aria-label="Forget saved key">
+            <p className="pf-note">This removes the saved connection from Fixer. Your encrypted exports and provider key remain valid.</p>
+            <button type="button" onClick={() => setForget(false)}>Keep key</button>
+            <button type="button" className="pf-text-button pf-forget" onClick={() => void vaultAction("forget")}>Forget saved key</button>
+          </div> : <button type="button" className="pf-text-button pf-forget" onClick={() => setForget(true)}>Forget saved key…</button>}
         </fieldset>}
-        <details className="pf-import" open={!config.configured && !config.vault?.stored}>
-          <summary>Import connection from Relay AI</summary>
+        {step === "import" && <div className="pf-import">
           <fieldset disabled={busy || picking || testing}>
-            <p className="pf-note">Choose <strong>Fixer connection.json</strong> from your exported Fixer folder. You can also use Relay AI → Settings → Connections → Portable Fixer → Export connection only. The app manifest does not contain an encrypted key.</p>
-            <p className="pf-note">For an older export, you can import <code>profile/portable.json</code> from a copy where the saved key has not been forgotten.</p>
+            <legend>Import connection from Relay AI</legend>
+            <p className="pf-note">Choose <strong>spark-portable-connection.json</strong> from your downloads
+              or <strong>Fixer connection.json</strong> from your exported Fixer folder.</p>
             <input ref={importInput} type="file" accept=".json,application/json" className="pf-file-input" aria-label="Encrypted connection file" onChange={async event => {
               const file = event.target.files?.[0]; event.target.value = "";
               const revision = ++fileRevision.current;
@@ -171,12 +211,17 @@ export default function PortableSettings({ config, onSaved, onClose }: {
             {fileName && <p className="pf-note" role="status">{fileName}</p>}
             {envelope !== null && <>
               <label>Import password<input type="password" autoComplete="current-password" value={importPassword} maxLength={1024} onChange={event => setImportPassword(event.target.value)}
-                onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (importPassword) void vaultAction("import"); } }} /></label>
+                onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); if (importPassword) void vaultAction("import"); } }} /></label>
               <button type="button" disabled={!importPassword} onClick={() => void vaultAction("import")}>{busy ? "Importing connection." : "Import and unlock"}</button>
             </>}
             <p className="pf-note">The encrypted key stays in this portable folder. The password is not saved. Import replaces the connection; save any computer-access changes separately.</p>
+            <details><summary>Where do I find my file?</summary>
+              <p className="pf-note">In Relay AI, open Settings → Import &amp; export → Portable Fixer → Export connection only.</p>
+              <p className="pf-note">For older exports, use <code>profile/portable.json</code> from a copy that still holds your saved key.</p>
+            </details>
           </fieldset>
-        </details>
+        </div>}
+        {step === "manual" && <>
         <fieldset disabled={busy || picking} onChangeCapture={clearTest}>
           <legend>Model connection</legend>
           <button type="button" className="pf-preset" onClick={() => {
@@ -185,7 +230,6 @@ export default function PortableSettings({ config, onSaved, onClose }: {
             if (connection.baseUrl !== baseUrl || connection.type !== "openai") { setApiKey(""); setKeyChanged(true); }
             setConnection(current => ({ ...current, baseUrl, type: "openai", label: "NVIDIA Inference" }));
           }}>Use NVIDIA Inference</button>
-          <p className="pf-note">Use the NVIDIA preset or enter your own server address. To reuse your saved Relay AI key, import its encrypted connection above.</p>
           <label>API format<select value={connection.type} onChange={event => { setConnection(current => ({ ...current, type: event.target.value as PortableConfig["connection"]["type"], label: undefined })); setApiKey(""); setKeyChanged(true); }}>
             <option value="openai">OpenAI-compatible</option><option value="ollama">Ollama</option><option value="anthropic">Anthropic</option>
           </select></label>
@@ -195,7 +239,7 @@ export default function PortableSettings({ config, onSaved, onClose }: {
           <label>API key <span className="pf-muted">(if required)</span><input type="password" value={apiKey} autoComplete="new-password" spellCheck={false}
             placeholder={connection.hasKey && !keyChanged ? "Key available for this app session" : "Enter a key for this app session"}
             onChange={event => { setApiKey(event.target.value); setKeyChanged(true); }} /></label>
-          <p className="pf-note">A manually entered key stays in memory until the app closes. Import an encrypted connection above to keep the saved Relay AI key for future launches.</p>
+          <p className="pf-note">A manually entered key stays in memory until you close Fixer.</p>
           {connection.hasKey && !keyChanged && <button type="button" className="pf-text-button" onClick={() => { clearTest(); setApiKey(""); setKeyChanged(true); }}>{config.vault?.stored ? "Clear key and saved connection on save" : "Clear session key"}</button>}
           {config.vault?.stored && <p className="pf-note">Changing the server, model or key removes the saved encrypted connection when you save. Import it again to restore it.</p>}
           <div className="pf-connection-test">
@@ -219,9 +263,28 @@ export default function PortableSettings({ config, onSaved, onClose }: {
           <button type="button" disabled={folders.length >= 8 || folders.some(folder => !folder.trim())} onClick={() => void addFolder()}>{picking ? "Choosing folder…" : "Add folder"}</button>
           <p className="pf-note">{manual ? "No desktop picker is available. Enter an absolute local path. " : ""}Up to eight folders. Access changes only when you save. Folder access and repair permission reset when the portable app closes.</p>
         </fieldset>
-        {error && <p className="pf-error" role="alert">{error}</p>}
+        </>}
       </div>
-      <footer><button type="button" disabled={busy || picking} onClick={onClose}>Cancel</button><button className="pf-primary" type="submit" disabled={busy || picking || testing}>{busy ? "Saving…" : "Save settings"}</button></footer>
+      {error && <p className="pf-error" role="alert">{error}</p>}
+      <footer>
+        {discard && dirty ? <>
+          <span role="alert">Discard changes?</span>
+          <button type="button" disabled={busy || picking} onClick={() => {
+            if (discard === "close") { onClose(); return; }
+            setConnection(config.connection); setApiKey(""); setKeyChanged(false);
+            setCommands(config.bot.computerAccess.commands); setFolders(config.bot.computerAccess.readFolders);
+            setDiscard(null); setStep("choose"); setError(""); clearTest(); heading.current?.focus();
+          }}>Discard</button>
+          <button type="button" onClick={() => setDiscard(null)}>Keep editing</button>
+        </> : <>
+          {step !== "choose" && <button type="button" className="pf-text-button" disabled={busy || picking}
+            onClick={() => changeStep("choose")}>{config.configured || step === "saved" ? "Other options" : "Back"}</button>}
+          <button type="button" disabled={busy || picking} onClick={close}>Cancel</button>
+        </>}
+        {step === "manual" && <button className="pf-primary" type="submit" disabled={busy || picking || testing}>
+          {busy ? "Saving…" : "Save settings"}
+        </button>}
+      </footer>
     </form>
   </dialog>;
 }

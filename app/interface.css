@@ -1,68 +1,43 @@
-/* Shared light/dark tokens and the conversation-first desktop layout. */
+/* Theme values live together for explicit and system modes. */
 :root {
   color-scheme: light;
-  --sp-bg: #f5f5f8; --sp-surface: #fff; --sp-inset: #f8f8fb;
-  --sp-ink: #23232e; --sp-muted: #676879; --sp-faint: #767787;
-  --sp-line: #d2cfdd; --sp-line-strong: #b8b3ca;
-  --sp-accent: #7552dd; --sp-accent-hover: #6140c6; --sp-selected: #f0ebfc;
-  --sp-said: #f4f3f7; --sp-lift: 0 12px 36px #25203918;
-  --sp-warning: #8f5500; --sp-warning-bg: #fcf5e8;
-  /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
-  --sp-code-ink: #b3470a;
-  --sp-danger: #b03636; --sp-danger-bg: #fceeee;
-  --sp-selection-bg: #5b3cba; --sp-selection-ink: #fff;
-  --sp-success: #167447; --sp-success-bg: #def4e7;
-  /* Light appearance: the RTX Spark key-visual backdrop behind frosted layout panes. */
-  --sp-wallpaper: url("/backgrounds/spark-light.webp");
-  --sp-pane: rgb(255 255 255 / .5); --sp-pane-side: rgb(246 246 250 / .52); --sp-panel: transparent;
+  --sp-bg: light-dark(#fcfbf7, #191b1a);
+  --sp-surface: light-dark(#fffefa, #222523);
+  --sp-inset: light-dark(#f4f3ed, #292d2a);
+  --sp-pane-side: light-dark(#f1f0ea, #151715);
+  --sp-ink: light-dark(#212522, #f0efe9);
+  --sp-muted: light-dark(#555e5a, #bdc3bd);
+  --sp-faint: light-dark(#606863, #abb2ab);
+  --sp-line: light-dark(#dedfd7, #383e39);
+  --sp-line-strong: light-dark(#bfc4b9, #575e59);
+  --sp-accent: light-dark(#af3e20, #ff9876);
+  --sp-accent-hover: light-dark(#903219, #ffb096);
+  --sp-on-accent: light-dark(white, #241913);
+  --sp-selected: light-dark(#f2e4da, #432e26);
+  --sp-said: light-dark(#eeefe8, #292e2a);
+  --sp-lift: 0 12px 32px light-dark(#21252217, #0005);
+  --sp-warning: light-dark(#86530c, #f6c784);
+  --sp-warning-bg: light-dark(#fff0d6, #382d1a);
+  --sp-code-ink: light-dark(#983620, #ffa689);
+  --sp-danger: light-dark(#a33030, #ffaaa3);
+  --sp-danger-bg: light-dark(#f9e6e3, #402322);
+  --sp-success: light-dark(#22604e, #8bdbb7);
+  --sp-success-bg: light-dark(#dfefe7, #143529);
+  --sp-selection-bg: var(--sp-accent);
+  --sp-selection-ink: var(--sp-on-accent);
+  --sp-wallpaper: none;
+  --sp-pane: var(--sp-bg);
+  --sp-panel: var(--sp-bg);
 }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --sp-bg: #131418; --sp-surface: #1a1b20; --sp-inset: #222329;
-  --sp-ink: #eeeef3; --sp-muted: #b1b0c0; --sp-faint: #9594a6;
-  --sp-line: #30313c; --sp-line-strong: #414250;
-  --sp-accent: #b49aff; --sp-accent-hover: #c7b3ff; --sp-selected: #30273f;
-  --sp-said: #27272f; --sp-lift: 0 16px 40px #0005;
-  --sp-warning: #f3c16c; --sp-warning-bg: #342d22;
-  /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
-  --sp-code-ink: #e8912d;
-  --sp-danger: #ffaaaa; --sp-danger-bg: #3a252b;
-  --sp-selection-bg: #bea5ff; --sp-selection-ink: #171021;
-  --sp-success: #78dfa9; --sp-success-bg: #153d2b;
-  --sp-wallpaper: none; --sp-pane: var(--sp-surface); --sp-pane-side: var(--sp-bg); --sp-panel: var(--sp-surface);
-}
-/* Black: a true black background with neutral greys, for OLED screens and anyone who finds the dark theme too purple. */
+:root[data-theme="dark"], :root[data-theme="black"] { color-scheme: dark; }
+:root[data-theme="system"] { color-scheme: light dark; }
 :root[data-theme="black"] {
-  color-scheme: dark;
-  --sp-bg: #000000; --sp-surface: #0a0a0a; --sp-inset: #141414;
-  --sp-ink: #f2f2f2; --sp-muted: #a8a8a8; --sp-faint: #8c8c8c;
-  --sp-line: #262626; --sp-line-strong: #3a3a3a;
-  --sp-accent: #b49aff; --sp-accent-hover: #c7b3ff; --sp-selected: #1c1c1c;
-  --sp-said: #171717; --sp-lift: 0 16px 40px #000a;
-  --sp-warning: #f3c16c; --sp-warning-bg: #2a2418;
-  /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
-  --sp-code-ink: #e8912d;
-  --sp-danger: #ffaaaa; --sp-danger-bg: #2e1a1c;
-  --sp-selection-bg: #bea5ff; --sp-selection-ink: #120d1a;
-  --sp-success: #78dfa9; --sp-success-bg: #10301f;
-  --sp-wallpaper: none; --sp-pane: var(--sp-surface); --sp-pane-side: var(--sp-bg); --sp-panel: var(--sp-surface);
-}
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="system"] {
-    color-scheme: dark;
-    --sp-bg: #131418; --sp-surface: #1a1b20; --sp-inset: #222329;
-    --sp-ink: #eeeef3; --sp-muted: #b1b0c0; --sp-faint: #9594a6;
-    --sp-line: #30313c; --sp-line-strong: #414250;
-    --sp-accent: #b49aff; --sp-accent-hover: #c7b3ff; --sp-selected: #30273f;
-    --sp-said: #27272f; --sp-lift: 0 16px 40px #0005;
-    --sp-warning: #f3c16c; --sp-warning-bg: #342d22;
-    /* Inline code in an answer: a file name or an identifier, tinted so that it stands out from the prose. */
-    --sp-code-ink: #e8912d;
-    --sp-danger: #ffaaaa; --sp-danger-bg: #3a252b;
-    --sp-selection-bg: #bea5ff; --sp-selection-ink: #171021;
-    --sp-success: #78dfa9; --sp-success-bg: #153d2b;
-    --sp-wallpaper: none; --sp-pane: var(--sp-surface); --sp-pane-side: var(--sp-bg); --sp-panel: var(--sp-surface);
-  }
+  --sp-bg: #000;
+  --sp-surface: #0e0e0e;
+  --sp-inset: #181818;
+  --sp-pane-side: #080808;
+  --sp-said: #202020;
+  --sp-line: #303030;
 }
 html, body { background: var(--sp-surface); color: var(--sp-ink); color-scheme: inherit; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -76,7 +51,7 @@ button { touch-action: manipulation; }
 input, select, textarea { accent-color: var(--sp-accent); }
 ::selection { background: var(--sp-selection-bg); color: var(--sp-selection-ink); text-shadow: none; }
 * { scrollbar-width: thin; scrollbar-color: var(--sp-line-strong) transparent; }
-.sp-shell { --sp-sidebar-size: min(var(--sp-sidebar-width, 224px), 50%); display: grid; grid-template-columns: var(--sp-sidebar-size) minmax(0, 1fr); grid-template-rows: 78px minmax(0, 1fr); font-size: 14px; background: var(--sp-surface) var(--sp-wallpaper) center / cover no-repeat; }
+.sp-shell { --sp-sidebar-size: min(var(--sp-sidebar-width, 222px), 50%); display: grid; grid-template-columns: var(--sp-sidebar-size) minmax(0, 1fr); grid-template-rows: 78px minmax(0, 1fr); font-size: 14px; background: var(--sp-surface) var(--sp-wallpaper) center / cover no-repeat; }
 .sp-shell::before { display: none; }
 .sp-sidebar-resizer { position: absolute; top: 0; bottom: 0; left: var(--sp-sidebar-size); width: 10px; transform: translateX(-50%); cursor: col-resize; touch-action: none; z-index: 10; outline: none; }
 .sp-sidebar-resizer::after { content: ""; position: absolute; inset: 0 4px; background: transparent; transition: background .12s; }
@@ -146,14 +121,14 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-file-preview-heading strong { min-width: 0; overflow-wrap: anywhere; }
 .sp-file-preview-heading button { flex-shrink: 0; }
 .sp-chat-reviewing.sp-review-stacked { flex-direction: column; }
-.sp-review-stacked > .sp-review-pane { width: 100%; height: 50%; }
+.sp-review-stacked > .sp-review-pane { width: 100%; height: 100%; }
 .sp-review-stacked > .sp-review-resizer { display: none; }
 .sp-review-stacked .sp-code-review { border-top: 1px solid var(--sp-line-strong); }
 .sp-review-stacked .sp-review-header { padding-block: 10px; }
 @media (max-width: 940px) {
   .sp-chat-reviewing { flex-direction: column; }
   .sp-chat-reviewing > .sp-panel { flex: 1; }
-  .sp-review-pane { width: 100%; height: 50%; }
+  .sp-review-pane { width: 100%; height: 100%; }
   .sp-review-resizer { display: none; }
   .sp-code-review { border-top: 1px solid var(--sp-line-strong); }
   .sp-review-header { padding-block: 10px; }
@@ -648,7 +623,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-approval-commands code { overflow-wrap: anywhere; }
 .sp-tool-approval footer { justify-content: flex-end; margin-top: 12px; position: sticky; bottom: -14px; padding: 10px 0 4px; background: var(--sp-surface); }
 .sp-tool-approval button { border: 1px solid var(--sp-line-strong); border-radius: 8px; padding: 8px 12px; background: var(--sp-surface); color: var(--sp-ink); cursor: pointer; }
-.sp-tool-approval .sp-approve-once { background: #7552dd; border-color: #7552dd; color: white; }
+.sp-tool-approval .sp-approve-once { background: var(--sp-accent); border-color: var(--sp-accent); color: var(--sp-on-accent); }
 .sp-tool-approval button:disabled { opacity: .55; cursor: wait; }
 .sp-code-editor { flex: 1; min-height: 160px; resize: none; width: 100%; border: none; border-radius: 0; padding: 20px 24px; font: 13px/1.65 Consolas, monospace; tab-size: 2; white-space: pre; overflow: auto; background: var(--sp-inset); color: var(--sp-ink); outline-offset: -2px; }
 .sp-review-notice button { margin-left: 6px; padding: 5px 8px; border: 1px solid var(--sp-line-strong); border-radius: 6px; color: var(--sp-ink); background: var(--sp-surface); }

@@ -1,4 +1,5 @@
 "use client";
+import { useSectionDraft } from "./SettingsDrafts";
 import { useEffect, useRef, useState } from "react";
 import type { LocalModelsPageProps, LocalView } from "./LocalModelsPage";
 import type { VllmModel, VllmSettings } from "@/lib/models/vllmTypes";
@@ -51,12 +52,21 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
     } catch (caught) { setError((caught as Error).message); return false; } finally { setSaving(false); }
   };
   const change = <K extends keyof VllmSettings>(key: K, value: VllmSettings[K]) => { if (config) setConfig({ ...config, [key]: value }); setNotice(""); };
+  const entryDirty = Boolean(entry.name || entry.source || entry.toolParser || entry.reasoningParser || !entry.textOnly);
   const add = async () => {
-    if (!config) return;
-    if (await save({ ...config, models: [...config.models, { ...entry, id: crypto.randomUUID() }] })) {
-      setEntry({ name: "", source: "", toolParser: "", reasoningParser: "", textOnly: true }); onView("installed");
+    if (!config || locked || !entry.name || !entry.source) {
+      setError("Enter a model name and checkpoint location, then save when the server is idle.");
+      return false;
     }
+    const ok = await save({ ...config, models: [...config.models, { ...entry, id: crypto.randomUUID() }] });
+    if (ok) {
+      setEntry({ name: "", source: "", toolParser: "", reasoningParser: "", textOnly: true });
+      onView("installed");
+    }
+    return ok;
   };
+  useSectionDraft("local", "vLLM settings", dirty && !entryDirty, async () => Boolean(config && !locked && await save(config)), () => onView("advanced"));
+  useSectionDraft("local", "vLLM model and settings", entryDirty, add, () => onView("get"));
   const status = server?.loading ? `Loading ${server.loading}…` : server?.running ? `Serving ${server.model}` : "No model running";
   const progress = server?.loading ? vllmStartupProgress(logs) : '';
   return <div className={`sp-lm ${styles.root}`}>
@@ -117,7 +127,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
           <button disabled={changing || running || dirty || !config.python || Boolean(server?.occupied && !server.ours)} onClick={() => {
             const found = models.find(m => m.file === model.id); if (found) onLoad(found); else { setError("Refresh models before loading."); onRefresh(); }
           }}>{server?.ours && server.model === model.name ? "Reload" : model.source.startsWith("/") ? "Load" : "Download / Load"}</button>
-          <button disabled={locked || dirty} onClick={() => void save({ ...config, models: config.models.filter(m => m.id !== model.id) })}>Remove entry</button>
+          <button disabled={locked || dirty} onClick={() => void save({ ...config, models: config.models.filter(m => m.id !== model.id) })}>Remove entry (keep files)</button>
         </div></div>
         <p className={styles.path}>{model.source}</p>
         <p>{model.toolParser ? `Tools: ${model.toolParser}` : "No tool parser configured"}{model.reasoningParser ? ` · Reasoning: ${model.reasoningParser}` : ""}{model.textOnly ? " · Text only" : ""}</p>

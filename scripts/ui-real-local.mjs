@@ -76,7 +76,9 @@ try {
     const bot = savedBots.find(bot => bot.id === actual.conversation.bot_id);
     await page.getByRole("button", { name: /^Choose bot:/ }).click();
     await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true }).click();
-    await page.locator(`[data-conversation-id="${actual.conversation.id}"] > button`).click();
+    // History rows now have separate navigation and action buttons.
+    const actualRow = page.locator(`[data-conversation-id="${actual.conversation.id}"]`);
+    await actualRow.locator(".sp-rail-item").click();
     await page.locator(".sp-agent-plan").waitFor();
     assert.ok(await page.locator(".sp-turn").count());
     await capture("real-model-plan-before-delete.png");
@@ -84,7 +86,13 @@ try {
     const receipt = JSON.parse(actual.runs.at(-1).receipt || "{}");
     const generatedCode = receipt.changes?.find(change => /\.(?:html?|js|ts|css)$/i.test(change.path));
     if (generatedCode) {
-      await page.getByRole("button", { name: `Review ${generatedCode.path}`, exact: true }).click();
+      // Only the first output is expanded. Reveal the matching group for a secondary file.
+      const file = page.locator(".sp-result-files").getByRole("button", {
+        name: `Review ${generatedCode.path}`, exact: true, includeHidden: true
+      }).last();
+      await file.waitFor({ state: "attached" });
+      if (!await file.isVisible()) await file.locator("xpath=ancestor::details[1]/summary").click();
+      await file.click();
       await page.getByRole("complementary", { name: "Code review", exact: true }).getByRole("button", { name: "Current file", exact: true }).click();
       const content = page.getByRole("region", { name: "Code content", exact: true }); await content.waitFor();
       assert.ok((await content.innerText()).length > 100, "The real generated artifact must load through the file API");
@@ -93,11 +101,13 @@ try {
     }
     const prose = page.locator(".sp-code").filter({ has: page.getByRole("button", { name: "Copy text", exact: true }) });
     if (await prose.count()) { assert.equal(await prose.getByRole("button", { name: "Open code review", exact: true }).count(), 0); proof.checks.actualResponseProseCopyOnly = true; }
-    await page.locator(`[data-conversation-id="${actual.conversation.id}"]`).getByRole("button", { name: `Delete ${actual.conversation.title}`, exact: true }).click();
+    await actualRow.getByRole("button", { name: `Actions for ${actual.conversation.title}`, exact: true }).click();
+    await actualRow.getByRole("button", { name: `Delete ${actual.conversation.title}`, exact: true }).click();
     // Deleted after ten seconds of Undo (lib/storage/undoableDelete.ts); Delete now sends it at once.
     await page.getByRole("button", { name: "Delete now", exact: true }).click();
     for (let tries = 0; tries < 50 && (await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status !== 404; tries++) await page.waitForTimeout(100);
-    await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
+    // The new empty chat reports the state of this deliberately offline model endpoint.
+    await page.locator(".sp-chat-empty").getByRole("heading", { name: "Connection unavailable", exact: true }).waitFor();
     assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
     assert.equal((await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status, 404);
     proof.checks.actualModelPlanDelete = true;
@@ -122,8 +132,11 @@ try {
   await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: firstBot.name, exact: true }).click();
   const created = await fetch(base + "/api/conversations", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ title: "Actual local deletion check", bot_id: firstBot.id }) });
   assert.equal(created.status, 200); const { conversation } = await created.json();
-  await page.reload(); await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
-  await page.getByRole("button", { name: "Delete Actual local deletion check", exact: true }).click();
+  await page.reload();
+  const localRow = page.locator(`[data-conversation-id="${conversation.id}"]`);
+  await localRow.locator(".sp-rail-item").click();
+  await localRow.getByRole("button", { name: "Actions for Actual local deletion check", exact: true }).click();
+  await localRow.getByRole("button", { name: "Delete Actual local deletion check", exact: true }).click();
   const deleted = page.waitForResponse(response => response.url().endsWith(`/api/conversations/${conversation.id}`) && response.request().method() === "DELETE");
   await page.getByRole("button", { name: "Delete now", exact: true }).click(); assert.equal((await deleted).status(), 200);
   await page.locator(`[data-conversation-id="${conversation.id}"]`).waitFor({ state: "hidden" });
@@ -131,7 +144,8 @@ try {
   assert.equal(await page.locator(".sp-agent-plan,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
   proof.checks.actualEmptyChatDelete = true;
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(0, 0); window.setContentSize(800, 480); });
-  await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+  await page.getByLabel("Chat options", { exact: true }).click();
+  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
   // The copied real history can refer to cloud accounts intentionally absent
   // from this credential-free profile. Save its bot with this app's default.

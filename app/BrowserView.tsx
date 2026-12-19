@@ -115,21 +115,23 @@ export default function BrowserView({ target, onClose, embedded }: { embedded?: 
     finally { setEnding(false); }
   };
 
+  const lastFrame = !live || Boolean(problem);
   const shownPage = status?.active ? status : frame ? lastPage.current : null;
   const title = shownPage?.title || shownPage?.page || "Agent browser", scope = status?.active ? status.scope : null, errors = status?.errorCount ?? 0;
   return <aside ref={panel} className="sp-code-review" aria-label="Agent browser" onKeyDown={event => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
-    <header className="sp-review-header"><div><span>Agent browser · View only</span><h2>{title}</h2></div>
+    <header className="sp-review-header"><div><span>Agent browser · {live ? "View only" : "Session ended"}</span><h2>{title}</h2></div>
       {!embedded && <button type="button" onClick={onClose} aria-label="Close the browser view">&times;</button>}
     </header>
     <div className={styles.bar}>
       {scope && <span className={styles.scope} data-scope={scope}>{SCOPES[scope]}</span>}
       <input className={styles.address} readOnly value={shownPage?.page ?? ""} placeholder={live ? "No page yet" : "No page"} aria-label="Page address" spellCheck={false} />
     </div>
-    <p className={styles.activity} data-status={status?.status ?? "loading"} aria-live="polite"><span className={styles.dot} aria-hidden="true" /><span>{activityLine(status)}</span></p>
-    <div className={styles.screen} data-ended={live ? undefined : ""}>
-      {frame ? <img src={frame} alt={`Live view of ${title}`} draggable={false} />
+    <p className={styles.activity} data-status={status?.status ?? "loading"} aria-live="polite"><span className={styles.dot} aria-hidden="true" />
+      <span>{lastFrame && frame ? "Last frame · " : ""}{problem ? "Updates paused" : activityLine(status)}</span></p>
+    <div className={styles.screen} data-ended={lastFrame ? "" : undefined}>
+      {frame ? <img src={frame} alt={`${lastFrame ? "Last frame" : "Live view"} of ${title}`} draggable={false} />
         : <p className={styles.placeholder}>{live ? "Waiting for the first picture of the page…" : "No picture of the page."}</p>}
     </div>
     {problem && <p className="sp-review-notice" role="alert">{problem}</p>}
@@ -139,7 +141,7 @@ export default function BrowserView({ target, onClose, embedded }: { embedded?: 
         ? <button type="button" className={styles.badge} data-tone="danger" aria-expanded={errorsOpen} aria-controls={errorList} onClick={() => setErrorsOpen(open => !open)}>{plural(errors, "console error")}</button>
         : <span className={styles.badge}>No console errors</span>)}
       {status?.active && status.failedCount > 0 && <span className={styles.badge} data-tone="warning">{plural(status.failedCount, "failed request")}</span>}
-      <span className={styles.actions}><span className={styles.note}>Frames are not saved</span>
+      <span className={styles.actions}><span className={styles.note}>{live ? "Closing the view keeps the session open" : "Frames are not saved"}</span>
         <button type="button" className={styles.end} onClick={() => void end()} disabled={!status?.active || ending}>{ending ? "Ending…" : "End browser session"}</button></span>
     </footer>
   </aside>;

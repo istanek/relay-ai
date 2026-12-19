@@ -89,7 +89,7 @@ export type ChatViewAction =
   | { type: "stopping"; stopping: boolean }
   | { type: "previewShown"; target: ReviewTarget }
   | { type: "reviewOpened"; target: ReviewTarget }
-  | { type: "previewClosed" }
+  | { type: "previewClosed"; showSession?: boolean }
   | { type: "editorLock"; locked: boolean }
   | { type: "panelTab"; tab: TaskPanelTab; runId?: string }
   | { type: "notice"; notice: string };
@@ -241,9 +241,16 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
       }
       return samePreview(state.reviewTarget, action.target) || shownLive(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target, panel: previewTaskPanel(state.panel, action.target, false) };
     case "reviewOpened": return { ...state, panel: previewTaskPanel(state.panel, action.target, true), reviewTarget: action.target, closedPreviewRunId: null, reviewNotice: "" };
-    case "previewClosed": return { ...state, panel: { ...state.panel, open: false, dismissed: true }, closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId, reviewTarget: null };
+    case "previewClosed": return {
+      ...state, panel: { ...state.panel, open: false, dismissed: true, manual: action.showSession ? "session" : undefined },
+      closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId,
+      reviewTarget: null,
+    };
     case "editorLock": return { ...state, panel: { ...state.panel, locked: action.locked } };
-    case "panelTab": return { ...state, closedPreviewRunId: null, panel: { ...state.panel, open: true, dismissed: false, tab: action.tab, runId: action.runId ?? state.panel.runId }, reviewNotice: "" };
+    case "panelTab": return {
+      ...state, closedPreviewRunId: null, reviewNotice: "",
+      panel: { ...state.panel, open: true, dismissed: false, manual: "panel", tab: action.tab, runId: action.runId ?? state.panel.runId },
+    };
     case "notice": return { ...state, reviewNotice: action.notice };
     default: { const never: never = action; return never; }
   }

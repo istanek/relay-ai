@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReviewFile } from "./CodeReview";
 
 export default function CodeEditor({ target, onDone }: { target: ReviewFile; onDone: (saved: boolean) => void }) {
@@ -8,6 +8,14 @@ export default function CodeEditor({ target, onDone }: { target: ReviewFile; onD
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [discard, setDiscard] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null), input = useRef<HTMLTextAreaElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (loaded) input.current?.focus();
+  }, [loaded]);
+  useEffect(() => {
+    if (discard) keep.current?.focus();
+  }, [discard]);
   const dirty = Boolean(loaded && draft !== loaded.content);
   useEffect(() => {
     const controller = new AbortController();
@@ -25,7 +33,7 @@ export default function CodeEditor({ target, onDone }: { target: ReviewFile; onD
     window.addEventListener("beforeunload", prevent); return () => window.removeEventListener("beforeunload", prevent);
   }, [dirty]);
   const save = async () => {
-    if (!loaded || saving) return;
+    if (!loaded || !dirty || saving || discard) return;
     setSaving(true); setError("");
     try {
       const response = await fetch("/api/workspace", { method: "PATCH", headers: { "content-type": "application/json" },
@@ -35,15 +43,40 @@ export default function CodeEditor({ target, onDone }: { target: ReviewFile; onD
     } catch (caught) { setError((caught as Error).message); }
     finally { setSaving(false); }
   };
-  return <>
-    <div className="sp-review-toolbar"><span>{dirty ? "Unsaved changes" : "Edit file"}</span><div>
-      <button type="button" disabled={saving} onClick={() => dirty ? setDiscard(true) : onDone(false)}>Cancel edit</button>
-      <button type="button" disabled={!loaded || !dirty || saving} onClick={() => void save()}>{saving ? "Saving…" : "Save file"}</button>
+  const resume = () => {
+    setDiscard(false);
+    requestAnimationFrame(() => input.current?.focus());
+  };
+  return <section className="sp-edit-pane" aria-label="File editor" onKeyDown={event => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (discard) resume();
+      else cancel.current?.focus();
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      void save();
+    }
+  }}>
+    <div className="sp-review-toolbar"><span>{dirty ? "Unsaved changes" : "Editing"}</span><div>
+      <button ref={cancel} type="button" disabled={saving || discard} onClick={() => dirty ? setDiscard(true) : onDone(false)}>Cancel edit</button>
+      <button type="button" disabled={!loaded || !dirty || saving || discard} onClick={() => void save()} aria-keyshortcuts="Control+S Meta+S">
+        {saving ? "Saving…" : "Save file"}
+      </button>
     </div></div>
-    {discard && <div className="sp-review-notice" role="alert">Discard your unsaved edits? <button type="button" onClick={() => onDone(false)}>Discard edits</button> <button type="button" onClick={() => setDiscard(false)}>Keep editing</button></div>}
+    {discard && <div className="sp-review-notice" role="alert">
+      <strong>Discard your unsaved edits?</strong>
+      <button type="button" onClick={() => onDone(false)}>Discard edits</button>
+      <button ref={keep} type="button" onClick={resume}>Keep editing</button>
+    </div>}
     {error && <p className="sp-review-notice" role="alert">{error}</p>}
-    {loaded ? <textarea className="sp-code-editor" aria-label={`Edit ${target.path}`} value={draft} disabled={saving} spellCheck={false}
-      onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Tab") { event.preventDefault(); const input = event.currentTarget, start = input.selectionStart, end = input.selectionEnd; setDraft(value => value.slice(0, start) + "  " + value.slice(end)); requestAnimationFrame(() => input.setSelectionRange(start + 2, start + 2)); } }} /> : !error && <p className="sp-review-empty">Loading the full file…</p>}
-    <footer className="sp-review-footer">{loaded ? `${draft.split("\n").length} lines · UTF-8 · Saved only when you click Save file` : ""}</footer>
-  </>;
+    {loaded ? <textarea ref={input} className="sp-code-editor" aria-label={`Edit ${target.path}`} value={draft}
+      readOnly={saving || discard} spellCheck={false} onChange={event => setDraft(event.target.value)} />
+      : !error && <p className="sp-review-empty" role="status">Loading the full file…</p>}
+    {loaded && <footer className="sp-review-footer">
+      <span>{draft.split("\n").length} lines · UTF-8</span><span>Ctrl/⌘+S saves · Esc focuses controls</span>
+    </footer>}
+  </section>;
 }

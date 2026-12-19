@@ -76,11 +76,16 @@ try {
   const prompt = "Run this bounded application validation in the current workspace. First call update_plan with four steps: prepare image (completed), generate image (pending), inspect image (pending), report result (pending). Keep that intentionally partial plan as requested; it is needed to validate deleting a chat with a saved plan. Then use the configured generate_image tool exactly ONCE to create a clean professional illustration of a small blue glass sphere casting a soft shadow on a pale gray background, square image, no text. Do not retry image generation. Do not delegate, hand off, browse, contact anyone, or use other external services. Once the tool confirms the saved image, finish with two short fenced blocks: a text-language block containing a one-line plain-language note that the image was generated, then a typescript-language block containing const imageReady = true;. Mention the returned file path. Do not generate another image or modify other files.";
   await input.fill(prompt); await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  const working = page.getByRole("img", { name: "Bot is working", exact: true });
+  // Activity indicators now live on each agent's row in the header picker.
+  const picker = page.getByRole("button", { name: /^Choose bot:/ });
+  const selected = page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { pressed: true });
+  await picker.click();
+  const working = selected.getByRole("img", { name: "Bot is working", exact: true });
   await working.waitFor();
   assert.equal(await working.evaluate(node => getComputedStyle(node).animationName), "sp-bot-pulse");
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await working.evaluate(node => getComputedStyle(node).animationName), "none");
+  await page.keyboard.press("Escape"); await selected.waitFor({ state: "hidden" });
   proof.checks.workingPulseAndReducedMotion = true;
   const capture = async name => {
     await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });
@@ -124,7 +129,9 @@ try {
   proof.planBeforeDelete = snapshot.plan;
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   if (activeRun.status === "completed") {
-    await page.getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor();
+    await picker.click();
+    await selected.getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor();
+    await page.keyboard.press("Escape"); await selected.waitFor({ state: "hidden" });
     proof.checks.completedIndicator = true;
   }
   const textBlock = page.locator(".sp-code").filter({ has: page.getByRole("button", { name: "Copy text", exact: true }) });
@@ -136,16 +143,19 @@ try {
     proof.checks.realResponseProseAndCodeActions = true;
   }
   await page.getByRole("button", { name: "New chat", exact: true }).click();
-  await page.locator(`[data-conversation-id="${conversationId}"] > button`).click();
+  // The history row's menu owns deletion, separate from opening the chat.
+  const row = page.locator(`[data-conversation-id="${conversationId}"]`);
+  await row.locator(".sp-rail-item").click();
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth > 0);
   proof.checks.reopenLatestArtifact = true;
   await capture("actual-reopened-artifact.png");
   const title = snapshot.conversation.title;
-  await page.getByRole("button", { name: `Delete ${title}`, exact: true }).click();
+  await row.getByRole("button", { name: `Actions for ${title}`, exact: true }).click();
+  await row.getByRole("button", { name: `Delete ${title}`, exact: true }).click();
   // Deleted after ten seconds of Undo (lib/storage/undoableDelete.ts); Delete now sends it at once.
   await page.getByRole("button", { name: "Delete now", exact: true }).click();
   for (let tries = 0; tries < 50 && (await fetch(`${base}/api/conversations/${conversationId}`)).status !== 404; tries++) await page.waitForTimeout(100);
-  await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
+  await page.locator(".sp-chat-empty").getByRole("heading", { name: "What would you like to prepare?", exact: true }).waitFor();
   assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
   assert.equal((await fetch(`${base}/api/conversations/${conversationId}`)).status, 404);
   proof.checks.deletedRealPlanAndActivity = true;
@@ -166,6 +176,7 @@ try {
   await page.getByRole("button", { name: "Remove real-generated-image.png", exact: true }).click();
   await input.fill("");
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(0, 0); window.setContentSize(800, 480); });
+  await picker.click();
   await page.getByRole("button", { name: "Configure Spark", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
   const visibleSave = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };

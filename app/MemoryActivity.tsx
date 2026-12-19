@@ -38,8 +38,14 @@ export default function MemoryActivity({ runId }: { runId: string }) {
   const groups = new Map<string, Activity[]>();
   for (const item of data?.activity ?? []) groups.set(item.botId, [...(groups.get(item.botId) ?? []), item]);
   const saved = data?.activity.reduce((sum, item) => sum + item.writes.length + (item.learning?.procedureNotes?.length ?? 0), 0) ?? 0;
-  return <details ref={element} className="sp-memory-activity" data-run-id={runId}>
-    <summary>Memory · {error ? "unavailable" : !data ? "loading…" : `${saved} saved`}{data?.pending ? " · saving lessons…" : ""}</summary>
+  const recalled = data?.activity.some(item => item.recall?.supplied?.length);
+  const retired = data?.activity.reduce((sum, item) => sum + (item.learning?.retired ?? 0), 0);
+  const issue = data?.activity.some(item => ["unavailable", "cancelled", "interrupted"].includes(item.learning?.status ?? ""));
+  if (data && !saved && !recalled && !retired && !issue && !error && !data.pending) return null;
+  const label = error ? "unavailable" : saved ? `${saved} saved` : retired ? `${retired} retired` : issue ? "learning incomplete"
+    : recalled ? "context supplied" : "saving…";
+  return <details ref={element} className="sp-memory-activity" data-placeholder={!data && !error || undefined} data-run-id={runId}>
+    <summary>Memory · {label}{saved && data?.pending ? " · saving lessons…" : ""}</summary>
     {error && <p role="status">{error}</p>}
     {data && !data.activity.length && <p>No memory writes recorded for this run.</p>}
     {[...groups].map(([botId, items]) => <section key={botId} aria-label={`${items[0].botName} memory`}>

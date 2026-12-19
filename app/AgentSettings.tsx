@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/types";
 import { effectiveContext } from "@/lib/client/effectiveContext";
 import ContextSelect from "./ContextSelect";
+import { SettingsNavigation, SettingsPane, sections, useSectionPosition } from "./SettingsNavigation";
+import { DraftRegistry, useDraftRegistry } from "./SettingsDrafts";
 import AgentProfile from "./AgentProfile";
 import IntegrationsSettings from "./IntegrationsSettings";
 import AccountsSettings from "./AccountsSettings";
@@ -81,7 +83,7 @@ function KeyField({ label, configured, value = "", removed = false, required = f
   </div>;
 }
 
-export default function AgentSettings({ selectedConnectionId, endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported, section, leaveAsked = 0, onDirtyChange }: { selectedConnectionId?: string; endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void;
+export default function AgentSettings({ selectedModel, selectedConnectionId, endpoints, onClose, onSaved, localModels, localConnection, onModelsOpen, workspace, onOpenConversation, onBotsImported, section, leaveAsked = 0, onDirtyChange }: { selectedModel?: string; selectedConnectionId?: string; endpoints: EndpointModels[]; onClose: () => void; onSaved: () => void; localModels: ReactNode; localConnection?: Connection | null; onModelsOpen: () => void; workspace?: string; onOpenConversation: (id: string) => void; onBotsImported: (bots: BotProfile[]) => void;
   /** A section to show, such as "local" from the model menu: a new object each time, so Settings already open switches too. */
   section?: { id: string } | null;
   /** Bumped by the page when it held back a chat, a new chat or Tasks because of unsaved edits here: ask about them. */
@@ -90,18 +92,22 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   const [connections, setConnections] = useState<ConnectionSettings | null>(null);
   const [remoteForm, setRemoteForm] = useState(emptyRemoteConnectionForm);
   const [remoteFormOpen, setRemoteFormOpen] = useState(false);
-  const [tab, setTab] = useState(section?.id ?? "connections");
+  const sectionName = (id: string) => id === "project" ? "identity" : id;
+  const [tab, setTab] = useState(sectionName(section?.id ?? "connections"));
+  const position = useSectionPosition(tab);
+  const { drafts, register, saveDrafts } = useDraftRegistry();
+  const [saved, setSaved] = useState(false);
+  const [health, setHealth] = useState<Record<string, string>>({});
   const card = useRef<HTMLDivElement>(null), openedWith = useRef(section);
   // A section asked for while Settings is open comes from the model menu, which closes with focus in it: focus moves
   // into Settings, as when it opens (that focus, and where it returns on close, belong to the effect below).
   useEffect(() => {
     if (!section) return;
-    setTab(section.id);
+    setTab(sectionName(section.id));
     if (section !== openedWith.current) card.current?.focus();
   }, [section]);
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
-  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["speech", "Voice"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
   const [error, setError] = useState("");
   const [revision, setRevision] = useState("");
   const [credentialRevision, setCredentialRevision] = useState("");
@@ -152,15 +158,39 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   useEffect(() => { if (localConnection) mergeLocal(localConnection); }, [localConnection, mergeLocal]);
   const windowSaved = (saved: WindowSaved) => { mergeLocal(saved.connection); setWindowRevision(value => value + 1); };
   const edited = useMemo(() => Boolean(settings && connections && savedDraft && JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)), [settings, connections, savedDraft]);
-  const dirty = edited || applyTaskLimitToExisting || Boolean(typeSafeKey || removeTypeSafeKey) || hasRemoteConnectionForm(remoteForm);
+  const globalDirty = edited || applyTaskLimitToExisting || Boolean(typeSafeKey || removeTypeSafeKey) || hasRemoteConnectionForm(remoteForm);
+  const dirty = globalDirty || drafts.length > 0;
+  useEffect(() => { if (dirty) setSaved(false); }, [dirty]);
   /**
    * Unsaved edits are not thrown away by closing: Escape, ×, Done and a chat clicked in the sidebar (the page asks
    * through leaveAsked) all show Save / Discard / Keep editing instead. An API key typed here used to vanish that
    * way, and the earlier fix covered switching sections only (audit 2026-10-21).
    */
   const [leaving, setLeaving] = useState(false);
+  const [targetChat, setTargetChat] = useState("");
+  useEffect(() => { if (!leaving) setTargetChat(""); }, [leaving]);
+  const openChat = (id: string) => {
+    if (!dirty) { onOpenConversation(id); return; }
+    setTargetChat(id); setLeaving(true);
+  };
+  const finish = () => {
+    if (targetChat) { onDirtyChange?.(false); onOpenConversation(targetChat); }
+    else onClose();
+  };
   const unsaved = useMemo(() => unsavedSections(savedDraft, { settings, connections }, { typeSafeKey: Boolean(typeSafeKey || removeTypeSafeKey), remoteForm: hasRemoteConnectionForm(remoteForm) }),
     [savedDraft, settings, connections, typeSafeKey, removeTypeSafeKey, remoteForm]);
+  const marked = new Set(unsaved);
+  if (marked.has("services")) {
+    if (savedDraft && !typeSafeKey && !removeTypeSafeKey &&
+        !unsavedSections(savedDraft, { settings, connections: savedDraft.connections }).has("services")) marked.delete("services");
+    if (connections && savedDraft && unsavedSections(savedDraft, { settings: savedDraft.settings, connections }).has("services")) marked.add("search");
+  }
+  if (applyTaskLimitToExisting) marked.add("agent");
+  for (const draft of drafts) marked.add(draft.section);
+  const pending = [
+    ...sections.filter(([id]) => marked.has(id) && !drafts.some(d => d.section === id)).map(([,label]) => label),
+    ...drafts.map(d => d.label)
+  ].join(", ");
   const requestClose = () => { if (dirty) setLeaving(true); else onClose(); };
   const leaveAskedAtOpen = useRef(leaveAsked);
   useEffect(() => { if (leaveAsked !== leaveAskedAtOpen.current) setLeaving(true); }, [leaveAsked]);
@@ -168,7 +198,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const leaveBar = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (leaving) leaveBar.current?.querySelector("button")?.focus(); }, [leaving]);
+  useEffect(() => { if (leaving) leaveBar.current?.querySelector<HTMLButtonElement>("button:last-child")?.focus(); }, [leaving]);
   // A section of this view that saves by itself (an MCP server, a voice key, the model library's token) changes the saved
   // state under the draft. The base moves with that save, and only with it: a change made anywhere else still stops Save.
   const base = useRef({ revision, credentialRevision });
@@ -178,9 +208,19 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
     if (next === base.current) return;
     base.current = next; setRevision(next.revision); setCredentialRevision(next.credentialRevision);
   }), []);
-  const save = async () => {
+  const save = async (closeAfterSave = false) => {
     setSaving(true); setError(""); setSavedNotice("");
     try {
+      if (drafts.length && !await saveDrafts(setTab)) {
+        setError("Check the highlighted section. Your unsaved changes are still here.");
+        setLeaving(false);
+        return;
+      }
+      if (!globalDirty) {
+        setSaved(true);
+        if (closeAfterSave) finish();
+        return;
+      }
       let draft = connections;
       if (draft && hasRemoteConnectionForm(remoteForm)) {
         try {
@@ -199,8 +239,8 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       let nextSettings = settings;
       // A settings file that cannot be read right now changes the revision without anything having been changed: the
       // save goes on to the server, whose refusal names the file and says that trying again helps.
-      if (current.revision !== revision && current.filesHeld !== true) {
-        if (!revisionDraft.current || !settings || !draft || current.credentialRevision !== credentialRevision) {
+      if (current.revision !== base.current.revision && current.filesHeld !== true) {
+        if (!revisionDraft.current || !settings || !draft || current.credentialRevision !== base.current.credentialRevision) {
           setConflict(true); throw new Error("Saved connection keys changed. Your draft is preserved; reload saved values and review your edits before saving.");
         }
         const merged = mergeSettingsDraft(revisionDraft.current, { settings, connections: draft }, { settings: current.settings, connections: current.connections });
@@ -220,11 +260,11 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       setTypeSafeKey(""); onSaved();
       // A key notice this save brought (the OS key store failed to save): the editor stays open, showing the saved state.
       const notice = typeof data.keyNotice === "string" ? data.keyNotice : "";
-      if (!notice || notice === keyNotice) { onClose(); return; }
+      if (closeAfterSave && (!notice || notice === keyNotice)) { finish(); return; }
       setRevision(data.revision); setCredentialRevision(data.credentialRevision); setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setRemoveTypeSafeKey(false);
       // What was just saved is the new baseline: Local models' footer then offers no Save settings for it.
       setSavedDraft({ settings: data.settings, connections: data.connections }); revisionDraft.current = { settings: data.settings, connections: data.connections };
-      setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(notice); setSavedNotice(`Settings saved. ${notice}`);
+      setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(notice); setSavedNotice(notice); setSaved(true);
     } catch (error) { setError((error as Error).message); }
     finally { setSaving(false); }
   };
@@ -236,6 +276,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       setSettings(data.settings); setConnections(data.connections); setSavedDraft({ settings: data.settings, connections: data.connections }); revisionDraft.current = { settings: data.settings, connections: data.connections };
       setRevision(data.revision); setCredentialRevision(data.credentialRevision); setTypeSafeKey(""); setRemoveTypeSafeKey(false);
       setRemoteForm(emptyRemoteConnectionForm()); setRemoteFormOpen(false); setConflict(false);
+      setHealth({}); setTestResults({});
       setApplyTaskLimitToExisting(false);
     } catch (caught) { setError((caught as Error).message); } finally { setSaving(false); }
   };
@@ -244,6 +285,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
     if (testing === id) { testController.current?.abort(); testController.current = null; setTesting(""); }
     setConnections(current => current && ({ ...current, endpoints: current.endpoints.map(endpoint => endpoint.id === id ? { ...endpoint, ...patch } : endpoint) }));
     setTestResults(current => ({ ...current, [id]: "" }));
+    setHealth(current => ({ ...current, [id]: "" }));
   };
   const addConnection = (preset: string, forXSearch = false) => {
     if (!connections || !presets[preset]) return;
@@ -276,8 +318,19 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       const text = data.error || [`Connected · ${data.models.length} models available`, shown.length ? `effective context ${shown.join(", ")} tokens` : "",
         skipped.length ? `no answer from ${skipped.join(", ")}` : "",
         missing.length ? `Warning: ${named} ${missing.length === 1 ? "is" : "are"} not offered by this connection` : ""].filter(Boolean).join(" · ");
-      if (!controller.signal.aborted && testController.current === controller) setTestResults(current => ({ ...current, [endpoint.id]: text }));
-    } catch (error) { if (!controller.signal.aborted) setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message })); }
+      if (!controller.signal.aborted && testController.current === controller) {
+        const missingChoice = selectedConnectionId === endpoint.id && selectedModel && !data.models?.includes(selectedModel);
+        const summary = data.error ? "Test failed" : missingChoice ? "Selected model missing" : missing.length ? "Assigned model missing"
+          : skipped.length ? "Partial connection" : data.models.length ? "Server online" : "No models";
+        setHealth(current => ({ ...current, [endpoint.id]: summary }));
+        setTestResults(current => ({ ...current, [endpoint.id]: text }));
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message }));
+        setHealth(current => ({ ...current, [endpoint.id]: "Test failed" }));
+      }
+    }
     finally { if (!controller.signal.aborted) setTesting(""); }
   };
   const addRemoteConnection = (draft: RemoteConnectionDraft) => {
@@ -320,24 +373,35 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
     if (event.key !== "Escape" || saving || event.defaultPrevented || ["INPUT", "SELECT", "TEXTAREA"].includes((event.target as HTMLElement).tagName)) return;
     if (leaving) setLeaving(false); else requestClose();
   }}>
-    <div className="sp-settings-card" ref={card} tabIndex={-1}>
-      <nav className="sp-settings-tabs" aria-label="Settings sections">{sections.map(([id, label]) =>
-        <button type="button" key={id} aria-current={tab === id ? "page" : undefined} data-unsaved={unsaved.has(id) || undefined} onClick={() => { setTab(id); if (id === "local") onModelsOpen(); }}>{label}{unsaved.has(id) && <span className="sp-settings-unsaved"><span aria-hidden="true"> •</span><span className="sp-visually-hidden"> (unsaved changes)</span></span>}</button>)}</nav>
+    <div className="sp-settings-card relay-settings" ref={card} tabIndex={-1}>
+      <SettingsNavigation tab={tab} back={requestClose} disabled={saving} unsaved={marked} select={id => {
+        setLeaving(false); setTab(id); if (id === "local") onModelsOpen();
+      }} />
       <div className="sp-settings-content">
       <header><h2>{sections.find(([id]) => id === tab)?.[1]}</h2><button type="button" onClick={requestClose} aria-label="Close settings" disabled={saving}>×</button></header>
       {error && <p className="sp-modal-warn" role="alert">{error}</p>}
       {conflict && <button type="button" className="sp-btn sp-settings-reload" disabled={saving} onClick={() => void reloadSaved()}>Reload saved values (discard this draft)</button>}
       {savedNotice && <p className="sp-modal-warn" role="status">{savedNotice}</p>}
-      {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
-        {tab === "local" && localModels}
-        {tab === "transfer" && <BotTransfer endpoints={endpoints} onImported={onBotsImported} />}
+      {settings && connections ? <DraftRegistry.Provider value={register}>
+        <fieldset className="sp-settings-body" disabled={saving} {...position}>
+        <SettingsPane active={tab === "local"}>{localModels}</SettingsPane>
+        <SettingsPane active={tab === "transfer"}>
+          <h3>Bots and scheduled tasks</h3>
+          <BotTransfer endpoints={endpoints} onImported={onBotsImported} />
+          <h3>Portable Fixer</h3>
+          <p className="sp-modal-note">Export one saved connection with an encrypted key. Chats and permissions stay here.</p>
+          <PortableConnectionExport key={JSON.stringify(savedDraft?.connections.endpoints)} knownEndpoints={endpoints} />
+          <button type="button" className="sp-settings-link" onClick={() => setTab("backups")}>Back up or restore conversation data</button>
+        </SettingsPane>
         {tab === "diagnostics" && <DiagnosticsSettings />}
+        {tab === "backups" && <DiagnosticsSettings recovery />}
         {tab === "about" && <AboutSettings />}
-        {tab === "mcp" && <><AccountsSettings /><h3>MCP servers</h3><IntegrationsSettings section="mcp" /></>}
-        {tab === "skills" && <IntegrationsSettings key={tab} section="skills" />}
-        {tab === "obsidian" && <ObsidianSettings />}
-        {tab === "images" && <div className="sp-agent-fields">
-          <p className="sp-modal-note">Let the agent create images and save them in the workspace. Uses the selected connection's API key.</p>
+        <SettingsPane active={tab === "google"}><AccountsSettings /></SettingsPane>
+        <SettingsPane active={tab === "mcp"}><IntegrationsSettings section="mcp" active={tab === "mcp"} /></SettingsPane>
+        <SettingsPane active={tab === "skills"}><IntegrationsSettings section="skills" active={tab === "skills"} /></SettingsPane>
+        <SettingsPane active={tab === "obsidian"}><ObsidianSettings /></SettingsPane>
+        <SettingsPane active={tab === "images"}><div className="sp-agent-fields">
+          <p className="sp-modal-note">Generated images go to the workspace. Your provider may charge per image. Pricing depends on the selected model and size.</p>
           <label className="sp-agent-field"><span>Image generator connection</span><select aria-label="Image generator connection" value={connections.imageEndpoint || ""} onChange={event => setConnections({ ...connections, imageEndpoint: event.target.value })}><option value="">Disabled</option>{connections.endpoints.filter(endpoint => endpoint.type !== "anthropic").map(endpoint => <option key={endpoint.id} value={endpoint.id}>{endpoint.label}</option>)}</select></label>
           {(() => { const endpoint = connections.endpoints.find(item => item.id === connections.imageEndpoint); return endpoint && <KeyField label="Image generator API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />; })()}
           <label className="sp-agent-field"><span>Image model</span><input aria-label="Image model" value={connections.imageModel || ""} placeholder="openai/openai/gpt-image-2" onChange={event => setConnections({ ...connections, imageModel: event.target.value })} /></label>
@@ -345,22 +409,33 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
           <p className="sp-modal-note">When enabled, the agent is instructed to use this image service for picture requests, regardless of the chat model. Requests for drawing code or diagrams still follow your instructions.</p>
           <label className="sp-agent-field"><span>Image size</span><select value={connections.imageSize || "1024x1024"} onChange={event => setConnections({ ...connections, imageSize: event.target.value })}>{["1024x1024", "1536x1024", "1024x1536", "auto"].map(size => <option key={size}>{size}</option>)}</select></label>
           <details className="sp-advanced"><summary>API route</summary><label className="sp-agent-field"><span>Path after the connection's base URL</span><input aria-label="Image API route" value={connections.imagePath || "/images/generations"} onChange={event => setConnections({ ...connections, imagePath: event.target.value })} /></label><p className="sp-modal-note">Uses the Images API with prompt, n and size. The server must support this model and route. A chat-completions URL expects a different request format.</p></details>
-          <p className="sp-modal-note">After saving, ask for an image in any chat. Generation can incur provider charges.</p>
-        </div>}
-        {tab === "speech" && <SpeechSettings />}
-        {tab === "identity" && <AgentProfile workspace={workspace} onOpenConversation={onOpenConversation} />}
+          {connections.imageEndpoint && <p className="sp-modal-note" role="status">
+            {connections.endpoints.find(endpoint => endpoint.id === connections.imageEndpoint)?.label} · {connections.imageSize || "1024x1024"}
+            {" "}· Uses the connection’s API key. After saving, ask for an image in chat.
+          </p>}
+        </div></SettingsPane>
+        <SettingsPane active={tab === "speech"}><SpeechSettings /></SettingsPane>
+        <SettingsPane active={tab === "identity"}>
+          <AgentProfile workspace={workspace} onOpenConversation={openChat} initialProject={section?.id === "project"} />
+        </SettingsPane>
         {tab === "appearance" && <div className="sp-appearance">
-          <p className="sp-modal-note">Choose how Spark looks. Your preference is saved automatically.</p>
+          <p className="sp-modal-note">Choose how Relay looks in chats, settings and file previews.</p>
           <div className="sp-theme-options" role="group" aria-label="Color theme">{(["light", "dark", "black", "system"] as const).map(theme => <button type="button" key={theme} aria-pressed={ui.preferences.theme === theme} disabled={ui.saving} onClick={() => void ui.update({ theme })}>
-            <span className={`sp-theme-preview ${theme}`} aria-hidden="true"><i /><span><b /><b /><b /></span></span>
+            <span className={`sp-theme-preview ${theme}`} aria-hidden="true"><i /><span>
+              <span>Review the draft</span><strong>Two edits</strong><small>Open draft.md</small>
+            </span></span>
             {theme === "light" ? "Light" : theme === "dark" ? "Dark" : theme === "black" ? "Black" : "System"}
           </button>)}</div>
           {ui.error && <p className="sp-preference-error" role="alert">{ui.error}</p>}
-          <p className="sp-modal-note">{ui.saving ? "Saving…" : "Applies to the whole app, including chats, settings and code."}</p>
+
         </div>}
-        {tab === "connections" && <div className="sp-agent-fields">
-          <div className="sp-connections-intro"><p className="sp-modal-note">Manage where your models run. Keys are stored on this device{keyProtection === "os" ? ", encrypted with the operating system's key store" : ""}. You can explicitly export a password-protected connection for Portable Fixer below.</p>
-            <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">+ Add</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
+        <SettingsPane active={tab === "connections"}><div className="sp-agent-fields">
+          <div className="sp-connections-intro">
+            <p className="sp-modal-note">
+              {keyProtection === "os" ? "Keys are encrypted by your operating system." : "Keys are stored on this device."}
+              {" "}Export a saved connection under Import &amp; export.
+            </p>
+            <label className="sp-add-connection"><span>Add connection</span><select aria-label="Add connection" value="" disabled={connections.endpoints.length >= 16} onChange={event => addConnection(event.target.value)}><option value="">Add connection</option>{Object.entries(presets).map(([id, preset]) => <option value={id} key={id}>{preset.label}</option>)}</select></label>
           </div>
           {keyNotice && !savedNotice && <p className="sp-modal-note" role="status">{keyNotice}</p>}
           <TailscaleConnections connectionId={nextRemoteConnectionId([...connections.endpoints, ...(savedDraft?.connections.endpoints ?? []), ...endpoints])} canAdd={connections.endpoints.length < 16} onAdd={addRemoteConnection}
@@ -383,11 +458,13 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
                   const saved = savedDraft?.connections.endpoints.find(item => item.id === endpoint.id);
                   const changed = !saved || connectionAddresses(saved) !== connectionAddresses(endpoint) || saved.type !== endpoint.type || saved.model !== endpoint.model || Boolean(endpoint.apiKey || endpoint.removeKey);
                   if (testing === endpoint.id) return "Checking";
-                  if (testResults[endpoint.id]?.startsWith("Connected")) return "Available";
-                  if (testResults[endpoint.id]) return "Test failed";
+                  if (health[endpoint.id]) return health[endpoint.id];
                   if (changed) return "Not checked";
                   if (discovered?.error) return /No answer|fetch failed|ECONN|ENOTFOUND|EHOST|network|connection refused/i.test(discovered.error) ? "Offline" : "Needs attention";
-                  return discovered?.models.length ? "Available" : "Not checked";
+                  if (discovered && selectedConnectionId === endpoint.id && selectedModel && !discovered.models.includes(selectedModel)) {
+                    return "Selected model missing";
+                  }
+                  return discovered?.models.length ? "Server online" : "Not checked";
                 })()}</span></span><span className="sp-connection-chevron" aria-hidden="true">⌄</span>
               </button>
               {expanded && <div className="sp-connection-editor" id={`connection-${endpoint.id}`}>
@@ -412,12 +489,11 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
               </div>}
             </section>;
           })}</div>
-          <PortableConnectionExport key={JSON.stringify(savedDraft?.connections.endpoints)} knownEndpoints={endpoints} />
           <label className="sp-check-field"><input type="checkbox" checked={connections.ollamaDiscovery !== false} onChange={event => setConnections({ ...connections, ollamaDiscovery: event.target.checked })} /><span>Find Ollama on the local network<small>Available models appear in the model picker.</small></span></label>
           <details className="sp-help-details"><summary>Network discovery details</summary><p>Checks this computer and up to two nearby private network segments on port 11434. Ollama must allow network connections. Add other servers by URL in Advanced options.</p></details>
-        </div>}
-        {tab === "services" && <div className="sp-agent-fields">
-          <h3>Jev</h3>
+        </div></SettingsPane>
+        <SettingsPane active={tab === "services"}><div className="sp-agent-fields">
+          <p className="sp-modal-note">Jev can help route work, suggest tools and review the final answer against evidence.</p>
           {/* One switch here, labelled "Review completed answers", used to turn off all of Jev, routing and suggestions
               included (audit 2026-10-21). Jev itself, then its three jobs, each on its own. */}
           <label className="sp-agent-field"><span>Use Jev</span><input type="checkbox" checked={settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, typeSafeEnabled: event.target.checked })} /></label>
@@ -429,6 +505,8 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             <label className="sp-agent-field"><span>Jev model version</span><input value={settings.typeSafeModel} onChange={event => setSettings({ ...settings, typeSafeModel: event.target.value })} /></label></>} />
           <p className="sp-modal-note">Jev checks answers against recorded results and task criteria. A specific finding can prompt the agent to check a source or correct its answer; the original answer stays in history. Uncertainty alone does not start a correction. Unresolved concerns are marked for your review. The default jev-1.13.0 is the version these checks were written for; jev-latest follows new releases, whose judgments can shift.</p>
           <details className="sp-help-details"><summary>What Jev reviews</summary><p>Jev receives the request, recent conversation context, draft answer and bounded tool evidence. Known application secrets are redacted. It does not search the web itself or independently confirm that a news report is true. It cannot inspect images, so an answer that rests on the shared screen or a Chrome tab alone is not sent to it and is marked "Jev: Not checked". Builds and file checks are verified by the tools that run them.</p><p>A supported judgment applies only to the supplied criteria and evidence. An inconclusive judgment is neither a pass nor a confirmed error. The current probability thresholds are conservative defaults, not a measured accuracy guarantee.</p></details>
+        </div></SettingsPane>
+        <SettingsPane active={tab === "search"}><div className="sp-agent-fields">
           <h3>X.com research</h3>
           <div className="sp-profile-actions"><button type="button" onClick={() => addConnection("nvidia", true)}>Use NVIDIA Inference</button><button type="button" onClick={() => addConnection("xai", true)}>Use direct xAI</button></div>
           <label className="sp-agent-field"><span>X Search connection</span><select aria-label="X Search connection" value={connections.xSearchEndpoint} onChange={event => {
@@ -458,13 +536,13 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             <p className="sp-modal-note">Google results are retrieved through <a href="https://serper.dev" target="_blank" rel="noreferrer">Serper</a>, a separate service. Use its API key, not a Gemini or Google Cloud key. Only the search query is sent to this service. Google's original Custom Search API is closed to new customers.</p></>}
           {connections.searchProvider === "brave" && <KeyField label="Brave API key" configured={connections.braveKeyConfigured} value={connections.braveApiKey} removed={connections.removeBraveKey} onChange={(braveApiKey, removeBraveKey) => setConnections({ ...connections, braveApiKey, removeBraveKey })} />}
           {connections.searchProvider === "searxng" && <label className="sp-agent-field"><span>SearXNG URL</span><input type="url" value={connections.searxngUrl} onChange={event => setConnections({ ...connections, searxngUrl: event.target.value })} /></label>}
-        </div>}
-        {tab === "agent" && <div className="sp-agent-fields">
-          <p className="sp-modal-note">Ready to use with the defaults. Choose a model in the top-right corner and describe your task. The agent chooses its tools and works in the selected workspace.</p>
+        </div></SettingsPane>
+        <SettingsPane active={tab === "agent"}><div className="sp-agent-fields">
+          <p className="sp-modal-note">Control what agents can do and which data they keep.</p>
           {/* The guide and the approval card sent people here for this, and it was not here (audit 2026-10-21). */}
           <label className="sp-agent-field"><span>Approvals</span><select aria-label="Approvals" value={settings.approvalMode} onChange={event => setSettings({ ...settings, approvalMode: event.target.value === "auto" ? "auto" : "ask" })}>
             <option value="ask">Ask before file changes and commands</option><option value="auto">Auto · run them without asking</option></select></label>
-          <p className="sp-modal-note">Applies to every bot from its next action. In Auto, file writes, edits and commands run directly; destructive commands, paid actions, handoffs and commands reaching beyond the workspace still ask, and so do page fetches, MCP calls and commands after the chat has read Gmail, Drive or Calendar content, and commands in a scheduled run that read the web, unless you turned that off for the task in its editor. The Approvals switch under the message box changes the same setting.</p>
+          <p className="sp-modal-note">Applies to every bot from its next action. In Auto, file writes, edits and commands run directly; destructive commands, paid actions, handoffs and commands reaching beyond the workspace still ask, and so do page fetches, MCP calls and commands after the chat has read Gmail, Drive or Calendar content, and commands in a scheduled run that read the web, unless you turned that off for the task in its editor. The Approvals switch in chat changes the same setting.</p>
           <label className="sp-check-field"><input type="checkbox" checked={settings.saveAttachments !== false} onChange={event => setSettings({ ...settings, saveAttachments: event.target.checked })} /><span>Save chat attachments into the workspace (attachments/)<small>A file you attach is copied unchanged into the chat&apos;s workspace when you send the message, so the agent can open it with its file tools and commands. An existing file is never overwritten. When off, attachments are only read into the conversation.</small></span></label>
           <label className="sp-check-field">
             <input type="checkbox" checked={settings.keepTeamOutcomes !== false}
@@ -497,21 +575,34 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
           <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxTaskRequests: 160, maxRounds: 0, maxRunSeconds: 900, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
           </details>
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
-        </div>}
-      </fieldset> : <p>Loading settings…</p>}
+        </div></SettingsPane>
+      </fieldset></DraftRegistry.Provider> : <p>Loading settings…</p>}
       </div>
-      {/* The card's second row: however short the window, the section list and the content scroll above it. */}
-      <footer>{leaving && dirty ? <div className="sp-settings-leave" ref={leaveBar} role="group" aria-label="Unsaved changes">
-        <span role="alert">Unsaved changes in {sections.filter(([id]) => unsaved.has(id)).map(([, label]) => label).join(", ") || "Settings"}. Save them before leaving?</span>
-        <div className="sp-footer-actions"><button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>
-          <button type="button" disabled={saving} onClick={onClose}>Discard changes</button>
-          <button type="button" disabled={saving} onClick={() => setLeaving(false)}>Keep editing</button></div>
-      </div> : tab === "local" ? <>
-        {/* Every Local models action saves itself; Save settings appears only for unsaved edits made in other sections. */}
-        <span>{dirty ? "Other sections have unsaved changes." : "Model changes apply immediately."}</span>
-        <div className="sp-footer-actions">{dirty && <button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>}
-          <button type="button" className={dirty ? undefined : "is-primary"} onClick={requestClose}>Done</button></div>
-      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "speech", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "speech" ? "Listening and speaking both run on this machine. Nothing is sent anywhere." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}{dirty && " Other sections have unsaved changes."}</span><button type="button" onClick={requestClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile. Portable export uses a separate password." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      <footer>
+        {leaving && dirty ? <div className="sp-settings-leave" ref={leaveBar} role="group" aria-label="Unsaved changes">
+          <span role="alert">Unsaved changes in {pending || "Settings"}. Save before leaving?</span>
+          <div className="sp-footer-actions">
+            <button type="button" className="is-primary" disabled={saving || Boolean(testing)} onClick={() => void save(true)}>
+              {saving ? "Saving…" : "Save settings"}
+            </button>
+            <button type="button" disabled={saving} onClick={finish}>Discard changes</button>
+            <button type="button" disabled={saving} onClick={() => setLeaving(false)}>Keep editing</button>
+          </div>
+        </div> : <>
+          <span role="status">{saving || ui.saving ? "Saving…" : dirty ? "Unsaved changes in " + (pending || "Settings")
+            : tab === "appearance" ? (ui.error ? "Could not save appearance." : "Appearance saves automatically.")
+            : saved ? "Settings saved." : tab === "local" ? "Downloads stay on disk. Server settings apply on load."
+            : tab === "speech" ? "Voice settings apply after Save voice. Playback and dictation switches save immediately."
+            : tab === "diagnostics" ? "Copy the report to share installation details with support."
+            : tab === "backups" ? "Restoring a backup replaces the active database."
+            : tab === "transfer" ? "Review the changes before importing."
+            : ["google", "mcp", "skills", "obsidian", "identity"].includes(tab) ? "Changes are saved in each editor."
+            : tab === "about" ? "" : "Saved settings apply to new work."}</span>
+          {dirty ? <button type="button" className="is-primary" disabled={saving || Boolean(testing)} onClick={() => void save()}>
+            {saving ? "Saving…" : drafts.length > 1 || (drafts.length && globalDirty) ? "Save all changes" : "Save settings"}
+          </button> : <button type="button" onClick={requestClose}>Done</button>}
+        </>}
+      </footer>
     </div>
   </section>;
 }

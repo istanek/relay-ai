@@ -3,7 +3,8 @@
 export const activeBot = (page, name) => page.getByRole('button', { name: `Choose bot: ${name}`, exact: true });
 
 export async function openBotMenu(page) {
-  const menu = page.getByRole('region', { name: 'Your team', exact: true });
+  // Agents manages the roster. Activity is scoped to the current run.
+  const menu = page.getByRole('region', { name: 'Agents', exact: true });
   if (!await menu.isVisible()) await page.getByRole('button', { name: /^Choose bot: / }).click();
   await menu.waitFor();
   return menu.getByRole('navigation', { name: 'Bots', exact: true });

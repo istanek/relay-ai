@@ -65,28 +65,22 @@ try {
   // The mock build lists both checkpoint flags (tests/fixtures/local-model-runtime.mjs): spacing 1,024, at most 8 per slot.
   const launchFacts = (await (await sessionFetch(env, base+"/api/local-models?window=1")).json()).window;
   assert.deepEqual([launchFacts.kind,launchFacts.checkpointMinStep,launchFacts.ctxCheckpoints,launchFacts.checkpointBytes],["hybrid",1024,8,79036416],JSON.stringify(launchFacts));
-  await page.getByRole("button",{name:"Model",exact:true}).click();
-  await page.getByLabel("Search models",{exact:true}).fill("local-fixture");
-  await page.getByRole("option",{name:"local-fixture",exact:true}).waitFor();
-  assert.equal(await page.getByRole("option",{name:"local-fixture",exact:true}).isEnabled(),true);
   const shots = join(root,"tests/.tmp/ui-local-model-connection"); mkdirSync(shots,{recursive:true});
-  await app.evaluate(async ({BrowserWindow})=>{await BrowserWindow.getAllWindows()[0].webContents.capturePage();});
-  await page.waitForTimeout(250);
-  const png = await app.evaluate(async ({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
-  writeFileSync(join(shots,"loaded-local-model.png"),Buffer.from(png,"base64"));
-  await page.getByRole("option",{name:"local-fixture",exact:true}).click();
+  // The model picker belongs to chat. While editing settings, move through the section navigation.
+  assert.equal(await page.getByRole("button",{name:"Model",exact:true}).isVisible(),false);
+  const done = () => page.getByRole("button",{name:"Done",exact:true}).click();
   await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:/^Connections\b/}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft");
-  // The model menu's Local · llama.cpp group opens Settings > Local models, here switching Settings that is already open.
+  // The menu shortcut opens the same section once the draft has been saved.
   const manageLocal = () => page.getByRole("group",{name:"Local · llama.cpp",exact:true}).getByRole("button",{name:"Manage local models",exact:true});
   // The menu that held focus closes: focus moves into Settings, as when Settings opens, never to the page.
   const focusInSettings = async what => {
     await page.waitForFunction(()=>document.activeElement?.closest(".sp-settings-view"),null,{timeout:5000}).catch(()=>{});
     assert.equal(await page.evaluate(()=>document.activeElement===document.body?"body":document.activeElement?.closest(".sp-settings-view")?"settings":document.activeElement?.tagName),"settings",what);
   };
-  await page.getByRole("button",{name:"Model",exact:true}).click(); await manageLocal().click();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:"Local models",exact:true}).click();
   await page.getByRole("heading",{name:"Local models",level:2}).waitFor();
-  await focusInSettings("Settings already open takes focus from the closed menu");
+  await focusInSettings("Focus stays within Settings while switching sections");
   assert.equal(await page.getByRole("tab",{name:/^Installed/}).getAttribute("aria-selected"),"true");
   await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:/^Connections\b/}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft","Settings already open keeps its draft");
@@ -131,6 +125,19 @@ try {
   const savedConfig = readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8");
   assert.match(savedConfig,/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=131072$/m);
   assert.match(savedConfig,/^LLAMA_MAX_CTX=131072$/m,"a copy of the saved window, which an older version starts the model with");
+  await done();
+  await page.locator(".sp-model-current strong").filter({hasText:"local-fixture"}).waitFor();
+  await page.getByRole("button",{name:"Model",exact:true}).click();
+  await page.getByLabel("Search models",{exact:true}).fill("local-fixture");
+  await page.getByRole("option",{name:"local-fixture",exact:true}).waitFor();
+  assert.equal(await page.getByRole("option",{name:"local-fixture",exact:true}).isEnabled(),true);
+  await app.evaluate(async ({BrowserWindow})=>{await BrowserWindow.getAllWindows()[0].webContents.capturePage();});
+  await page.waitForTimeout(250);
+  const png = await app.evaluate(async ({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+  writeFileSync(join(shots,"loaded-local-model.png"),Buffer.from(png,"base64"));
+  const picked = page.waitForResponse(response=>response.url().endsWith("/api/bots") && response.request().method()==="POST");
+  await page.getByRole("option",{name:"local-fixture",exact:true}).click();
+  assert.equal((await picked).status(),200);
   await page.reload();
   await page.waitForFunction(()=>document.querySelector(".sp-model-current strong")?.textContent === "local-fixture");
   const catalog = await (await sessionFetch(env, base+"/api/models")).json();
@@ -148,6 +155,10 @@ try {
   assert.deepEqual([reloaded.server.launchedContext,reloaded.server.contextTokens],[131072,131072]);
   // The window saves at once; Save settings right after a change waits for that save and sends the saved window, not the draft's older copy.
   await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:/^Connections\b/}).click();
+  // Make a global edit first so the footer can save while the independent window update is in flight.
+  const testCard = page.getByRole("region",{name:"Kept draft",exact:true});
+  await testCard.getByRole("button",{name:/Kept draft/}).click();
+  await testCard.getByRole("textbox",{name:"Name",exact:true}).fill("Fixture provider");
   const savedCard = page.getByRole("region",{name:"Local · llama.cpp",exact:true});
   await savedCard.getByRole("button",{name:/Local · llama.cpp/}).click();
   let releaseWindow; const windowHeld = new Promise(resolve=>{releaseWindow=resolve;});
@@ -161,18 +172,21 @@ try {
   const racedConfig = readFileSync(env.SPARK_CHAT_CONFIG_FILE,"utf8");
   assert.match(racedConfig,/^LLM_LOCAL_LLAMA_CONTEXT_TOKENS=65536$/m); assert.match(racedConfig,/^LLAMA_MAX_CTX=65536$/m,"Save settings keeps the copy of the saved window");
   await page.unroute("**/api/local-models/window");
+  await done();
   await page.getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("button",{name:"Local models",exact:true}).click();
   await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).waitFor();
   process.kill(reloaded.server.pid);
-  await page.waitForFunction(()=>document.querySelector(".sp-model-current small")?.textContent.includes("unavailable"));
   await page.locator(".sp-modal-warn[role=alert]").filter({hasText:/local-fixture|llama-server/}).waitFor();
   assert.ok(!(await page.locator(".sp-local-status").innerText()).includes("Serving"));
+  await done();
+  await page.locator(".sp-model-current small").filter({hasText:"unavailable"}).waitFor();
   await page.reload();
   await page.getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByRole("button",{name:"Local models",exact:true}).click();
   await page.locator(".sp-modal-warn[role=alert]").filter({hasText:/local-fixture|llama-server/}).waitFor();
 
+  await done();
   // A startup load belongs to the runtime; it must not replace a cloud choice.
   await page.getByRole("button",{name:"Model",exact:true}).click();
   await page.getByLabel("Search models",{exact:true}).fill("test-model");
@@ -194,17 +208,25 @@ try {
   await page.locator(".sp-local-status").filter({hasText:"Restoring local-fixture"}).waitFor();
   assert.equal(await page.getByRole("button",{name:"Loading…",exact:true}).isDisabled(),true);
   assert.equal(await page.getByRole("button",{name:"Stop",exact:true}).isEnabled(),true);
+  await done();
   await page.getByRole("button",{name:"Model",exact:true}).click();
   await page.getByRole("group",{name:"Local · llama.cpp",exact:true}).getByText("Loading…",{exact:true}).waitFor();
   await page.getByLabel("Search models",{exact:true}).press("Escape");
+  await page.getByRole("button",{name:"Settings",exact:true}).click();
+  await page.getByRole("button",{name:"Local models",exact:true}).click();
+  await page.locator(".sp-local-status").filter({hasText:"Restoring local-fixture"}).waitFor();
   mockLoading = false;
   await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).waitFor();
+  await done();
   assert.equal(await page.locator(".sp-model-current strong").innerText(),"test-model");
   assert.ok(statusRequests>=2,"background restore is polled until ready");
   assert.ok(catalogRequests<=3,"runtime polling must not scan all providers on every tick");
   assert.deepEqual(errors,[]);
   const architecture = await app.evaluate(() => process.arch);
-  console.log(`PASS: ${architecture} Electron; isolated GGUF load and picker selection, the model menu opening Settings > Local models (open or closed, focus moving into it), saved connection/draft, immediate window save with its LLAMA_MAX_CTX copy and checkpoint rows, kept by a quick Save settings, late runtime exit detected by polling, durable error after reopening, loading state/buttons, startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.`);
+  console.log(`PASS: ${architecture} Electron, isolated GGUF load and picker selection, Local models focus from Settings and from the model menu,`
+    + " saved connection and draft, immediate window save with its LLAMA_MAX_CTX copy and checkpoint rows, kept by a quick Save settings,"
+    + " late runtime exit detected by polling, durable error after reopening, loading state and buttons,"
+    + " startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.");
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   if(base) await sessionFetch(env, base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});

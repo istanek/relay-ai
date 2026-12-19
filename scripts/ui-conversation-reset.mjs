@@ -147,7 +147,8 @@ try {
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     writeFileSync(join(output, name), Buffer.from(png, "base64"));
   };
-  const rail = id => page.locator(`[data-conversation-id="${id}"] > button`);
+  // The new history row also has a separate options button.
+  const rail = id => page.locator(`[data-conversation-id="${id}"] > button[data-navigate]`);
   const bot = name => ({ click: async () => {
     await page.getByRole("button", { name: /^Choose bot:/ }).click();
     await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true }).click();
@@ -171,7 +172,8 @@ try {
   // The user's report: delete a finished chat with one of four plan steps done.
   await open("partial");
   assert.match(await page.locator(".sp-agent-plan").innerText(), /1\/4 complete/);
-  await page.getByRole("button", { name: "Team", exact: true }).waitFor();
+  // A chat with a recorded run now reopens with Team selected.
+  await page.getByRole("button", { name: "Team", exact: true, pressed: true }).waitFor();
   await capture("partial-plan-before-delete.png");
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
@@ -275,7 +277,7 @@ try {
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await page.waitForFunction(count => window.__resetStreams.length === count, index + 1);
     await emit(index, events);
-    await page.getByRole("tab", { name: "Code & files" }).click();
+    await page.getByRole("tab", { name: "Files" }).click();
     await page.getByRole("complementary", { name: "Code review", exact: true }).waitFor();
     await page.getByText("Task: Live task objective", { exact: true }).waitFor();
     // 2026-11-12: the step is read from the run's record. It was first read from the activity strip above the
@@ -324,12 +326,12 @@ try {
   finished.runs.push(later); finished.codePreview = { ...imageEvent.preview, runId: "other-run" };
   await open("other"); await page.getByRole("button", { name: "Stop agent", exact: true }).waitFor();
   // 2026-11-12: a chat with a working run opens the task panel on Team, and an automatic preview is kept under
-  // "Code & files" without selecting that tab (7b33bb2, 2026-10-30; docs/TEAM-ACTIVITY-PANEL.md; observeTaskPanel and
+  // "Files" without selecting that tab (7b33bb2, 2026-10-30; docs/TEAM-ACTIVITY-PANEL.md; observeTaskPanel and
   // previewTaskPanel in lib/client/taskPanelState.ts). Counting the review while Team is shown would pass with the
   // stale image kept behind the tab, and the current run's image is not in the page until its tab is selected: the
   // tab is selected in both cases, as the stream steps above already do.
-  const codeTab = page.getByRole("tab", { name: "Code & files" });
-  await codeTab.click(); await page.locator(".sp-task-panel-empty").getByRole("heading", { name: "Code & files", exact: true }).waitFor();
+  const codeTab = page.getByRole("tab", { name: "Files" });
+  await codeTab.click(); await page.getByRole("region", { name: "Workspace", exact: true }).waitFor();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "Stale preview run IDs must be ignored");
   const beforeLatest = artifactReads.length;
   finished.codePreview = { ...imageEvent.preview, runId: later.id };

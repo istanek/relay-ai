@@ -204,7 +204,8 @@ try {
   await card.getByText("38.2 tok/s · first token 870 ms · median of 12 runs at Low reasoning", { exact: true }).waitFor();
   assert.equal(await card.getByText(/Changing it adds the Local · llama\.cpp connection/).count(), 0, "the connection exists");
   const footer = page.locator(".sp-settings-card > footer");
-  assert.match(await footer.innerText(), /Model changes apply immediately\.\s*Done/); assert.equal(await footer.getByRole("button", { name: "Save settings" }).count(), 0);
+  assert.match(await footer.innerText(), /Downloads stay on disk\. Server settings apply on load\.\s*Done/);
+  assert.equal(await footer.getByRole("button", { name: "Save settings" }).count(), 0);
   const list = settings.getByRole("list", { name: "Downloaded models", exact: true }), row = name => list.locator(":scope > li").filter({ hasText: name });
   assert.equal(await list.locator(":scope > li").count(), 4);
   assert.equal(await row("Qwen3-Coder-Next").getByText("Running", { exact: true }).count(), 1);
@@ -265,6 +266,7 @@ try {
   await tab(/^Installed/).focus(); await page.keyboard.press("ArrowRight");
   assert.equal(await tab(/^Get models/).getAttribute("aria-selected"), "true");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "tab");
+  assert.equal(await focusedId(), "sp-lm-tab-get", "Focus follows the selected view inside the new settings navigation");
   assert.match(await tab(/^Get models/).innerText(), /45%/);
   const transfers = settings.getByRole("region", { name: "Active transfers", exact: true });
   await transfers.getByText("Downloading Qwen3.8-27B-UD-Q4_K_M.gguf", { exact: true }).waitFor();
@@ -273,9 +275,11 @@ try {
   const progressChip = recommendations.getByRole("article", { name: "Qwen3.8 27B" }).getByText("Downloading 45%", { exact: true });
   await progressChip.waitFor();
   // The strip reports progress; the card's copy changes on every poll and is no live region.
-  assert.equal(await progressChip.getAttribute("role"), null); assert.equal(await recommendations.locator("[role=status], [aria-live=polite], [aria-live=assertive]").count(), 0);
+  assert.equal(await progressChip.getAttribute("role"), null);
+  const notices = recommendations.locator("[role=status], [aria-live=polite], [aria-live=assertive]");
+  assert.deepEqual(await notices.allTextContents(), ["No confirmed fit. Check memory and disk space before downloading."]);
   const search = settings.getByRole("textbox", { name: "Search Hugging Face", exact: true });
-  await search.fill("qwen3 coder"); await settings.getByRole("button", { name: "Search", exact: true }).click();
+  await search.fill("qwen3 coder"); await settings.locator(".sp-lm").getByRole("button", { name: "Search", exact: true }).click();
   const found = settings.locator(".sp-hub-search-results");
   await found.getByRole("button", { name: /unsloth\/Qwen3-Coder-Next-GGUF/ }).getByText("Installed", { exact: true }).waitFor();
   assert.equal(await found.getByRole("listitem").count(), 5);
@@ -290,11 +294,14 @@ try {
   await unverified.focus(); await page.keyboard.press("Enter");
   await unverifiedNote.waitFor(); assert.equal(await unverified.getAttribute("aria-expanded"), "true");
   assert.equal(await page.evaluate(id => document.getElementById(id)?.textContent?.startsWith("Memory needed"), await unverified.getAttribute("aria-controls")), true);
+  const hardwareDetails = recommendations.locator(".sp-recommendation-hardware summary");
+  await hardwareDetails.click();
   const readings = recommendations.getByRole("button", { name: "Notes on these readings", exact: true });
   await readings.click(); await recommendations.getByText(/^CPU and GPU share system memory/).waitFor(); assert.equal(await readings.getAttribute("aria-expanded"), "true");
   await capture("get-explained-light-1440.png");
   await unverified.focus(); await page.keyboard.press("Enter"); await unverifiedNote.waitFor({ state: "hidden" });
   await readings.click(); await recommendations.getByText(/^CPU and GPU share system memory/).waitFor({ state: "hidden" });
+  await hardwareDetails.click();
   assert.equal(await settings.locator(".sp-lm [title]").evaluateAll(nodes => nodes.filter(node => /sp-fit-badge|sp-recommendation-hardware|sp-lm-chip is-warn/.test(node.className)).length), 0, "no explanation lives only in a title");
   console.log("Explanations: the unverified badge and the hardware readings open their notes in place, by keyboard, with aria-expanded passed.");
 

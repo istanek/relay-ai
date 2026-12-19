@@ -1,4 +1,5 @@
 "use client";
+import { useSectionDraft } from "./SettingsDrafts";
 import { useEffect, useState } from "react";
 
 export async function obsidianAction(body: Record<string, unknown>) {
@@ -16,13 +17,16 @@ export function ExportObsidianButton({ kind, runId, conversationId, file, root, 
 
 export default function ObsidianSettings() {
   const [vault, setVault] = useState(""), [canBrowse, setCanBrowse] = useState(false), [status, setStatus] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [automaticBackup, setAutomaticBackup] = useState(false), [backupStatus, setBackupStatus] = useState<{ status: string; detail: string; at: number } | null>(null);
-  useEffect(() => { const controller = new AbortController(); void fetch("/api/obsidian", { signal: controller.signal }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setVault(data.vault); setAutomaticBackup(data.automaticBackup); setBackupStatus(data.backupStatus); setCanBrowse(data.canBrowse); setLoaded(true); }).catch(error => { if (!controller.signal.aborted) setError(error.message); }); return () => controller.abort(); }, []);
+  useSectionDraft("obsidian", "Obsidian vault", Boolean(saved && JSON.stringify([vault, automaticBackup]) !== saved),
+    async () => !busy && act("save"));
+  useEffect(() => { const controller = new AbortController(); void fetch("/api/obsidian", { signal: controller.signal }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setSaved(JSON.stringify([data.vault, data.automaticBackup])); setVault(data.vault); setAutomaticBackup(data.automaticBackup); setBackupStatus(data.backupStatus); setCanBrowse(data.canBrowse); setLoaded(true); }).catch(error => { if (!controller.signal.aborted) setError(error.message); }); return () => controller.abort(); }, []);
   async function act(action: "browse" | "save") {
     setBusy(true); setError(""); setStatus("");
-    try { const result = await obsidianAction({ action, vault, automaticBackup }); if (action === "browse") { if (result.folder) setVault(result.folder); } else { setVault(result.vault); setAutomaticBackup(result.automaticBackup); setStatus(result.vault ? result.automaticBackup ? "Saved. Each finished task will back up participating bots' history and notes." : "Vault saved. Manual exports are available; automatic backups are off." : "No vault selected; history stays in the app."); } }
-    catch (error) { setError((error as Error).message); } finally { setBusy(false); }
+    try { const result = await obsidianAction({ action, vault, automaticBackup }); if (action === "browse") { if (result.folder) setVault(result.folder); } else { setSaved(JSON.stringify([result.vault, result.automaticBackup])); setVault(result.vault); setAutomaticBackup(result.automaticBackup); setStatus(result.vault ? result.automaticBackup ? "Saved. Each finished task will back up participating bots' history and notes." : "Vault saved. Manual exports are available; automatic backups are off." : "No vault selected; history stays in the app."); } return true; }
+    catch (error) { setError((error as Error).message); return false; } finally { setBusy(false); }
   }
   return <fieldset className="sp-integration-settings" disabled={busy || !loaded}>
     <p className="sp-modal-note">Save results as Markdown in your Obsidian vault. Exports are snapshots made when you click Export; existing notes are never overwritten.</p>

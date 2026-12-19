@@ -1,4 +1,5 @@
 "use client";
+import { useSectionDraft } from "./SettingsDrafts";
 import { reportSettingsStep } from "@/lib/client/settingsDraft";
 import { useEffect, useRef, useState } from "react";
 import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/models/modelLibrary";
@@ -210,7 +211,11 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json();
       if (!response.ok) { if (data.assessment) { setFit({ key: fitKey, assessment: data.assessment }); setRiskAccepted(""); } throw new Error(data.error); }
       if (data.job) setJobs(values => [data.job, ...values]);
-      if (data.settings) { reportSettingsStep(data); setSettings(data.settings); setToken(""); setSaved("Saved"); }
+      if (data.settings) {
+        reportSettingsStep(data); setSettings(data.settings);
+        if (body.token || body.removeToken) { setToken(""); setSaved(body.removeToken ? "Token removed." : "Token saved."); }
+        if (body.llamaExecutable) setExe(data.settings.llamaExecutable);
+      }
       if (data.native) setSettings(value => value ? { ...value, native: data.native } : value);
       return data;
     } catch (caught) { setError({ text: (caught as Error).message, at }); return null; }
@@ -220,6 +225,11 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       setMutating(false); kick.current();
     }
   };
+  useSectionDraft("local", "Hugging Face token", Boolean(token),
+    async () => !busy && Boolean(await post({ action: "settings", token }, "advanced")), () => onView?.("advanced"));
+  useSectionDraft("local", "Local runtime path", Boolean(!managedVllm && settings && settings.llamaExecutable !== exe),
+    async () => !disabled && !busy && Boolean(exe) && Boolean(await post({ action: "settings", llamaExecutable: exe }, "advanced")),
+    () => onView?.("advanced"));
   const search = async () => {
     if (mutating || !query.trim()) return;
     searchController.current?.abort(); const controller = new AbortController(); searchController.current = controller;

@@ -11,7 +11,7 @@ import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 // Fully isolated fixtures: no real API keys, chats or paid model requests.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-let app, server, page, url, codingTurns = 0;
+let app, server, page, url;
 const errors = [], output = join(root, "tests/.tmp/ui-autonomy");
 const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
@@ -56,15 +56,25 @@ try {
   await page.getByRole("heading", { name: "Tasks", exact: true }).last().waitFor();
   // Tasks must unmount when Settings opens, including when discovery was delayed.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settingsView = page.getByRole("region", { name: "Settings", exact: true });
+  await settingsView.waitFor();
   assert.equal(await page.getByLabel("Autonomous tasks", { exact: true }).count(), 0);
+  await settingsView.getByRole("button", { name: "Back to chat", exact: true }).click();
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   let releaseModels; const discovery = new Promise(resolve => releaseModels = resolve);
   await page.route("**/api/models", async route => { await discovery; await route.continue(); });
   await page.reload(); await page.getByRole("button", { name: "Tasks", exact: true }).click();
-  // The panel opens on the task list now; the editor is behind "New task". It used to be open on arrival.
+  // The redesign keeps the editor in a modal, with secondary schedule actions and history in each row's disclosure.
   await page.getByRole("button", { name: "New task", exact: true }).click();
-  assert.equal(await page.getByRole("combobox", { name: /^Connection/ }).inputValue(), "");
-  await page.getByLabel("Task name", { exact: true }).fill("Draft during discovery");
+  const editor = page.getByRole("dialog", { name: "New task", exact: true });
+  await editor.waitFor();
+  const taskName = editor.getByLabel("Task name", { exact: true });
+  assert.equal(await taskName.evaluate(input => document.activeElement === input), true);
+  assert.equal(await editor.getByRole("combobox", { name: /^Connection/ }).inputValue(), "");
+  await taskName.fill("Draft during discovery");
+  await taskName.press("Escape");
+  await editor.getByRole("button", { name: "Keep editing", exact: true }).click();
+  assert.equal(await taskName.inputValue(), "Draft during discovery");
   releaseModels();
   await page.waitForFunction(() => document.querySelector('.sp-task-fields input[list]')?.value === "test-model");
   assert.equal(await page.getByRole("combobox", { name: /^Connection/ }).inputValue(), "test");
@@ -84,12 +94,14 @@ try {
   await page.getByRole("button", { name: "Create task", exact: true }).click();
   const card = page.locator(".sp-task-card").filter({ has: page.getByRole("heading", { name: "Scheduled research", exact: true }) });
   await card.waitFor();
+  await card.getByRole("button", { name: "More · Scheduled research", exact: true }).click();
   await card.getByRole("button", { name: "Pause schedule", exact: true }).click();
   await card.getByRole("status").filter({ hasText: "Paused" }).waitFor();
   await page.reload(); await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await card.getByRole("button", { name: "Run now", exact: true }).click();
   await card.getByRole("status").filter({ hasText: "Completed" }).waitFor({ timeout: 30000 });
   await shot("tasks-dark.png");
+  await card.getByRole("button", { name: "More · Scheduled research", exact: true }).click();
   await card.locator("summary").filter({ hasText: "Recent runs" }).click();
   await card.getByRole("button", { name: /completed$/ }).click();
   await page.getByText("Synthesized the findings from both workers.", { exact: true }).waitFor();
@@ -109,6 +121,7 @@ try {
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   const manualCard = page.locator(".sp-task-card").filter({ has: page.getByRole("heading", { name: "Paused repeat", exact: true }) });
   await manualCard.getByRole("button", { name: "Run now", exact: true }).click();
+  await manualCard.getByRole("button", { name: "More · Paused repeat", exact: true }).click();
   await manualCard.locator("summary").filter({ hasText: "Recent runs (1)" }).waitFor({ timeout: 30000 });
   await manualCard.getByRole("status").filter({ hasText: "Paused" }).waitFor({ timeout: 30000 });
   const manualSaved = (await (await sessionFetch(env, url + "/api/tasks")).json()).tasks.find(task => task.id === manualTask.id);
@@ -121,6 +134,7 @@ try {
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   const approvalCard = page.locator(".sp-task-card").filter({ has: page.getByRole("heading", { name: "Approval check", exact: true }) });
   await approvalCard.getByRole("button", { name: "Review approval", exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await page.locator(".sp-task-card").first().getByRole("heading").innerText(), "Approval check");
   await shot("task-awaiting-approval.png");
   await approvalCard.getByRole("button", { name: "Review approval", exact: true }).click();
   await page.getByRole("button", { name: "Approve once", exact: true }).click();
@@ -129,6 +143,7 @@ try {
   await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
   await page.reload(); await page.getByRole("button", { name: "Tasks", exact: true }).click(); await approvalCard.waitFor();
   await shot("tasks-light.png");
+  await card.getByRole("button", { name: "More · Scheduled research", exact: true }).click();
   await card.getByRole("button", { name: "Delete task", exact: true }).click();
   await card.getByRole("button", { name: "Confirm delete", exact: true }).click();
   await card.waitFor({ state: "detached" });

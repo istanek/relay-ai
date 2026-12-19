@@ -222,8 +222,9 @@ test("from recorded runs to the next run: the change is made, announced, used by
   const cfg = model => ({ endpoint: resolveEndpoint("test"), model, enableThinking: true, temperature: .3, maxTokens: 512, ...used(model) });
   assert.equal(reasoningFor(cfg("model-a")).level, "medium"); assert.equal(thinkingLimitFor(cfg("model-a")), 2048);
   assert.equal(reasoningFor(cfg("model-b")).level, "default"); assert.equal(thinkingLimitFor(cfg("model-b")), undefined);
+  // Undo now lives with the other recovery actions. The notice must lead there.
   assert.deepEqual(notices, [{ kind: "self_adjusted", title: "Thinking of model-a on its own tasks: Medium instead of Auto",
-    reason: "A response spent its whole limit on thinking in 3 of its last 7 runs. Undo in Settings > Diagnostics." }]);
+    reason: "A response spent its whole limit on thinking in 3 of its last 7 runs. Undo in Settings > Backup & restore." }]);
   assert.ok(!JSON.stringify([selfAdjustments(), notices]).includes("PRIVATE"));
   // The second reading has nothing to add, and the report lists the change.
   assert.deepEqual(reviewSelfAdjustments(db(), now + 1), []);

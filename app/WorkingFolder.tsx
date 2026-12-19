@@ -104,7 +104,7 @@ export function WorkingFolderDialog({ folder }: { folder: WorkingFolder }) {
             spellCheck={false}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") void save({ folder: draft });
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) void save({ folder: draft });
             }}
           />
         </label>
