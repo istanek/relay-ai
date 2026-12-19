@@ -218,7 +218,8 @@ Download the extension ZIP, extract it, then open `chrome://extensions`, enable
 **Developer mode**, and choose **Load unpacked** to select that folder. Open the
 extension on any tab, including `chrome://extensions`, paste the app's pairing code
 and choose **Pair browser**. The app shows when the code expires; request a fresh
-one if installation takes longer.
+one if installation takes longer. Once the browser is paired, the app's dialog closes
+and the app says **Chrome paired. Ask about your current page in chat.**
 
 With **Connect the active tab when I ask Relay to read a page** enabled in the
 extension (0.3.0 or newer), ask the current bot to read or summarize the current

@@ -25,7 +25,7 @@ is under "Updating the extension" below.
 | Page requests | `lib/integrations/chromeAuto.ts`, `lib/integrations/chromeTab.ts`, `lib/integrations/chromeReadEnd.ts` | The `read_chrome_tab` tool, pairing state, and the wording of every way a read can end |
 | Frames, control and approvals | `lib/integrations/sharedScreen.ts`, `lib/integrations/screenRoute.ts` | Shared with native window sharing: the tools `view_shared_screen` and `control_shared_window` |
 | The pin | `lib/integrations/browserTarget.ts` | Keeps other browsers out of a turn that works on the user's tab |
-| The controls | `app/ScreenShare.tsx`, `app/SourceMenu.tsx` | **Chrome** in the **Add source** menu, the pairing dialog, and the sharing and control buttons |
+| The controls | `app/ScreenShare.tsx`, `app/SourceMenu.tsx`, `lib/client/chromePairing.ts` | **Chrome** in the **Add source** menu, the pairing dialog, the sentence the app says after a pairing and when it stands, and the sharing and control buttons |
 
 ## Install and pair
 
@@ -47,9 +47,11 @@ images.
    Relay** and choose **Pair browser**. Any tab will do, `chrome://extensions` included: pairing reads no page. Leave
    **Connect the active tab when I ask Relay to read a page** ticked, as it is by default. Without it the browser is
    paired, but no page request connects a tab.
-6. The app's dialog closes, and **Chrome** in the **Add source** menu now says "Paired · idle". The popup now
-   offers **Forget pairing** instead of the code field. Close it. No later page request needs the extension to be
-   opened.
+6. The app's dialog closes and the app says by itself "Chrome paired. Ask about your current page in chat." in the
+   sharing bar above the chat (in Fixer, above the message box). The sentence stays until the next thing is done
+   with a source or the chat: a source dialog is opened, a tab connects, the chat or the bot is left. **Chrome** in
+   the **Add source** menu now says "Paired · idle". The popup now offers **Forget pairing** instead of the code
+   field. Close it. No later page request needs the extension to be opened.
 
 A browser that is already paired does not pair again: **Forget pairing** first. In the app, **Pair another browser**
 gives a code for one more browser. Another Chrome profile, and another Relay or Fixer installation, pair
