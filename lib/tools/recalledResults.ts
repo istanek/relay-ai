@@ -98,12 +98,13 @@ type Listing = (query: string) => readonly ListedMessage[];
  * hold the page at its place, the record no longer says whose text the page is, and the page names nothing: a message
  * before the page's end was changed or removed since the page was made, or was an answer still being written then.
  *
- * A search that found nothing shows no message. An index of a run ("run:") holds ids and names, a contract
- * ("contract:") the task's own terms: no result on any page.
+ * A search that found nothing shows no message. Nor does the app's own record of a run, which the tool gives for the
+ * same queries as are read here (runRecordQuery): its index holds ids and names, its contract the task's own terms.
  */
 function historyPage(result: Record<string, unknown>, listing: Listing): Recalled[] {
   const query = word(result.query), text = word(result.text), from = (Number(result.page) - 1) * HISTORY_PAGE, to = from + text.length;
-  if (!text || /^(?:run|contract):/.test(query)) return [];
+  const { contractOnly, run } = runRecordQuery(query);
+  if (!text || contractOnly || run) return [];
   const listed = listing(query);
   if (!(from >= 0) || historyText(listed).slice(from, to) !== text) return [{ tool: null }];
   const shown: Recalled[] = [];

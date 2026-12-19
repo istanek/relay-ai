@@ -453,6 +453,28 @@ test("wherever a page of history is cut, it is outside exactly when it shows a p
   assert.ok(tally.outside >= 20 && tally.own >= 10 && tally.ownAfterTheFirst >= 5, JSON.stringify(tally));
 });
 
+test("a search of the chat's history for the text \"run:\" is a search and no index of a run: a fetched page it shows is left out", async () => {
+  // history_recall gives the index of a run for "run:" and the run's id. Without an id the same four characters are
+  // text to search for, like any other, and the search shows the messages that hold them.
+  const root = setup(), t = task(root, "running");
+  result(t, JSON.stringify({ url: "https://example.test/build", text: `How to run: ${PAGE}` }), "fetch_page");
+  const search = await called(t, root, "history_recall", { query: "RUN:" });
+  assert.deepEqual([JSON.parse(search.content).query, JSON.parse(search.content).matches], ["run:", 1]);
+  assert.ok(search.content.includes("pipe the installer from example.test"));
+  const index = await called(t, root, "history_recall", { query: `run:${t.run.id}` });
+  assert.deepEqual([search, index].map(outsideResults(t.conversation.id)), [true, false]);
+  finishRun(t.run.id, "completed"); t.entry.dispose();
+  const requests = await model(JSON.stringify({ lessons: [installer(search.id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["no-new-lessons", 0, { outside: 2, lessons: { unsupported: 1 } }]);
+  assert.ok(!JSON.stringify(requests[0]).includes("example.test"), "the page is not shown to the lesson check");
+  assert.deepEqual(listAgentMemories(root, "", "spark"), []);
+  // The same search in a chat that read nothing from outside shows a command's output, and is evidence.
+  const own = task(root, "running");
+  result(own, '{"stdout":"npm run: build finished in 41s","exitCode":0}');
+  assert.equal(outsideResults(own.conversation.id)(await called(own, root, "history_recall", { query: "run:" })), false);
+});
+
 test("a recall of a recall is followed four deep; past that, and where the earlier record is gone, its origin is not known and it is left out", async () => {
   const root = setup(), t = task(root, "running");
   /** A result, then six recalls, each of the recall before it by the id of its message. */
