@@ -30,7 +30,11 @@ async function api(path, body, method) {
 async function search() {
   await page.getByRole('tab', { name: 'Get models', exact: true }).click();
   await page.getByRole('textbox', { name: 'Search Hugging Face', exact: true }).fill('Qwen3-0.6B');
-  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  // 2026-12-19: the redesign of 3.3.0 lists the sections of Settings beside every page, and one of them is "Search"
+  // (app/SettingsNavigation.tsx:10, a button of the list at :71): the window has two buttons of that name, and a click
+  // on two elements is refused. The one meant is the library's (app/ModelLibrary.tsx:330), inside the Local models
+  // page (.sp-lm, app/VllmLocalModels.tsx:72), as scripts/ui-local-models-page.mjs names it since the redesign.
+  await page.locator('.sp-lm').getByRole('button', { name: 'Search', exact: true }).click();
   await page.locator('.sp-hub-results button').filter({ has: page.locator('strong', { hasText: /^Qwen\/Qwen3-0.6B$/ }) }).click({ timeout: 45000 });
   await page.getByRole('button', { name: 'Download model files', exact: true }).waitFor();
   await until(() => page.getByRole('button', { name: 'Download model files', exact: true }).isEnabled(), 60000);

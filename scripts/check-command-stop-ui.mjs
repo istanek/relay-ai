@@ -82,11 +82,22 @@ async function scenario(portable) {
   await page.reload();
   const openConversation = async () => {
     if (portable) {
-      const button = page.locator(".pf-history-open").filter({ hasText: title }); await button.waitFor();
+      // 2026-12-19: the redesign of 3.3.0 keeps Fixer's chats, at the width Fixer opens with (620 px, electron/main.js:398;
+      // compact up to 780 px, app/portable/page.tsx:25 and :435-439), inside the dialog that History opens (:433, :437), as
+      // scripts/ui-portable-fixer.mjs opens it. Before, the rows stood in the page. Choosing a chat closes the dialog
+      // (:416). A chat that is already open is left alone, as before, and the dialog is closed by its own Close (:438),
+      // so that the message box is not left behind a modal dialog. Changed by reading the source: not run since.
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      const history = page.getByRole("dialog", { name: "Chat history", exact: true });
+      const button = history.locator(".pf-history-open").filter({ hasText: title }); await button.waitFor();
       if (await button.getAttribute("aria-current") !== "page") await button.click();
+      else await history.getByRole("button", { name: "Close", exact: true }).click();
     } else {
       const row = page.locator(`[data-conversation-id="${conversation.id}"]`); await row.waitFor();
-      if (!(await row.getAttribute("class"))?.split(/\s+/).includes("active")) await row.locator(":scope > button").click();
+      // 2026-12-19: the redesign of 3.3.0 gave a history row two buttons of its own, the chat itself (.sp-rail-item,
+      // app/ChatHistory.tsx:75) and "Actions for <title>" (.rs-more, app/ChatHistory.tsx:83), where the chat was its only
+      // one (0e29acb:app/page.tsx:1577; Rename and Delete stood in a span). The chat's button is named, as it was meant.
+      if (!(await row.getAttribute("class"))?.split(/\s+/).includes("active")) await row.locator(":scope > button.sp-rail-item").click();
     }
   };
   await openConversation();

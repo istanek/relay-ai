@@ -93,7 +93,14 @@ const suppliedProject = activity => activity.activity.flatMap(item => item.recal
 async function openProject(bot) {
   await configureBot(page, bot.name);
   await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
-  await page.locator('summary').filter({ hasText: `Memory & history for ${bot.name}` }).click();
+  // 2026-12-19: the redesign of 3.3.0 made the bot's memory a tab of its own in the bot editor, "Memory"
+  // (app/BotSettings.tsx:26 and :130), holding the same sections (app/AgentProfile.tsx:118). It was a fold on
+  // Instructions, "Memory & history for <bot>" (0e29acb:app/BotSettings.tsx:66), as in scripts/ui-desktop-feedback.mjs.
+  // The fold's label also said whose memory it was; the tab does not, so the bot is read in the editor's own title
+  // (app/BotSettings.tsx:110).
+  const editor = page.getByRole('dialog', { name: 'Bot settings', exact: true });
+  await editor.getByRole('heading', { name: `${bot.name} settings`, exact: true }).waitFor();
+  await editor.getByRole('tab', { name: 'Memory', exact: true }).click();
   await page.getByRole('button', { name: 'Shared project knowledge', exact: true }).click();
   const region = page.getByRole('region', { name: 'Shared project knowledge', exact: true });
   await region.waitFor();

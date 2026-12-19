@@ -76,8 +76,13 @@ async function observe(runId, result, terminal = 'completed', ms = 360000) {
         agents: snapshot.nodes.filter(node => node.state !== 'source').map(node => ({ name: node.bot.name, status: node.status })) });
       console.log(`phase ${runId}: ${snapshot.phase ?? 'none'} / ${snapshot.phaseStatus ?? ''}`);
     }
+    // 2026-12-19: the redesign of 3.3.0 draws the Team view's footer before the activity is read (it holds the choice
+    // "Open Team with chats and new tasks", app/TeamActivityView.tsx:130-142) and its list of phases only while the task
+    // has a phase (:136). On main the whole footer stood only with the activity. So the footer read here is the one that
+    // already says the run's state: its heading (.sp-team-phase-heading, :131) is there only with the activity. Without
+    // this a stopped task, which has no phase, would be read as settled from a footer that has loaded nothing yet.
     const ui = await page.locator('.sp-team-footer').evaluateAll(elements => {
-      const footer = elements.find(element => element.getBoundingClientRect().height > 0);
+      const footer = elements.find(element => element.getBoundingClientRect().height > 0 && element.querySelector('.sp-team-phase-heading'));
       return footer ? { phase: footer.querySelector('[aria-current="step"]')?.textContent?.trim() || null, text: footer.textContent } : null;
     });
     if (ui && JSON.stringify(ui) !== lastUi) {
@@ -155,7 +160,11 @@ try {
   assert.equal(await hide.getAttribute('aria-expanded'), 'true'); await hide.click();
   const show = details.getByRole('button', { name: 'Show details', exact: true });
   assert.equal(await show.getAttribute('aria-expanded'), 'false');
-  assert.equal(await details.locator('.sp-team-assignment').isVisible(), false);
+  // 2026-12-19, found while following the redesign of 3.3.0 but older than it: the details hold more than one line of
+  // this class, the task (app/TeamActivityView.tsx:102) and, since 22c24d7b of 2026-12-11, the model (:104), and a
+  // locator that matches two elements is a strict-mode error for isVisible(). The first of them stands for the body
+  // that the button hides (:97), here and where the details are shown again below.
+  assert.equal(await details.locator('.sp-team-assignment').first().isVisible(), false);
   const collapsedHeight = (await details.boundingBox()).height;
   assert.ok(collapsedHeight < expandedHeight, 'Collapsing gives space back to the team map');
   const footerVisible = await page.locator('.sp-team-footer').evaluate(element => {
@@ -165,10 +174,15 @@ try {
   assert.equal(footerVisible, true, 'Overall phase remains in view while details are collapsed');
   await capture('completed-collapsed-details');
   await show.click(); assert.equal(await details.getByRole('button', { name: 'Hide details', exact: true }).getAttribute('aria-expanded'), 'true');
-  assert.equal(await details.locator('.sp-team-assignment').isVisible(), true);
+  assert.equal(await details.locator('.sp-team-assignment').first().isVisible(), true);
   await details.getByRole('button', { name: 'Hide details', exact: true }).click();
   const returnedWorker = completed.finalActivity.nodes.find(node => node.bot.name === 'Einstein' && node.state !== 'source');
-  assert.ok(returnedWorker); await page.locator(`[data-agent-id="${returnedWorker.id}"]`).click();
+  // 2026-12-19, found while following the redesign of 3.3.0 but older than it: a card of the map is not named by a
+  // run. The activity that the API returns names its nodes by run (lib/team/teamActivitySnapshot.ts:107); the map
+  // gives every card but the task's own the id "agent:<bot id>", one card for all the runs of a bot that the task's
+  // own run or its coding worker gave work to (lib/client/teamActivityPresentation.ts:61-78 and :130, put on the card
+  // as data-agent-id in app/TeamMap.tsx:105). Einstein, consulted by Spark, is such a card.
+  assert.ok(returnedWorker); await page.locator(`[data-agent-id="agent:${returnedWorker.bot.id}"]`).click();
   assert.equal(await details.getByRole('button', { name: 'Hide details', exact: true }).getAttribute('aria-expanded'), 'true', 'Selecting an agent reopens its details');
   await details.getByRole('heading', { name: 'Einstein', exact: true }).waitFor();
   proof.checks.collapse = { expandedHeight, collapsedHeight, footerVisible, restoredByButton: true, restoredByAgentSelection: true };
