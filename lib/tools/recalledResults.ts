@@ -17,10 +17,17 @@ export type Recalled = { tool: string | null; message?: string; chat?: string; a
 
 /** The head of each message history_recall shows: its id, its role and, of a tool result, the tool. */
 export const historyLine = (row: { id: string; role: string; name?: string }): string => `[${row.id}] ${row.role}${row.name ? ` (${row.name})` : ""}: `;
-/** The heads of the tool results in a text history_recall wrote (historyLine). */
-const HISTORY_RESULT = /(?:^|\n\n)\[([^\]\s]+)\] tool \(([^)\s]+)\): /g;
-/** The head of a message at the very beginning of such a text, after what is left of the blank line before it: its id. */
-const HISTORY_BEGINS = /^\n{0,2}\[([^\]\s]+)\] [a-z]+(?: \([^)\s]+\))?: /;
+/**
+ * The heads of the messages in a text history_recall wrote (historyLine): the id, the role and, of a tool result, the
+ * tool. A head stands after the blank line between two messages, or at the very beginning of the text. A page can be
+ * cut inside that blank line, so at the beginning what is left of it, one line break or two, may stand before the head.
+ *
+ * One pattern for both questions asked of a page: which results it shows, and whether it begins with a message it
+ * names. Until 2026-12-19 they were two patterns, and only the second allowed the line breaks at the beginning. A page
+ * that began with one line break and the head of a fetched page counted as named, the head was not read as a result's,
+ * and the page's text was learned from.
+ */
+const HISTORY_HEAD = /(?:^\n{0,2}|\n\n)\[([^\]\s]+)\] ([a-z]+)(?: \(([^)\s]+)\))?: /g;
 const word = (value: unknown) => typeof value === "string" ? value : "";
 /**
  * What a page of history_recall shows. It lists messages one after the other and cuts the list into pages of a fixed
@@ -31,9 +38,10 @@ function historyPage(result: Record<string, unknown>, isMessage: (id: string) =>
   const query = word(result.query), text = word(result.text);
   if (isMessage(query)) return [{ tool: "", message: query }];
   if (/^(?:run|contract):/.test(query)) return [];
-  const shown: Recalled[] = [...text.matchAll(HISTORY_RESULT)].map(found => ({ tool: found[2], message: found[1] }));
-  const begins = text.match(HISTORY_BEGINS);
-  return !text || (begins && isMessage(begins[1])) ? shown : [{ tool: null }, ...shown];
+  const heads = [...text.matchAll(HISTORY_HEAD)].map(found => ({ at: found.index, message: found[1], role: found[2], tool: found[3] }));
+  const shown: Recalled[] = heads.filter(head => head.role === "tool" && head.tool).map(head => ({ tool: head.tool, message: head.message }));
+  const named = heads[0]?.at === 0 && isMessage(heads[0].message);
+  return !text || named ? shown : [{ tool: null }, ...shown];
 }
 
 /**

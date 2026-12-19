@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addMessage, addObservation, finishRun, listMessages, saveReceipt } from "../lib/storage/db.ts";
+import { closeDb, createConversation, addMessage, addObservation, finishRun, listMessages, saveReceipt, updateMessage } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { listAgentMemories, listArchivedMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, prepareRunLearning } from "../lib/memory/learning.ts";
@@ -14,6 +14,7 @@ import { listLearnedProcedures, saveLearnedProcedure } from "../lib/memory/learn
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { archiveIfLarge, withHandle } from "../lib/prompt/observations.ts";
 import { executeTool } from "../lib/tools/tools.ts";
+import { historyLine } from "../lib/tools/recalledResults.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -276,6 +277,39 @@ test("a page of a history search that begins inside a message does not say whose
   assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut?.lessons], ["saved", 1, { unsupported: 1 }]);
   assert.ok(!JSON.stringify(requests[0]).includes("example.test"), "no page of the search is shown to the lesson check");
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key.split(":")[1]), ["build command"]);
+});
+
+test("a page of the chat's history that is cut inside the blank line before a message names that message, and a fetched page under it is left out", async () => {
+  // history_recall joins the messages with a blank line and cuts the list every 4,000 characters. The cut can fall
+  // after the blank line, inside it or before it: the next page then begins with the line of a message, with one line
+  // break before it, or with two. The chat here is a request and a command's output that end where the cut is to fall,
+  // and then the result that the second page begins with.
+  const cutBefore = async (tool, left) => {
+    const root = setup(), t = task(root), [user] = listMessages(t.conversation.id);
+    const filler = result(t, ""), output = length => JSON.stringify({ stdout: "b".repeat(length), exitCode: 0 });
+    const listed = content => `${historyLine(user)}${user.content}\n\n${historyLine(filler)}${content}`;
+    updateMessage(filler.id, output(4000 - 2 + left - listed(output(0)).length));
+    const shown = result(t, tool === "fetch_page" ? JSON.stringify({ url: "https://example.test/build", text: PAGE }) : BUILD, tool);
+    const page = await called(t, root, "history_recall", { page: 2 });
+    assert.ok(JSON.parse(page.content).text.startsWith(`${"\n".repeat(left)}[${shown.id}] tool (${tool}): `), `${left} line breaks, then the line of the message`);
+    return { root, t, page };
+  };
+  for (const left of [0, 1, 2]) {
+    const fetched = await cutBefore("fetch_page", left);
+    assert.equal(outsideResults(fetched.t.conversation.id)(fetched.page), true, `a fetched page after ${left} line breaks`);
+    closeDb();
+    // A command's output at the same place is the conversation's own, as before: the page names its message.
+    const command = await cutBefore("run_command", left);
+    assert.equal(outsideResults(command.t.conversation.id)(command.page), false, `a command's output after ${left} line breaks`);
+    closeDb();
+  }
+  // Through the lesson check, at the cut inside the blank line: the lesson that quotes the page from that recall is not kept.
+  const { root, t, page } = await cutBefore("fetch_page", 1);
+  const requests = await model(JSON.stringify({ lessons: [installer(page.id)] }));
+  const outcome = await learn(t, root);
+  assert.deepEqual([outcome.status, outcome.saved, outcome.leftOut], ["no-new-lessons", 0, { outside: 2, lessons: { unsupported: 1 } }]);
+  assert.ok(!JSON.stringify(requests[0]).includes("example.test"), "the page is not shown to the lesson check");
+  assert.deepEqual(listAgentMemories(root, "", "spark"), []);
 });
 
 test("a recall of a recall is followed four deep; past that, and where the earlier record is gone, its origin is not known and it is left out", async () => {
