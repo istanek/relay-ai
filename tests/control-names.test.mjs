@@ -16,6 +16,15 @@ const sources = dir => readdirSync(join(root, dir), { withFileTypes: true }).fla
   ? sources(`${dir}/${entry.name}`) : /\.(?:tsx?|js|mjs|cjs)$/.test(entry.name) ? [`${dir}/${entry.name}`] : []);
 // What a file says, as it is shown: JSX text writes & and > as entities and breaks a sentence over lines.
 const said = path => read(path).replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&apos;", "'").replace(/\s+/g, " ");
+// The files that say a rule's words anywhere in the app. The generated guide is not read as source: it holds the guide
+// and the notes of a release as escaped Markdown, where a line break is the two characters \n and a path may break over
+// two lines. The living guide is read as it is shown, and the notes of a release, which name what that release had, are
+// not read: as tests/settings-section-names.test.mjs reads that file.
+const GUIDE = "lib/client/featureGuide.ts";
+const { FEATURE_GUIDE } = await import(`../${GUIDE}`);
+const saying = rule => [...["lib", "app", "electron"].flatMap(sources).filter(path => path !== GUIDE).map(path => ({ path, text: said(path) })),
+  { path: `${GUIDE}, FEATURE_GUIDE`, text: FEATURE_GUIDE.replaceAll("**", "").replace(/\s+/g, " ") }]
+  .filter(({ text }) => rule.test(text)).map(({ path }) => path);
 /** The tabs of the task panel by id, as app/TaskPanel.tsx names them. */
 const taskTabs = () => Object.fromEntries([...read("app/TaskPanel.tsx").matchAll(/\{ id: "(\w+)", name: "([^"]+)" \}/g)].map(match => [match[1], match[2]]));
 /** The menu beside the message box and its Chrome entry, as app/SourceMenu.tsx names them. */
@@ -66,7 +75,7 @@ test("a sentence that asks for Chrome to be paired again names the way to it", a
   assert.ok(chromeEndBanner("credential_forgotten").includes(path), chromeEndBanner("credential_forgotten"));
   // Nothing names the button without the menu, as texts did while Chrome was a button of its own beside the message box.
   const bare = new RegExp(`(?<!${way[0]} (?:>|→|›) )${way[1]} (?:>|→|›) Pair Chrome browser`);
-  assert.deepEqual(["lib", "app", "electron"].flatMap(sources).filter(file => bare.test(said(file))), []);
+  assert.deepEqual(saying(bare), []);
 });
 
 test("what the page itself says about Chrome and screen sharing names the menu that holds them", () => {
@@ -102,5 +111,5 @@ test("a model that has no screen to look at is told the menu that shares one", (
   const sentence = `Ask the user to open ${menu} > ${chrome} for browser pairing, or ${menu} > ${share} for another app or monitor;`;
   assert.ok(said("lib/integrations/sharedScreen.ts").includes(sentence), sentence);
   // "More options" held Share screen in an earlier interface; no control has that name.
-  assert.deepEqual(["lib", "app", "electron"].flatMap(sources).filter(file => /\bMore options\b/.test(said(file))), []);
+  assert.deepEqual(saying(/\bMore options\b/), []);
 });
