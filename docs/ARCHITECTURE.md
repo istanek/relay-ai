@@ -257,7 +257,7 @@ added in 2.8.0, with what each change measured and what was proposed and dropped
   merged from on record (`agent_memory_sources`). What a chat taught, and what "Delete and forget" removes, is read
   and written in one place for the database and for a backup being cleaned (`conversationLessons` and `lessonForgets`
   in `lib/storage/db.ts`): a merged note goes with any of its chats, and the other chats' own notes return from the
-  archive.
+  archive while the merged note is as the merge wrote it.
 - **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
   `lib/storage/deletionOutbox.ts`).
 - **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON

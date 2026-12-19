@@ -255,19 +255,32 @@ copy in the project's shared knowledge and in the backups (review of 2026-12-18)
   record and makes it your note, with no source chat. Forgetting any of the chats it was merged from still removes
   it, with the words you typed: a corrected word leaves the chats' sentences in it, and Relay cannot tell that from
   a note you wrote anew, so in doubt it forgets. The delete dialog counts the note, and names it when it is among
-  the first five, before anything is removed, and a chat deleted without the tick takes nothing along. A note that
-  was never merged differs: once you rewrote it, it is no chat's, and no chat's deletion removes it (below).
+  the first five, before anything is removed, and a chat deleted without the tick takes nothing along. The notes
+  that were set aside for it then stay set aside (below). A note that was never merged differs: once you rewrote
+  it, it is no chat's, and no chat's deletion removes it (below).
 - **Forgetting any of those chats removes it**: from memory or from the notes set aside, with its copy in the
   project's shared knowledge, from the memory files, and from every backup the chat is also removed from. The
   delete dialog counts it for each of its chats. A chat deleted without forgetting is taken off the record, as a
   note's own source is cleared: what it taught stays.
-- **What the other chats taught comes back.** Their own notes were set aside for the merged one and hold no word of
-  the forgotten chat. They return to memory as **Restore** would put them, with their words, dates and source chat,
-  the newest first, and stay set aside while a note of the same name exists or the scope is full. A note that was
-  set aside because another already said it all returns the same way when that other is forgotten with its chat.
-  This happens only when the forgotten note was in use, in memory or through the note it was merged into: a merged
-  note that the upkeep had itself set aside as unused, as a repeat or as contradicted stood for nothing, and the
-  notes behind it stay in the list, where **Restore** still works.
+- **What the other chats taught comes back, as it was before the merge.** Their own notes were set aside for the
+  merged one and hold no word of the forgotten chat. They return to memory as **Restore** would put them, with
+  their words, dates and source chat, the newest first, and stay set aside while a note of the same name exists or
+  the scope is full. A note that was set aside because another already said it all returns the same way when that
+  other is forgotten with its chat. This happens only when the forgotten note was in use, in memory or through the
+  note it was merged into: a merged note that the upkeep had itself set aside as unused, as a repeat or as
+  contradicted stood for nothing, and the notes behind it stay in the list, where **Restore** still works.
+- **Not after the merged note was changed.** A merged note that was written again after the merge, by you with
+  **Edit** or by a run in a later chat, may have corrected what the notes behind it say, and Relay keeps no copy of
+  what it said before the change. Returned by themselves, those notes would put the corrected sentence back into
+  the bot's memory and its memory files without a word to you. So the merged note is forgotten as it was last
+  written, and the notes behind it stay set aside: the bot's memory then holds nothing of them until you press
+  **Restore**, which puts each back as it was before the merge. This is the same whoever changed the note, also
+  when the chat you forget is the one that did, because an earlier change cannot be told from the last one. Until
+  merged notes were forgotten with their chats, no note that was set aside returned by itself; after a change that
+  is still so. Where a merged note was merged again, a note returns only while every note between it and memory is
+  as the merge wrote it. A changed note is told by its date of change: a note the merge made was written in the
+  moment the others were set aside for it, and a note that was kept as it was is older (`returningNotes` in
+  `lib/storage/db.ts`). A backup the chat is removed from is treated the same, by its own dates.
 - **A run's journal does not list a merged note** among the run's lessons, although the note names a message of that
   run as its source: a journal written again after the merge would otherwise keep the other chat's sentences.
 - **Notes merged before the record existed** (merging was in the source for one day before it, and in no release)
@@ -382,5 +395,8 @@ run's journal written again after the merge; a merged note set aside, and set as
 cannot return over a note of its name or into a full scope; nothing forgotten without the tick, in the app and in a
 backup; a chat deleted without forgetting, and the other chat forgotten after it, with a backup that held both; a
 merged note rewritten later, by a run in another chat and by the user in Settings (a word corrected, and words of
-the user's own); a backup made with the record and one made before it, cleaned and restored; and notes merged
-before the record existed, once and twice, with what cannot be told apart.
+the user's own); a sentence corrected in the merged note by the user and by a later run, which does not return
+with the notes behind it, in the app and in a backup, and Restore afterwards; a note merged twice with a changed
+note on the way to memory; the chat that made the change forgotten, for a merged note and for a note kept as it
+was; a backup made with the record and one made before it, cleaned and restored; and notes merged before the
+record existed, once and twice, with what cannot be told apart.

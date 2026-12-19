@@ -94,9 +94,11 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   the note was rewritten too, also by you in Settings → Identity & memory, because nothing says how much of the
   merged text the new words keep; the delete dialog counts the note before anything is removed. What the other
   chats taught is not lost with it: their own notes return from Settings → Identity & memory to the bot's notes, or
-  stay in that list while a note of the same name exists or the memory is full. A note merged before this change is
-  found through the notes that were set aside for it; where one of them was restored, deleted from the list or
-  already forgotten, the merged note is not found by that note's chat. The details are in
+  stay in that list while a note of the same name exists or the memory is full. They also stay there when the
+  merged note was changed after the merge, by you or by a later run: returned by themselves they would bring back
+  a sentence the change had corrected, and **Restore** puts each back when you want it. A note merged before this
+  change is found through the notes that were set aside for it; where one of them was restored, deleted from the
+  list or already forgotten, the merged note is not found by that note's chat. The details are in
   [SELF-ADJUSTMENT.md](../SELF-ADJUSTMENT.md).
 - **The choice of who answers Jev is called Decision model.** Settings → Jev, X & search showed it as **Jev service**.
   A model on this computer is not Jev: it answers Jev's questions, as TypeSafe's does. The choices (**TypeSafe**,
