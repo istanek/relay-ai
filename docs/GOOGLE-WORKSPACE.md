@@ -19,8 +19,9 @@ You supply your own Google Cloud OAuth client:
 1. In your Google Cloud project, enable the Gmail API, the Google Drive API and the Google Calendar API for the
    services you intend to use.
 2. Configure the OAuth consent screen and audience. Add your account as a test user if the OAuth app is in testing.
-3. Create an OAuth client with application type **Desktop app**. Copy its client ID, and its client secret if one
-   is provided, into **Google connection setup** and save.
+3. Create an OAuth client with application type **Desktop app**. In the section, open **Set up your Google
+   connection** (named **Google connection setup** once a client is saved; it does not open by itself), copy the
+   client ID into it, and the client secret if one is provided, and choose **Save Google setup**.
 4. Select the services and tick the access each bot may have. No bot is granted access automatically. Choose
    **Connect Google Workspace** and complete the sign-in in the system browser. Keep Relay AI open until the
    connection completes; a sign-in that is not finished within five minutes expires.

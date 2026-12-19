@@ -631,8 +631,9 @@ command the one you saw:
   waits again and the card names the file.
 - If a run of the task that has read outside content writes a script, or a file that decides what
   commands run (git's own files, a package manager's settings or lock file, a `.env` file), all
-  the task's allowed commands wait again until you press **Lift the hold** under the task, which
-  names the file to look at first. A report, a table or notes do not do this.
+  the task's allowed commands wait again until you press **Lift the hold** under **More** on the
+  task in Tasks, in **Allowed commands**, which names the file to look at first. A report, a table
+  or notes do not do this.
 - Commands that always ask, a chat with Gmail, Drive or Calendar content and Ask mode ask as
   before, and the card does not offer the answer for them.
 
