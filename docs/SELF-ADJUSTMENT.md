@@ -126,6 +126,14 @@ model's own words.
   the fourth in a row; and a recall whose earlier record is gone, its archive or the chat of its message. The price
   is that such a later page of a command's long output, and the fifth recall in a row of a command's output, are
   left out too. A message asked for by its id is known on every page.
+- **Whether a history page begins with a message it names is asked of the chat's record.** The page has to go on
+  as `history_recall` lists that message: with the message's own text as far as the page reaches, and after it with
+  nothing, the line of an attached file, or the blank line and the next message's line (`beginsNamed` in
+  `lib/tools/recalledResults.ts`). A line that only looks like a message's names nothing. Such lines stand inside
+  a recall of an earlier history page, and a page cut exactly before one began with the request's line and went on
+  with a fetched page; until 19 December 2026 the line alone was enough, and that page was learned from. The price:
+  a page that ends inside the line of the message after its first, and a page that begins with a message whose
+  text was changed since, are left out too.
 - A record the app made itself and archived is no tool's result, and a recall of it is evidence as before: the
   model's own call arguments, the request a coding teammate was given. An archive's name that the registry does not
   know is a tool's when a tool result of its chat has that name.
