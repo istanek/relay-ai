@@ -55,7 +55,8 @@ export function noteSentRequest(runId: string | undefined, url: string, body: st
 /**
  * The run loop's word that a guard acted on the response of `call`, which every guard has to say. The run's held
  * request is marked only when it is the request of that call; one of another call stays held and is not this guard's.
- * False: no request of that call is held.
+ * False: no request of that call is held. A request noted without a call is found only by a guard that names none; the
+ * provider always names one, so only a direct caller of this module gets there.
  */
 export function markGuardMoment(runId: string | undefined, origin: Omit<MomentOrigin, "runId">, call: ModelCall | undefined): boolean {
   const request = runId ? sent().get(runId) : undefined;
