@@ -476,6 +476,24 @@ test("the pages of one search of the chat's history that follow each other share
   assert.deepEqual([reads("messages"), reads("attachments")], [1, 4], "one listing more for each change of the search");
 });
 
+test("a page of the chat's history is read by the listing of its own search, whatever was listed before it", async () => {
+  // The listing that was made last is kept (readChat), and the test above counts the listings; this one is about the
+  // answers. Two searches whose words differ only in a space at the end are two searches: "module" finds both
+  // results below, "module " the second alone, so the second page of each stands at another place of another
+  // listing. Asked in turn of one check, each page is a command's own output. Read by the other search's listing, a
+  // page would not be found at its place and would count as text from outside.
+  const root = setup(), t = task(root, "running");
+  result(t, JSON.stringify({ stdout: `Bundle OK: 320 modules\n${"bundled the next module.\n".repeat(320)}`, exitCode: 0 }));
+  result(t, JSON.stringify({ stdout: `Build OK: npm run build finished in 41s\n${"compiled one more module of the build\n".repeat(320)}`, exitCode: 0 }));
+  const both = await called(t, root, "history_recall", { query: "module", page: 2 });
+  const second = await called(t, root, "history_recall", { query: "module ", page: 2 });
+  const page = row => JSON.parse(row.content);
+  assert.deepEqual([page(both).query, page(both).matches, page(second).query, page(second).matches], ["module", 2, "module ", 1]);
+  assert.notEqual(page(both).text, page(second).text, "the two second pages show different text");
+  const fromOutside = outsideResults(t.conversation.id);
+  assert.deepEqual([both, second, both, second, second, both].map(fromOutside), [false, false, false, false, false, false]);
+});
+
 test("a search of the chat's history for the text \"run:\" is a search and no index of a run: a fetched page it shows is left out", async () => {
   // history_recall gives the index of a run for "run:" and the run's id. Without an id the same four characters are
   // text to search for, like any other, and the search shows the messages that hold them.
