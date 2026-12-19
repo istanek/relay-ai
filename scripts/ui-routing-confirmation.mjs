@@ -268,6 +268,43 @@ try {
   assert.ok(cancelStyle.ink.match(/\d+/g).slice(0, 3).every(value => Number(value) > 180), `routing cancel has readable text: ${cancelStyle.ink}`);
   await capture("routing-progress-black.png");
   assert.equal(await page.getByRole("button", { name: "Model", exact: true }).isDisabled(), true, "The model choice is stable while the routing request is in flight.");
+  // 2026-12-19, the owner's word: the reason for waiting while a task is routed is shown again. Before the redesign the
+  // line of hints under the message box said after eight seconds "Choosing who handles this task… its model is still
+  // loading or busy." (app/RoutingStatus.tsx at 0e29acb); the redesign of 3.3.0 (840a18e) took that line away while a
+  // task is routed, and the card only counted the seconds. The card's heading is that sentence now, over its count
+  // (routingProgressText in lib/client/routingConfirmation.ts). The held answer is the model that has not answered:
+  // the check waits the eight seconds out, reads the card as a screen reader's status, and captures it in the three
+  // themes and in the narrow window of this check. The answer stays held, so the steps after this are as they were.
+  const routingCard = page.locator(".sp-routing-progress"), routingStatus = routingCard.getByRole("status");
+  const routingSays = async () => { const text = await routingStatus.innerText(); return { text, seconds: Number(/· (\d+)s\./.exec(text)?.[1] ?? 0) }; };
+  const reasonSentence = "Choosing who handles this task… its model is still loading or busy.";
+  const atFirst = await routingSays();
+  assert.match(atFirst.text, /^Choosing who handles this task…/, "The routing card says what it is doing from the first second.");
+  assert.equal(atFirst.text.includes("its model is still loading or busy"), atFirst.seconds >= 8,
+    `The routing card gives the reason for waiting from eight seconds and not before: ${JSON.stringify(atFirst)}`);
+  await routingStatus.getByText(reasonSentence, { exact: true }).waitFor({ timeout: 20000 });
+  const waiting = await routingSays();
+  assert.ok(waiting.seconds >= 8, `The reason stands with the seconds the card counts: ${JSON.stringify(waiting)}`);
+  assert.match(waiting.text, /Waiting for the routing service · \d+s\. Your task has not started yet\./, "The card goes on counting under the reason.");
+  assert.equal(await routingCard.getByRole("button", { name: "Cancel routing", exact: true }).isEnabled(), true, "Cancel routing stays beside the reason.");
+  await capture("routing-wait-reason-black.png");
+  // 460 px is under the 540 px at which the card lets Cancel routing wrap under its text (app/fileChanges.css); at the
+  // 760 px of this check's other narrow step the card is as wide as in a wide window.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(460, 760)); await wait(250);
+  await routingCard.scrollIntoViewIfNeeded(); await capture("routing-wait-reason-narrow.png");
+  const cardFit = await routingCard.evaluate(card => {
+    const box = card.getBoundingClientRect(), cancel = card.querySelector("button").getBoundingClientRect(), status = card.querySelector("[role=status]");
+    return { card: card.scrollWidth <= card.clientWidth + 1, status: status.scrollWidth <= status.clientWidth + 1, cancel: cancel.right <= box.right + 1 && cancel.left >= box.left - 1 };
+  });
+  assert.deepEqual(cardFit, { card: true, status: true, cancel: true }, "The routing card with its reason fits a narrow window, Cancel routing inside it.");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1360, 1000)); await wait(250);
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await capture(`routing-wait-reason-${theme}.png`);
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = "black"; });
+  assert.equal(await routingStatus.getByText(reasonSentence, { exact: true }).count(), 1, "The reason stays for as long as the answer is waited for.");
+  proof.routingWait = { reason: reasonSentence, shownAfterSeconds: waiting.seconds, countedUnderIt: true, blackDarkLightAndNarrow: true };
   const staleCount = { sent: sent.length, created: created.length };
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await until(() => textbox().isEditable(), "new chat after cancelled routing");
@@ -283,7 +320,7 @@ try {
   proof.stayDecision = { noConfirmationRequired: true };
   assert.deepEqual(errors, []); assert.deepEqual(providerErrors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ ...proof, darkLightAndNarrow: true, sent: sent.length, created: created.length, errors }, null, 2));
-  console.log("PASS: routing confirmation before mutations, cancel/stay/accept, exact models and attachments, coding reviewer, the coder's own chat choosing alone or reviewed, same-team continuation, duplicate guard and stale navigation/reload. Isolated mocked UI; no inference.");
+  console.log("PASS: routing confirmation before mutations, cancel/stay/accept, exact models and attachments, coding reviewer, the coder's own chat choosing alone or reviewed, same-team continuation, duplicate guard, the routing card's reason for a wait of eight seconds, and stale navigation/reload. Isolated mocked UI; no inference.");
 } catch (error) {
   if (page && !page.isClosed()) { console.error((await page.locator("body").innerText()).slice(-6000)); await capture("failure.png").catch(() => {}); }
   throw error;
