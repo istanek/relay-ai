@@ -62,3 +62,41 @@ test("an approval card that waits stands between the conversation and the messag
   assert.equal(declared(".sp-tool-approval > footer", "position"), "sticky", "and its answers stay at its lower edge");
   assert.match(declared(".sp-panel:has(.sp-tool-approval) > .sp-stream", "min-height"), /^min\(\d+dvh, \d+px\)$/, "the conversation's share");
 });
+
+test("Approve and allow for this task is a button of the card beside what it does, and no easier to press", () => {
+  // The owner's word of 2026-12-19: "„Approve and allow for this task“ je schované v rozbalení. tohle bych potreboval
+  // opravit." The redesign of 3.3.0 had put the answer and its explanation into a closed disclosure, "Allow this command
+  // for future runs of this task…", inside the card's scrolling details. Before the redesign it was a button of the
+  // card's footer with the explanation above it.
+  const card = read("app/ToolApproval.tsx");
+  const answer = "Approve and allow for this task</button>";
+  assert.equal(card.split(answer).length - 1, 1, "the card has the answer once");
+  // Nothing has to be opened first: neither the answer nor what it does is inside a disclosure.
+  const disclosures = card.match(/<details[\s\S]*?<\/details>/g) ?? [];
+  assert.ok(disclosures.length >= 3, "the card's disclosures were not read from app/ToolApproval.tsx");
+  for (const disclosure of disclosures) assert.ok(!disclosure.includes(answer) && !disclosure.includes("allowNote("), disclosure.slice(0, 80));
+  // Whenever the card has the answer (canAllow), the two stand together in one named group: what the answer does, which
+  // files it stays bound to and what it cannot promise (allowNote), then the button, which the note also describes to a
+  // screen reader.
+  const group = /\{canAllow && <div className="rs-allow-task" role="group" aria-label="Allow this command for future runs of this task">\s*<p id=\{allowId\}>\{allowNote\(request\)\}<\/p>\s*<button type="button"([\s\S]*?)>Approve and allow for this task<\/button>\s*<\/div>\}/.exec(card);
+  assert.ok(group, "the group with the note and the button was not found in app/ToolApproval.tsx");
+  // The button does what it did: the same decision, held while a decision is being saved.
+  assert.equal(group[1], " aria-describedby={allowId} disabled={busy} onClick={() => void decide(true, false, true)}");
+  // The group stands outside the details that scroll, so the button is on the card without scrolling them, and before
+  // the footer with the one-time answers: the divisions opened from the details' region to the group are all closed.
+  const region = card.indexOf('<div className="rs-decision"'), footer = card.indexOf("<footer>");
+  assert.ok(region > 0 && region < group.index && group.index < footer, "the details, then the group, then the footer");
+  const between = card.slice(region, group.index);
+  assert.equal(between.match(/<div\b/g).length, between.match(/<\/div>/g).length, "the scrolling details are closed before the group");
+  // No answer became easier to press by accident: the card's main button is still Approve once alone, and nothing on
+  // the card takes the focus by itself.
+  assert.equal(card.split('className="sp-approve-once"').length - 1, 1);
+  assert.match(card, /<button type="button" className="sp-approve-once"[^\n]*: "Approve once"\}<\/button><\/footer>/);
+  assert.doesNotMatch(card, /autoFocus|\.focus\(/);
+  // In the stylesheets the group's button gets the size of the footer's buttons and nothing of the main button's colour.
+  const styled = rules.filter(rule => rule.selectors.some(selector => selector.includes(".rs-allow-task")));
+  assert.ok(styled.length > 0, "the group has no rule in the stylesheets");
+  for (const rule of styled) assert.doesNotMatch(rule.body, /--sp-accent|--sp-on-accent/, rule.selectors.join(", "));
+  assert.ok(rules.some(rule => rule.selectors.includes(".sp-tool-approval > .rs-allow-task") && /(?:^|;)\s*border-top:/.test(rule.body)),
+    "the group is a part of the card of its own, like the footer");
+});

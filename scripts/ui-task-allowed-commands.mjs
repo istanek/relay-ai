@@ -116,9 +116,26 @@ try {
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), true, "The message box stays usable while a card waits");
   assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).isVisible(), true, "The message box keeps the chat's Stop");
   const allow = card.getByRole("button", { name: "Approve and allow for this task", exact: true });
-  // Standing permission is a separate choice in the redesigned approval, outside the one-time actions.
-  await card.getByText("Allow this command for future runs of this task…", { exact: true }).click();
+  // 2026-12-19, the owner's word ("„Approve and allow for this task“ je schované v rozbalení. tohle bych potreboval
+  // opravit"): the answer is a button of the card as soon as the card stands there, and nothing is opened first. The
+  // redesign had put it into the closed disclosure "Allow this command for future runs of this task…", which this check
+  // used to open. Standing permission is still a choice apart from the one-time answers: it has a row of its own above
+  // the footer, with what it does beside it, and it is neither the card's main button nor focused.
   await allow.waitFor();
+  const standing = card.getByRole("group", { name: "Allow this command for future runs of this task", exact: true });
+  await standing.getByText(/^Allowing it for the task lets later runs of Vendor digest run this exact command/).waitFor();
+  assert.equal(await standing.getByRole("button").count(), 1, "The row holds this one answer");
+  const placed = await allow.evaluate(button => {
+    const approval = button.closest(".sp-tool-approval"), rect = button.getBoundingClientRect(), around = approval.getBoundingClientRect();
+    const note = document.getElementById(button.getAttribute("aria-describedby") ?? "")?.getBoundingClientRect();
+    return { disclosure: button.closest("details") !== null, scrollingDetails: button.closest(".rs-decision") !== null,
+      onCard: rect.top >= around.top && rect.bottom <= around.bottom && rect.bottom <= window.innerHeight,
+      uncovered: document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === button,
+      noteOnCard: Boolean(note) && note.height > 0 && note.top >= around.top && note.bottom <= around.bottom,
+      focused: document.activeElement === button, main: button.classList.contains("sp-approve-once") };
+  });
+  assert.deepEqual(placed, { disclosure: false, scrollingDetails: false, onCard: true, uncovered: true, noteOnCard: true, focused: false, main: false },
+    "The answer and what it does are on the card without opening or scrolling anything, and the answer is neither focused nor the main button");
   const text = await card.innerText();
   assert.match(text, /Approval required even in Auto mode/);
   assert.match(text, /This scheduled run has read outside content/);
