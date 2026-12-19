@@ -95,19 +95,24 @@ export function outsideResults(conversationId: string): (row: Pick<MessageRow, "
   return row => outsideEvidence(row.name) || recalledOutside(row, conversationId, chats);
 }
 
+/** A text as it is compared: without case and spacing. Every other character is compared as it is. */
 const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 /**
- * A text as it is compared and counted: without case and spacing (plain), and with its characters that are no text
- * read as spacing too: control and format characters, such as a backspace or a zero-width space.
+ * What a text says, for the count of its length and for nothing else: without case and spacing (plain), and without
+ * its characters that are no text, control and format characters such as a backspace or a zero-width space. Nothing
+ * is compared in this reading. A quote's characters have to be the excerpt's (held), also those that say nothing.
  */
-const compared = (text: string) => plain(text.replace(/[\p{Cc}\p{Cf}]+/gu, " "));
+const said = (text: string) => plain(text.replace(/[\p{Cc}\p{Cf}]+/gu, " "));
+/** The characters that JSON writes with a backslash and one more character, by that character. */
+const ESCAPED: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", '"': '"', "\\": "\\", "/": "/" };
 /**
  * JSON escapes read as the characters they stand for, in one pass from the left, so that an escaped backslash is not
- * read as the start of the next escape. A tool's result is JSON, and a model quotes what it reads in it. The escapes
- * of spacing and of a backspace read as a space, as compared reads the characters themselves.
+ * read as the start of the next escape. A tool's result is JSON, and a model quotes what it reads in it. What such a
+ * character then is, is not decided here: a line break, a tab and a page break are spacing where a text is compared
+ * (plain), and a backspace is a character like any other there.
  */
 const readEscapes = (text: string) => text.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (whole, code: string) =>
-  code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : "bfnrt".includes(code) ? " " : '"\\/'.includes(code) ? code : whole);
+  code.length === 5 ? String.fromCharCode(parseInt(code.slice(1), 16)) : ESCAPED[code] ?? whole);
 /**
  * A text with its escapes read until none is left to read. A result that holds another result is written with
  * escapes of escapes: what obs_recall, history_recall and session_search return is an earlier result's JSON inside
@@ -128,14 +133,20 @@ const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(pa
  * Whether an excerpt holds the parts of a quote, one after the other.
  *
  * A part says something when it has `least` characters as it reads: with its escapes read until none is left
- * (readThrough) and without case, spacing and characters that are no text. That is counted once, before anything is
- * compared, so a part that is empty or too short as it reads is in no excerpt, however it is written and however
- * deep the result is written that holds it. What reads shorter than it is: a path whose backslash stands before b, f,
- * n, r or t, which is counted as an escape, at every level. Such a quote is refused sooner, never taken sooner.
+ * (readThrough) and without case, spacing and characters that are no text (said). That is counted once, before
+ * anything is compared, so a part that is empty or too short as it reads is in no excerpt, however it is written and
+ * however deep the result is written that holds it. What reads shorter than it is: a path whose backslash stands
+ * before b, f, n, r or t, which is counted as an escape, at every level. Such a quote is refused sooner, never taken
+ * sooner.
  *
  * Then the excerpt is compared as it is written and as it reads, with a part as the model gave it and, should it have
  * copied the escapes, as it reads. These read one level of escapes, as before: a quote of a result inside a result is
- * found when it is copied as either of the two writes it.
+ * found when it is copied as either of the two writes it. They are compared without case and spacing and by nothing
+ * else (plain): the reading for the count is not the reading that is compared. From 2026-12-18 to 2026-12-19 it was.
+ * Control and format characters then were spacing in the comparison too, so a quote could hold characters the
+ * excerpt does not have: Unicode tag characters, which no reader sees and a model reads as letters, a soft hyphen,
+ * a bell. Such a quote was supported, and where the quote becomes a note's text (quoteRun) the note held them, as
+ * an observation in the app's words. Before that fix and after this one, such a quote is in no excerpt.
  *
  * The count has been wrong three times (an independent review of e52151b, finding 4, and two reviews of its fixes):
  *
@@ -150,8 +161,8 @@ const quoteParts = (quote: string) => quote.split(/\s*(?:\.{3,}|…)\s*/).map(pa
  *   as those, and which are found as they are written. So the escapes are read to the end for the count.
  */
 function held(excerpt: string, parts: readonly string[], least: number): boolean {
-  const given = parts.map(compared), read = parts.map(part => compared(readEscapes(part)));
-  if (!parts.length || parts.some(part => compared(readThrough(part)).length < least)) return false;
+  if (!parts.length || parts.some(part => said(readThrough(part)).length < least)) return false;
+  const given = parts.map(plain), read = parts.map(part => plain(readEscapes(part)));
   const inOrder = (text: string, words: readonly string[]) => {
     let from = 0;
     return words.every(part => {
@@ -160,14 +171,15 @@ function held(excerpt: string, parts: readonly string[], least: number): boolean
       return at >= 0;
     });
   };
-  const written = compared(excerpt), reads = compared(readEscapes(excerpt));
+  const written = plain(excerpt), reads = plain(readEscapes(excerpt));
   return inOrder(written, given) || inOrder(reads, given) || inOrder(reads, read);
 }
 /**
  * Whether an excerpt holds a quote. The model may not paraphrase evidence: the quote's words have to be the
  * excerpt's, in order. What may differ is how they are written down: letter case, spacing, and a JSON escape against
- * the character it stands for (a line break, a quotation mark or a path's backslash inside a command's output). A
- * quote says something from QUOTE_CHARS characters, as it reads (held).
+ * the character it stands for (a line break, a quotation mark or a path's backslash inside a command's output).
+ * Nothing else may: a character that says nothing, such as a zero-width space, is in the quote only where it is in
+ * the excerpt. A quote says something from QUOTE_CHARS characters, as it reads (held).
  *
  * elision: a quote may also leave something out, "..." or "…" between parts of QUOTE_PART characters or more that are
  * each in the excerpt, one after the other. Only where the quote is the support of a lesson in the model's own words
