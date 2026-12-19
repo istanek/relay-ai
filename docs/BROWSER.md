@@ -816,7 +816,7 @@ server never acts on a page except through main.
 The side panel shows the agent's page while a run browses, in its **Browser**
 tab. It is view only: nothing in it clicks or types into the page, and the
 user cannot take the page over. The panel and its three tabs (Team, Browser,
-Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
+Files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
 
 - **When it is there.** Every `open` and `reload` of a run, not only the
   first, sends the stream event
@@ -833,7 +833,7 @@ Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
   - never while the user edits a file in the panel;
   - the same view again changes nothing, so the view does not remount.
 
-  A file the run writes is stored for the Code & files tab in the same way and
+  A file the run writes is stored for the Files tab in the same way and
   does not replace the view. The run's own browser screenshots do not replace
   it either: the view already shows that page. Without a run nothing is sent.
   - The event is not part of the conversation snapshot. A chat opened while
@@ -848,7 +848,8 @@ Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
     (an explicit open, like a file chip). This is the way back after × during
     the run.
 - **What it shows** (`app/BrowserView.tsx`):
-  - "Agent browser · View only" and the page title;
+  - "Agent browser · View only" ("Session ended" once the session is over) and
+    the page title;
   - a read-only address bar with origin and path (a workspace file relative to
     the workspace, never a query) and a badge: "Workspace file", "Localhost" or
     "External site";
@@ -861,7 +862,8 @@ Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
   - a badge with the current page's console errors, which expands to the last
     five as "source:line message" (URLs in them without query or fragment),
     and one for failed requests;
-  - "Frames are not saved" and "End browser session". × closes the panel only;
+  - "Closing the view keeps the session open" ("Frames are not saved" once the
+    session is over) and "End browser session". × closes the panel only;
     the agent keeps its session.
 - **Frames, in main.** Main keeps a frame only while a viewer holds a lease;
   each frame request renews it for 3 s.

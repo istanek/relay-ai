@@ -14,7 +14,7 @@ told. It is not an operating-system sandbox: a shell command runs with the user'
 A **bot** is a profile (`BotProfile`, `lib/team/botTypes.ts`): a name, an avatar, a specialty (its description),
 personality instructions, an optional connection and model, the teammates it may involve, whether it may hand a
 task over, and optionally a list of allowed tools. Profiles are stored in the profile database and edited in
-**Bot settings**; **+ New bot** in the team menu creates one. `saveBot` (`lib/team/bots.ts`) allows up to 20.
+the bot's settings (**Chat options → Agent settings**); **+ New agent** in the **Agents** menu creates one. `saveBot` (`lib/team/bots.ts`) allows up to 20.
 
 - A fresh profile starts with the team bundled in `lib/team/defaultBots.ts`: Spark (the coordinator), Elon, Picaso,
   Einstein, Mia and Fixer. If that bundle does not validate, the built-in presets Spark, Scout, Forge and Sage
@@ -25,7 +25,7 @@ task over, and optionally a list of allowed tools. Profiles are stored in the pr
 - A bot with **computer access** (Fixer) is a protected profile: it reads, diagnoses and, when the user enables repair
   commands, runs commands that each need approval. It cannot hand off, delegate or schedule
   (`lib/security/computerAccessPolicy.ts`).
-- An avatar can be a generated picture. **Generate icon** under **Bot settings → Generated icon**, and the
+- An avatar can be a generated picture. **Generate icon** under **Generated icon** in the bot's settings, and the
   `avatar_image` field of `create_bot` and `update_bot`, send a description to the configured image service; the
   server crops the result to a square and stores a 96 × 96 PNG of at most 64 KiB as encoded text
   (`lib/team/botIconGeneration.ts`, `lib/team/botImage.ts`). Remote image URLs and SVG are not accepted.
@@ -180,7 +180,8 @@ sign-off of 2026-12-10, which loosens that module on purpose). The owner of the 
   delegate, and has no file tool, MCP call, memory, runtime setup or `verify_task`. A task cannot have both
   `outputs` and `commands`.
 - Approvals are the owner's own gate, unchanged (`approveCodingAction`): in Auto mode a command runs; in Ask mode,
-  and for a command that always asks, a card waits above the message box of the task's own chat, saying that a
+  and for a command that always asks, a card waits in the task's own chat, in place of the conversation and the
+  message box until it is answered, saying that a
   teammate asks; the teammate's card in the Team view and its line in the session panel say that it waits.
   After Google content, or outside content in a scheduled run, the command is refused and goes back to the parent.
 - The teammate's own tool list and computer access still decide: a bot without `run_command`, or a protected
@@ -282,7 +283,8 @@ it repairs what belongs to its batch. The workflow is in [CODING-ORCHESTRATION.m
 
 The approval mode is one setting for all bots (`approvalMode` in `lib/storage/harnessSettings.ts`): **Auto** unless
 the user chose **Ask**. It is changed in **Settings → Agent → Approvals**, with the **Approvals: ask / auto** button
-under the message box, or with **Approve and stop asking** on an approval card. The decision for a tool call is made
+in the message box, or with **Approve and enable Auto for all** on an approval card (under **Change approvals for all
+agents…**, then **Switch to Auto…**). The decision for a tool call is made
 in `approveCodingAction` (`lib/tools/toolApprovals.ts`) before the tool runs; handoffs, schedules and browser requests
 have their own consent functions in the same module.
 
@@ -318,7 +320,7 @@ tool lists.
 - **Clicks, typing and keys in a shared window or Chrome tab**, unless the user allowed them for that sharing
   session (the grants are described in [FEATURES.md](FEATURES.md)).
 
-A card raised for one of these reasons does not offer **Approve and stop asking**, because Auto mode would not
+A card raised for one of these reasons does not offer **Change approvals for all agents…**, because Auto mode would not
 remove the pause (`canStopAskingForApproval`, `lib/tools/toolApprovalPolicy.ts`). The command checks read the command
 text. They are a review aid, not containment: a target that exists only inside an existing script, or a command
 assembled at run time, is not recognized.
@@ -337,8 +339,9 @@ not ask, and typing a password or payment detail on an external site is refused 
 
 ### The card and its answers
 
-- **Approve once** runs that action. **Approve and stop asking** also switches to Auto. **Reject and stop** ends the
-  run, and the coordinator's run when a coding worker asked.
+- **Approve once** runs that action. **Approve and enable Auto for all**, under **Change approvals for all agents…**,
+  also switches to Auto. **Reject and stop** ends the
+  run, and the coordinator's run when a coding worker asked. **Stop task** on the card is the chat's Stop.
 - Declining a handoff, a schedule or a browser request is an answer the bot continues from, not a stop.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
@@ -446,12 +449,13 @@ schvaluji"). A run that a schedule started, and that waits before a command beca
 without waiting when the user has allowed that exact command for its task (`task_allowed_commands`). The exemption
 gives the rule up for a whole task; this gives it up for one command at a time, and only as far as this holds:
 
-- **Only the user's answer on a card adds a command.** In Auto mode a card that waits for this reason has a third
-  answer, **Approve and allow for this task** (`canAllowForTask` in `lib/tools/toolApprovalPolicy.ts`).
+- **Only the user's answer on a card adds a command.** In Auto mode a card that waits for this reason has a further
+  answer, **Approve and allow for this task**, under **Allow this command for future runs of this task…**
+  (`canAllowForTask` in `lib/tools/toolApprovalPolicy.ts`).
   A bot can ask for commands when it schedules a task, and the card that confirms the task is the other place where
   the user allows them (below); the tool itself allows none. An import brings none and clears those of a task it
-  replaces, and a task that goes to another bot starts with none. The user removes a command under the task in Tasks (**Allowed
-  commands**), also while the task runs.
+  replaces, and a task that goes to another bot starts with none. The user removes a command under the task in Tasks (**More**,
+  then **Allowed commands**), also while the task runs.
 - **The text is exact.** There are no patterns, and one more space is another command. It covers `run_command` in
   the foreground. A background server, a command that another call runs with it (`verify_command`, a contract's
   command checks), an installation and a worker's command wait as before.
@@ -462,7 +466,7 @@ gives the rule up for a whole task; this gives it up for one command at a time, 
 - **A script written after outside content puts the list on hold.** Once a run of the task that had read outside
   content, or a worker below it, writes a script (what `lib/tools/toolApprovals.ts` judges as one) or a file that
   steers commands (git's own files, a package manager's settings or lock file, a dotenv file), every allowed command
-  of the task waits again until the user lifts the hold under the task, where the file is named
+  of the task waits again until the user lifts the hold under the task (**More**, then **Allowed commands**), where the file is named
   (`task_command_holds`). This covers what a fingerprint cannot: a module that the allowed script loads. A report,
   a table or notes hold nothing.
 - **The other rules stand.** A chat with Google content asks as above, the commands of section 4 ask for a listed
@@ -608,7 +612,7 @@ the editor of a repeating task (**Continue in one chat**, off by default), or a 
   a repeating task that keeps to one chat is offered `report_goal_reached`, whatever tools its bot has
   (`standingTaskAt`, `lib/storage/db.ts`), and is told so in its context block. Calling it tells the user through
   the attention channel (`goal_reached`, `lib/platform/attention.ts`), records the time on the task
-  (`scheduled_tasks.goal_reached`) for its card, and leaves the schedule as it is. Saving the task with new
+  (`scheduled_tasks.goal_reached`) for its card's details (**More**), and leaves the schedule as it is. Saving the task with new
   instructions clears the record.
 
 **A task that runs only when a folder changed.** A repeating task can have a condition, set in its editor: a
@@ -642,7 +646,7 @@ page's words (no scripts, styles, comments or markup), nothing of the page itsel
   (section 5).
 - The first reading records the page and starts nothing. A page that cannot be read (no answer, an error status,
   an address that is not public) starts nothing either: the occurrence is passed over, what was last seen stays,
-  and the task's card says why the check failed.
+  and the task's card says **Check failed**; its details (**More**) say why.
 - The read takes time and the tick does not wait for it: it starts the read and acts on its result on a later
   tick, so other tasks are not held up. One read an occurrence, twenty seconds at most.
 - **Run now** starts a run without reading the page first, and the run is told so.
@@ -667,7 +671,7 @@ an agent run (owner's sign-off, 2026-12-18), and `googleTaskMailAccounts` in
   its Gmail tools, and from then on its chat holds Gmail content (section 5).
 - The first answer records what is there and starts nothing. A check that fails (no account the bot may read,
   Gmail not reachable, access taken away) starts nothing either: the occurrence is passed over, what was last seen
-  stays, and the task's card says why, in one of the app's own sentences.
+  stays, and the task's card says **Check failed**; its details (**More**) say why, in one of the app's own sentences.
 - The tick does not wait for Gmail, and asks once an occurrence: an occurrence that cannot start yet keeps the
   answer it has. Twenty seconds at most.
 - Only mail since the last check counts: the search is sent with an `after:` of that time, less fifteen minutes
@@ -694,7 +698,7 @@ behind something else.
 **Editing.** A task that is running or queued must be stopped first. An edit keeps the task's identity, history and
 folder; changing only the instructions keeps the next occurrence. Deleting a task keeps the chats of its runs.
 
-**Moving bots and tasks to another computer.** **Settings → Bots & tasks transfer** exports the bot profiles and the
+**Moving bots and tasks to another computer.** **Settings → Import & export** exports the bot profiles and the
 task definitions as one JSON file and imports such a file (`lib/team/botTransfer.ts`). API keys, connection addresses,
 chats, memory and workspace files are not in it, and known credentials found in the text are redacted. The import
 first reports what is missing on this computer (connections, models, folders, skills, MCP servers) without running
@@ -782,7 +786,7 @@ started, and Continue, are never counted or held.
     most (`CONTINUE_WAIT_MS`). After that, and whenever it does not continue, the run is counted as it ended.
   - The occurrence is counted by how its continuation ends: a delivered answer resets the failures in a row.
 
-The Tasks panel shows the state and holds Pause, Resume and Stop everything (`app/AutonomyBar.tsx`, through the
+The Tasks panel shows the state and holds **Pause all schedules**, **Resume all schedules** and **Stop everything** (`app/AutonomyBar.tsx`, through the
 tasks route). The hourly limit is in Settings → Agent → Advanced settings.
 
 **Stop** is recorded in the database for the run and every run below it in one transaction

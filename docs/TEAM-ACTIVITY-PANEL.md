@@ -1,22 +1,26 @@
 # Team activity panel
 
-The resizable side panel beside the chat has three tabs: **Team**, **Browser** and **Code & files**
+The resizable side panel beside the chat has three tabs: **Team**, **Browser** and **Files**
 (`app/TaskPanel.tsx`, state in `lib/client/taskPanelState.ts`). Its **Team** tab shows who is working on the task
 and how the runs relate. A task that starts does not open the panel (owner's decision, 2026-12-18; until then every
 prompt opened it on Team): the header's **Team** button does. The chat's own Stop and approval controls are separate from this
-panel. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's decision: for the
+panel; only in a narrow window, where the panel takes the chat's place, does the panel's header carry the chat's Stop,
+and a waiting approval card is shown in the panel's place. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's decision: for the
 open chat it repeated what this panel and the session panel say). An action that waits for the user's approval has
-its card above the message box of the task's chat, a teammate's action included, so it needs no second sign. Other
-chats show a dot in the chat list while they work, and the bot menu gives each bot's state; that another chat waits
-for an approval is no longer said anywhere while it is not open.
+its card in the task's chat, a teammate's action included, so it needs no second sign; while it waits, the card stands
+in place of the conversation and the message box (`app/relay.css`). Other
+chats show a dot in the chat list while they work and a dot of another colour while one waits for the user's approval
+or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 
 ## Interaction
 
 - A new attempt, Continue included, leaves the panel as the user left it: open, it stays open and shows Team for the
   new attempt; closed, it stays closed. The same holds for a run the window did not start itself (a reload, a chat
   opened while it works, a task that runs in the open chat). When the server's run ID arrives, a tab the user chose or
-  a close made in the meantime is kept (`observeTaskPanel`).
-- **Open Team with chats and new tasks**, at the foot of the Team view, opens the panel on Team by itself: once for
+  a close made in the meantime is kept (`observeTaskPanel`). In a narrow window, where the open panel takes the
+  chat's place, a new attempt shows the chat and the panel waits to be asked for (`panelShown`).
+- **Open Team with chats and new tasks**, at the foot of the Team view, opens the panel on Team by itself where the
+  window has room for it beside the chat: once for
   every new attempt, and for a chat opened with an earlier run. It is a stored preference, off unless turned on
   (`teamViewOnTask`, `lib/storage/uiPreferences.ts`; a stored off counts as a choice only with the
   `teamViewChosen` marker). The desktop checks that look at the panel set it for their own profile
@@ -27,7 +31,8 @@ for an approval is no longer said anywhere while it is not open.
   that attempt.
 - The **Team** button in the header reopens the panel. A file or browser link the user clicks selects the matching
   tab. The tabs support the arrow keys, Home and End; Escape closes the panel and returns focus to the control that
-  opened it, or to the message box.
+  opened it, or to the message box. On **Files**, while the folder's list stands over an open file, Escape first
+  returns to the file.
 - A file with unsaved edits blocks changing tabs, closing the panel and sending another message until the edit is
   saved or cancelled. A run that starts in the background keeps the open editor. A save is refused while an agent is
   working in that folder or when the file changed on disk (`PATCH /api/workspace`).
@@ -35,8 +40,9 @@ for an approval is no longer said anywhere while it is not open.
 - The Team tab asks for fresh data every two seconds while any run of the task is still working. It does not ask
   while another tab, Settings or Tasks is shown or the window is hidden, and it cancels a pending request when it is
   left. After a failed read it keeps the last data, says that updates are unavailable and offers **Retry**.
-- In a narrow window the chat and the panel are stacked instead of side by side. The collaboration map becomes one
-  column when the panel is narrow, and reduced-motion preferences are respected.
+- In a narrow window the open panel takes the chat's place instead of standing beside it, and closing it returns to
+  the chat (`app/ResizableReviewLayout.tsx`). The team map puts fewer agents in a row as the panel narrows, down to
+  one (`teamMapLayout`, `lib/client/teamMapLayout.ts`), and reduced-motion preferences are respected.
 
 ## Session panel
 
@@ -46,26 +52,28 @@ with: on an empty chat, while a task works and in a chat with earlier runs (`ses
 window **Chat options → Show session panel** puts it in the chat's place. Its arrow hides it for the current chat,
 through that chat's next tasks, and another chat starts with it again. Hidden, it reads nothing.
 
-- **Environment**: the bot, the model and its connection for the next message, and the chat's working folder, which
-  opens the workspace browser.
+- **Environment**: the model and its connection for the next message, and the chat's working folder, which
+  opens the folder's files in the **Files** tab.
 - **Context**: how full the model's window was at the last request of this chat, once one has measured it.
-- **Team**: the count on the owner's card, one line per teammate with its status, the ones that wait for the user
-  first, and **Open the team view**. It reads the same endpoint as the Team tab, every 2.5 seconds while the task
+- **Team**, once the chat has a task: the owner's count of its subagents, one line per teammate with its status, the
+  ones that wait for the user first, and **Open the team view**. It reads the same endpoint as the Team tab, every
+  2.5 seconds while the task
   works and the window is visible, and never at the same time as the Team tab.
 - **Plan**: the steps of the task's plan, as under the chat.
 - **Files**: the files the task wrote or edited, the latest recorded change of each, newest first; a click opens its
-  changes in **Code & files**. The list comes from the recorded `write_file` and `edit_file` actions
+  changes in the side panel's **Files** tab. The list comes from the recorded `write_file` and `edit_file` actions
   (`GET /api/file-changes`) of the task's own run and of the delegated runs that may write (a coding worker, a
   teammate with assigned files), six runs at most. What a command changed is not in it.
 
-What it shows is computed in `lib/client/sessionPanel.ts`. It starts nothing and decides nothing.
+A section with nothing to show yet is left out. What it shows is computed in `lib/client/sessionPanel.ts`. It starts
+nothing and decides nothing.
 
-The working folder is chosen under the message box (`app/WorkspacePicker.tsx`): one button with the folder's name,
-whose menu shows the whole path, opens the workspace browser (**Show files**), lists the folders recent runs worked in
+The working folder is chosen in the chat header (`app/WorkspacePicker.tsx`): one button with the folder's name,
+whose menu shows the whole path, opens the folder's files in the **Files** tab (**Show files**), lists the folders recent runs worked in
 (`GET /api/workspace?recent=1`, read from the runs; nothing is stored for it) and leads to any other folder. The arrow
 keys, Home and End move among its items and Escape closes it. A choice that fails opens the Working folder dialog,
-which says why. A chat without a message box, such as a worker's, reaches the workspace browser from the session
-panel or from the empty **Code & files** tab.
+which says why. A chat without a message box, such as a worker's, has the same button, and reaches the folder's files
+from the session panel too, or from the **Files** tab, which lists them while no file is open.
 
 ## Recorded relationships
 
@@ -74,19 +82,34 @@ behind the app's local session. It returns identities and activity metadata for 
 actually started below it. It runs no tool and calls no model. A run without workers has one card, **Task owner**;
 with workers the root card is the **Orchestrator**. No card is created for a worker that might start later.
 
-**Assignments (solid arrows)** come from the recorded parent and child runs. A worker's status, a pending approval and
+**Map and timeline.** The Team tab opens on the **Team map** (`app/TeamMap.tsx`). A card on it is a portrait with
+the bot's name and one line: its status or, once it has completed, its role, its task or the number of its
+assignments (`mapCaption`). What else is known of a card is in the details under the map, which show the selected
+card and, while none is selected, a working teammate or the first card. Under the map a legend names the kinds of
+arrows that are drawn: **Task**, **Handoff**, **Result** and **Context**. A task that was handed over has a
+**Handoff** arrow from its earlier owner, drawn as a portrait that is no run (`mapHandoffs`,
+`lib/client/teamMapLayout.ts`; **By agent** uses that bot's card where it has one). While the task works, a mark
+travels along an arrow for each new transfer; once it has
+ended, **Replay** plays the recorded transfers in their order, and with reduced motion **Step through** shows them
+one at a time (`app/TeamMotion.tsx`, `lib/client/teamTransfers.ts`). **Show timeline** replaces the map with the
+runs in the order they started, one entry for each run, not grouped (`ActivityTimeline` in
+`app/TeamActivityView.tsx`); **Show map** returns.
+
+**Assignments (solid arrows, Task in the legend)** come from the recorded parent and child runs. A worker's status, a pending approval and
 an accepted Stop are read from the database. A completed worker does not complete its parent. A coding worker's card
 has the role **Implementation**, a teammate that writes its assigned files **Specialist**, and every other
 delegated run **Consultation** (until 3.0.0 a specialist's card said Consultation too, beside its **Writes files**).
-Selecting a card shows its task, its current status and the sources of its context, and **Open worker chat** opens
+Selecting a card shows its role, its task, its current status and its connections to other cards, the sources of its
+context among them, and **Open worker chat** opens
 the worker's recorded conversation.
 
 **One card per bot.** The map groups all runs of one bot in the task into a single card
-(`teamActivityPresentation`, `lib/client/teamActivityPresentation.ts`). The card shows the number of assignments and
-how many are active, completed, stopped or need attention; a pending approval or active work decides its status. The
+(`teamActivityPresentation`, `lib/client/teamActivityPresentation.ts`). The card's details show the number of assignments and
+how many are active, completed, stopped or need attention; a pending approval or active work decides the card's status. The
 details list every assignment with its task, status, role, who assigned it, its error if any, its start and end, and
 **Open assignment chat**. The task's own run keeps its root card when the same bot also receives worker assignments.
-Cards of retrieved sources are never merged into a bot's card. The grouping is display only: the endpoint and the
+Cards of retrieved sources are not merged into a bot's card; **By agent** (below) lists a bot's earlier chats
+in its card's details instead, as **Context sources**, and counts none of them as work on the task. The grouping is display only: the endpoint and the
 recorded runs are unchanged, and it does not claim that a later run resumed an earlier one.
 
 **A level for a teammate's own teammates.** The one exception to a card per bot is a teammate that delegates (a
@@ -97,25 +120,29 @@ works on both levels: a bot that has a task from the owner and reads for the del
 the delegating teammate's card is its one coordinating run, whose **Open worker chat** opens the chat in which it is
 the task's own run and its readers are its teammates. Without this the readers' runs were merged into the cards of
 the first level and the second level could not be seen (found in the owner's trial of 2026-12-15).
-A card of that lower level says whom it reads for where another card says its role: **Reads for Einstein**, or
+This is the grouping **By task**, which every task opens with. **By agent**, beside it above the map, has no such
+exception: one card per bot across both levels, with its assignments in its details
+(`teamActivityPresentation` with `agents`; `app/TaskPanel.tsx` keeps the choice for the task).
+The details of a card of that lower level say whom it reads for where another card's say its role: **Reads for Einstein**, or
 **Reads a part for itself** when the delegating teammate gave a part to a second run of its own bot. The same bot
 can stand on both levels, and the lines alone did not say which card was whose. The role recorded for each run is
 unchanged and is what the card's details list.
 
-**The model on the cards.** Under its role a card names the model its run was started with and that model's
-connection, for example `glm-5.3-flash · GB300`, so a card that waits for a model says which one. The name of the
+**The model of a card.** A card's details name the model its run was started with and that model's
+connection, for example `glm-5.3-flash · GB300`, so a card that waits for a model says which one once it is selected. The name of the
 connection is the one in Settings; the connection's ID stands in once it is no longer configured. A bot with several
 runs shows the model of the run its card shows, and an assignment whose model differs says so in the details. The
 session panel's team lines carry the same line.
 
-**Subagents on the cards.** A card answers three questions without being selected: whether its agent has started
-others, how many, and what they are doing.
+**Subagents in a card's details.** The details of a card answer three questions: whether its agent has started
+others, how many, and what they are doing. The card itself shows only the portrait, the name and its one line.
 
 - A bot whose runs started others has a line that counts them, for example `4 subagents · 2 working · 1 waiting for
   approval · 1 done`; the parts that are zero are left out. A copy of the owner counts as one of its subagents.
-- A bot that received delegated runs lists them on its card: the task, what the run may do in the working folder,
-  and how long it has run. With more than one, each row also has its own status. The runs that wait for the user
-  come first, then the working ones; a card shows three and says how many more its details hold.
+  **By agent** counts them as delegated tasks.
+- A bot that received a delegated run has it in its details: the task, what the run may do in the working folder,
+  and how long it has run. With more than one, each is a row under **Assignments** with its own status, its start
+  and its end.
 - What a run may do is recorded when it is delegated (`delegated_work`, written by `lib/team/delegation.ts`):
   **Read-only** for a consultation, **Runs commands** for one whose task says `commands: true`, **Writes files** for
   a teammate with assigned outputs, and **Writes code** for a coding worker. A run delegated before this was recorded
@@ -132,7 +159,9 @@ others, how many, and what they are doing.
   records that an excerpt was delivered, not that the recipient used it. A source card does not mean that its agent
   is running.
 - `delegate_tasks` and `dispatch_coding_worker`: the returned run IDs, checked against the recorded parent relation,
-  labelled **Result delivered**. A child that completed without its result being delivered creates no such line.
+  labelled **Result delivered**. A child that completed without its result being delivered creates no such line. The
+  map draws this one as a solid arrow of its own kind, **Result** in the legend (`teamLinks`,
+  `lib/client/teamMapLayout.ts`); the other two are the dashed ones.
 - `team_board`: the teammates whose entries the board showed to a delegated run, each checked against the recorded
   task, labelled **Notes read**. It is the one line that does not pass through the owner. A worker of an earlier
   attempt whose entry was read appears as a source card, **Earlier in this task**. As with a retrieved excerpt, the
@@ -146,7 +175,7 @@ The snapshot holds at most 64 run cards and the 64 latest context records, and s
 messages by run and time lets it find the speaking bot without scanning the history. Continue shows the new
 attempt and its workers; workers of the earlier attempt are not shown as current.
 
-Under the map, a footer shows the stage of the whole task: Intake, Assign, Work, Review or Done.
+At the foot of the Team view, a footer shows the stage of the whole task: Intake, Assign, Work, Review or Done.
 
 ## Tests
 
@@ -154,6 +183,8 @@ Under the map, a footer shows the stage of the whole task: Intake, Assign, Work,
   delegated run may do, its wait for the working folder, and each run's model and connection.
 - `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot, the level below a teammate that
   delegates, the rows of delegated runs and the count of subagents.
+- `tests/team-map-layout.test.mjs` and `tests/team-transfers.test.mjs`: where the map places its cards and arrows,
+  and which transfers it plays.
 - `tests/delegation-commands.test.mjs`: a real delegation records what each teammate may do.
 - `tests/team-board.test.mjs`: the line for notes read from the team board.
 - `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).

@@ -11,7 +11,7 @@ first implementation is in
 
 ## Connect an account
 
-Open **Settings > Accounts and MCP**. The Google account controls are above the MCP servers. An empty MCP list says
+Open **Settings > Google Workspace**. The MCP servers have a section of their own, **MCP servers**; an empty MCP list says
 nothing about this built-in Google connection.
 
 You supply your own Google Cloud OAuth client:

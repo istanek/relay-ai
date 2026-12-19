@@ -22,7 +22,7 @@ exact build as a review step in place and performs a fresh fit check. It does
 not start a transfer, install a runtime, change the active model or change context.
 An installed recommendation shows **Installed**, one being downloaded its progress.
 
-The hardware overview shows RAM, available RAM, GPU identity/VRAM where measured,
+The hardware overview, folded under its **Hardware** line, shows RAM, available RAM, GPU identity/VRAM where measured,
 disk space and unified memory. NVIDIA's N1X is recognized by its full device name
 (`nvidiaUnified` in `lib/models/modelHardware.ts`) in both the NVIDIA and the Windows
 fallback probe; its RAM and GPU memory are counted once, as for GB10. On Windows, N1X
@@ -43,7 +43,11 @@ The two models use hybrid architectures: only every fourth layer keeps a
 key/value cache. When the GGUF header names `full_attention_interval`, the cache
 is estimated for those layers plus a 512 MiB recurrent-state allowance (below).
 Without a readable header they show **Context memory unverified**, even when
-their weights fit. **Starter pick · verify fit** is provisional: it requires a
+their weights fit. The list marks a model **Recommended** only when its check is a
+complete fit, and says **No confirmed fit** when neither is
+(`app/ModelRecommendations.tsx`). The server still names a provisional starter
+(`suggestedStarter` in `lib/models/modelRecommendations.ts`), which the list no
+longer marks (up to 3.2.0 it was shown as "Starter pick · verify fit"). It requires a
 known budget, sufficient current free memory, disk space and at least 4 GiB beyond
 weights plus the normal runtime reserve. Unknown/custom/CPU-only configurations,
 host-RAM shortfalls and occupied memory suppress that provisional pick. The extra

@@ -25,16 +25,17 @@ is under "Updating the extension" below.
 | Page requests | `lib/integrations/chromeAuto.ts`, `lib/integrations/chromeTab.ts`, `lib/integrations/chromeReadEnd.ts` | The `read_chrome_tab` tool, pairing state, and the wording of every way a read can end |
 | Frames, control and approvals | `lib/integrations/sharedScreen.ts`, `lib/integrations/screenRoute.ts` | Shared with native window sharing: the tools `view_shared_screen` and `control_shared_window` |
 | The pin | `lib/integrations/browserTarget.ts` | Keeps other browsers out of a turn that works on the user's tab |
-| The controls | `app/ScreenShare.tsx` | The **Chrome** button, the pairing dialog, and the sharing and control buttons |
+| The controls | `app/ScreenShare.tsx`, `app/SourceMenu.tsx` | **Chrome** in the **Add source** menu, the pairing dialog, and the sharing and control buttons |
 
 ## Install and pair
 
 Chrome 120 or newer, and the desktop app. Pairing needs no model. Asking about a page needs a model that takes
 images.
 
-1. In the app choose **Chrome**. It sits beside **Screenshot** and the **Share screen** icon. **Chrome** only opens
+1. In the app choose **Add source** (the **+** in the message box), then **Chrome**. It sits beside **Screenshot**
+   and **Share screen** in that menu. **Chrome** only opens
    the browser connection: it lists no windows and captures nothing. Other applications and the desktop are shared
-   through the **Share screen** icon, and a single **Screenshot** is an attachment of its own.
+   through **Share screen**, and a single **Screenshot** is an attachment of its own.
 2. In the dialog choose **Pair Chrome browser**. It shows a pairing code with a copy button, and the time the code
    expires. A code is valid once, for two minutes.
 3. In the same dialog choose **Download extension** and unzip `Relay-Chrome-Tab.zip` into a folder that will stay
@@ -46,7 +47,7 @@ images.
    Relay** and choose **Pair browser**. Any tab will do, `chrome://extensions` included: pairing reads no page. Leave
    **Connect the active tab when I ask Relay to read a page** ticked, as it is by default. Without it the browser is
    paired, but no page request connects a tab.
-6. The app's dialog closes and the app says "Chrome paired. Ask about your current page in chat." The popup now
+6. The app's dialog closes, and **Chrome** in the **Add source** menu now says "Paired · idle". The popup now
    offers **Forget pairing** instead of the code field. Close it. No later page request needs the extension to be
    opened.
 
@@ -144,8 +145,9 @@ model may try it once more; after a real attempt it may not. No native input is 
 
 Viewing and control are separate. A new connection is always read-only.
 
-- **Allow tab control** permits scrolling. Clicks, typing and keys then ask for approval one by one, unless **Allow
-  clicks, typing and keys without asking** is ticked; that covers this tab until control is stopped.
+- **Allow tab control**, under **Details** in the sharing bar above the chat, permits scrolling. Clicks, typing and
+  keys then ask for approval one by one, unless **Allow
+  clicks, typing and keys without asking** is ticked there; that covers this tab until control is stopped.
 - **The actions** (`control_shared_window`) are `scroll`, `click`, `fill`, `type` and `key`. Coordinates are 0 to
   1000 across the frame; a scroll is 1 to 10 steps either way; text is at most 2,000 characters without control
   characters; the keys are Enter, Tab, Escape, Backspace, Delete, the four arrows, PageUp, PageDown, Home and End.
@@ -215,7 +217,7 @@ reading was turned off before, it stays off until it is turned on again in the p
 Replacing the files is not enough. Chrome keeps running the old code until **Reload**. The app therefore compares the
 version every new session reports with the version in the `manifest.json` it ships. When the running one is older,
 or reports no version at all, the app logs `chrome.extension.outdated` and shows "Reload Relay Tab in
-chrome://extensions (expected X, running Y)" beside the Chrome controls, with the download link. Reading and input
+chrome://extensions (expected X, running Y)" in the sharing bar above the chat, with the download link. Reading and input
 are not refused; the notice names the cause before old extension code can be taken for a fault in the app.
 
 The version is the only thing the app compares, so a change of the extension's code raises it in `manifest.json`

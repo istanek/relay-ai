@@ -2,7 +2,7 @@
 
 For testers of an installed preview build of Relay AI. Use your own test folder and model
 connection. Start in the **Ask** approval mode while you evaluate tool actions: choose it in
-**Settings → Agent → Approvals**, or with the **Approvals: ask / auto** button under the message box.
+**Settings → Agent → Approvals**, or with the **Approvals: ask / auto** button in the message box.
 
 ## Install and start
 
@@ -26,7 +26,7 @@ On first launch:
 
 1. Open **Settings → Connections** and add your model service and your own key.
 2. Use **Test connection** and choose a model that supports tool use.
-3. Select a dedicated test workspace with the folder control under the message box (its menu chooses a folder).
+3. Select a dedicated test workspace with the folder control in the chat header (its menu chooses a folder).
 4. Set **Approvals** to **Ask** and try a short chat.
 
 The installer does not contain shared API access, developer chats, saved passwords,
@@ -51,8 +51,8 @@ application profile; the workspace is stored separately. Uninstalling preserves 
    example a picture from the image bot: it should create exactly the file it was assigned and
    nothing else. Pass an image to a reviewer and check that the image itself,
    not just its name, is attached in the worker's chat.
-4. In **Tasks**, create a one-time task and open its **Recent runs**. For a repeating
-   task, choose **Pause schedule** and then **Run now**; the schedule should remain paused afterward.
+4. In **Tasks**, create a one-time task and open its **Recent runs**, under the task's **More**. For a repeating
+   task, choose **Pause schedule** there and then **Run now**; the schedule should remain paused afterward.
 5. Reopen the app and verify saved chats, connection selection and paused tasks.
 6. Preview a test image and upload a small PDF/DOCX to check packaged native dependencies.
 7. Give teammates clear specialties. In a new chat with the coordinator, send a request that
@@ -62,7 +62,7 @@ application profile; the workspace is stored separately. Uninstalling preserves 
    dialog should keep the draft without starting work. A request that already suits the
    selected bot should start without a dialog. A coding request in the chat of the bot that is
    to write the code should ask whether that bot writes it alone or the coordinator reviews it.
-8. With X Search configured in **Settings → Jev, X & search**, test a broad X news request.
+8. With X Search configured in **Settings → Search**, test a broad X news request.
    Inspect cited sources, request duration and provider search counts. An exhausted allowance
    should lead to a useful answer with gaps identified rather than an endless series of
    research requests.
