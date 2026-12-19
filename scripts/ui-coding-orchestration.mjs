@@ -722,13 +722,15 @@ try {
   for (const [marker, text] of [["ROUTING_UNCERTAIN", "Automatic task routing was uncertain"], ["ROUTING_OUTAGE", "Task routing with the selected model was unavailable"]]) {
     await newChat();
     const fallbackBefore = fallbackCalls.length;
-    // 2026-12-19: the notice has two places since the redesign (840a18e). Under the message box it stands, announced
-    // as a status, only while the task works or the chat has no run yet (app/page.tsx: "codingRoutingNotice &&
-    // (running || !activeId || !shownRun)"); once the answer is there it is a footnote of the Team view (routingNote in
-    // app/TaskPanel.tsx, ".sp-team-footnote" in app/TeamActivityView.tsx). It used to stay under the message box, and
-    // was read there after the answer. So the colleague's answer waits while the notice is read where it is announced,
-    // with the same three assertions, and after the answer the same text is required in the Team view, which this
-    // check's profile opens with every task (SPARK_TEAM_VIEW_ON_TASK above).
+    // 2026-12-19: the notice stands under the message box, announced as a status, for as long as there is one, in a
+    // chat that already has a run too, as before the redesign (app/page.tsx: "{codingRoutingNotice &&
+    // <p className="sp-coding-routing-notice" role="status">"). The redesign (840a18e) had shown it there only while the
+    // task worked or the chat had no run yet; f9c0630 took that condition away again. So it is read there twice with
+    // the same three assertions: while the task works, for which the colleague's answer waits, and after the answer,
+    // where this check read it before the redesign. The redesign's own addition stays as well: the Team view carries
+    // the same text as a footnote (routingNote in app/TaskPanel.tsx, ".sp-team-footnote" in app/TeamActivityView.tsx),
+    // required after the answer in the Team view that this check's profile opens with every task
+    // (SPARK_TEAM_VIEW_ON_TASK above).
     heldAnswer.marker = marker;
     const ordinary = await send(`${marker}: help with this unspecified task.`, false);
     const notice = page.locator(".sp-coding-routing-notice");
@@ -739,6 +741,9 @@ try {
     heldAnswer.marker = ""; for (const answer of heldAnswer.waiting.splice(0)) answer();
     await ordinaryFinished(ordinary);
     assert.equal(await activeBot(colleague).isVisible(), true);
+    await notice.waitFor(); assert.ok((await notice.textContent()).includes(text));
+    assert.equal(await notice.getAttribute("role"), "status");
+    assert.equal(await notice.textContent(), neutralNotice, "The routing notice under the message box says after the answer what it said while the task worked.");
     await page.locator(".sp-team-footnote").filter({ hasText: text }).waitFor();
     assert.equal(fallbackCalls.length - fallbackBefore, marker === "ROUTING_OUTAGE" ? 1 : 0,
       "Only unavailable Jev may try one bounded current-model decision; uncertainty is not overridden.");
