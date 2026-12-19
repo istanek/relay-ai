@@ -322,7 +322,7 @@ export function startDecisionServer(file?: string): Promise<string> {
     // process the stop could not end is still named in the state.
     const failed = earlier ? await earlier.then(() => false, () => true) : false;
     if (stop.signal.aborted) throw new Error(STOPPED);
-    if (failed || isAlive(current.pid)) {
+    if (failed) {
       // What is there is looked at once more, as before the wait: a server that serves the model this start is for,
       // or any model when nobody who asked named one, is what was asked for. Nothing failed, so no reason is kept.
       // Otherwise the start is refused, which is the answer to whoever named its model; whoever named none is given
