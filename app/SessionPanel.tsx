@@ -13,7 +13,7 @@ import "./sessionPanel.css";
 const READ_EVERY = 2500, PLAN_STEPS = 8;
 const mark = { completed: "✓", in_progress: "→", pending: "○" } as const;
 type RunChanges = { runId: string; author?: string; changes: SessionChange[] };
-/** Start beside the composer. The chat reducer resets a manual choice on a new chat or task. */
+/** Session stands beside the chat while the task panel is closed (sessionShown); its control hides it for this chat. */
 export function useSessionVisibility(panel: TaskPanelState, dispatch: Dispatch<ChatViewAction>) {
   const [canSplit, setCanSplit] = useState(false);
   const panelOpen = panelShown(panel, canSplit), sessionVisible = sessionShown(panel, canSplit);

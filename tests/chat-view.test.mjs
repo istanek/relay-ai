@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
-import { teamView } from "../lib/client/taskPanelState.ts";
+import { sessionShown, teamView } from "../lib/client/taskPanelState.ts";
 import { newTurn } from "../lib/client/chatTurns.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#000" }, mia = { id: "mia", name: "Mia", avatar: "M", color: "#111" };
@@ -337,6 +337,39 @@ test("manual Session and Team choices belong to the current chat, not a future c
   assert.equal(team.panel.manual, 'panel');
   assert.equal(reduce(team, { type: 'runStarted', resume: false }).panel.manual, undefined);
   assert.equal(reduce(session, { type: 'detach' }).panel.manual, undefined);
+});
+
+// Owner's word of 2026-12-19, after the Team view was closed again: "urcite session nech default at je neco videt,
+// nechci vsechno zavrene".
+test("Session stands beside the chat whenever the panel is closed, until the user hides it in that chat", () => {
+  const wide = state => sessionShown(state.panel, true), compact = state => sessionShown(state.panel, false);
+  assert.equal(wide(EMPTY_CHAT_VIEW), true, "an empty chat");
+  let state = started();
+  assert.deepEqual([state.panel.open, wide(state)], [false, true], "a task that starts with the panel closed");
+  state = stream(state, { type: 'run', run: run('r1', 'running') });
+  assert.deepEqual([state.panel.open, wide(state)], [false, true], "while the task works");
+  state = reduce(EMPTY_CHAT_VIEW, { type: 'opened', snapshot: snapshot([run('older'), run('latest')]), turns: [] });
+  assert.deepEqual([state.panel.open, wide(state)], [false, true], "a saved chat with earlier runs");
+  assert.equal(compact(state), false, "a window with no room for both shows the chat alone");
+  // Team takes its place and gives it back.
+  state = reduce(state, { type: 'panelTab', tab: 'team' });
+  assert.deepEqual([state.panel.open, wide(state)], [true, false]);
+  state = reduce(state, { type: 'previewClosed' });
+  assert.equal(wide(state), true, "closing Team shows Session again");
+  // Hidden by its own control it stays hidden through Team and the chat's next task.
+  state = reduce(state, { type: 'previewClosed', showSession: false });
+  assert.equal(wide(state), false);
+  state = reduce(state, { type: 'panelTab', tab: 'team' }, { type: 'previewClosed' });
+  assert.equal(wide(state), false, "closing Team does not bring a hidden Session back");
+  state = reduce(state, { type: 'runStarted', resume: false });
+  assert.equal(wide(state), false, "the next task of the chat leaves it hidden");
+  state = stream(state, { type: 'run', run: run('r2', 'running') });
+  assert.equal(wide(state), false, "also once the server names the run");
+  // Asked for, it shows, also where there is no room; and another chat starts with it.
+  state = reduce(state, { type: 'previewClosed', showSession: true });
+  assert.deepEqual([wide(state), compact(state)], [true, true]);
+  state = reduce(state, { type: 'previewClosed', showSession: false }, { type: 'detach' });
+  assert.equal(wide(state), true, "another chat starts with Session");
 });
 
 test('a closed task panel caches changed files without reopening and resuming it restores live previews', () => {
