@@ -166,14 +166,17 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   old note, the new one takes its place in one step, whatever its words, and the old one can be restored in
   Settings → Identity & memory. In a full memory the retired note makes the room for it. That step is the whole of
   the check's answer or none of it: when any lesson of the answer cannot be written, because the bot's memory is
-  full or already has a note of that name, nothing is retired, and the line in the chat says so, for example
+  full, nothing is retired, and the line in the chat says so, for example
   "1 contradicted note not retired, because a lesson could not be written; 2 proposed lessons left out (2 not
-  written: memory is full or has a note of that name)". When the check does not keep the new note at all, for
+  written: memory is full or has a note of that name)". A corrected note is then written beside the old one where
+  there is room, or counted as not written; it is never called already known by the note it corrects. A lesson
+  whose name a note already has that says something else, as when the bot rewrote a learned note, is written
+  beside it under another name and holds nothing back. When the check does not keep the new note at all, for
   example because its quote is not in the run's results or its text is one a note cannot hold, the old note is
   still set aside, because the run contradicted it, and the line in the chat counts both. A note that the check
   retires and proposes again in the same words stays as it was, whatever the note is called. A real repeat is still
-  left out. An opposite said with another word, such as "enabled" and "disabled", is kept only when the check also
-  retires the old note.
+  left out. An opposite said with another word, such as "enabled" and "disabled", and a number or a denial that the
+  old note also has at another place, are kept only when the check also retires the old note.
 - **The lesson check counts what it saved when the memory file cannot be written.** A bot's notes are also written
   to the file `MEMORY.md`. When that file could not be written after a lesson was saved, the lesson check's line in
   the chat said that nothing was saved, although the note was in the bot's memory. The line now counts what was

@@ -726,8 +726,8 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   it names another number or version, or denies what the note says. When the lesson check also
   retires the old note, the new one takes its place in one step, whatever its words, and the old
   one is set aside, where **Restore** puts it back. That step is the whole of the check's answer
-  or none of it: if any lesson of the answer cannot be written, because the bot's memory is full
-  or already has a note of that name, nothing is retired, and the line in the chat says how many
+  or none of it: if any lesson of the answer cannot be written, because the bot's memory is
+  full, nothing is retired, and the line in the chat says how many
   lessons were not written and how many notes were not retired for it. If the check does not
   keep the new one at all, for example because its quote is not in the run's results or its
   text is one a note cannot hold, the old note is still set aside,
