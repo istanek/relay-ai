@@ -13,7 +13,7 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
   return <>
     <p className="sp-modal-note">A brake on work nobody is watching: scheduled tasks and the teammates they call. When they have made this
       many model requests within an hour, the run that asks for one more stops, you are notified, and scheduled tasks wait until the hour has
-      room. Chats you start are not counted or limited. Pause and Stop everything are in the Tasks panel.</p>
+      room. Chats you start are not counted or limited. Pause all schedules and Stop everything are in the Tasks panel.</p>
     <label className="sp-check-field">
       <input type="checkbox" checked={settings.continueUnattendedRuns === true}
         onChange={event => onChange({ ...settings, continueUnattendedRuns: event.target.checked })} />

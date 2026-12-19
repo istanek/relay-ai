@@ -19,3 +19,12 @@ test("the Session panel sends to a tab the task panel has", () => {
   // The files of a task beyond the twelve the panel lists are in the tab that shows files.
   assert.equal(/\+\{more\} more in ([^<]+)</.exec(said("app/SessionPanel.tsx"))?.[1], tabs.code);
 });
+
+test("Settings names the switch over unattended work by the buttons the Tasks panel has", () => {
+  // Settings > Agent > Advanced settings, under the hourly limit: where the brakes themselves are.
+  const sentence = /([A-Z][a-z ]+) and ([A-Z][a-z ]+) are in the Tasks panel\./.exec(said("app/UnattendedWorkSettings.tsx"));
+  assert.ok(sentence, "the sentence was not found in app/UnattendedWorkSettings.tsx");
+  const bar = read("app/AutonomyBar.tsx");
+  for (const name of sentence.slice(1)) assert.ok(bar.includes(`>${name}</button>`), `app/AutonomyBar.tsx has no button "${name}"`);
+  assert.match(read("app/TasksPanel.tsx"), /<h1>Tasks<\/h1>[\s\S]*<AutonomyBar /, "the bar stands in the Tasks panel");
+});
