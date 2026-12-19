@@ -6,7 +6,6 @@ import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, 
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { computerInfo, computerFiles } from "../integrations/computerDiagnostics";
 import { assertWritableArgument } from "../prompt/historicalArguments";
-import { botToolText } from "../team/botImage";
 import { handoffContext } from "../team/handoffContext";
 import { runToolOperation } from "./toolOperations";
 import { FILE_WRITERS, SCREEN_TOOLS, toolExecutionPolicy, toolSpec } from "./toolRegistry";
@@ -38,7 +37,7 @@ import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside
 import { listWorkspacePage } from "./workspaceListing";
 import { boundedNumber } from "../platform/limits";
 import { pageSource, sourcePageWireBytes } from "./sourcePaging";
-import { historyEntry } from "./recalledResults";
+import { historyListing, historyText, HISTORY_PAGE } from "./recalledResults";
 import { sourceReadPosition } from "../review/sourceReadCoverage";
 import type { Attachment, Emit, PlanStep } from "../types";
 import { prepareVerificationPlan, verificationForModel, verifyTask } from "../review/verification";
@@ -1089,28 +1088,13 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
         return { result: { query, page, pages, matches: evidence.matches, indexed: evidence.index.length,
           text: header + text.slice((page - 1) * size, page * size) }, detail: `Run summary and index ${page}/${pages}` };
       }
-      const allRows = listMessages(context.conversationId).map(row => ({ ...row, content: botToolText(row.name, row.content) }));
-      const attachments = listAttachments(allRows.filter(row => row.role === "user").map(row => row.id));
-      const exact = !contractOnly && query ? allRows.find(row => row.id.toLowerCase() === query) : undefined;
-      // Search original records rather than recursively searching earlier recall
-      // results. Otherwise every retrieved page creates more matches and moves
-      // the end of the result set while a long-running task is paging through it.
-      // Exact IDs still retrieve a prior recall result when specifically requested.
-      const recallOnly = (row: typeof allRows[number]) => {
-        if (row.role === "tool") return row.name === "history_recall";
-        if (row.role !== "assistant" || row.content.trim() || !row.tool_calls) return false;
-        try {
-          const calls: unknown = JSON.parse(row.tool_calls);
-          return Array.isArray(calls) && calls.length > 0 && calls.every(call => call?.function?.name === "history_recall");
-        } catch { return false; }
-      };
-      const rows = contractOnly ? [] : exact ? [exact] : allRows.filter(row => !recallOnly(row)
-        && (!query || row.content.toLowerCase().includes(query) || attachments.some(file => file.message_id === row.id && `${file.name}\n${file.text}`.toLowerCase().includes(query))));
+      // Which messages a query lists, and how each is written, is beside the rule that reads a page again (historyListing).
+      const rows = contractOnly ? [] : historyListing(listMessages(context.conversationId), listAttachments, query);
       const header = durable ? `Historical task evidence; earlier actions are not proof of current acceptance.\n${JSON.stringify({ runId: evidenceRun,
         taskId: durable.context?.taskId, contractVersion: durable.context?.contractVersion, contract: durable.contract,
         contractSourceRunId: durable.sourceRunId, previousRunId: durable.context?.previousRunId })}\n\n` : "";
-      const text = header + rows.map(row => historyEntry(row, attachments.filter(file => file.message_id === row.id))).join("\n\n");
-      const size = 4000;
+      const text = header + historyText(rows);
+      const size = HISTORY_PAGE;
       const pages = Math.max(1, Math.ceil(text.length / size));
       const page = boundedNumber(args.page, 1, 1, pages);
       return { result: { query, page, pages, matches: rows.length, text: text.slice((page - 1) * size, page * size) }, detail: `History page ${page}/${pages}` };

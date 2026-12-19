@@ -1,30 +1,77 @@
 /**
  * What the tools that return earlier results say about what they returned: obs_recall, history_recall and
- * session_search (lib/tools/tools.ts). The shapes of their results are kept here, beside the tools that write them, for
- * a rule that has to know whose text a recall brought back (lib/memory/learningEvidence.ts). Pure text with no
- * imports: the tool writes with it and the rule reads with it.
+ * session_search (lib/tools/tools.ts), for a rule that has to know whose text a recall brought back
+ * (lib/memory/learningEvidence.ts).
+ *
+ * - How history_recall lists a chat is written here (historyListing): the tool lists with it.
+ * - The results of obs_recall and session_search are written elsewhere (recall in lib/prompt/observations.ts,
+ *   searchSessions in lib/memory/agentMemory.ts) and are read here by the names of their fields.
+ *
+ * No database: a caller hands in the chat's messages and a way to read their files. The one import is how a tool
+ * result's text is prepared for a model (botToolText).
  *
  * What remains a convention: the registry (lib/tools/toolRegistry.ts) has no property that says a tool returns earlier
  * results, so a new tool of that kind has to be given a reader here by hand. Until it is, its result is read as its own.
  */
+import { botToolText } from "../team/botImage";
 
 /**
  * An earlier result, as the recall that returned it names it: its tool, the message it is, the chat of that message
  * where it is another chat than the recall's, and the archive that holds it. tool null: text the recall returned
  * without saying whose it is.
  */
-export type Recalled = { tool: string | null; message?: string; chat?: string; archive?: string };
+type Recalled = { tool: string | null; message?: string; chat?: string; archive?: string };
+
+/** A message of a chat and a file attached to one, as far as history_recall reads them. */
+type HistoryMessage = { id: string; role: string; name: string; content: string; tool_calls: string };
+type HistoryFile = { message_id: string; name: string; kind: string; text: string };
+/** A message as a listing of history_recall holds it: its id, and the text it is written as (historyEntry). */
+export type ListedMessage = { id: string; text: string };
 
 /** The head of each message history_recall shows: its id, its role and, of a tool result, the tool. */
 export const historyLine = (row: { id: string; role: string; name?: string }): string => `[${row.id}] ${row.role}${row.name ? ` (${row.name})` : ""}: `;
 /** How the line of a file attached to a message begins, under the message's own text. */
 const ATTACHED = "\n[attachment ";
 /** The line history_recall shows of each file attached to a message: its name and, of a document, its text. */
-const historyAttachment = (file: { name: string; kind: string; text: string }): string =>
-  `${ATTACHED}${file.name}] ${file.kind === "document" ? file.text : "[image]"}`;
+const historyAttachment = (file: HistoryFile): string => `${ATTACHED}${file.name}] ${file.kind === "document" ? file.text : "[image]"}`;
 /** A message as history_recall lists it: its head, its text, and a line for each file attached to it. */
-export const historyEntry = (row: { id: string; role: string; name?: string; content: string },
-  files: readonly { name: string; kind: string; text: string }[]): string => `${historyLine(row)}${row.content}${files.map(historyAttachment).join("")}`;
+const historyEntry = (row: HistoryMessage, files: readonly HistoryFile[]): string =>
+  `${historyLine(row)}${row.content}${files.map(historyAttachment).join("")}`;
+/** A message that only asks history_recall for something, or is what it answered. */
+function recallOnly(row: HistoryMessage): boolean {
+  if (row.role === "tool") return row.name === "history_recall";
+  if (row.role !== "assistant" || row.content.trim() || !row.tool_calls) return false;
+  try {
+    const calls: unknown = JSON.parse(row.tool_calls);
+    return Array.isArray(calls) && calls.length > 0 && calls.every(call => call?.function?.name === "history_recall");
+  } catch { return false; }
+}
+/**
+ * The messages of a chat that history_recall lists for a query, in the chat's order, each as it is written. query:
+ * without case, as the tool takes it. The id of a message lists that message alone; any other text lists the messages
+ * that hold it, in their own text or in the name or text of an attached file; no text lists every message.
+ *
+ * A search reads the original records and not earlier results of history_recall (recallOnly). Otherwise every
+ * retrieved page creates more matches and moves the end of the result set while a long-running task is paging
+ * through it. The id of such a result still retrieves it.
+ *
+ * messages: the chat's messages as they are stored. attached: the files of some messages, by the messages' ids
+ * (listAttachments in lib/storage/db.ts).
+ */
+export function historyListing(messages: readonly HistoryMessage[], attached: (messageIds: string[]) => readonly HistoryFile[],
+  query: string): ListedMessage[] {
+  const rows = messages.map(row => ({ ...row, content: botToolText(row.name, row.content) }));
+  const files = attached(rows.filter(row => row.role === "user").map(row => row.id));
+  const of = (row: HistoryMessage) => files.filter(file => file.message_id === row.id);
+  const exact = query ? rows.find(row => row.id.toLowerCase() === query) : undefined;
+  const listed = exact ? [exact] : rows.filter(row => !recallOnly(row)
+    && (!query || row.content.toLowerCase().includes(query) || of(row).some(file => `${file.name}\n${file.text}`.toLowerCase().includes(query))));
+  return listed.map(row => ({ id: row.id, text: historyEntry(row, of(row)) }));
+}
+/** The length of a page of history_recall. */
+export const HISTORY_PAGE = 4000;
+/** A listing as the one text history_recall cuts into pages: its messages with a blank line between them. */
+export const historyText = (listed: readonly ListedMessage[]): string => listed.map(item => item.text).join("\n\n");
 /**
  * The heads of the messages in a text history_recall wrote (historyLine): the id, the role and, of a tool result, the
  * tool. A head stands after the blank line between two messages, or at the very beginning of the text. A page can be
@@ -43,7 +90,7 @@ const word = (value: unknown) => typeof value === "string" ? value : "";
  * lists it under its head (the `content` of historyEntry), by the message's id. Undefined for an id that is no
  * message of that chat.
  */
-export type Listed = (id: string) => string | undefined;
+type Listed = (id: string) => string | undefined;
 /**
  * Whether a page begins with a message it names: its first head stands at its beginning, is the head of a message
  * of the chat, and the page goes on as the listing of that message does (historyEntry). That is with the message's
