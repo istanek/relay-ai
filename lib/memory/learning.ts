@@ -300,7 +300,7 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     //
     // What was held is said: the retirements that were not made are counted, and so is each lesson memory did not
     // write, as left out. Until 2026-12-19 neither was: an answer with a correction and one more lesson, in a full
-    // scope, changed nothing and the record said no more than "0 lessons saved".
+    // scope, changed nothing, and the record said "0 source-linked lessons saved for this bot" and no more.
     held = retiring.length;
     left = judged(memory, lesson => {
       try { putAgentMemoriesInPlaceOf([asNote(lesson)], [], workspace, source, botId); saved++; return undefined; } catch { return "unwritten"; }

@@ -137,7 +137,9 @@ model's own words.
 
 **What is left out is said.** The record of the lesson check in the chat counts the lessons the model proposed that did
 not become a note, by why: already known, without a situation, said by the procedure, not supported by its quote, of
-a kind its evidence does not allow, not well-formed. A check that keeps less than it did can be seen there.
+a kind its evidence does not allow, not well-formed, and not written, because memory is full or has a note of that
+name. It also counts the notes that were not retired because a lesson could not be written. A check that keeps
+less than it did can be seen there.
 
 **A correction is not a repeat.** A lesson is left out as known when a note the bot keeps already says it: four
 fifths of the lesson's longer words are in that note, three fifths for a method lesson against a method note (the
@@ -155,12 +157,24 @@ trial below). A lesson about the same thing that says something else is kept (`s
   `putAgentMemoriesInPlaceOf` in `lib/memory/agentMemory.ts`). Every note the answer validly retires is set aside
   and every lesson the check keeps is written, the notes first, or nothing happens. So a correction stands in the
   place of the note it corrects whatever its words, and it finds room in a full scope: a retired note of the
-  workspace makes room for one lesson, a retired note for all chats makes none.
-- **A lesson the check keeps that cannot be written holds the retirements.** Memory may not take its text, a note of
-  its name may have been written meanwhile, or the scope may be full even without the retired notes. Then no note
-  is retired by that answer, because that lesson may be the correction of any of them, and a run does not end with
-  neither the old note nor the new. The answer's lessons are judged again against the notes that stay after all,
-  and each is written by itself where memory takes it.
+  workspace makes room for one lesson, a retired note for all chats makes none. Every lesson of the answer has to
+  find room: an answer that retires one note of a full workspace and keeps two lessons changes nothing, because
+  nothing says which of the two is the correction.
+- **A lesson the check keeps that cannot be written holds the retirements.** A note of its name may exist, written
+  meanwhile or rewritten since under that name, or the scope may be full even without the retired notes. Then no
+  note is retired by that answer, because that lesson may be the correction of any of them, and a run does not end
+  with neither the old note nor the new. The answer's lessons are judged again against the notes that stay after
+  all, and each is written by itself where memory has a place for it. The record says what was held: the lessons
+  that were not written are counted among those left out, and the retirements that were not made are counted
+  (`retirementsHeld`). Until 19 December 2026 neither was: the line in the chat said "0 source-linked lessons saved
+  for this bot" and no more.
+- **Whether memory takes a lesson's text is asked of memory, before the lesson is kept** (`memoryTakes` in
+  `lib/memory/agentMemory.ts`). A note may not hold a character that is no text (a zero-width space, a mark of
+  writing direction, a NUL) or what reads as a credential, in its words or in its name, which is the lesson's topic
+  and a digest of its text. Such a lesson is not well-formed: it is left out and counted, and it holds no
+  retirement. A cue memory does not take is not kept, and the lesson is kept without it. Until 19 December 2026 the
+  check tested less than memory does, so such a lesson was kept, failed at the write and held every retirement of
+  its answer, also of notes it had nothing to do with.
 - **A retirement stands on its own quote.** When the check does not keep a lesson at all, there is no replacement
   to wait for, and the retirement is made: the run's evidence contradicts the note whatever the model made of its
   lesson. That is so when the lesson's quote is not in the evidence, when it is a method lesson without a
@@ -168,7 +182,14 @@ trial below). A lesson about the same thing that says something else is kept (`s
   already says it. The record counts the retired note and the lesson left out, with why, and the note can be
   restored. An answer may so leave memory without a note on the matter; it does not leave a note the run contradicted.
 - A note that the answer retires and gives again word for word, in a lesson it keeps, is neither contradicted nor
-  new. It stays as it was, and the lesson is left out as known.
+  new. It stays as it was, and the lesson is left out as known. That is told by what the note says, whatever it is
+  called (`isLesson` and `holdsLesson` in `lib/memory/lessonShape.ts`). The lesson check names a note after its
+  text, and the name stays when the bot rewrites the note with its memory tool. Until 19 December 2026 a note of
+  the lesson's name counted as the lesson given again, and as a note that already says it, also when it had come to
+  say something else: the corrected value was left out as known by the very note its answer retired. Such a note
+  is now retired and the lesson written under the same name, so restoring the old one is refused until the new one
+  is renamed or forgotten. When the answer does not retire it, the lesson cannot be written beside it under that
+  name, and is counted as not written.
 - The record counts what is in memory: the lessons written and the notes set aside. It does so also when
   `MEMORY.md` cannot be written after the rows are; that is logged, and the next change writes the file again.
 - Not seen: an opposite said with another word ("enabled" and "disabled", "passes" and "fails"), a value written as a
@@ -177,7 +198,8 @@ trial below). A lesson about the same thing that says something else is kept (`s
 - The rule can only make a lesson known less often than the share of words did. Where it is wrong, a lesson is kept
   beside a note that says the same. The sentence the app writes around an observation (a file, a browser action, the
   checks, a failure) denies once, so a lesson that denies nothing is not known by such a note.
-- A lesson that memory refuses is not counted among the lessons left out.
+- A lesson whose topic ends in a word such as "password" or "secret" is not well-formed by memory's rule, because
+  the note's name then reads as a credential: the word, a colon and the digest. Nothing is lost but that lesson.
 - Until this, a corrected value was lost. A bot had the note "In this workspace the development server listens on
   port 3210"; a run showed port 3211, and the answer proposed the note with 3211 and retired the old one. The new
   note was left out as known, the old one was set aside, and the record said "saved" with neither in memory (found
@@ -221,8 +243,9 @@ because what an elision leaves out can be the word that turns the sentence round
 longest part that is there is kept.
 
 A quote says something from eight characters, and each part of a quote with an elision from twelve. Both are counted
-once, on the quote as it reads, before anything is compared: with its escapes read, and without case, spacing and
-characters that are no text (control and format characters, such as a backspace or a zero-width space).
+once, on the quote as it reads, before anything is compared: with its escapes read until none is left, and without
+case, spacing and characters that are no text (control and format characters, such as a backspace or a zero-width
+space).
 
 - They were first counted on the quote as the model wrote it. Four escapes of a line break are eight characters as
   written and none as they read, and an empty text is found in every result, so such a quote kept a lesson and
@@ -230,8 +253,14 @@ characters that are no text (control and format characters, such as a backspace 
 - A first fix counted them in each reading that was compared. As written the four escapes were still eight
   characters, and they are found wherever a result is stored with the same escapes in a row: a command's output
   with three blank lines, or with one blank line on Windows (`\r\n\r\n`).
-- A path whose backslash stands before b, f, n, r or t is counted as holding an escape, so a quote of such a path
-  counts shorter than it is. It is refused sooner, never taken sooner.
+- A second fix counted them once, with the quote's escapes read once. A result that holds another result is written
+  with escapes of escapes: what `obs_recall`, `history_recall` and `session_search` return is an earlier
+  result's JSON inside their own, and so is the output of a command that printed JSON. There the same blank line is
+  the twelve characters `\\r\\n\\r\\n`, which read once are the eight above and are found as they are
+  written. The escapes are now read until none is left, for the count only; the comparison reads one level, as
+  before, so a quote is only refused sooner.
+- A path whose backslash stands before b, f, n, r or t is counted as holding an escape, at every level, so a quote
+  of such a path counts shorter than it is. It is refused sooner, never taken sooner.
 
 A third pass over the same runs, with the quote check as above: the lessons left out as unsupported fell from 6 and
 4 to 1 and 1, and the notes at the end were 6 and 7. What remained was one method kept three times on the second
