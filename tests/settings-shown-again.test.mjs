@@ -110,3 +110,18 @@ test("Google Workspace reads its accounts each time it is shown, and the read le
   // An access selection survives a read because the card keeps it against what is saved (app/AccountsSettings.tsx AccountCard).
   assert.match(accounts, /setAccess\(current => \{ if \(JSON\.stringify\(current\) !== previous\) return current;/);
 });
+
+test("Voice reads each time it is shown, keeps the model picked and a voice being edited, and a save ends the read", () => {
+  const voice = source("app/SpeechSettings.tsx");
+  assert.match(voice, /const readVisit = useCallback\(\(signal: AbortSignal\) => read\(signal, true\), \[read\]\);\s*const endVisitRead = useReadWhenShown\(active, readVisit, setError\);/);
+  assert.doesNotMatch(voice, /if \(!active \|\| !unread\) return;/, "not only until a read has succeeded");
+  // After the first read, a read of a visit moves the picked speech model and the voice draft only while nobody changed them.
+  assert.match(voice, /setChosen\(current => followRead\(current, installed, next\.installed\?\.model \?\? "base"\)\);/);
+  assert.match(voice, /if \(!before\.voiceEdited\) setDraft\(current => current && providerVoice\(next, current\.provider\)\);/);
+  assert.match(voice, /useLayoutEffect\(\(\) => \{ shown\.current = \{ status, voiceEdited \}; \}\);/, "what the page shows is known to a read that answers later");
+  // The poll of an install still shows each of its answers as they are.
+  assert.match(voice, /if \(next\.installed\?\.model\) setChosen\(next\.installed\.model\);\s*setDraft\(current => current \?\? next\.voice\);/);
+  // Both ways the section saves end a read of the visit that is still under way: its answer is older than the save.
+  assert.match(voice, /if \(!response\.ok\) throw new Error\(next\.error \|\| "That did not work\."\);\s*endVisitRead\(\); setStatus\(next\);/);
+  assert.match(voice, /reportSettingsStep\(next\);\s*endVisitRead\(\); setStatus\(next\); setDraft\(next\.voice\);/);
+});

@@ -150,6 +150,26 @@ try {
   // click, not uncheck: the box is controlled by the saved setting, so it stays checked until the POST answers.
   await silence.click();
   await page.waitForFunction(() => document.querySelector('input[aria-label="Stop when I stop speaking"]')?.checked === false);
+  // The redesign keeps Voice mounted behind the other sections while Settings is open, where main mounted it anew on
+  // every return, and it read its state once for the whole time. It reads again each time it is shown
+  // (app/useReadWhenShown.ts): a language saved from outside while Connections is shown is in the select on return,
+  // after one read, and the speech model picked above, which is not installed, is still picked.
+  const voiceReads = [];
+  page.on("request", request => {
+    const asked = new URL(request.url());
+    if (request.method() === "GET" && asked.pathname === "/api/speech" && asked.searchParams.get("voices") === "1") voiceReads.push(asked.href);
+  });
+  await settings.getByRole("button", { name: "Connections", exact: true }).click();
+  await settings.getByRole("heading", { name: "Connections", exact: true }).waitFor();
+  const outside = await sessionFetch(env, `${url}/api/speech`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "language", language: "de" }) });
+  assert.ok(outside.ok, `The language must be saved from outside the page: ${outside.status}`);
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Spoken language"]')?.value === "de");
+  assert.equal(voiceReads.length, 1, "A return to the section reads its state once.");
+  assert.equal(await settings.getByLabel("Speech model", { exact: true }).inputValue(), "large-v3-turbo", "The read on return keeps the model that was picked and is not installed");
+  assert.equal(await silence.isChecked(), false);
+  await shot("voice-read-on-return.png");
   await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.getByRole("button", { name: "Voice", exact: true }).click();
