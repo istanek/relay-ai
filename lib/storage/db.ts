@@ -732,6 +732,13 @@ function migrateNoteSources(handle: DatabaseSync) {
 }
 
 /**
+ * When the note that stands for a set-aside note `a` (its kept_id) was last written, wherever that note is now: in
+ * memory, or set aside itself. For a query over `agent_memory_archive a`; NULL when that note no longer exists.
+ */
+const KEPT_NOTE_UPDATED = `COALESCE((SELECT updated FROM agent_memories WHERE id=a.kept_id),
+  (SELECT updated FROM agent_memory_archive WHERE id=a.kept_id))`;
+
+/**
  * What the archive alone says a note was merged from, for data written before the record existed: a database that is
  * being upgraded, and a backup made before. A note set aside with the reason "merged" names the note that stands for
  * it (kept_id). Where the merge made a new note, that note holds its sentences and was written in the moment the other
@@ -744,8 +751,7 @@ function archivedLineage(handle: DatabaseSync): Map<string, Set<string>> {
   const lineage = new Map<string, Set<string>>();
   if (!hasTable(handle, "agent_memory_archive")) return lineage;
   const rows = handle.prepare(`SELECT a.id, a.kept_id, a.source_conversation_id AS chat FROM agent_memory_archive a WHERE a.reason='merged'
-    AND a.archived <= COALESCE((SELECT updated FROM agent_memories WHERE id=a.kept_id), (SELECT updated FROM agent_memory_archive WHERE id=a.kept_id))`)
-    .all() as { id: string; kept_id: string; chat: string | null }[];
+    AND a.archived <= ${KEPT_NOTE_UPDATED}`).all() as { id: string; kept_id: string; chat: string | null }[];
   const setAsideFor = new Map<string, typeof rows>();
   for (const row of rows) setAsideFor.set(row.kept_id, [...setAsideFor.get(row.kept_id) ?? [], row]);
   // A note's chats are those of the notes set aside for it, and theirs in turn: a merged note can be merged again.
