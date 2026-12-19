@@ -12,8 +12,10 @@ type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[
   archived?: ArchivedMemory[] };
 type Hit = { id: string; conversation_id: string; title: string; role: string; content: string; state: string; created: number };
 type BotOption = { id: string; name: string; avatar: string };
-export default function AgentProfile({ workspace, botId, onOpenConversation, initialProject }: {
-  initialProject?: boolean; workspace?: string; botId?: string; onOpenConversation: (id: string) => void }) {
+export default function AgentProfile({ workspace, botId, onOpenConversation, initialProject, active = true }: {
+  initialProject?: boolean; workspace?: string; botId?: string; onOpenConversation: (id: string) => void;
+  /** Whether the profile is the section shown. Settings keeps it mounted behind the others, and it reads again each time it is shown. */
+  active?: boolean }) {
   const [data, setData] = useState<Data | null>(null), [section, setSection] = useState(initialProject ? "project" : botId ? "memory" : "soul");
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, showBusy] = useState(false);
   // Whether a request of this editor is under way, known at once. Save all saves one draft after the other, and the
@@ -33,19 +35,24 @@ export default function AgentProfile({ workspace, botId, onOpenConversation, ini
   const [bots, setBots] = useState<BotOption[]>([]), [selectedBot, setSelectedBot] = useState("spark");
   const activeBot = botId || selectedBot;
   useEffect(() => {
-    if (botId) return;
+    if (botId || !active) return;
     const controller = new AbortController();
     fetch("/api/bots", { signal: controller.signal }).then(async response => { const value = await response.json(); if (response.ok && Array.isArray(value.bots)) setBots(value.bots.map((bot: BotOption) => ({ id: bot.id, name: bot.name, avatar: bot.avatar }))); })
       .catch(() => { /* The picker falls back to Spark. */ });
     return () => controller.abort();
-  }, [botId]);
+  }, [botId, active]);
+  // The message of a read that failed: the next read takes it down, and leaves any other message where it is.
+  const readError = useRef("");
   useEffect(() => {
-    const controller = new AbortController();
+    if (!active) return;
+    const controller = new AbortController(), failed = readError.current;
+    readError.current = ""; setError(current => current === failed ? "" : current);
     const url = `/api/agent-memory?${new URLSearchParams({ ...(workspace ? { workspace } : {}), botId: activeBot })}`;
-    fetch(url, { signal: controller.signal }).then(async response => { const value = await response.json(); if (!response.ok) throw new Error(value.error); setData(value); })
-      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    fetch(url, { signal: controller.signal }).then(async response => {
+      const value = await response.json(); if (!response.ok) throw new Error(value.error); setData(value);
+    }).catch(error => { if (!controller.signal.aborted) { readError.current = error.message; setError(error.message); } });
     return () => controller.abort();
-  }, [workspace, activeBot, revision]);
+  }, [workspace, activeBot, revision, active]);
   useEffect(() => { setData(null); setHits([]); setSearched(false); setNote({ key: "", value: "", scope: "workspace" }); }, [activeBot]);
   useEffect(() => {
     if (initialProject) setProjectOpened(true);

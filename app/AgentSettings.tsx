@@ -396,10 +396,10 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
         {tab === "diagnostics" && <DiagnosticsSettings />}
         {tab === "backups" && <DiagnosticsSettings recovery />}
         {tab === "about" && <AboutSettings />}
-        <SettingsPane active={tab === "google"}><AccountsSettings /></SettingsPane>
+        <SettingsPane active={tab === "google"}><AccountsSettings active={tab === "google"} /></SettingsPane>
         <SettingsPane active={tab === "mcp"}><IntegrationsSettings section="mcp" active={tab === "mcp"} /></SettingsPane>
         <SettingsPane active={tab === "skills"}><IntegrationsSettings section="skills" active={tab === "skills"} /></SettingsPane>
-        <SettingsPane active={tab === "obsidian"}><ObsidianSettings /></SettingsPane>
+        <SettingsPane active={tab === "obsidian"}><ObsidianSettings active={tab === "obsidian"} /></SettingsPane>
         <SettingsPane active={tab === "images"}><div className="sp-agent-fields">
           <p className="sp-modal-note">Generated images go to the workspace. Your provider may charge per image. Pricing depends on the selected model and size.</p>
           <label className="sp-agent-field"><span>Image generator connection</span><select aria-label="Image generator connection" value={connections.imageEndpoint || ""} onChange={event => setConnections({ ...connections, imageEndpoint: event.target.value })}><option value="">Disabled</option>{connections.endpoints.filter(endpoint => endpoint.type !== "anthropic").map(endpoint => <option key={endpoint.id} value={endpoint.id}>{endpoint.label}</option>)}</select></label>
@@ -414,9 +414,9 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
             {" "}· Uses the connection’s API key. After saving, ask for an image in chat.
           </p>}
         </div></SettingsPane>
-        <SettingsPane active={tab === "speech"}><SpeechSettings /></SettingsPane>
+        <SettingsPane active={tab === "speech"}><SpeechSettings active={tab === "speech"} /></SettingsPane>
         <SettingsPane active={tab === "identity"}>
-          <AgentProfile workspace={workspace} onOpenConversation={openChat} initialProject={section?.id === "project"} />
+          <AgentProfile workspace={workspace} onOpenConversation={openChat} initialProject={section?.id === "project"} active={tab === "identity"} />
         </SettingsPane>
         {tab === "appearance" && <div className="sp-appearance">
           <p className="sp-modal-note">Choose how Relay looks in chats, settings and file previews.</p>

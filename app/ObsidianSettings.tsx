@@ -15,14 +15,25 @@ export function ExportObsidianButton({ kind, runId, conversationId, file, root, 
   }}>{busy ? "Exporting…" : label}</button>{status && (compact ? <details className="sp-export-result"><summary role={error ? "alert" : "status"}>{error ? "Export failed" : "Exported"}</summary><span>{status}</span></details> : <small role={error ? "alert" : "status"} className={error ? "sp-modal-warn" : ""}>{status}</small>)}</span>;
 }
 
-export default function ObsidianSettings() {
+export default function ObsidianSettings({ active = true }: { active?: boolean }) {
   const [vault, setVault] = useState(""), [canBrowse, setCanBrowse] = useState(false), [status, setStatus] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [automaticBackup, setAutomaticBackup] = useState(false), [backupStatus, setBackupStatus] = useState<{ status: string; detail: string; at: number } | null>(null);
   useSectionDraft("obsidian", "Obsidian vault", Boolean(saved && JSON.stringify([vault, automaticBackup]) !== saved),
     async () => !busy && act("save"));
-  useEffect(() => { const controller = new AbortController(); void fetch("/api/obsidian", { signal: controller.signal }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setSaved(JSON.stringify([data.vault, data.automaticBackup])); setVault(data.vault); setAutomaticBackup(data.automaticBackup); setBackupStatus(data.backupStatus); setCanBrowse(data.canBrowse); setLoaded(true); }).catch(error => { if (!controller.signal.aborted) setError(error.message); }); return () => controller.abort(); }, []);
+  // Read when the section is shown, and again each time it is shown until a read has succeeded. What was read is not
+  // read again: the read fills the form, and the section stays mounted to keep what was typed into it.
+  useEffect(() => {
+    if (!active || loaded) return;
+    const controller = new AbortController(); setError("");
+    void fetch("/api/obsidian", { signal: controller.signal }).then(async response => {
+      const data = await response.json(); if (!response.ok) throw new Error(data.error);
+      setSaved(JSON.stringify([data.vault, data.automaticBackup])); setVault(data.vault); setAutomaticBackup(data.automaticBackup);
+      setBackupStatus(data.backupStatus); setCanBrowse(data.canBrowse); setLoaded(true);
+    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [active, loaded]);
   async function act(action: "browse" | "save") {
     setBusy(true); setError(""); setStatus("");
     try { const result = await obsidianAction({ action, vault, automaticBackup }); if (action === "browse") { if (result.folder) setVault(result.folder); } else { setSaved(JSON.stringify([result.vault, result.automaticBackup])); setVault(result.vault); setAutomaticBackup(result.automaticBackup); setStatus(result.vault ? result.automaticBackup ? "Saved. Each finished task will back up participating bots' history and notes." : "Vault saved. Manual exports are available; automatic backups are off." : "No vault selected; history stays in the app."); } return true; }
