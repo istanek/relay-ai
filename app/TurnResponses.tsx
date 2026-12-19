@@ -2,7 +2,7 @@
 
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markdownCache, renderMarkdown } from "@/lib/client/markdownRender";
-import { presentResponses, presentLiveSteps, type ResponsePart, type PresentedResponse } from "@/lib/client/responsePresentation";
+import { answerPart, presentResponses, presentLiveSteps, type ResponsePart, type PresentedResponse } from "@/lib/client/responsePresentation";
 import { detectLanguage } from "@/lib/prompt/responseLanguage";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
@@ -108,7 +108,7 @@ function TurnResponses({ regenerate, parts, done, onOpenBot, run, preserveUpdate
   const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline, !done), [parts, done, preserveUpdates, keepTimeline]);
   const liveSteps = useMemo(() => done ? null : presentLiveSteps(visible), [done, visible]);
   // A round folded into Run activity at the end of the turn can still be being read aloud; its Stop is on the answer.
-  const answerId = [...visible].reverse().find(part => part.content.trim() && !part.withdrawn && part.earlierVersion !== "superseded")?.id;
+  const answerId = answerPart(visible)?.id;
   const folded = useMemo(() => [...history.filter(part => part.content.trim()).map(part => part.id), ...visible.filter(part => part.earlierVersion === "superseded").map(part => part.id)], [history, visible]);
   useEffect(() => { if (searchMessageId && history.some(part => part.id === searchMessageId && part.content.trim())) setHistoryOpen(true); }, [searchMessageId, history]);
   return <ChatArtifactContext.Provider value={artifactContext}>

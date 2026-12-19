@@ -95,6 +95,15 @@ export function presentResponses(parts: ResponsePart[], live = false, working = 
 }
 
 /**
+ * The turn's answer among the parts on screen: the last one with words that was neither withdrawn nor replaced by a
+ * review's revision. The time the run completed stands beside its author, and its Stop covers the folded rounds that
+ * may still be being read aloud (app/TurnResponses.tsx).
+ */
+export function answerPart(visible: readonly PresentedResponse[]): PresentedResponse | undefined {
+  return [...visible].reverse().find(part => part.content.trim() && !part.withdrawn && part.earlierVersion !== "superseded");
+}
+
+/**
  * What a finished round did, in one line. A run's steps used to disappear the moment it stopped - they were on screen
  * while it worked and then only a count inside a closed "Run details", which is three clicks from the answer they
  * explain. They stay now, folded into this; the list itself is one click, in place.
