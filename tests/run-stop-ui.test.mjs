@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunStopIntents, requestRunStop } from '../lib/client/runStop.ts';
+import { readFileSync } from 'node:fs';
+import { createRunStopIntents, requestRunStop, stopOffered } from '../lib/client/runStop.ts';
 
 test('agent Stop is dispatched before screen cleanup and finishes while cleanup is still pending', async () => {
   const events = [];
@@ -51,4 +52,24 @@ test('mismatched or non-cancelled running acknowledgements cannot clear a saved 
     await assert.rejects(requestRunStop('target', () => undefined, async () => Response.json({ run })), /confirm Stop/);
     assert.equal(intents.pending('chat').length, 1);
   }
+});
+
+test('a delegated session offers no Stop: its task is stopped in the parent chat', () => {
+  // A delegated session is read-only, and stop() in app/page.tsx returns at once in one. The redesign gave the Team and
+  // Session panels a Stop of their own for a window too narrow to show the chat beside them, and drew it in a delegated
+  // session too, where pressing it did nothing (review before 3.3.0). Before the redesign such a session had no Stop
+  // at all; its banner says "Continue or stop this task in the parent chat".
+  assert.equal(stopOffered(true, false), true, 'an ordinary chat whose task works');
+  assert.equal(stopOffered(true, true), false, 'a delegated session whose task works');
+  assert.equal(stopOffered(false, false), false, 'nothing to stop');
+  assert.equal(stopOffered(false, true), false);
+  // app/page.tsx has no component harness here, so its wiring is pinned at the source: the panels' one Stop button is
+  // drawn under the rule, both panels are handed that button and no other, and the message box, which holds the chat's
+  // own Stop, is not drawn in a delegated session. scripts/ui-delegated-routing.mjs looks for the message box's Stop
+  // in the window; no desktop check opens a panel in a delegated session.
+  const page = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  assert.match(page, /const panelStop = stopOffered\(showStop, !!delegation\) && <button type="button" className="rs-panel-stop"/);
+  assert.equal(page.split('rs-panel-stop').length - 1, 1, 'the panels have one Stop button');
+  assert.deepEqual(page.match(/stopTask=\{[^}]*\}/g), ['stopTask={panelStop}', 'stopTask={panelStop}']);
+  assert.match(page, /\{!delegation && [^\n]*<div className="sp-composer-wrap">/);
 });
