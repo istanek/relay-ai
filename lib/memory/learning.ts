@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "../storage/db";
-import { listAgentMemories, reviseAgentMemories, memorySafeText, memoryBotId, memoryTakes } from "./agentMemory";
+import { listAgentMemories, reviseAgentMemories, memorySafeText, memoryBotId, memoryTakes, movableAsRead } from "./agentMemory";
 import { messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
@@ -251,18 +251,15 @@ function judgeLesson(candidate: Record<string, unknown>, snapshot: LearningSnaps
  * The note a proposed retirement names, when the retirement is valid: only this bot's own agent-written note, against
  * a quote from the result of the run it names, with a reason. A user's note is never retired automatically.
  *
- * memory: the bot's notes as they are now. A note that was changed since the extraction read it stays: it is no longer
- * the note the answer is about. So does a note with a copy in project knowledge. Sharing is an explicit user choice,
- * and automatic cleanup must not cascade-delete that project copy (which the user may also have edited). Explicit
- * Forget still can.
+ * Returns the note as memory holds it now. A note that was changed since the extraction read it stays: it is no longer
+ * the note the answer is about. So does a note with a copy in project knowledge. Both are memory's to say
+ * (movableAsRead in lib/memory/agentMemory.ts), which asks the same again when the change is made.
  */
-function retirable(candidate: Record<string, unknown>, snapshot: LearningSnapshot, memory: readonly AgentMemoryEntry[]): AgentMemoryEntry | undefined {
+function retirable(candidate: Record<string, unknown>, snapshot: LearningSnapshot): AgentMemoryEntry | undefined {
   const read = snapshot.previous.find(item => item.id === candidate.id && item.author === "agent");
   const source = snapshot.evidence.find(item => item.id === candidate.sourceId);
   const reasoned = typeof candidate.reason === "string" && candidate.reason.trim().length >= 10;
-  if (!read || !source || !supported(source.excerpt, candidate.quote) || !reasoned) return undefined;
-  const note = memory.find(item => item.id === read.id && item.updated === read.updated);
-  return note && !db().prepare("SELECT 1 FROM project_knowledge WHERE source_note_id=?").get(note.id) ? note : undefined;
+  return read && source && supported(source.excerpt, candidate.quote) && reasoned ? movableAsRead(read, snapshot.botId) : undefined;
 }
 
 /**
@@ -278,7 +275,7 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   // Which notes the answer validly retires is settled before its lessons are judged: such a note is no reason to call
   // a lesson known (judgeLesson). A retirement stands on its own quote, whatever becomes of the answer's lessons.
   const memory = () => listAgentMemories(workspace, "", botId), now = memory();
-  let retiring = answer.retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot, now) ?? [])
+  let retiring = answer.retire.slice(0, 3).flatMap(candidate => retirable(candidate, snapshot) ?? [])
     .filter((note, index, all) => all.findIndex(item => item.id === note.id) === index);
   // The answer's lessons in order, each judged against `notes`. keep: what is done with a lesson that is kept; it
   // answers with why when the lesson is left out after all. Returns how many were left out, by why.

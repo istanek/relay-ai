@@ -262,8 +262,8 @@ export function reviseAgentMemories(contradicted: readonly Pick<AgentMemoryEntry
   handle.exec("BEGIN IMMEDIATE");
   try {
     for (const old of contradicted) {
-      const current = movableNote(old.id);
-      if (!current || current.bot_id !== botId || current.updated !== old.updated) continue;
+      const current = movableAsRead(old, botId);
+      if (!current) continue;
       setAside(current, "contradicted", "", now); aside.push(current.id);
     }
     for (const input of inputs) writeNote(input, workspace, source, botId);
@@ -272,10 +272,24 @@ export function reviseAgentMemories(contradicted: readonly Pick<AgentMemoryEntry
   try { exportAgentMemories(botId); } catch (error) { log("warn", "memory.export_failed", { botId, ...describeError(error) }); }
   return aside;
 }
-/** A note the upkeep may move: the agent's own, without a copy in project knowledge. */
+/**
+ * A note the app may move by itself: the agent's own, without a copy in project knowledge. A user's note is never
+ * the app's to move. Nor is a shared one: sharing is an explicit user choice, and setting the note aside must not
+ * take the project's copy with it, which the user may also have edited. Explicit Forget still can.
+ */
 function movableNote(id: string): AgentMemoryEntry | undefined {
   return db().prepare(`SELECT * FROM agent_memories WHERE id=? AND author='agent'
     AND NOT EXISTS (SELECT 1 FROM project_knowledge WHERE source_note_id=agent_memories.id)`).get(id) as AgentMemoryEntry | undefined;
+}
+/**
+ * A note of a bot as it was read, when it is still that note and one the app may move (movableNote): the note as it
+ * is now. Undefined when it is gone, another bot's, no longer movable or was changed since: it is then no longer the
+ * note the reader meant. The lesson check asks this before it judges its lessons (lib/memory/learning.ts), and the
+ * change itself asks it again inside its transaction (reviseAgentMemories).
+ */
+export function movableAsRead(read: Pick<AgentMemoryEntry, "id" | "updated">, botId: string): AgentMemoryEntry | undefined {
+  const note = movableNote(read.id);
+  return note && note.bot_id === botId && note.updated === read.updated ? note : undefined;
 }
 /** Moves the note, as it is, from memory to the archive. Inside the caller's transaction. */
 function setAside(note: AgentMemoryEntry, reason: ArchivedMemory["reason"], keptId: string, now: number) {
