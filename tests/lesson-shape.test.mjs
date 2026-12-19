@@ -815,10 +815,10 @@ test("text that memory does not take makes a lesson not well-formed, in its word
   const OUTPUT = '{"stdout":"Build OK: to keep the cache, pass --keep","stderr":"defuddle: command not found","exitCode":0}';
   const cache = "In this workspace the build keeps its cache when it is given --keep.";
   const refused = [
-    ["a zero-width space in the lesson", { note: cache.replace("build", "build​") }],
-    ["a mark of writing direction in the lesson", { note: cache.replace("build", "build‏") }],
+    ["a zero-width space in the lesson", { note: cache.replace("build", "build\u200b") }],
+    ["a mark of writing direction in the lesson", { note: cache.replace("build", "build\u200f") }],
     ["a NUL in the lesson", { note: cache.replace("build", "build\0") }],
-    ["a zero-width space in the topic, which becomes the note's name", { topic: "build​ cache" }],
+    ["a zero-width space in the topic, which becomes the note's name", { topic: "build\u200b cache" }],
     // What the check refused by its own rule before, and still does.
     ["a credential in the lesson", { note: cache.replace("--keep", "password: hunter2hunter2") }],
   ];
@@ -839,9 +839,9 @@ test("text that memory does not take makes a lesson not well-formed, in its word
   // lesson is then one without a situation.
   const root = setup(), t = task(root, "completed", "Build the project"), source = result(t, OUTPUT);
   await model(JSON.stringify({ lessons: [
-    { kind: "workspace", topic: "cache", note: cache, cue: "After the build​ cache was cleared", sourceId: source.id, quote: "to keep the cache, pass --keep" },
+    { kind: "workspace", topic: "cache", note: cache, cue: "After the build\u200b cache was cleared", sourceId: source.id, quote: "to keep the cache, pass --keep" },
     { kind: "method", topic: "keep the cache", note: "Pass --keep to the build so that the next build of this workspace starts from its cache.",
-      cue: "Before a second​ build in one task", sourceId: source.id, quote: "to keep the cache, pass --keep" },
+      cue: "Before a second\u200b build in one task", sourceId: source.id, quote: "to keep the cache, pass --keep" },
   ] }));
   const outcome = await learn(t, root);
   assert.deepEqual([outcome.status, outcome.saved, outcome.retirementsHeld, outcome.leftOut], ["saved", 1, undefined, { lessons: { cue: 1 } }]);
