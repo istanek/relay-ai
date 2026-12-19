@@ -41,7 +41,7 @@ export function mcpSetupPlan(input: Record<string, unknown>, workspace: string) 
   const home = agentHome();
   if (runtime && !home) throw new Error("Agent storage is not configured.");
   return { server, runtimeSetup: runtime ? developmentPlan(runtime, join(home!, "mcp", id)) : null,
-    steps: authentication === "oauth" ? "Save the server. The user signs in from Settings → Accounts and MCP → MCP servers → Sign in, in their own browser; until then it is not connected, so do not claim it is. Never ask for tokens or codes in chat." :"Save without overwriting existing servers. If credentials are missing, show their fields in Settings. Otherwise prepare supported npx/uvx dependencies, connect and discover tools; never call a server tool as an installation check.",
+    steps: authentication === "oauth" ? "Save the server. The user signs in from Settings → MCP servers → Sign in, in their own browser; until then it is not connected, so do not claim it is. Never ask for tokens or codes in chat." :"Save without overwriting existing servers. If credentials are missing, show their fields in Settings. Otherwise prepare supported npx/uvx dependencies, connect and discover tools; never call a server tool as an installation check.",
     ...(runtime === "python" ? { uvBootstrap: "Install uv==0.12.17 from PyPI as a wheel into this server's private .venv if needed; uvx prepares the requested server package." } : {}) };
 }
 export function mcpSetupCatalog() {
@@ -59,15 +59,15 @@ export async function registerMcpFromAgent(input: Record<string, unknown>, works
   signal?.throwIfAborted();
   const current = mcpServers().find(item => item.id === server.id)!, requirements = mcpRequirements(current);
   if (requirements.missing.length || requirements.oauth) return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id),
-    next: requirements.oauth ? `The server uses OAuth sign-in and is not connected yet. Ask the user to choose Sign in at Settings → Accounts and MCP → MCP servers → ${server.name}; it opens the server's own sign-in page in their browser. Do not ask for tokens or codes in chat.` :`Enter ${requirements.missing.join(", ")} in Settings → Accounts and MCP → MCP servers → ${server.name}, then Save and Connect. Do not send keys in chat.` };
+    next: requirements.oauth ? `The server uses OAuth sign-in and is not connected yet. Ask the user to choose Sign in at Settings → MCP servers → ${server.name}; it opens the server's own sign-in page in their browser. Do not ask for tokens or codes in chat.` :`Enter ${requirements.missing.join(", ")} in Settings → MCP servers → ${server.name}, then Save and Connect. Do not send keys in chat.` };
   try {
     const tools = await listMcpTools(server.id, signal);
     return { configured: true, connected: true, server: mcpSetupCatalog().find(item => item.id === server.id), tools: tools.map(tool => ({ name: tool.name, description: tool.description })),
-      next: "The server is available in Settings → Accounts and MCP → MCP servers and can be used in this chat. Discover exact schemas with mcp_list_tools; use mcp_call only within the user's task." };
+      next: "The server is available in Settings → MCP servers and can be used in this chat. Discover exact schemas with mcp_list_tools; use mcp_call only within the user's task." };
   } catch (error) {
     if (operationEffects(error)?.localExecutionSettled === false) throw error;
     signal?.throwIfAborted();
-    return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id), error: (error as Error).message, next: "Configuration was saved, but connection failed. Diagnose the concrete error; do not report the server as ready. Retry the same configuration or use Settings → Accounts and MCP → MCP servers." };
+    return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id), error: (error as Error).message, next: "Configuration was saved, but connection failed. Diagnose the concrete error; do not report the server as ready. Retry the same configuration or use Settings → MCP servers." };
   }
   } catch (error) { throw operationEffects(error) ? error : settledOperationFailure(error); }
 }

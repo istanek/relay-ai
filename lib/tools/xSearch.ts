@@ -15,7 +15,7 @@ function validateDate(value: string | undefined) {
 
 /** A bounded read-only research request. No account actions or publishing tools. */
 export async function searchX(args: XSearchArgs, signal?: AbortSignal) {
-  if (!xSearchConfigured()) throw new Error("X Search is not configured. Select a connection in Settings → Jev, X & search.");
+  if (!xSearchConfigured()) throw new Error("X Search is not configured. Select a connection in Settings → Search.");
   validateDate(args.from_date); validateDate(args.to_date);
   if (args.from_date && args.to_date && args.from_date > args.to_date) throw new Error("X Search start date must precede its end date.");
   if (args.allowed_x_handles?.length && args.excluded_x_handles?.length) throw new Error("Use either allowed or excluded X handles, not both.");

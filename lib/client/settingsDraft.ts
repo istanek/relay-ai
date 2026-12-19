@@ -2,12 +2,13 @@ import type { ConnectionSettings, HarnessSettings, SettingsBase, SettingsStep } 
 
 /**
  * Which Settings sections hold unsaved edits, for the marks beside their names. Settings is one draft saved by one
- * button across Connections, Image generator, Jev/X/search and Agent, and an API key or a limit typed into one of
+ * button across Connections, Image generator, Search, Answer checks and Agent, and an API key or a limit typed into one of
  * them vanished when Settings closed under it - Escape in a field, ×, or a click on a chat (audit 2026-10-21; the
  * Tailscale form was the first report). Settings now asks before closing over unsaved edits; these say where they are.
  *
  * A field belongs to the section that shows it. Everything not named for another section is Agent's (settings) or
- * Jev, X & search's (connections), which is where the rest of each object is edited.
+ * Search's (connections), which is where the rest of each object is edited. Search's fields come back as "services",
+ * the id of Answer checks: the two were one section before the redesign, and app/AgentSettings.tsx tells them apart.
  */
 const IMAGE_FIELDS = ["imageEndpoint", "imageModel", "imageAlwaysUse", "imageSize", "imagePath"];
 const CONNECTION_FIELDS = ["endpoints", "ollamaDiscovery", "defaultModel"];

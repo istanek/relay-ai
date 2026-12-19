@@ -68,7 +68,7 @@ const originOf = (url: string) => { try { return new URL(url).origin; } catch { 
 /** OAuth applies to remote servers; a sign-in is bound to the URL it was made for (lib/integrations/mcpOAuth.ts). */
 const usesOAuth = (server: McpServerConfig) => server.authentication === "oauth" && server.transport !== "stdio";
 function safeError(error: unknown) {
-  if (error instanceof UnauthorizedError) return "The server did not accept the saved sign-in. Sign in again: Settings → Accounts and MCP → MCP servers → Sign in.";
+  if (error instanceof UnauthorizedError) return "The server did not accept the saved sign-in. Sign in again: Settings → MCP servers → Sign in.";
   let message = redact(error instanceof Error ? error.message : String(error));
   return message.slice(0, 600);
 }
@@ -80,7 +80,7 @@ function safeError(error: unknown) {
  */
 function signInFailure(server: McpServerConfig | undefined, error: unknown): string | null {
   if (!server || !usesOAuth(server) || !(error instanceof UnauthorizedError || /\b401\b|client information must be saveable/i.test(error instanceof Error ? error.message : ""))) return null;
-  const where = `Settings → Accounts and MCP → MCP servers → ${server.name}`;
+  const where = `Settings → MCP servers → ${server.name}`;
   if (error instanceof UnauthorizedError && mcpOAuthRefreshable(server.id, server.url)) return `${server.name} could not renew the saved sign-in: its sign-in server did not answer. Try again later; if it keeps failing, Sign out and Sign in again in ${where}.`;
   refuseMcpSignIn(server.id, server.url);
   return `${server.name} did not accept the saved sign-in. Sign in again: ${where} → Sign in.`;
@@ -233,8 +233,8 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
   const owner = server.transport === "stdio" ? operationRunId() : undefined;
   const key = owner ? `${id}::${owner}` : id;
   const requirements = mcpRequirements(server);
-  if (requirements.oauth) throw new Error(`${server.name} needs you to sign in: Settings → Accounts and MCP → MCP servers → ${server.name} → Sign in. Do not send credentials in chat.`);
-  if (requirements.missing.length) throw new Error(`Add ${requirements.missing.join(", ")} in Settings → Accounts and MCP → MCP servers → ${server.name}. Do not send credentials in chat.`);
+  if (requirements.oauth) throw new Error(`${server.name} needs you to sign in: Settings → MCP servers → ${server.name} → Sign in. Do not send credentials in chat.`);
+  if (requirements.missing.length) throw new Error(`Add ${requirements.missing.join(", ")} in Settings → MCP servers → ${server.name}. Do not send credentials in chat.`);
   const fingerprint = createHash("sha256").update(JSON.stringify(server)).digest("hex");
   const current = sessions().get(key); if (current?.fingerprint === fingerprint && (!current.stale || hasRunningRun())) return current;
   const pending = connecting().get(key); if (pending) return pending;
