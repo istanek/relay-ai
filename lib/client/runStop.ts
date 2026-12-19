@@ -46,6 +46,13 @@ export function createRunStopIntents(storage?: Pick<Storage, "getItem" | "setIte
   };
 }
 
+/**
+ * Whether a view of a chat offers Stop: the chat has something to stop, and it is not a delegated session. A delegated
+ * session is read-only: its task is continued or stopped in the parent chat, as its banner says, and stop() in
+ * app/page.tsx does nothing in one, so a Stop drawn there would be a button without an effect.
+ */
+export const stopOffered = (stoppable: boolean, delegated: boolean) => stoppable && !delegated;
+
 /** Run cancellation goes out first. Screen/Chrome cleanup must never delay it or mask its error. */
 export async function requestRunStop(runId: string, stopSharing: () => Promise<unknown> | undefined,
   send: typeof fetch = fetch): Promise<void> {

@@ -14,7 +14,7 @@ import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 import { ModelChoicePanel, useModelChoice } from "./ModelChoicePanel";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
-import { createRunStopIntents, requestRunStop } from "@/lib/client/runStop";
+import { createRunStopIntents, requestRunStop, stopOffered } from "@/lib/client/runStop";
 import { consumeSentDraft, retainQueuedMessages } from "@/lib/client/composerDraft";
 import { useComposerDrafts } from "./useComposerDrafts";
 import { stepSummary } from "@/lib/client/responsePresentation";
@@ -1518,7 +1518,7 @@ export default function Home() {
     setWorkspaceBrowserOpen(true);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
   };
-  const panelStop = showStop && <button type="button" className="rs-panel-stop" disabled={stopping} onClick={() => void stop()}>
+  const panelStop = stopOffered(showStop, !!delegation) && <button type="button" className="rs-panel-stop" disabled={stopping} onClick={() => void stop()}>
     {stopping ? "Stopping…" : "Stop"}</button>;
   const sessionPanel = sessionVisible && !loadingChat && <SessionPanel key={runId || shownRun?.id || "no-run"} onHide={() => showSession(false)}
     stopTask={panelStop} model={pickedModel?.model ?? ""} context={contextInfo}
