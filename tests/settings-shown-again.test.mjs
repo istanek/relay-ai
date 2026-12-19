@@ -125,3 +125,15 @@ test("Voice reads each time it is shown, keeps the model picked and a voice bein
   assert.match(voice, /if \(!response\.ok\) throw new Error\(next\.error \|\| "That did not work\."\);\s*endVisitRead\(\); setStatus\(next\);/);
   assert.match(voice, /reportSettingsStep\(next\);\s*endVisitRead\(\); setStatus\(next\); setDraft\(next\.voice\);/);
 });
+
+test("Obsidian reads each time it is shown, fills only a form nobody changed, and a save ends the read", () => {
+  const obsidian = source("app/ObsidianSettings.tsx");
+  assert.match(obsidian, /const endRead = useReadWhenShown\(active, read, setError\);/);
+  assert.doesNotMatch(obsidian, /if \(!active \|\| loaded\) return;/, "not only until a read has succeeded");
+  // The form and the saved values it was filled from change together, by the rule, when a read answers.
+  assert.match(obsidian, /setForm\(current => \(\{ shown: current\.saved \? followRead\(current\.shown, current\.saved, found\) : found, saved: found \}\)\);/);
+  // The line that changes by itself, with every finished task, is set by every read.
+  assert.match(obsidian, /setBackupStatus\(data\.backupStatus\); setCanBrowse\(data\.canBrowse\);\s*\}, \[\]\);/);
+  assert.match(obsidian, /endRead\(\); setForm\(\{ shown: saved, saved \}\);/, "a save ends a read asked before it");
+  assert.match(obsidian, /Boolean\(form\.saved && JSON\.stringify\(form\.shown\) !== JSON\.stringify\(form\.saved\)\)/, "the unsaved change is the form against what is saved");
+});

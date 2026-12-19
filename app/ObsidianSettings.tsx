@@ -1,6 +1,8 @@
 "use client";
 import { useSectionDraft } from "./SettingsDrafts";
-import { useEffect, useState } from "react";
+import { useReadWhenShown } from "./useReadWhenShown";
+import { followRead } from "@/lib/client/settingsDraft";
+import { useCallback, useState } from "react";
 
 export async function obsidianAction(body: Record<string, unknown>) {
   const response = await fetch("/api/obsidian", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -27,18 +29,19 @@ export default function ObsidianSettings({ active = true }: { active?: boolean }
   const [backupStatus, setBackupStatus] = useState<{ status: string; detail: string; at: number } | null>(null);
   useSectionDraft("obsidian", "Obsidian vault", Boolean(form.saved && JSON.stringify(form.shown) !== JSON.stringify(form.saved)),
     async () => !busy && act("save"));
-  // Read when the section is shown, and again each time it is shown until a read has succeeded. What was read is not
-  // read again: the read fills the form, and the section stays mounted to keep what was typed into it.
-  useEffect(() => {
-    if (!active || loaded) return;
-    const controller = new AbortController(); setError("");
-    void fetch("/api/obsidian", { signal: controller.signal }).then(async response => {
-      const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      const saved: VaultForm = { vault: data.vault, automaticBackup: data.automaticBackup };
-      setForm({ shown: saved, saved }); setBackupStatus(data.backupStatus); setCanBrowse(data.canBrowse);
-    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
-    return () => controller.abort();
-  }, [active, loaded]);
+  // Read each time the section is shown. It stays mounted behind the others, where main mounted it anew, and "Last
+  // automatic backup" changes with every task that finishes meanwhile. The read fills a form nobody has changed
+  // (followRead) and leaves one with a folder being typed, which is then still the unsaved change against what was
+  // found. A read that failed is made again on return; its message is taken down then, and no message of a save.
+  const read = useCallback(async (signal: AbortSignal) => {
+    const response = await fetch("/api/obsidian", { signal }), data = await response.json();
+    if (signal.aborted) return;
+    if (!response.ok) throw new Error(data.error);
+    const found: VaultForm = { vault: data.vault, automaticBackup: data.automaticBackup };
+    setForm(current => ({ shown: current.saved ? followRead(current.shown, current.saved, found) : found, saved: found }));
+    setBackupStatus(data.backupStatus); setCanBrowse(data.canBrowse);
+  }, []);
+  const endRead = useReadWhenShown(active, read, setError);
   async function act(action: "browse" | "save") {
     setBusy(true); setError(""); setStatus("");
     try {
@@ -46,7 +49,8 @@ export default function ObsidianSettings({ active = true }: { active?: boolean }
       if (action === "browse") { if (result.folder) edit({ vault: result.folder }); }
       else {
         const saved: VaultForm = { vault: result.vault, automaticBackup: result.automaticBackup };
-        setForm({ shown: saved, saved });
+        // A read still under way was asked before this save: its answer is older than what the save returned.
+        endRead(); setForm({ shown: saved, saved });
         setStatus(result.vault ? result.automaticBackup ? "Saved. Each finished task will back up participating bots' history and notes."
           : "Vault saved. Manual exports are available; automatic backups are off." : "No vault selected; history stays in the app.");
       }
