@@ -186,6 +186,17 @@ try {
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.equal(await input.inputValue(), "");
+  // 2026-12-19: the redesign had taken an empty chat's start suggestions away, and the owner had them brought back
+  // under the message box (app/StartSuggestions.tsx, lib/client/startSuggestions.ts). They belong to the empty chat
+  // alone: the chat that was left hands them nothing, a press writes the opening words into the new chat's box and
+  // sends nothing (this fixture's provider refuses every inference request), and an emptied box shows them again.
+  const starters = page.getByRole("group", { name: "Start a conversation", exact: true });
+  assert.deepEqual(await starters.getByRole("button").allTextContents(), ["Explore a topic", "Build something", "Work with a file"]);
+  await capture("empty-chat-start-suggestions.png");
+  await starters.getByRole("button", { name: "Build something", exact: true }).click();
+  assert.equal(await input.inputValue(), "Help me build ");
+  await starters.waitFor({ state: "hidden" });
+  await input.fill(""); await starters.waitFor();
   await open("partial"); assert.equal(await input.inputValue(), "Unsent draft belongs to partial", "Navigating preserves that chat's draft");
   await bot("Mia").click(); await clean();
   await bot("Elon").click(); await page.getByText("partial reply", { exact: true }).waitFor();

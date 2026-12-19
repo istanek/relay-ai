@@ -178,15 +178,31 @@ try {
   check(await page.locator('.sp-bot-bar, .sp-bot-tasks').count()===0,'No permanent bot/task rails');
   await capture('chat-dark');
   // 2026-12-19: an empty chat greets with "What would you like to prepare?" in .rs-start, which stands in the message
-  // box's own group, right above it (app/ChatStart.tsx:51, app/page.tsx:1628-1635, app/relay.css:159). The greeting was
+  // box's own group, right above it (app/ChatStart.tsx:51, app/page.tsx:1630-1636, app/relay.css:159). The greeting was
   // .sp-intro, "What shall we work on?" (0e29acb:app/page.tsx:1650-1651).
   await page.locator('.sp-chat-empty').getByRole('heading',{name:'What would you like to prepare?',exact:true}).waitFor();
   const intro=await page.locator('.rs-start').boundingBox(),composer=await page.locator('.sp-composer').boundingBox();
   check(composer.y-intro.y-intro.height<40,'Greeting and composer are one group');
   // 2026-12-19: the redesign took the start suggestions away ("Explore a topic", "Build something", "Work with a file",
-  // 0e29acb:app/page.tsx:1710-1711; its own commit 840a18e8 says in tests/response-presentation.test.mjs:183 that model
-  // setup and recent work replace them). The step that pressed "Explore a topic" and read "Help me research " in the
-  // message box has nothing left to press. What stays asserted is that nothing was sent before the first message.
+  // 0e29acb:app/page.tsx:1710-1711), and the step that pressed one went with them. The owner had them brought back
+  // beside what the redesign shows on an empty chat: they stand in the message box's group, under the box and the line
+  // of its hint, above the recent work (app/StartSuggestions.tsx, app/page.tsx:1689, app/focusedChat.css:45-55), and
+  // do what they did: a press writes the opening words into the box, puts the cursor behind them and sends nothing.
+  const starters=page.getByRole('group',{name:'Start a conversation',exact:true});
+  assert.deepEqual(await starters.getByRole('button').allTextContents(),['Explore a topic','Build something','Work with a file']);
+  const startersBox=await starters.boundingBox(),startersGap=startersBox.y-composer.y-composer.height;
+  check(startersGap>=0&&startersGap<60,'Start suggestions stand right under the message box');
+  await capture('start-suggestions');
+  await starters.getByRole('button',{name:'Explore a topic',exact:true}).click();
+  assert.equal(await message.inputValue(),'Help me research ');
+  check(await message.evaluate(element=>element===document.activeElement&&element.selectionStart===element.value.length),'A suggestion leaves the cursor behind its words in the message box');
+  await starters.waitFor({state:'hidden'});
+  assert.equal(inferenceCalls,0,'Suggestions fill the draft without sending');
+  // Keyboard only: with the box empty they are back, and Enter on one fills the box as a click does.
+  await message.fill('');
+  await starters.getByRole('button',{name:'Work with a file',exact:true}).focus();await page.keyboard.press('Enter');
+  assert.equal(await message.inputValue(),'Help me work with this file: ');
+  check(await message.evaluate(element=>element===document.activeElement),'Enter on a suggestion moves the cursor to the message box');
   assert.equal(inferenceCalls,0,'An empty chat sends nothing before the first message');
   await message.fill('Unsent Spark draft');
   await page.getByRole('button',{name:'Tasks',exact:true}).click();
@@ -359,6 +375,30 @@ try {
   await page.getByRole('button',{name:'Send message',exact:true}).waitFor();
 
   await page.getByRole('button',{name:'New chat',exact:true}).click();await message.fill('');
+  // 2026-12-19: Spark's chat above ran a task, so a new chat lists it under "Pick up where you left off"
+  // (app/ChatStart.tsx:68-83). The start suggestions stand with it, between the message box and that list, and neither
+  // pushes the other out of a low window. The app's window is 520 px high at its least (electron/main.js:401), which
+  // leaves the page about 480: there the greeting, the box, the suggestions and the list are all on screen and the
+  // empty chat does not scroll (app/focusedChat.css:45-55, app/relay.css:263-270 and 353-358).
+  const recent=page.getByRole('region',{name:'Recent work',exact:true});
+  await recent.getByRole('heading',{name:'Pick up where you left off',exact:true}).waitFor();
+  const emptyChat=()=>page.locator('.sp-chat-empty').evaluate(panel=>{
+    const edges=element=>{const {top,bottom}=element.getBoundingClientRect();return {top,bottom};},part=selector=>edges(panel.querySelector(selector));
+    return {greeting:part('.rs-start'),composer:part('.sp-composer'),starters:part('.sp-start-suggestions'),recent:part('.rs-resume'),
+      panel:edges(panel),scrolls:panel.scrollHeight>panel.clientHeight+1};
+  });
+  const stacked=chat=>chat.greeting.bottom<=chat.composer.top&&chat.composer.bottom<=chat.starters.top&&chat.starters.bottom<=chat.recent.top;
+  check(stacked(await emptyChat()),'Start suggestions stand between the message box and the recent work');
+  await capture('start-suggestions-recent');
+  const fullSize=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+  await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setContentSize(width,480),fullSize.width);
+  // Display scaling can round a content size by one CSS pixel (tests/sidebar-resize.mjs:9).
+  await page.waitForFunction(()=>innerHeight<=481);
+  const low=await emptyChat();
+  check(stacked(low)&&low.greeting.top>=low.panel.top&&low.recent.bottom<=low.panel.bottom&&!low.scrolls,'A low window shows the greeting, the suggestions and the recent work without scrolling');
+  await capture('start-suggestions-low');
+  await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(size.width,size.height),fullSize);
+  await page.waitForFunction(height=>innerHeight>=height-1,fullSize.height);
   for(const theme of ['light','dark','black']) {
     await openSettings();await settings.getByRole('button',{name:'Appearance',exact:true}).click();
     await settings.getByRole('button',{name:new RegExp('^'+theme,'i')}).click();
@@ -375,6 +415,9 @@ try {
   }
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(390,844));
   await page.waitForTimeout(200);await capture('chat-narrow');
+  // The new chat is still empty: its start suggestions wrap to the width they have (app/focusedChat.css:46). All three
+  // have to be drawn there: a row that is in the page and hidden measures nothing, and nothing is inside any window.
+  check(await starters.evaluate(row=>{const buttons=[...row.querySelectorAll('button')];return buttons.length===3&&buttons.every(button=>{const {left,right}=button.getBoundingClientRect();return right>left&&left>=0&&right<=innerWidth;});}),'Start suggestions are drawn and stay inside a narrow window');
   await titleBesideActions();
   // 2026-12-19: the bot menu is one of the header actions now, followed by the model and by Chat options, which took the
   // bot's settings (app/page.tsx:1541-1560). It stood left of the actions, with its settings button, and had to end before
@@ -396,7 +439,7 @@ try {
   check(extent.scroll<=extent.width+1,'No horizontal overflow on a narrow window');
   await editor.getByRole('button',{name:'Cancel',exact:true}).click();
   assert.deepEqual(errors,[]);
-  writeFileSync(join(output,'proof.json'),JSON.stringify({passed:true,buildDirectory:build,isolatedData:true,mockProviders:true,checks:['sidebar keyboard and pointer bounds','search shortcut fits at minimum width','connection SVG icons','focused empty chat','nothing sent before the first message','draft survives bots/settings/tasks','avatar retained','bot tabs keyboard/cancel/save/validation','connection settings save','selected/available/offline/unverified connection status','late connection result discarded','manual local loading','long history','stream and Stop','tool approval','light/dark','narrow navigation']},null,2));
+  writeFileSync(join(output,'proof.json'),JSON.stringify({passed:true,buildDirectory:build,isolatedData:true,mockProviders:true,checks:['sidebar keyboard and pointer bounds','search shortcut fits at minimum width','connection SVG icons','focused empty chat','start suggestions fill the box and never send','start suggestions beside recent work in a low window','draft survives bots/settings/tasks','avatar retained','bot tabs keyboard/cancel/save/validation','connection settings save','selected/available/offline/unverified connection status','late connection result discarded','manual local loading','long history','stream and Stop','tool approval','light/dark','narrow navigation']},null,2));
   console.log('PASS: Focused UI, isolated settings, streaming, approval and theme checks. '+output);
 } catch(error) {
   console.error(log.slice(-2000));

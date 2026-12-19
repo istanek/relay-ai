@@ -180,7 +180,10 @@ test("a chat being opened shows placeholder lines, not the empty greeting", () =
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /const loadingChat = conversationLoading && Boolean\(activeId\) && visibleTurns\.length === 0;/);
   assert.match(page, /loadingChat \? <div className="sp-transcript-loading" role="status">/);
-  // Contextual model setup and recent work replace the old greeting and generic suggestions.
+  // Contextual model setup and recent work replace the old greeting. The redesign of 3.3.0 also took the start
+  // suggestions away; the owner had them brought back beside the two (2026-12-19), under the page's loadingChat as
+  // before. When the rule draws them is asked in tests/start-suggestions.test.mjs.
   assert.match(page, /visibleTurns\.length === 0 && !loadingChat && <ChatStart /, "no model setup while loading");
   assert.match(page, /!activeId && !loadingChat && !draft && !pending\.length[^>]*<ResumeWork /, "no recent work while loading");
+  assert.match(page, /\{suggestsStart\(visibleTurns, loadingChat, draft, pending\) && <StartSuggestions /, "no start suggestions while loading");
 });
