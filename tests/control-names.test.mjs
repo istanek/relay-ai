@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * A sentence of the interface, or one a tool hands a model, sends somebody to a control by its name: a tab, a button,
+ * a menu. The redesign of 3.3.0 renamed and moved controls, and sentences went on naming them as they had been
+ * ("+3 more in Code & files" beside a tab named Files). The app has no component harness here, so these read the
+ * sentence and the control at the source, as tests/settings-section-names.test.mjs does for the sections of Settings.
+ */
+const root = fileURLToPath(new URL("../", import.meta.url));
+const read = path => readFileSync(join(root, path), "utf8");
+const sources = dir => readdirSync(join(root, dir), { withFileTypes: true }).flatMap(entry => entry.isDirectory()
+  ? sources(`${dir}/${entry.name}`) : /\.(?:tsx?|js|mjs|cjs)$/.test(entry.name) ? [`${dir}/${entry.name}`] : []);
+// What a file says, as it is shown: JSX text writes & and > as entities and breaks a sentence over lines.
+const said = path => read(path).replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&apos;", "'").replace(/\s+/g, " ");
+// The files that say a rule's words anywhere in the app. The generated guide is not read as source: it holds the guide
+// and the notes of a release as escaped Markdown, where a line break is the two characters \n and a path may break over
+// two lines. The living guide is read as it is shown, and the notes of a release, which name what that release had, are
+// not read: as tests/settings-section-names.test.mjs reads that file.
+const GUIDE = "lib/client/featureGuide.ts";
+const { FEATURE_GUIDE } = await import(`../${GUIDE}`);
+const saying = rule => [...["lib", "app", "electron"].flatMap(sources).filter(path => path !== GUIDE).map(path => ({ path, text: said(path) })),
+  { path: `${GUIDE}, FEATURE_GUIDE`, text: FEATURE_GUIDE.replaceAll("**", "").replace(/\s+/g, " ") }]
+  .filter(({ text }) => rule.test(text)).map(({ path }) => path);
+/** The tabs of the task panel by id, as app/TaskPanel.tsx names them. */
+const taskTabs = () => Object.fromEntries([...read("app/TaskPanel.tsx").matchAll(/\{ id: "(\w+)", name: "([^"]+)" \}/g)].map(match => [match[1], match[2]]));
+/** The menu beside the message box and its Chrome entry, as app/SourceMenu.tsx names them. */
+const chromeEntry = () => [/<SourcePopover label="([^"]+)"/, /<button type="button" aria-label="([^"]+)" onClick=\{\(\) => open\("chrome"\)\}>/]
+  .map(part => part.exec(read("app/SourceMenu.tsx"))?.[1]);
+/** The same menu's entry that shares a window or a monitor. */
+const shareEntry = () => /<button type="button" aria-label="([^"]+)" onClick=\{\(\) => open\("live"\)\}/.exec(read("app/SourceMenu.tsx"))?.[1];
+
+test("the Session panel sends to a tab the task panel has", () => {
+  const tabs = taskTabs();
+  assert.deepEqual(Object.keys(tabs), ["team", "browser", "code"], "the tabs were not read from app/TaskPanel.tsx");
+  // The files of a task beyond the twelve the panel lists are in the tab that shows files. The line stands under the
+  // panel's own heading "Files", so it says that it means the tab.
+  assert.equal(/\+\{more\} more in the ([^<]+) tab</.exec(said("app/SessionPanel.tsx"))?.[1], tabs.code);
+});
+
+test("Settings names the switch over unattended work by the buttons the Tasks panel has", () => {
+  // Settings > Agent > Advanced settings, under the hourly limit: where the brakes themselves are.
+  const sentence = /([A-Z][a-z ]+) and ([A-Z][a-z ]+) are in the Tasks panel\./.exec(said("app/UnattendedWorkSettings.tsx"));
+  assert.ok(sentence, "the sentence was not found in app/UnattendedWorkSettings.tsx");
+  const bar = read("app/AutonomyBar.tsx");
+  for (const name of sentence.slice(1)) assert.ok(bar.includes(`>${name}</button>`), `app/AutonomyBar.tsx has no button "${name}"`);
+  assert.match(read("app/TasksPanel.tsx"), /<h1>Tasks<\/h1>[\s\S]*<AutonomyBar /, "the bar stands in the Tasks panel");
+});
+
+test("an approval card says where an allowed command is removed as the Tasks panel has it", () => {
+  // The commands a task may run without waiting are listed among the task's details, and a button of its row opens those.
+  const row = read("app/TasksPanel.tsx");
+  const opens = /aria-expanded=\{expanded\}[^>]*>\s*\{expanded \? "\w+" : "(\w+)"\}<\/button>/.exec(row)?.[1];
+  assert.ok(opens, "the button that opens a task's details was not found in app/TasksPanel.tsx");
+  const details = row.indexOf('{expanded && <div className="sp-task-details">');
+  assert.ok(details > 0 && row.indexOf("<TaskAllowedCommands ") > details, "the allowed commands are among the details that button opens");
+  // Both cards that allow a command say it: the schedule card, and "Approve and allow for this task".
+  const places = [...said("app/ToolApproval.tsx").matchAll(/remove (?:it|an allowed command) (under [^.<]+)\./g)].map(match => match[1]);
+  assert.deepEqual(places, [`under ${opens} on the task in Tasks`, `under ${opens} on the task in Tasks`]);
+});
+
+test("a sentence that asks for Chrome to be paired again names the way to it", async () => {
+  // Chrome is an entry of the menu beside the message box, and Pair Chrome browser a button of the dialog the entry opens.
+  const way = chromeEntry();
+  assert.ok(way.every(Boolean), `the menu and its Chrome entry were not read from app/SourceMenu.tsx: ${way}`);
+  assert.ok(read("app/ScreenShare.tsx").includes('"Pair Chrome browser"'), "the button of the Chrome dialog");
+  const path = [...way, "Pair Chrome browser"].join(" > ");
+  // What a model is told when a page could not be read because the pairing is gone, and the banner the page shows then.
+  const { chromeReadFailure, chromeEndBanner } = await import("../lib/integrations/chromeReadEnd.ts");
+  for (const [reason, code] of [["not_paired"], ["pairing_unknown"], ["no_contact"], ["sharing_ended", "credential_forgotten"]]) {
+    assert.ok(chromeReadFailure(reason, code).includes(path), `${reason}: ${chromeReadFailure(reason, code)}`);
+  }
+  assert.ok(chromeEndBanner("credential_forgotten").includes(path), chromeEndBanner("credential_forgotten"));
+  // Nothing names the button without the menu, as texts did while Chrome was a button of its own beside the message box.
+  const bare = new RegExp(`(?<!${way[0]} (?:>|→|›) )${way[1]} (?:>|→|›) Pair Chrome browser`);
+  assert.deepEqual(saying(bare), []);
+});
+
+test("what the page itself says about Chrome and screen sharing names the menu that holds them", () => {
+  // The error line of the message box, shown with no dialog open: a page request that finds no pairing, one Chrome never
+  // answered, a pairing code that expired, a pairing that ended, and a shared window that stopped supplying images.
+  const [menu, chrome] = chromeEntry(), share = shareEntry(), page = said("app/ScreenShare.tsx");
+  assert.ok(menu && chrome && share, `the menu and its entries were not read from app/SourceMenu.tsx: ${[menu, chrome, share]}`);
+  for (const sentence of [
+    `"Open ${menu} > ${chrome} and choose Pair Chrome browser once.`,
+    `: open ${menu} > ${chrome} in Relay and pair the browser again."`,
+    `Choose ${menu} > ${chrome} > Pair Chrome browser to get a new code."`,
+    `Choose ${menu} > ${chrome} > Pair Chrome browser to try again."`,
+    `then choose ${menu} > ${share} again.`,
+  ]) assert.ok(page.includes(sentence), sentence);
+  // "and choose Pair Chrome browser" follows the menu in the first of them.
+  assert.doesNotMatch(page, /\bopen Chrome (?:and choose|in Relay)|(?<!and )\bchoose (?:Pair Chrome browser|Share screen)\b/i, "none names an entry or its button without the menu");
+});
+
+test("an error that sends back to the folder's files names the tab that shows them", () => {
+  // The files of the working folder were a dialog headed "Workspace"; they are the folder view of the files tab now.
+  const { code } = taskTabs();
+  assert.ok(code, "the tabs were not read from app/TaskPanel.tsx");
+  const places = ["app/api/artifacts/route.ts", "app/api/workspace/route.ts", "app/CodeReview.tsx"].flatMap(path =>
+    [...said(path).matchAll(/(?:Reopen (?:the file|this file|it) from|Review its current contents in) (\w+)/g)].map(match => `${path}: ${match[1]}`));
+  assert.deepEqual(places, ["app/api/artifacts/route.ts", "app/api/artifacts/route.ts", "app/api/artifacts/route.ts", "app/api/workspace/route.ts",
+    "app/CodeReview.tsx"].map(path => `${path}: ${code}`));
+});
+
+test("a model that has no screen to look at is told the menu that shares one", () => {
+  // view_shared_screen with nothing shared in the chat: Chrome and Share screen are two entries of one menu.
+  const [menu, chrome] = chromeEntry(), share = shareEntry();
+  assert.ok(menu && chrome && share, `the menu and its entries were not read from app/SourceMenu.tsx: ${[menu, chrome, share]}`);
+  const sentence = `Ask the user to open ${menu} > ${chrome} for browser pairing, or ${menu} > ${share} for another app or monitor;`;
+  assert.ok(said("lib/integrations/sharedScreen.ts").includes(sentence), sentence);
+  // "More options" held Share screen in an earlier interface; no control has that name.
+  assert.deepEqual(saying(/\bMore options\b/), []);
+});

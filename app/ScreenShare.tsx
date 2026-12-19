@@ -338,7 +338,7 @@ export default forwardRef<ScreenShareHandle, {
       pairing.expiresAt = paired.expiresAt;
       if (automatic && !paired.remembered) {
         failure = "not_paired";
-        throw new Error("Open Chrome and choose Pair Chrome browser once. Afterwards, page requests connect automatically.");
+        throw new Error("Open Add source > Chrome and choose Pair Chrome browser once. Afterwards, page requests connect automatically.");
       }
       if (!automatic) setChromePair(paired);
       setPending(false);
@@ -417,7 +417,7 @@ export default forwardRef<ScreenShareHandle, {
       const poll = async () => {
         if (!pairIsCurrent()) return;
         try {
-          if (Date.now() >= Math.min(paired.expiresAt, automatic?.expiresAt ?? Infinity)) throw new Error(automatic ? "Chrome did not answer the page request. Keep Chrome open on a normal website with automatic reading enabled in Relay Tab. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: open Chrome in Relay and pair the browser again." :"The pairing code expired. Choose Pair Chrome browser to get a new code.");
+          if (Date.now() >= Math.min(paired.expiresAt, automatic?.expiresAt ?? Infinity)) throw new Error(automatic ? "Chrome did not answer the page request. Keep Chrome open on a normal website with automatic reading enabled in Relay Tab. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: open Add source > Chrome in Relay and pair the browser again." :"The pairing code expired. Choose Add source > Chrome > Pair Chrome browser to get a new code.");
           const status = await request<{ state: "idle" | "pairing" | "paired" | "connected"; source?: Source }>({ action: "chromeStatus", ...credentials }, ownedPairing.controller.signal);
           if (!pairIsCurrent()) return;
           if (status.state === "paired" && !automatic) {
@@ -426,7 +426,7 @@ export default forwardRef<ScreenShareHandle, {
             return;
           }
           if (status.state === "connected" && status.source) { await connect(status.source); return; }
-          if (status.state === "idle") throw new Error("Chrome pairing ended. Choose Pair Chrome browser to try again.");
+          if (status.state === "idle") throw new Error("Chrome pairing ended. Choose Add source > Chrome > Pair Chrome browser to try again.");
           ownedPairing.timer = setTimeout(() => void poll(), 1000);
         } catch (error) {
           if (pairIsCurrent()) { await stop({ reason: "pairing_ended" }); onError(error instanceof Error ? error.message : "Could not connect the Chrome tab."); }
@@ -499,7 +499,7 @@ export default forwardRef<ScreenShareHandle, {
       media.getVideoTracks().forEach(track => track.addEventListener("ended", () => {
         if (session.current !== active) return;
         void stop();
-        onError("The shared window stopped supplying images. Restore it from the taskbar, then choose Share screen again. Keep the window restored; it can stay behind this app.");
+        onError("The shared window stopped supplying images. Restore it from the taskbar, then choose Add source > Share screen again. Keep the window restored; it can stay behind this app.");
       }, { once: true }));
       let refreshing = false, requestedFrame: string | undefined, pausing: Promise<void> | undefined;
       const showPaused = () => {

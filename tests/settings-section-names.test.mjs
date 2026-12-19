@@ -17,22 +17,28 @@ const sources = dir => readdirSync(join(root, dir), { withFileTypes: true }).fla
   ? sources(`${dir}/${entry.name}`) : /\.(?:tsx?|js|mjs|cjs)$/.test(entry.name) ? [`${dir}/${entry.name}`] : []);
 const labels = [...read("app/SettingsNavigation.tsx").matchAll(/\["[a-z]+", "([^"]+)", "[^"]*"\]/g)].map(match => match[1]);
 // Not read:
-// - lib/client/featureGuide.ts is generated from docs/FEATURES.md and the release notes, and the notes of earlier
-//   releases name the sections those releases had;
+// - RELEASE_NOTES of the generated lib/client/featureGuide.ts: the notes of a release name the sections that release
+//   had (those of 3.2.0 say "Settings → Jev, X & search"). The living guide beside them is read, below;
 // - lib/integrations/googleWorkspacePolicy.ts still says "Accounts and MCP" in two errors and in the prompt head's
 //   Google sentence. It is a security-sensitive module (AGENTS.md rule 3) and its wording waits for the owner's word:
 //   take it out of this list when it follows.
-const unread = ["lib/client/featureGuide.ts", "lib/integrations/googleWorkspacePolicy.ts"];
+const GUIDE = "lib/client/featureGuide.ts", unread = [GUIDE, "lib/integrations/googleWorkspacePolicy.ts"];
 // What the app says, without its comments: a comment may name a control instead ("Settings → Sign in"). JSX text
 // writes > and & as entities.
 const said = path => read(path).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(?<![:"'`\\])\/\/.*$/gm, "")
   .replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-const texts = ["lib", "app", "electron"].flatMap(sources).filter(path => !unread.includes(path)).map(path => ({ path, text: said(path) }));
+// FEATURE_GUIDE is what Settings > About shows and what a bot reads when asked how to do something. It is read as it is
+// shown and not as source: the file holds it as one line of escaped Markdown, where a path is bold and may break over
+// two lines, and where the first "//" of an example would end the line for `said`.
+const { FEATURE_GUIDE } = await import(`../${GUIDE}`);
+const texts = [...["lib", "app", "electron"].flatMap(sources).filter(path => !unread.includes(path)).map(path => ({ path, text: said(path) })),
+  { path: `${GUIDE}, FEATURE_GUIDE`, text: FEATURE_GUIDE.replaceAll("**", "").replace(/\s+/g, " ") }];
 
 test("a text that sends somebody to a section of Settings names a section Settings has", () => {
   assert.ok(labels.length > 10 && labels.includes("Connections"), `the sections were not read from app/SettingsNavigation.tsx: ${labels.join(", ")}`);
-  // "System Settings > Privacy & Security" is the operating system's.
-  const mentions = texts.flatMap(({ path, text }) => [...text.matchAll(/(?<!System )\bSettings (?:>|→|›) (.{0,40})/g)]
+  // "System Settings > Privacy & Security" is the operating system's, and so is "Settings > Apps > Installed apps",
+  // where the guide says Windows lists an exported Fixer.
+  const mentions = texts.flatMap(({ path, text }) => [...text.matchAll(/(?<!System )\bSettings (?:>|→|›) (?!Apps > Installed apps)(.{0,40})/g)]
     .map(([whole, place]) => ({ where: `${path}: ${whole}`, place })));
   assert.ok(mentions.length > 20, `only ${mentions.length} texts were found, so the search no longer reads them`);
   const unknown = mentions.filter(({ place }) => !labels.some(label => place.startsWith(label) && !/[a-z]/i.test(place[label.length] ?? "")));
