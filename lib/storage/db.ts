@@ -110,7 +110,7 @@ export function dbPath() {
  *
  * This file has been corrupted once already. Until now that meant an unhandled throw at startup with seven good
  * daily copies sitting in a folder nothing mentioned. The copies are listed here rather than restored: replacing
- * a database is the user's decision, taken in Settings > Diagnostics, never a repair the app performs on the way
+ * a database is the user's decision, taken in Settings > Backup & restore, never a repair the app performs on the way
  * past an error it does not understand.
  *
  * Read directly rather than through lib/storage/dbBackup.ts, which needs a working database for its own settings row -
@@ -133,7 +133,7 @@ function openOrExplain(path: string): DatabaseSync {
     const reason = String((error as Error)?.message ?? error);
     log("error", "db.open_failed", { path, reason: reason.slice(0, 200), backups: copies.length });
     throw new Error(copies.length
-      ? `The conversation database could not be opened (${reason}). ${copies.length} backup${copies.length === 1 ? " is" : "s are"} available, the newest from ${copies[0].slice("spark-chat-".length, -3)}. Open Settings > Diagnostics to restore one; nothing is deleted.`
+      ? `The conversation database could not be opened (${reason}). ${copies.length} backup${copies.length === 1 ? " is" : "s are"} available, the newest from ${copies[0].slice("spark-chat-".length, -3)}. Open Settings > Backup & restore to restore one; nothing is deleted.`
       : `The conversation database could not be opened (${reason}). No backup was found beside it in ${join(dirname(path), "backups")}.`);
   }
 }

@@ -35,7 +35,8 @@ test('failed backups remain a truthful pending notice after bounded polling, inc
     read: async () => { reads++; return { cleanup: cleanup(false), removal: status(0, null, [pass(1, [{ name: 'fixture.db', reason: 'locked' }])]) }; },
     progress: state => observed.push(state) });
   assert.equal(reads, 3); assert.equal(result.state, 'pending');
-  assert.match(result.error, /may still hold this chat/); assert.match(result.error, /Diagnostics/);
+  // Recovery details moved out of the diagnostics report.
+  assert.match(result.error, /may still hold this chat/); assert.match(result.error, /Settings › Backup & restore/);
   assert.ok(observed.every(item => item.error));
 });
 
@@ -66,7 +67,7 @@ test('an unrelated cleanup response or restarted backup counter cannot prove thi
   ]) {
     const result = await createDeletionCleanupWatcher().watch({ cleanupId: 'cleanup-a', backupJob: 1, maxPolls: 1,
       read: async () => response, progress: () => {} });
-    assert.equal(result.state, 'pending'); assert.match(result.error, /Diagnostics/);
+    assert.equal(result.state, 'pending'); assert.match(result.error, /Settings › Backup & restore/);
   }
 });
 

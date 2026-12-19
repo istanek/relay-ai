@@ -27,6 +27,31 @@ Electron main (electron/main.js)
   `config.env` (connections), `config.secrets.json` (keys, encrypted by `lib/security/secretStore.ts`), `logs/`, and
   `agent/` with local models and runtimes.
 
+### Desktop workspace
+
+`app/page.tsx` retains the conversation state and editor guards. `ChatHistory` owns the history rows and their
+keyboard actions. `ResizableChatLayout` presents the history as a drawer below 900px. Settings occupies the
+whole window. Its navigation retains visited sections, scroll position and in-memory drafts until the owner
+saves or discards them. Independent section saves can succeed or fail separately.
+
+`ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
+room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
+The desktop opens `SessionPanel` for idle chats and `TaskPanel` on Team for new tasks and existing runs.
+Narrow screens wait for an explicit panel choice. The per-task dismissal is separate from the profile's
+automatic opening preference. Earlier profiles saved the old default even for unrelated changes. The
+`teamViewChosen` marker distinguishes an explicit choice going forward. The Team map uses the grouped
+run snapshot. TaskPanel keeps the grouping for the active run across tabs. The default groups by assignment
+level. By agent groups across levels by bot id and retains individual assignments and source chats.
+Changing the grouping resets the motion baseline. `teamMapLayout` places agents by assignment depth, including the original actor of a
+transferred task. The map measures its available width and height after reserving the legend and detail.
+Only recorded deliveries draw result arrows. Grouped edges retain the ids and timestamps of their child
+runs and delivered messages. TeamMotion tracks these per connection across polls, including the final
+snapshot. Recorded playback is local and opt-in. The timeline uses ungrouped runs.
+Folder browsing and links in replies share the Files viewer. The schedule editor uses a native modal dialog with a dirty guard.
+
+The frame uses the theme values in `app/interface.css`. `relay.css` styles navigation and the conversation,
+`workDesign.css` covers activity and files, and `settingsDesign.css` covers the settings workspace.
+
 ## 2. Request lifecycle
 
 ```mermaid

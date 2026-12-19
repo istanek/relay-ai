@@ -62,7 +62,7 @@ export default function ChatSearch({ onSelect, onClose }: {
     <header><h2 id="chat-search-heading">Search chats</h2><button type="button" className={styles.close} aria-label="Close search" disabled={opening} onClick={onClose}>
       <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m6 6 12 12M18 6 6 18" /></svg></button></header>
     <label className={styles.field}><span className={styles.hint}>All chats and bots</span><input ref={input} type="search" aria-label="Search all chats" placeholder="Search titles and messages" value={query} maxLength={160} disabled={opening}
-      onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && results[0]) { event.preventDefault(); void choose(results[0]); } }} /></label>
+      onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing && results[0]) { event.preventDefault(); void choose(results[0]); } }} /></label>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <div className={styles.results} aria-busy={loading || opening}>
       <p className={styles.hint} role="status">{opening ? "Opening chat…" : loading ? "Searching…" : text.length < 2 ? "Type at least two characters." : !error && !results.length ? "No chats found." : found?.truncated ? "Showing the first 40 matches. Refine your search to see more." : !error ? `${results.length} ${results.length === 1 ? "match" : "matches"}` : ""}</p>

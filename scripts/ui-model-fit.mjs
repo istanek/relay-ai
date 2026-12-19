@@ -71,6 +71,8 @@ try {
   const back = () => page.getByRole("button", { name: "Get models", exact: true }).click();
   const recommendations = page.getByRole("region", { name: "Recommended local models", exact: true });
   const firstModel = recommendations.getByRole("article", { name: "Qwen3.8 27B", exact: true }), secondModel = recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B", exact: true });
+  // The shortlist now discloses hardware on request and labels only confirmed fits as recommended.
+  await recommendations.locator(".sp-recommendation-hardware summary").click();
   await recommendations.getByText("Unified memory · counted once", { exact: true }).waitFor(); assert.equal(await recommendations.getByRole("article").count(), 2);
   assert.equal(await recommendations.getByText("Context memory unverified", { exact: true }).count(), 2); assert.equal(download, undefined);
   await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-light.png");
@@ -83,12 +85,17 @@ try {
   assert.equal(await page.getByLabel("GGUF file", { exact: true }).inputValue(), catalog[0].file);
   await back(); await recommendations.waitFor();
   recommendationMode = "small"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await firstModel.getByText("Not recommended for this computer", { exact: true }).waitFor();
-  assert.equal(await recommendations.getByText(/Starter pick/).count(), 0);
+  assert.equal(await recommendations.getByText("Recommended", { exact: true }).count(), 0);
+  await recommendations.getByText(/^No confirmed fit\./).waitFor();
   recommendationMode = "partial"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await secondModel.getByText("Fixture build unavailable", { exact: true }).waitFor();
   assert.equal(await firstModel.getByRole("button", { name: /Review download/ }).isEnabled(), true); assert.equal(await secondModel.getByRole("button", { name: /Review download/ }).isDisabled(), true);
   recommendationMode = "offline"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await recommendations.getByRole("alert").waitFor();
   assert.equal(await recommendations.getByRole("article").count(), 2); assert.equal(await firstModel.getByRole("button", { name: /Review download/ }).isDisabled(), true);
-  recommendationMode = "normal"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await recommendations.getByText("Starter pick · verify fit", { exact: true }).waitFor();
+  recommendationMode = "normal";
+  await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click();
+  await recommendations.getByText(/^No confirmed fit\./).waitFor();
+  assert.equal(await recommendations.getByText("Context memory unverified", { exact: true }).count(), 2);
+  assert.equal(await recommendations.getByText("Recommended", { exact: true }).count(), 0, "Caution overrides the suggested model");
   assert.equal(recommendationRequests, 5, "recommendations are not refetched by the library's background job polling");
   console.log("Automatic two-model shortlist, unified memory, pinned preselection, weak hardware and retry states passed.");
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click();

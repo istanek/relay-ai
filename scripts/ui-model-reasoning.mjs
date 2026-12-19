@@ -125,9 +125,12 @@ try {
   assert.equal(await menu.locator(".sp-model-reasoning-target").innerText(), LOCAL);
   // Keyboard: Tab from the search reaches the control; arrow keys still move among the models; Escape closes the menu.
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search models");
-  await page.keyboard.press("Tab");
+  // Connection controls, model rows and pins come before Reasoning in the visual and keyboard order.
+  const steps = 1 + await menu.locator(".sp-model-options button:enabled:visible").count();
+  for (let i = 0; i < steps; i++) await page.keyboard.press("Tab");
   assert.equal(await reasoning.evaluate(element => element === document.activeElement), true, "Tab reaches the Reasoning control");
-  await page.keyboard.press("Shift+Tab");
+  for (let i = 0; i < steps; i++) await page.keyboard.press("Shift+Tab");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Search models");
   await page.keyboard.type("fixture");
   await menu.getByRole("option", { name: "cloud-fixture", exact: true }).waitFor();
   await page.keyboard.press("ArrowDown");

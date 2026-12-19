@@ -57,7 +57,7 @@ try {
   }, { ids, owner, scope });
   const open = async conversation => {
     await page.reload(); await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
-    await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
+    await page.locator(`[data-conversation-id="${conversation.id}"] > button[data-navigate]`).click();
   };
   await open(blocked);
   const panel = page.getByLabel('Workspace reservation', { exact: true });
@@ -75,6 +75,33 @@ try {
   assert.equal((await edit('<p>Saved after exact preflight recovery</p>')).status, 200);
   assert.equal(readFileSync(join(workspace, 'index.html'), 'utf8'), '<p>Saved after exact preflight recovery</p>');
   proof.checks.actualFileWriteAfterSafeRecovery = true;
+  // The folder menu now opens the file tree inside the workspace. Check the same bytes there without committing another edit.
+  await page.getByRole('button', { name: /^Working folder:/ }).click();
+  await page.getByRole('menuitem', { name: 'Show files', exact: true }).click();
+  const taskPanel = page.getByRole('region', { name: 'Task workspace', exact: true });
+  await taskPanel.getByRole('tab', { name: 'Files', selected: true, exact: true }).waitFor();
+  const tree = taskPanel.getByRole('region', { name: 'Workspace', exact: true });
+  await tree.getByRole('button', { name: /^index\.html\b/ }).click();
+  await taskPanel.getByRole('heading', { name: 'index.html', exact: true }).waitFor();
+  await taskPanel.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const textarea = taskPanel.getByRole('textbox', { name: 'Edit index.html', exact: true });
+  assert.equal(await textarea.inputValue(), '<p>Saved after exact preflight recovery</p>');
+  await textarea.fill('Unsaved recovery draft');
+  await textarea.press('Escape');
+  const cancelEdit = taskPanel.getByRole('button', { name: 'Cancel edit', exact: true });
+  assert.equal(await cancelEdit.evaluate(button => button === document.activeElement), true);
+  await cancelEdit.click();
+  await taskPanel.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  assert.equal(await textarea.inputValue(), 'Unsaved recovery draft');
+  await cancelEdit.click();
+  await taskPanel.getByRole('button', { name: 'Discard edits', exact: true }).click();
+  await taskPanel.getByRole('button', { name: 'Show files', exact: true }).click();
+  await tree.getByRole('button', { name: /^index\.html\b/ }).waitFor();
+  await taskPanel.getByRole('button', { name: 'Return to file', exact: true }).click();
+  await taskPanel.getByRole('heading', { name: 'index.html', exact: true }).waitFor();
+  await taskPanel.getByRole('button', { name: 'Close task panel', exact: true }).click();
+  assert.equal(readFileSync(join(workspace, 'index.html'), 'utf8'), '<p>Saved after exact preflight recovery</p>');
+  proof.checks.recoveredFileOpenedAndDraftDiscarded = true;
   await app.evaluate((_electron, { ids, scope }) => {
     const db = globalThis.sparkChatDb, at = Date.now();
     db.prepare('INSERT INTO workspace_write_owners VALUES(?,?,?)').run(scope, ids.uncertain, at);

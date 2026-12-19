@@ -13,13 +13,15 @@ const normalizedAddress = (url: string) => url.replace("localhost", "127.0.0.1")
  * running: this chat's task is working, so its model stays until it ends; the Reasoning control still works and, like
  * any change while a task runs (runActive), applies from the next message: a run keeps the choice it started with.
  */
-export default function ModelPicker({ endpoints, localServer, choice, disabled, running = false, runActive = false, onChange, onRefresh, onManage, onManageLocal }: {
+type PickerProps = {
   endpoints: EndpointModels[] | null; choice: ModelReference | null; disabled: boolean; running?: boolean; runActive?: boolean;
-  localServer?: LocalStatus | null;
+  localServer?: LocalStatus | null; botName?: string;
   onChange: (choice: ModelReference) => void; onRefresh: () => void; onManage: () => void;
   /** Opens Settings > Local models, offered under the Local · llama.cpp group. */
   onManageLocal?: () => void;
-}) {
+};
+
+function useModelSelection({ endpoints, localServer, choice, disabled }: PickerProps) {
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const { preferences, saving, error, update } = useUiPreferences();
@@ -31,6 +33,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
     const status = localStatus(connection);
     return status && (!status.running || status.loading) ? { ...connection, models: [], error: status.error || "Local model is not loaded." } : connection;
   });
+  const count = shownEndpoints?.reduce((sum, item) => sum + item.models.length, 0) ?? 0;
   const id = useId(), endpoint = endpoints?.find(item => item.id === choice?.endpoint);
   const available = Boolean(choice && shownEndpoints?.find(item => item.id === choice.endpoint)?.models.includes(choice.model)), filter = query.toLowerCase().trim();
   const unavailableLabel = (connection?: EndpointModels) => localStatus(connection)?.loading ? " · loading…" : " · unavailable";
@@ -56,7 +59,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
   const close = (focus = false) => { setOpen(false); if (focus) trigger.current?.focus(); };
   useEffect(() => {
     if (!open) return;
-    search.current?.focus();
+    (search.current ?? root.current?.querySelector<HTMLButtonElement>(".sp-model-menu button:not(:disabled)"))?.focus();
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
@@ -71,6 +74,22 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
     const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : event.key === "ArrowDown" ? (index + 1) % options.length : (index <= 0 ? options.length : index) - 1;
     options[next]?.focus();
   };
+  return {
+    open, setOpen, query, setQuery, expanded, setExpanded, preferences, saving, error, update,
+    root, trigger, search, localStatus, shownEndpoints, count, id, endpoint, available, filter, unavailableLabel,
+    pinned, groups, reasoning, setPendingReasoning, shownReasoning, close, move
+  };
+}
+
+export default function ModelPicker(props: PickerProps) {
+  const {
+    endpoints, choice, botName = "this bot", disabled, running = false, runActive = false, onChange, onRefresh, onManage, onManageLocal
+  } = props;
+  const {
+    open, setOpen, query, setQuery, expanded, setExpanded, preferences, saving, error, update,
+    root, trigger, search, localStatus, shownEndpoints, count, id, endpoint, available, filter, unavailableLabel,
+    pinned, groups, reasoning, setPendingReasoning, shownReasoning, close, move
+  } = useModelSelection(props);
   const row = (model: ModelReference, isPinnedGroup = false) => {
     const connection = shownEndpoints?.find(item => item.id === model.endpoint), online = Boolean(connection?.models.includes(model.model));
     const selected = Boolean(choice && sameModel(choice, model)), isPinned = preferences.pinnedModels.some(item => sameModel(item, model));
@@ -89,13 +108,42 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
   return <div className="sp-model-control" ref={root} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
     <button type="button" ref={trigger} className="sp-model-trigger" aria-label="Model" aria-haspopup="dialog" aria-expanded={open} aria-controls={id} aria-describedby={choice ? `${id}-current` : undefined} disabled={disabled}
  onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
-      <span className="sp-model-mark" aria-hidden="true">◈</span><span className="sp-model-current"><strong>{choice ? modelDisplayName(choice.model) : endpoints ? "Choose a model" : "Finding models…"}</strong>
+      <span className="sp-model-current"><strong>{choice ? modelDisplayName(choice.model) : endpoints ? "Choose a model" : "Finding models…"}</strong>
         <small id={`${id}-current`}><span className="sp-model-endpoint">{choice ? `${endpoint?.label || choice.endpoint}${available ? "" : unavailableLabel(endpoint)}` : "Local and cloud models"}</span>
           {reasoning?.marker && <span className="sp-model-reasoning-mark"> · {reasoning.marker}</span>}</small></span><span aria-hidden="true">⌄</span>
     </button>
     {open && <div id={id} className="sp-model-menu" role="dialog" aria-label="Choose model" onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(true); } }}>
-      <div className="sp-model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></svg><input ref={search} aria-label="Search models" placeholder="Search models or connections…" value={query} onChange={event => { setQuery(event.target.value); setExpanded({}); }} onKeyDown={event => move(event, true)} /></div>
-      {reasoning && choice && <div className="sp-model-reasoning">
+      <p className="relay-model-scope">
+        {running ? "This task keeps its model. You can change models when it finishes."
+          : !endpoints ? "Looking for models…" : count ? "New tasks for " + botName : "No model ready for " + botName}
+      </p>
+      {count > 0 && <div className="sp-model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></svg><input ref={search} aria-label="Search models" placeholder="Search models or connections…" value={query} onChange={event => { setQuery(event.target.value); setExpanded({}); }} onKeyDown={event => move(event, true)} /></div>}
+      {error && <p className="sp-preference-error" role="alert">{error}</p>}
+      <div className="sp-model-options" onKeyDown={event => move(event)}>
+        {choice && !filter && <div className="relay-model-choice">
+          <strong>{modelDisplayName(choice.model)}</strong>
+          <small>{endpoint?.label || choice.endpoint} · {available ? "Selected" : localStatus(endpoint)?.loading
+            ? "Loading" : count ? "Unavailable. Choose a replacement below." : "Unavailable"}</small>
+        </div>}
+        {pinned.length > 0 && <section className="sp-pinned-models" aria-label="Pinned models"><h3>Pinned</h3><div role="listbox" aria-label="Pinned models">{pinned.map(model => row(model, true))}</div></section>}
+        {groups.length > 0 && <h3 className="sp-picker-section">Connections</h3>}
+        {groups.map(group => {
+          const isExpanded = Boolean(group.models.length && (expanded[group.id] ?? (Boolean(filter) || group === groups[0])));
+          const listId = `${id}-${group.id}`;
+          return <div role="group" aria-label={group.label} key={group.id} className={`sp-model-group${group.total ? "" : " is-offline"}`}>
+            <button type="button" className="sp-model-group-title" aria-expanded={isExpanded} aria-controls={listId} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.label}`} disabled={!group.models.length} onClick={() => setExpanded(current => ({ ...current, [group.id]: !isExpanded }))}>
+              <span className="sp-model-chevron" aria-hidden="true">›</span><span className="sp-model-server">{group.label}</span><small>{localStatus(group)?.loading ? "Loading…" : group.total ? `${filter ? `${group.models.length} of ${group.total}` : group.total} models` : group.error ? "Offline" : "No models"}</small>
+            </button>
+            {onManageLocal && localStatus(group) && <button type="button" className="sp-model-group-manage" onClick={() => { close(); onManageLocal(); }}>Manage local models</button>}
+            <div id={listId} role="listbox" aria-label={`${group.label} models`} hidden={!isExpanded}>{isExpanded && group.models.map(model => row({ endpoint: group.id, model }))}</div>
+          </div>;
+        })}
+        {filter && !groups.length && !pinned.length && <p className="sp-model-empty">No matching models.</p>}
+        {!count && endpoints && <p className="sp-model-empty">
+          {endpoints.length ? "Check your connections or load a local model." : "Connect a provider or start a model on this computer."}
+        </p>}
+      </div>
+      {reasoning && choice && available && <div className="sp-model-reasoning">
         <div className="sp-model-reasoning-row">
           <label htmlFor={`${id}-reasoning`}>Reasoning</label>
           <span className="sp-model-reasoning-target">{modelDisplayName(choice.model)}</span>
@@ -106,24 +154,12 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
         </div>
         {reasoningNotes.map((note, index) => <p key={index} id={`${id}-reasoning-note-${index}`} className="sp-model-reasoning-note">{note}</p>)}
       </div>}
-      {error && <p className="sp-preference-error" role="alert">{error}</p>}
-      <div className="sp-model-options" onKeyDown={event => move(event)}>
-        {pinned.length > 0 && <section className="sp-pinned-models" aria-label="Pinned models"><h3>Pinned</h3><div role="listbox" aria-label="Pinned models">{pinned.map(model => row(model, true))}</div></section>}
-        {groups.length > 0 && <h3 className="sp-picker-section">Connections</h3>}
-        {groups.map(group => {
-          const isExpanded = Boolean(group.models.length && (expanded[group.id] ?? Boolean(filter)));
-          const listId = `${id}-${group.id}`;
-          return <div role="group" aria-label={group.label} key={group.id} className={`sp-model-group${group.total ? "" : " is-offline"}`}>
-            <button type="button" className="sp-model-group-title" aria-expanded={isExpanded} aria-controls={listId} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${group.label}`} disabled={!group.models.length} onClick={() => setExpanded(current => ({ ...current, [group.id]: !isExpanded }))}>
-              <span className="sp-model-chevron" aria-hidden="true">›</span><span className="sp-model-server">{group.label}</span><small>{localStatus(group)?.loading ? "Loading…" : group.total ? `${filter ? `${group.models.length} of ${group.total}` : group.total} models` : group.error ? "Offline" : "No models"}</small>
-            </button>
-            {onManageLocal && localStatus(group) && <button type="button" className="sp-model-group-manage" onClick={() => { close(); onManageLocal(); }}>Manage local models</button>}
-            <div id={listId} role="listbox" aria-label={`${group.label} models`} hidden={!isExpanded}>{isExpanded && group.models.map(model => row({ endpoint: group.id, model }))}</div>
-          </div>;
-        })}
-        {!groups.length && !pinned.length && <p className="sp-model-empty">{filter ? "No matching models." : "No models available. Add a connection in Settings."}</p>}
-      </div>
-      <footer><span>{(shownEndpoints ?? []).reduce((sum, item) => sum + item.models.length, 0)} models · {(shownEndpoints ?? []).filter(item => item.models.length).length} connections</span><button type="button" onClick={onRefresh}>Refresh</button><button type="button" onClick={() => { close(); onManage(); }}>Manage connections</button></footer>
+      <footer>
+        {(endpoints?.length ?? 0) > 0 && <button type="button" onClick={onRefresh}>{count ? "Refresh" : "Retry"}</button>}
+        {onManageLocal && !groups.some(group => localStatus(group)) &&
+          <button type="button" onClick={() => { close(); onManageLocal(); }}>Local models</button>}
+        <button type="button" onClick={() => { close(); onManage(); }}>{endpoints?.length ? "Manage connections" : "Add connection"}</button>
+      </footer>
     </div>}
   </div>;
 }

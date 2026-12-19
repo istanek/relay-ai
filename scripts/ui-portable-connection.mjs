@@ -329,7 +329,8 @@ try {
   await settings.getByRole("button", { name: "Agent", exact: true }).click();
   assert.equal(await settings.getByLabel("Coding approvals", { exact: true }).count(), 0);
   proof.approvalSettingNotDuplicated = true;
-  await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  // Google setup has its own integration page. Portable Fixer shares the Import & export page with bot transfers.
+  await settings.getByRole("button", { name: "Google Workspace", exact: true }).click();
   const accountSetup = settings.locator("details.sp-account-setup");
   if (!await accountSetup.evaluate(details => details.open)) await accountSetup.locator("summary").click();
   await settings.getByRole("link", { name: "API library", exact: true }).waitFor();
@@ -360,7 +361,7 @@ try {
   proof.accountLinks = { blackThemeContrast: contrasts, minimum: 4.5 };
   await capture("account-links-black");
   await page.evaluate(theme => { if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme; }, previousTheme);
-  await settings.getByRole("button", { name: "Connections", exact: true }).click();
+  await settings.getByRole("button", { name: "Import & export", exact: true }).click();
   let releaseInitialModels, modelRequestSeen = false;
   const modelGate = new Promise(resolve => { releaseInitialModels = resolve; });
   const primaryListing = "**/api/portable-export?endpointId=nvidia";
@@ -371,7 +372,7 @@ try {
       models: ["stale-primary-fixture"], error: null }) }).catch(() => {});
   };
   await page.route(primaryListing, delayedListing, { times: 1 });
-  await settings.getByText("Portable Fixer", { exact: true }).click();
+  await settings.locator("summary", { hasText: /^Portable Fixer$/ }).click();
   await until(() => modelRequestSeen, "the selected connection's model request starts");
   const portableSection = settings.locator("details").filter({ has: page.locator("summary", { hasText: /^Portable Fixer$/ }) });
   const picker = () => portableSection.locator('select[aria-label="Portable model"]');

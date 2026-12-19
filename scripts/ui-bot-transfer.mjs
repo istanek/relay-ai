@@ -60,7 +60,9 @@ try {
   const visibleIcon = botTab.locator("img"); await visibleIcon.waitFor(); assert.equal(await visibleIcon.evaluate(i => i.naturalWidth), 96); assert.ok((await visibleIcon.boundingBox()).width <= 30);
   await page.reload(); await botTab.locator("img").waitFor();
   console.log("Icon preview, discard, save and reload passed.");
-  await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Bots & tasks transfer", exact: true }).click();
+  // Both transfer workflows now share Import & export. Only the bots and tasks bundle should be downloaded.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Import & export", exact: true }).click();
   await page.getByRole("button", { name: "Export bots and tasks", exact: true }).click();
   let downloadState;
   for (let i = 0; i < 100; i++) { downloadState = await app.evaluate(() => globalThis.transferDownload); if (downloadState !== "waiting") break; await new Promise(resolve => setTimeout(resolve, 100)); }
@@ -87,7 +89,11 @@ try {
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await selectBot(page, "Portable Forge"); await configureBot(page, "Portable Forge");
   await dialog.getByRole("button", { name: "Change avatar", exact: true }).click();
-  await dialog.getByRole("button", { name: "Use emoji instead", exact: true }).click(); await dialog.getByRole("button", { name: "Cancel", exact: true }).click(); assert.equal((await api("/api/bots")).bots.find(b => b.id === copied.id).avatarImage, savedIcon);
+  await dialog.getByRole("button", { name: "Use emoji instead", exact: true }).click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await api("/api/bots")).bots.find(b => b.id === copied.id).avatarImage, savedIcon);
   await api("/api/ui-preferences", { theme: "dark" }, "PATCH"); await page.reload(); await selectBot(page, "Portable Forge"); await configureBot(page, "Portable Forge"); await dialog.getByRole("button", { name: "Change avatar", exact: true }).click(); await capture("icon-settings-dark.png");
   assert.deepEqual(errors, []); assert.equal(generations, 2);
   console.log("PASS: icon preview/discard/explicit selection/save/reload/cancel, 96px storage and existing avatar layout; export download, compatibility errors, mappings invalidate approval, explicit import, paused schedules and embedded icon portability. Mock services and isolated storage only.");

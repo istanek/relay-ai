@@ -19,7 +19,7 @@ function loadsAt(model: OfflineModel, facts: LocalWindowFacts | null): string {
     : `Loads with ${requested.tokens.toLocaleString("en-US")} tokens (${SOURCE[requested.source]})`;
 }
 
-const DECISION_NOTE = "It answers Jev's questions and cannot chat. Run starts it beside the chat model. Jev asks it when Settings > Jev, X & search "
+const DECISION_NOTE = "It answers Jev's questions and cannot chat. Run starts it beside the chat model. Jev asks it when Settings > Answer checks "
   + "has Decision model set to This computer and no address is given. It stops after ten minutes without a question and starts again when one comes.";
 
 /**
@@ -61,7 +61,7 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
       const openImages = () => { toggle(model.file, true); requestAnimationFrame(() => document.getElementById(id)?.querySelector<HTMLElement>("[role=group] button, [role=group]")?.focus()); };
       return <li key={model.file} className={[model.loaded && "loaded", expanded && "is-open"].filter(Boolean).join(" ") || undefined}>
         <div className="sp-lm-row">
-          <div className="sp-lm-row-main"><strong>{model.name}</strong><small>{meta}</small></div>
+          <div className="sp-lm-row-main"><strong>{model.name}</strong><small>{gib(model.bytes)} · {model.external ? "On this device" : "Installed"}</small></div>
           <div className="sp-lm-chips">
             {preparing !== undefined ? <button type="button" className="sp-lm-chip is-accent" onClick={openImages}>Preparing images {Math.round(preparing * 100)}%</button>
               : chip && (chip.actionable ? <button type="button" className={`sp-lm-chip is-${chip.tone}`} onClick={openImages}>{chip.label}</button>
@@ -78,6 +78,7 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
           <button type="button" className="sp-lm-details-toggle" aria-expanded={expanded} aria-controls={id} aria-label={`Details for ${model.name}`} onClick={() => toggle(model.file)}>Details{chevron}</button>
         </div>
         <div className="sp-lm-row-details" id={id} hidden={!expanded}>
+          <div className="sp-lm-kv"><span>Model details</span><p>{meta}</p></div>
           {model.decision && <div className="sp-lm-kv"><span>Decision model</span><p>{DECISION_NOTE}</p></div>}
           {gguf && !model.decision && <section className="sp-lm-kv" aria-label="Image support"><span>Image support</span>
             <LocalModelImageSupport model={model} disabled={libraryDisabled} supportsImages={model.loaded ? serverImages : undefined} onPrepared={onPrepared} onProgress={share => reportProgress(model.file, share)} /></section>}

@@ -1,7 +1,18 @@
 "use client";
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 type State = { available: boolean; name: string; maximized: boolean; minimizeHides: boolean };
-export default function DesktopTitleBar() {
+const Caption = createContext<(value: string) => void>(() => {});
+export function useWindowCaption(value: string) {
+  const update = useContext(Caption);
+  useEffect(() => { update(value); return () => update(""); }, [update, value]);
+}
+
+export default function DesktopTitleBar({ children }: { children: ReactNode }) {
+  const [caption, setCaption] = useState("");
+  return <Caption.Provider value={setCaption}><WindowControls caption={caption} />{children}</Caption.Provider>;
+}
+
+function WindowControls({ caption }: { caption: string }) {
   const [state, setState] = useState<State | null>(null), [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
@@ -20,7 +31,7 @@ export default function DesktopTitleBar() {
   };
   if (!state?.available) return null;
   return <header className="relay-titlebar" aria-label="Window controls">
-    <span className="relay-titlebar-name">✦ {state.name}</span>
+    <span className="relay-titlebar-name">{caption || state.name}</span>
     {error && <span role="alert">{error}</span>}
     <button aria-label="Minimize window" aria-description={state.minimizeHides ? 'Hide window; reopen Relay from its launcher or tray' : undefined} onClick={() => void action('minimize')}>―</button>
     <button aria-label={state.minimizeHides ? state.maximized ? 'Exit full screen' : 'Full screen' : state.maximized ? 'Restore window' : 'Maximize window'} onClick={() => void action('maximize')}>{state.maximized ? '❐' : '□'}</button>

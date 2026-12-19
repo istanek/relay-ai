@@ -28,6 +28,7 @@ export function OpenFileButton({ target, label = "Open ↗", children, className
   }}>{busy ? "Opening…" : children ?? label}</button>{error && <small role="alert">{error}</small>}</span>;
 }
 export function PdfPreview({ target }: { target: ReviewFile }) {
+  const [revision, retry] = useState(0);
   const [file, setFile] = useState<{ name: string; bytes: number; sha256: string } | null>(null), [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -38,16 +39,19 @@ export function PdfPreview({ target }: { target: ReviewFile }) {
       if (!controller.signal.aborted) setFile(data);
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
-  }, [target]);
+  }, [target, revision]);
   const current = file ? { ...target, sha256: file.sha256 } : target;
-  return <div role="region" aria-label="PDF document">
-    <div className="sp-review-toolbar"><span>PDF document</span>{file && <div>
-      <a href={artifactDownloadUrl(current)} download={file.name}>Download PDF</a>
-      <OpenFileButton target={current} label="Open in PDF reader ↗" />
-    </div>}</div>
-    <p className="sp-review-location">{target.root}</p>
-    {file && target.sha256 && target.sha256 !== file.sha256 && <p className="sp-review-notice">This PDF has changed since this run. Download opens the current document.</p>}
-    {error ? <p className="sp-review-empty" role="alert">{error}</p> : file ? <div className="sp-review-empty"><strong>{file.name}</strong><p>{(file.bytes / 1024 / 1024).toFixed(2)} MiB · PDF document</p><p>Download the document to save it, or open it in your PDF reader to view and print it.</p></div> : <p className="sp-review-empty" role="status">Loading PDF…</p>}
+  return <div role="region" aria-label="PDF details" className="sp-pdf-details">
+    {error ? <div className="sp-review-empty" role="alert">{error}
+      <button type="button" onClick={() => retry(value => value + 1)}>Try again</button></div>
+      : file ? <>
+        <strong>PDF details</strong>
+        <p>{file.name} · {(file.bytes / 1024 / 1024).toFixed(2)} MiB</p>
+        {target.sha256 && target.sha256 !== file.sha256 &&
+          <p className="sp-review-notice" role="status">This PDF has changed since this run. Both actions use the current document.</p>}
+        <OpenFileButton target={current} label="Open in PDF reader ↗" />
+        <a href={artifactDownloadUrl(current)} download={file.name}>Download PDF</a>
+      </> : <p role="status">Reading PDF details…</p>}
   </div>;
 }
 export function MarkdownPreview({ content, target }: { content: string; target: ReviewFile }) {
@@ -74,6 +78,7 @@ export function ImagePreview({ target }: { target: ReviewFile }) {
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [target, revision]);
   return <><div className="sp-review-toolbar"><span>Image preview</span><div><ExportObsidianButton kind="file" file={target.path} root={target.root} runId={target.runId} /><button onClick={() => setRevision(value => value + 1)}>Refresh</button></div></div>
-    <p className="sp-review-location">{target.root}</p>{changed && <p className="sp-review-notice">This image has changed since this run.</p>}
-    <div className="sp-image-preview">{error ? <p role="alert">{error}</p> : src ? <img src={src} alt={target.path} /> : <p role="status">Loading image…</p>}</div></>;
+    {changed && <p className="sp-review-notice">This image has changed since this run.</p>}
+    <div className="sp-image-preview">{error ? <p role="alert">{error}
+      <button type="button" onClick={() => setRevision(value => value + 1)}>Try again</button></p> : src ? <img src={src} alt={target.path} /> : <p role="status">Loading image…</p>}</div></>;
 }

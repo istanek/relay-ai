@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { SIDEBAR_WIDTH } from "@/lib/storage/uiPreferenceTypes";
 import { useUiPreferences } from "./UiPreferences";
 
-export default function ResizableChatLayout({ children }: { children: ReactNode }) {
+export default function ResizableChatLayout({ children, settings }: { children: ReactNode; settings: boolean }) {
   const { preferences, saving, update } = useUiPreferences();
   const shell = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLDivElement>(null);
@@ -42,11 +42,45 @@ export default function ResizableChatLayout({ children }: { children: ReactNode 
     return () => { observer.disconnect(); window.removeEventListener("blur", cancel); };
   }, []);
 
-  return <div ref={shell} className={`sp-shell${preview === null ? "" : " sp-sidebar-dragging"}${navigationOpen ? " sp-navigation-open" : ""}`} style={{ "--sp-sidebar-width": `${visibleWidth}px` } as CSSProperties}
-    onKeyDown={event => { if (event.key === "Escape" && navigationOpen) { setNavigationOpen(false); navigationToggle.current?.focus(); } }}
-    onClick={event => { if ((event.target as HTMLElement).closest(".sp-sidebar button")) setNavigationOpen(false); }}>
-    <button type="button" ref={navigationToggle} className="sp-mobile-navigation" aria-label={navigationOpen ? "Close navigation" : "Open navigation"} aria-expanded={navigationOpen} aria-controls="conversation-sidebar" onClick={() => setNavigationOpen(value => !value)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={navigationOpen ? "m6 6 12 12M18 6 6 18" : "M4 6h16M4 12h16M4 18h16"} /></svg></button>
-    {navigationOpen && <button type="button" className="sp-navigation-backdrop" aria-label="Dismiss navigation" onClick={() => { setNavigationOpen(false); navigationToggle.current?.focus(); }} />}
+  const [compact, setCompact] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 899px)");
+    const sync = () => { setCompact(media.matches); setNavigationOpen(false); };
+    sync(); media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+  const drawer = navigationOpen && compact && !settings;
+  const expanded = compact ? drawer : !collapsed;
+  useEffect(() => {
+    if (!drawer) return;
+    const background = shell.current?.querySelectorAll<HTMLElement>(".sp-topbar, .sp-main");
+    background?.forEach(element => { element.inert = true; });
+    shell.current?.querySelector<HTMLButtonElement>(".sp-sidebar button:not(:disabled)")?.focus();
+    return () => background?.forEach(element => { element.inert = false; });
+  }, [drawer]);
+  const close = () => { setNavigationOpen(false); navigationToggle.current?.focus(); };
+  const labels = ["sp-shell", preview !== null && "sp-sidebar-dragging", drawer && "sp-navigation-open",
+    settings && "rs-settings", collapsed && "rs-collapsed"].filter(Boolean);
+  return <div ref={shell} className={labels.join(" ")} style={{ "--sp-sidebar-width": `${visibleWidth}px` } as CSSProperties}
+    onKeyDown={event => {
+      if (!drawer) return;
+      if (event.key === "Escape") { event.preventDefault(); close(); }
+      if (event.key !== "Tab" || !event.target || !(event.target as Element).closest("#conversation-sidebar, .sp-mobile-navigation")) return;
+      const focusable = shell.current?.querySelectorAll<HTMLElement>("#conversation-sidebar :is(input,button):enabled");
+      const last = focusable?.[focusable.length - 1];
+      if (event.shiftKey && event.target === navigationToggle.current) { event.preventDefault(); last?.focus(); }
+      if (!event.shiftKey && event.target === last) { event.preventDefault(); navigationToggle.current?.focus(); }
+    }}
+    onClick={event => { if (drawer && (event.target as Element).closest("[data-navigate]")) close(); }}>
+    <button type="button" ref={navigationToggle} className="sp-mobile-navigation"
+      aria-label={expanded ? "Close navigation" : "Open navigation"} aria-expanded={expanded} aria-controls="conversation-sidebar"
+      onClick={() => compact ? setNavigationOpen(!drawer) : setCollapsed(!collapsed)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d={drawer ? "m6 6 12 12M18 6 6 18" : compact ? "M4 6h16M4 12h16M4 18h16" : "M3 4h18v16H3zM10 4v16"} />
+      </svg>
+    </button>
+    {drawer && <button type="button" tabIndex={-1} className="sp-navigation-backdrop" aria-label="Dismiss navigation" onClick={close} />}
     {children}
     <div
       ref={handle}

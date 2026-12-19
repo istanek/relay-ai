@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSectionDraft } from "./SettingsDrafts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
 import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleGrant, type GoogleService,
   type GoogleWorkspaceSummary } from "@/lib/integrations/googleWorkspaceTypes";
@@ -16,6 +17,7 @@ const serviceChoices: { id: GoogleService; label: string; description: string }[
 const initialAccess = (): AccessDraft => ({ enabledServices: ["gmail", "drive", "calendar"], grants: [] });
 const pending = (status?: string) => ["pending", "exchanging"].includes(status || "");
 const accountAccess = (account: GoogleAccount, bots: BotIdentity[]): AccessDraft => ({ enabledServices: account.enabledServices, grants: account.grants.filter(grant => grant.services.length && bots.some(bot => bot.id === grant.botId)) });
+type AccessSaved = (previousRevision: string, result: AccountsData) => void;
 type Action = (body: Record<string, unknown>, notice?: string) => Promise<ActionResult | null>;
 
 function AccessFields({ value, onChange, bots, id }: { value: AccessDraft; onChange: (value: AccessDraft) => void; bots: BotIdentity[]; id: string }) {
@@ -44,7 +46,8 @@ function AccessFields({ value, onChange, bots, id }: { value: AccessDraft; onCha
   </>;
 }
 
-function AccountCard({ account, bots, busy, signingIn, canConnect, action, connect, revision }: {
+function AccountCard({ account, bots, busy, signingIn, canConnect, action, connect, revision, accessSaved }: {
+  accessSaved: Set<AccessSaved>;
   revision: string; account: GoogleAccount; bots: BotIdentity[]; busy: boolean; signingIn: boolean; canConnect: boolean; action: Action;
   connect: (access: AccessDraft, accountId?: string, revision?: string) => Promise<void>;
 }) {
@@ -58,9 +61,30 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
     // A pristine form still follows refreshed persisted account settings.
     setAccess(current => { if (JSON.stringify(current) !== previous) return current; draftRevision.current = revision; return JSON.parse(savedKey) as AccessDraft; });
   }, [savedKey, revision]);
+  // A single revision covers all accounts. Notify other drafts synchronously between sequential saves,
+  // even when React has not rendered the first response yet. External changes still require a reload.
+  useLayoutEffect(() => {
+    const advance: AccessSaved = (previousRevision, result) => {
+      if (draftRevision.current !== previousRevision) return;
+      const next = result.accounts.find(candidate => candidate.id === account.id);
+      if (next && JSON.stringify(next) === JSON.stringify(account)) draftRevision.current = result.revision;
+    };
+    accessSaved.add(advance);
+    return () => { accessSaved.delete(advance); };
+  }, [accessSaved, account]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const needsConsent = access.enabledServices.some(service => GOOGLE_SERVICE_SCOPES[service].some(scope => !account.grantedScopes.includes(scope)));
   const changed = JSON.stringify(access) !== savedKey;
+  const saveAccess = async () => {
+    if (signingIn || needsConsent) return false;
+    const result = await action({
+      action: "update-access", revision: draftRevision.current, id: account.id, ...access, calendarIds: account.calendarIds
+    }, "Account access saved.");
+    const saved = result?.accounts.find(item => item.id === account.id);
+    if (saved && result) { draftRevision.current = result.revision; setAccess(accountAccess(saved, bots)); }
+    return Boolean(saved);
+  };
+  useSectionDraft("google", "Access for " + account.email, changed, saveAccess);
   return <article className="sp-integration-card sp-account-card" aria-label={`Google account ${account.email}`}>
     <header><div><strong>{account.email}</strong><small>Google Workspace</small></div><span className={`sp-account-status${account.status === "needs_reauth" ? " needs-attention" : ""}`}>{account.status === "connected" ? "Connected" : "Reconnect needed"}</span></header>
     {!savedAccess.grants.length && <p className="sp-account-access-notice" role="status"><strong>No bot can use this account yet.</strong> Select services for at least one bot under Bot access, then click Save access.</p>}
@@ -71,11 +95,7 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
       {needsConsent && <p className="sp-modal-note">Reconnect to allow the additional services selected above.</p>}
       {account.status === "needs_reauth" && <p className="sp-modal-warn">Google access has expired or was revoked. Reconnect this account to continue.</p>}
       <div className="sp-integration-actions">
-        <button type="button" disabled={!changed || needsConsent} onClick={async () => {
-          const result = await action({ action: "update-access", revision: draftRevision.current, id: account.id, ...access, calendarIds: account.calendarIds }, "Account access saved.");
-          const saved = result?.accounts.find(item => item.id === account.id);
-          if (saved) { draftRevision.current = result!.revision; setAccess(accountAccess(saved, bots)); }
-        }}>Save access</button>
+        <button type="button" disabled={!changed || needsConsent} onClick={() => void saveAccess()}>Save access</button>
         <button type="button" disabled={!canConnect || !access.enabledServices.length} onClick={() => void connect(access, account.id, draftRevision.current)}>Reconnect</button>
         <button type="button" disabled={!canConnect || !account.enabledServices.length || account.status !== "connected"} onClick={() => void action({ action: "test-connection", id: account.id })}>Test connection</button>
       </div>
@@ -87,12 +107,12 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
   </article>;
 }
 
-export default function AccountsSettings() {
+function useAccountConnection() {
   const [data, setData] = useState<AccountsData | null>(null);
   const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
   const [clientId, setClientId] = useState(""); const [clientSecret, setClientSecret] = useState(""); const [removeSecret, setRemoveSecret] = useState(false);
-  const [access, setAccess] = useState<AccessDraft>(initialAccess);
   const [authorizationUrl, setAuthorizationUrl] = useState("");
+  const [accessSaved] = useState(() => new Set<AccessSaved>());
   const mounted = useRef(false); const actionController = useRef<AbortController | null>(null); const mutationVersion = useRef(0);
   const signingIn = pending(data?.authorization?.status);
   const refresh = useCallback(async (signal: AbortSignal, initial = false) => {
@@ -126,6 +146,8 @@ export default function AccountsSettings() {
   }, [authorizationId, authorizationStatus, hasAuthorization]);
 
   const action: Action = async (body, successNotice) => {
+    // The ref also covers clicks and sequential saves that happen before the busy state renders.
+    if (actionController.current) return null;
     mutationVersion.current++;
     setBusy(true); setError(""); setNotice("");
     const controller = new AbortController(); actionController.current = controller;
@@ -141,10 +163,16 @@ export default function AccountsSettings() {
       }
       if (!mounted.current || controller.signal.aborted) return null;
       mutationVersion.current++;
+      if (body.action === "update-access" && typeof body.revision === "string") {
+        for (const advance of accessSaved) advance(body.revision, result);
+      }
       setData(result); setNotice(result.warning || (result.testResults ? result.testResults.map((item: NonNullable<ActionResult["testResults"]>[number]) => `${serviceChoices.find(service => service.id === item.service)?.label}: ${item.connected ? "Connected" : item.error || "Check failed"}`).join(" · ") : successNotice || ""));
       return result;
     } catch (error) { if (mounted.current && !controller.signal.aborted) setError((error as Error).message); return null; }
-    finally { if (mounted.current && !controller.signal.aborted) setBusy(false); }
+    finally {
+      actionController.current = null;
+      if (mounted.current && !controller.signal.aborted) setBusy(false);
+    }
   };
   async function connect(selected: AccessDraft, accountId?: string, revision?: string) {
     const result = await action({ action: "connect", ...(revision ? { revision } : {}), services: selected.enabledServices, grants: selected.grants, ...(accountId ? { accountId } : {}) });
@@ -154,15 +182,38 @@ export default function AccountsSettings() {
       setAuthorizationUrl(url.href);
     }
   }
+  return {
+    data, error, notice, busy, clientId, setClientId, clientSecret, setClientSecret, removeSecret, setRemoveSecret,
+    authorizationUrl, signingIn, action, connect, accessSaved
+  };
+}
+
+export default function AccountsSettings() {
+  const {
+    data, error, notice, busy, clientId, setClientId, clientSecret, setClientSecret, removeSecret, setRemoveSecret,
+    authorizationUrl, signingIn, action, connect, accessSaved
+  } = useAccountConnection();
+  const [access, setAccess] = useState<AccessDraft>(initialAccess);
   const configured = Boolean(data?.configuration.clientId);
   const canConnect = configured && Boolean(data?.configuration.secureStorageAvailable);
+  const changedClient = Boolean(data && (data.configuration.clientId !== clientId || clientSecret || removeSecret));
+  async function saveClient() {
+    if (!clientId.trim() || !data?.configuration.secureStorageAvailable || busy || signingIn || data.accounts.length) return false;
+    const saved = await action({
+      action: "save-client", clientId: clientId.trim(), ...(clientSecret ? { clientSecret } : {}), removeClientSecret: removeSecret
+    }, "Google connection setup saved.");
+    if (saved) { setClientSecret(""); setRemoveSecret(false); setClientId(saved.configuration.clientId); }
+    return Boolean(saved);
+  }
+  useSectionDraft("google", "Google connection", changedClient, saveClient);
   return <section className="sp-integration-settings sp-account-settings" aria-label="Google Workspace accounts">
-    <div className="sp-account-intro"><div className="sp-account-symbol" aria-hidden="true">G</div><div><h3>Google Workspace</h3><p className="sp-modal-note">Connect your Gmail, documents and calendar to your agents.</p></div></div>
+    <p className="sp-modal-note">Read mail, documents and events. Choose which services each bot can use.
+      Disconnect here to remove access.</p>
     {error && <p className="sp-modal-warn" role="alert">{error}</p>}
     {notice && <p className="sp-modal-note" role="status">{notice}</p>}
     {!data ? <p className="sp-modal-note">{error ? "Reopen this section to try loading your accounts again." : "Loading Google accounts…"}</p> : <>
-      {!data.configuration.secureStorageAvailable && <p className="sp-modal-warn">Google sign-in requires the Spark desktop app with operating-system secure storage available. Open the desktop app to connect an account.</p>}
-      <details className="sp-help-details sp-account-setup" open={!configured || undefined}>
+      {!data.configuration.secureStorageAvailable && <p className="sp-modal-warn">Google sign-in needs secure storage. Open Relay on a desktop with system key storage enabled.</p>}
+      <details className="sp-help-details sp-account-setup">
         <summary>{configured ? "Google connection setup" : "Set up your Google connection"}</summary>
         <p>Use an OAuth client from your Google Cloud project. Your Google password stays with Google.</p>
         <ol><li>Enable Gmail API, Google Drive API and Google Calendar API in the <a href="https://console.cloud.google.com/apis/library" target="_blank" rel="noreferrer">API library</a> for the services you need.</li>
@@ -173,18 +224,19 @@ export default function AccountsSettings() {
           <label className="sp-agent-field"><span>Desktop OAuth client ID</span><input value={clientId} maxLength={300} autoComplete="off" spellCheck={false} placeholder="…apps.googleusercontent.com" onChange={event => setClientId(event.target.value)} /></label>
           <label className="sp-agent-field"><span>Client secret (if provided by Google)</span><input type="password" autoComplete="new-password" maxLength={2000} value={clientSecret} placeholder={removeSecret ? "Will be removed on save" : data.configuration.clientSecretConfigured ? "Saved · enter to replace" : "Optional"} onChange={event => { setClientSecret(event.target.value); setRemoveSecret(false); }} /></label>
           {data.configuration.clientSecretConfigured && <label className="sp-agent-field"><span>Remove saved client secret</span><input type="checkbox" checked={removeSecret} onChange={event => { setRemoveSecret(event.target.checked); setClientSecret(""); }} /></label>}
-          <button type="button" disabled={!clientId.trim() || !data.configuration.secureStorageAvailable} onClick={async () => { if (await action({ action: "save-client", clientId: clientId.trim(), ...(clientSecret ? { clientSecret } : {}), removeClientSecret: removeSecret }, "Google connection setup saved.")) { setClientSecret(""); setRemoveSecret(false); } }}>Save Google setup</button>
+          <button type="button" disabled={!clientId.trim() || !data.configuration.secureStorageAvailable} onClick={() => void saveClient()}>Save Google setup</button>
         </fieldset>
         {Boolean(data.accounts.length) && <p>Disconnect your Google accounts before changing the OAuth client.</p>}
       </details>
       <p className="sp-modal-note">Access is read-only. Retrieved messages, files and events are included in the conversation and sent to the selected bot’s model service. Credentials are encrypted on this device; disconnecting keeps existing chat history.</p>
       <details className="sp-help-details"><summary>Google data in agent tasks</summary><p>Google conversations skip automatic memory and journal copies, extra review models and history-summary models. Save existing scheduled tasks again after granting Google access so they use this account.</p></details>
-      {signingIn && <div className="sp-account-authorization" role="status"><strong>{data.authorization?.status === "exchanging" ? "Finishing Google sign-in…" : "Complete sign-in in your browser"}</strong><p className="sp-modal-note">Keep Spark open while you choose your account and approve the selected services.</p><div className="sp-integration-actions">{authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">Open Google sign-in</a>}<button type="button" disabled={busy} onClick={() => void action({ action: "cancel-authorization" }, "Google sign-in cancelled.")}>Cancel sign-in</button></div></div>}
+      {signingIn && <div className="sp-account-authorization" role="status"><strong>{data.authorization?.status === "exchanging" ? "Finishing Google sign-in…" : "Complete sign-in in your browser"}</strong><p className="sp-modal-note">Keep Relay open while you choose your account and approve the selected services.</p><div className="sp-integration-actions">{authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">Open Google sign-in</a>}<button type="button" disabled={busy} onClick={() => void action({ action: "cancel-authorization" }, "Google sign-in cancelled.")}>Cancel sign-in</button></div></div>}
       {data.authorization?.status === "error" && <p role="alert" className="sp-modal-warn">{data.authorization.error || "Google sign-in failed. Please try again."}</p>}
       {data.authorization?.status === "expired" && <p className="sp-modal-warn">Google sign-in expired. Start again to connect your account.</p>}
-      {data.accounts.map(account => <AccountCard key={account.id} revision={data.revision} account={account} bots={data.bots} busy={busy} signingIn={signingIn} canConnect={canConnect} action={action} connect={connect} />)}
+      {data.accounts.map(account => <AccountCard key={account.id} revision={data.revision} account={account} bots={data.bots}
+        busy={busy} signingIn={signingIn} canConnect={canConnect} action={action} connect={connect} accessSaved={accessSaved} />)}
       {!data.accounts.length && !signingIn && <div className="sp-account-empty"><strong>No Google account connected</strong><p className="sp-modal-note">{configured ? "Choose services and bot access below, then sign in with Google." : "Save your Google connection setup above to get started."}</p></div>}
-      {!data.accounts.length && !signingIn && <fieldset className="sp-account-editor sp-account-connect" disabled={busy || !canConnect}>
+      {configured && !data.accounts.length && !signingIn && <fieldset className="sp-account-editor sp-account-connect" disabled={busy || !canConnect}>
         <AccessFields value={access} onChange={setAccess} bots={data.bots} id="new-google" />
         {!access.grants.length && <p className="sp-account-access-notice">No bots selected. You can connect now, but no bot will be able to use this account until you select and save its access.</p>}
         <div className="sp-integration-actions"><button type="button" disabled={!access.enabledServices.length} onClick={() => void connect(access)}>Connect Google Workspace</button></div>

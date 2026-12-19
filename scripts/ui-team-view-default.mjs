@@ -6,10 +6,8 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
 
 
 /**
- * The task panel as a user gets it (owner's decision, 2026-12-18): a prompt does not open the Team view. The header's
- * Team button opens it; left open it stays open on Team for the next task, closed it stays closed; the choice at the
- * foot of the Team view, "Open this view when a task starts", brings the earlier behaviour back and is stored.
- * The other desktop checks that look at the panel set that choice for their own profile (SPARK_TEAM_VIEW_ON_TASK).
+ * The owner chose a visible Session on an empty desktop chat and the Team map for every task and saved conversation.
+ * The profile here must exercise the default without an environment override. A manual opt-out must persist too.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-team-view-default.mjs
  */
@@ -47,61 +45,112 @@ try {
     const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
     writeFileSync(join(output, name), Buffer.from(data, "base64"));
   };
+  const session = page.getByRole("complementary", { name: "Session", exact: true });
   const panel = page.locator(".sp-task-panel"), teamButton = page.getByRole("button", { name: "Team", exact: true });
   const teamTab = page.getByRole("tab", { name: "Team", exact: true });
-  const choice = page.getByRole("checkbox", { name: "Open this view when a task starts", exact: true });
+  const choice = page.getByRole("checkbox", { name: "Open Team with chats and new tasks", exact: true });
+  const answer = number => page.locator(".sp-reply").filter({ hasText: `Fixture answer ${number}.` });
+  const map = panel.locator('.sp-team-view[data-graph="true"] .sp-team-map');
+  const closeTeam = async () => {
+    await panel.getByRole("button", { name: "Close task panel", exact: true }).click();
+    await panel.waitFor({ state: "detached" });
+    assert.equal(await teamButton.getAttribute("aria-pressed"), "false");
+  };
+  const fresh = page.getByRole("button", { name: "New chat", exact: true });
+  const setAutomatic = async value => {
+    await choice.setChecked(value);
+    await page.waitForFunction(async on => (await (await fetch("/api/ui-preferences")).json()).preferences.teamViewOnTask === on, value);
+  };
   let sent = 0;
   /** Sends a request and looks at the panel while the task works and after its answer. */
   const task = async (open, why) => {
     sent++;
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(`Request ${sent}: answer in one sentence.`);
     await page.getByRole("button", { name: "Send message", exact: true }).click();
-    await page.getByRole("button", { name: /^Continue with /, exact: false }).click({ timeout: 1500 }).catch(() => {});
+    const stay = page.getByRole("button", { name: /^Stay with / });
+    const working = page.getByRole("button", { name: "Stop agent", exact: true });
+    await stay.or(working).first().waitFor();
+    if (await stay.isVisible()) await stay.click();
+    await working.waitFor();
     await teamButton.waitFor();
-    await page.waitForTimeout(700);
+    assert.equal(await working.isVisible(), true);
     assert.equal(await panel.count(), open ? 1 : 0, `${why} (while the task works)`);
-    await page.getByText(`Fixture answer ${sent}.`, { exact: true }).waitFor();
+    await answer(sent).waitFor();
     await page.waitForTimeout(300);
     assert.equal(await panel.count(), open ? 1 : 0, `${why} (after the answer)`);
+    if (open) {
+      assert.equal(await teamTab.getAttribute("aria-selected"), "true");
+      await map.locator(".sp-team-node").waitFor();
+      assert.equal(await session.count(), 0, "Session and Team share the same side pane");
+    }
   };
 
-  assert.equal((await get("/api/ui-preferences")).preferences.teamViewOnTask, undefined, "the choice is off in a new profile");
-  await task(false, "a prompt does not open the Team view");
-  await capture("closed-after-prompt.png");
+  assert.equal((await get("/api/ui-preferences")).preferences.teamViewOnTask, true);
+  await session.waitFor();
+  await capture("new-session.png");
+  await task(true, "a new profile opens the Team map with the first task");
+  assert.equal(await choice.isChecked(), true);
+  await capture("team-default.png");
+  const id = (await get("/api/conversations")).conversations[0].id;
+  const history = page.locator(`[data-conversation-id="${id}"] > button[data-navigate]`);
+  await closeTeam();
+  await fresh.click(); await session.waitFor();
+  await history.click();
+  await map.waitFor();
+  await answer(1).waitFor();
+  await capture("reopened-chat.png");
+  await closeTeam();
 
-  // The header's Team button opens it, on Team, and the choice at its foot is off.
+  // Agents in the sidebar opens the roster. Team in the header opens the graph for the current run.
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  const roster = page.getByRole("region", { name: "Agents", exact: true });
+  await roster.getByRole("navigation", { name: "Bots", exact: true }).waitFor();
+  assert.equal(await panel.count(), 0);
+  await roster.getByRole("button", { name: "Close team menu", exact: true }).click();
   await teamButton.click();
-  await panel.waitFor();
+  await map.waitFor();
   assert.equal(await teamTab.getAttribute("aria-selected"), "true");
-  await choice.waitFor();
-  assert.equal(await choice.isChecked(), false);
+  await panel.getByRole("button", { name: "Show timeline", exact: true }).click();
+  await panel.getByRole("list", { name: "Activity timeline", exact: true }).getByText("Task owner", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Show map", exact: true }).click();
+  await map.waitFor();
   await capture("opened-by-button.png");
-  // Left open, it stays open on Team for the next task; closed, it stays closed.
-  await task(true, "a panel the user left open stays open");
-  assert.equal(await teamTab.getAttribute("aria-selected"), "true");
-  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
-  await panel.waitFor({ state: "detached" });
-  await task(false, "a panel the user closed stays closed");
 
-  // The choice brings the earlier behaviour back, and is stored.
+  // Opting out preserves both manual choices and applies when returning to the same conversation.
+  await setAutomatic(false);
+  await task(true, "a panel the user left open stays open after opting out");
+  await closeTeam();
+  await task(false, "a closed panel stays closed after opting out");
+  await fresh.click();
+  await history.click();
+  await answer(3).waitFor();
+  assert.equal(await panel.count(), 0, "the saved opt-out also applies to a historical run");
   await teamButton.click();
-  await choice.check();
-  await page.waitForFunction(async () => (await (await fetch("/api/ui-preferences")).json()).preferences.teamViewOnTask === true);
-  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
-  await panel.waitFor({ state: "detached" });
-  await task(true, "with the choice on a prompt opens the Team view");
-  assert.equal(await teamTab.getAttribute("aria-selected"), "true");
+  assert.equal(await choice.isChecked(), false);
+  await setAutomatic(true);
+  await closeTeam();
+  await task(true, "re-enabling automatic opening brings back Team for the next task");
   await capture("choice-on.png");
-  // Turned off again, the next prompt leaves a closed panel closed.
-  await choice.uncheck();
-  await page.waitForFunction(async () => (await (await fetch("/api/ui-preferences")).json()).preferences.teamViewOnTask === undefined);
-  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
+
+  // On a compact display the map must not cover the message field without an explicit request.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+    .find(window => window.webContents.getURL().startsWith("http")).setContentSize(720, 520));
   await panel.waitFor({ state: "detached" });
-  await task(false, "with the choice off again a prompt does not open it");
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await composer.waitFor();
+  await composer.fill("Preserve this unsent draft");
+  await teamButton.click();
+  await map.waitFor();
+  await closeTeam();
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(), "Preserve this unsent draft");
+  assert.equal((await get("/api/ui-preferences")).preferences.teamViewOnTask, true, "closing once cannot reset the saved choice");
 
   assert.equal(requests.length, sent); assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ closedByDefault: true, openedByButton: true, staysAsLeft: true, choiceStored: true, requests: requests.length, errors }, null, 2));
-  console.log("Team view default UI passed: closed after a prompt, opened by the Team button, kept as left, and the stored choice opens it with a task.");
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ sessionOnNewChat: true, openByDefault: true,
+    reopenedWithHistory: true, openedByButton: true, staysAsLeftAfterOptOut: true, choiceStored: true,
+    compactChatKeepsDraft: true, requests: requests.length, errors }, null, 2));
+  console.log("Session opens on new desktop chats. Team opens with tasks and history, supports the timeline and honors opt-out.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close(); temp.cleanup();

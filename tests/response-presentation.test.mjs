@@ -154,6 +154,7 @@ test("a chat being opened shows placeholder lines, not the empty greeting", () =
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /const loadingChat = conversationLoading && Boolean\(activeId\) && visibleTurns\.length === 0;/);
   assert.match(page, /loadingChat \? <div className="sp-transcript-loading" role="status">/);
-  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && \(\s*<div className="sp-intro">/, "no greeting while loading");
-  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && !draft\.trim\(\)[^>]*sp-start-suggestions/, "no start suggestions while loading");
+  // Contextual model setup and recent work replace the old greeting and generic suggestions.
+  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && <ChatStart /, "no model setup while loading");
+  assert.match(page, /!activeId && !loadingChat && !draft && !pending\.length[^>]*<ResumeWork /, "no recent work while loading");
 });

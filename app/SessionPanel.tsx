@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import type { BotIdentity } from "@/lib/team/botTypes";
+import { useEffect, useState, type Dispatch, type ReactNode } from "react";
 import type { PlanStep, ReviewTarget } from "@/lib/types";
+import type { ChatViewAction } from "@/lib/client/chatView";
+import type { TaskPanelState } from "@/lib/client/taskPanelState";
 import type { TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
 import { teamActivityPresentation, teamModelLabel } from "@/lib/client/teamActivityPresentation";
 import { contextUsage, planProgress, sessionFiles, sessionTeam, writingRuns, type SessionChange } from "@/lib/client/sessionPanel";
@@ -9,11 +10,21 @@ import { ICONS } from "@/lib/client/icons";
 import BotAvatar from "./BotAvatar";
 import "./sessionPanel.css";
 
-const READ_EVERY = 2500, PLAN_STEPS = 8, HIDDEN_KEY = "spark-chat.session-panel";
+const READ_EVERY = 2500, PLAN_STEPS = 8;
 const mark = { completed: "✓", in_progress: "→", pending: "○" } as const;
 type RunChanges = { runId: string; author?: string; changes: SessionChange[] };
-/** The choice as last read or made in this window: the panel is mounted anew for each run and must not flash open. */
-let rememberedHidden = false;
+/** Start beside the composer. The chat reducer resets a manual choice on a new chat or task. */
+export function useSessionVisibility(panel: TaskPanelState, dispatch: Dispatch<ChatViewAction>) {
+  const [canSplit, setCanSplit] = useState(false);
+  const panelOpen = panel.open && (canSplit || panel.manual === "panel");
+  const sessionVisible = !panel.open && (panel.manual === "session" || (canSplit && !panel.runId && !panel.pending && !panel.dismissed));
+  const showSession = (show: boolean) => {
+    dispatch({ type: "previewClosed", showSession: show });
+    const selector = show ? '.sp-session [aria-label="Hide session panel"]' : ".rs-session-toggle";
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(selector)?.focus());
+  };
+  return { panelOpen, sessionVisible, showSession, setCanSplit };
+}
 
 /**
  * The activity of a task and the files its runs changed, read while `enabled`: what the Team view and the file review
@@ -86,57 +97,40 @@ function SessionFiles({ runId, changes, onReviewFile }: { runId: string | null; 
 /**
  * What the chat is working with, beside the chat while the task panel is closed: who answers and where, how full the
  * model's window is, the team of the current task, its plan and the files it wrote. It starts nothing and decides nothing.
- * The parent gives it a key per run, so a new task starts from an empty panel. Hidden, it is a narrow strip with the
- * button that brings it back, and reads nothing; the choice is kept on this computer.
+ * The parent gives it a key per run, so a new task starts from an empty panel.
  */
-export default function SessionPanel({ bot, model, connection, folder, pinned, context, plan, runId, running, active,
-  onBrowse, onOpenTeam, onReviewFile }: {
-  bot: BotIdentity; model: string; connection: string; folder: string; pinned: string;
+export default function SessionPanel({ onHide, model, connection, folder, pinned, context, plan, runId, running, active,
+  onBrowse, onOpenTeam, onReviewFile, stopTask }: {
+  stopTask?: ReactNode;
+  onHide: () => void; model: string; connection: string; folder: string; pinned: string;
   context: { estimatedTokens: number; limit: number } | null; plan: PlanStep[]; runId: string | null; running: boolean; active: boolean;
   onBrowse: () => void; onOpenTeam: () => void; onReviewFile: (target: ReviewTarget) => void;
 }) {
-  const [hidden, setHidden] = useState(rememberedHidden);
-  useEffect(() => {
-    try { rememberedHidden = localStorage.getItem(HIDDEN_KEY) === "hidden"; } catch { /* Optional UI preference. */ }
-    setHidden(rememberedHidden);
-  }, []);
-  // Hiding and showing replace the button that was pressed; focus goes to the one that takes its place.
-  const toggle = useRef<HTMLButtonElement>(null);
-  const hide = (value: boolean) => {
-    rememberedHidden = value; setHidden(value); requestAnimationFrame(() => toggle.current?.focus());
-    try { localStorage.setItem(HIDDEN_KEY, value ? "hidden" : "shown"); } catch { /* Optional UI preference. */ }
-  };
-  const { activity, stale, changes } = useSessionReadings(runId, running, active && !hidden);
+  const { activity, stale, changes } = useSessionReadings(runId, running, active);
   const usage = contextUsage(context), progress = planProgress(plan);
   const folderName = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
-  if (hidden) return <aside className="sp-session-rail" aria-label="Session">
-    <button ref={toggle} type="button" aria-label="Show session panel" onClick={() => hide(false)}>
-      <span aria-hidden="true">‹</span></button>
-  </aside>;
   return <aside className="sp-session" aria-label="Session">
-    <header><h2>Session</h2>
-      <button ref={toggle} type="button" aria-label="Hide session panel" onClick={() => hide(true)}>
+    <header><h2>Session</h2>{stopTask}
+      <button type="button" aria-label="Hide session panel" onClick={onHide}>
         <span aria-hidden="true">›</span></button></header>
     <section aria-label="Environment">
       <h3>Environment</h3>
-      <p className="sp-session-line"><BotAvatar bot={bot} /><span>{bot.name}</span></p>
       <p className="sp-session-line"><i aria-hidden="true">◈</i>
         <span>{model || "No model chosen"}{model && connection && <small>{connection}</small>}</span></p>
       <button type="button" className="sp-session-line sp-session-link" aria-label="Show the files of the working folder" onClick={onBrowse}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.folder} /></svg>
-        <span>{folderName || "No working folder"}{folder && <small>{folder}</small>}</span>
+        <span>{folderName || "No working folder"}</span>
       </button>
       {pinned && <p className="sp-session-note">This chat stays in the folder it started in. New chats use {pinned}.</p>}
     </section>
-    <section aria-label="Context">
+    {usage && <section aria-label="Context">
       <h3>Context</h3>
-      {usage ? <>
         <p className="sp-session-line"><span>{usage.label}</span><b>{usage.percent}%</b></p>
         <div className="sp-session-meter" role="img" aria-label={`${usage.percent}% of the model's window used`}>
           <i style={{ width: `${usage.percent}%` }} /></div>
-      </> : <p className="sp-session-muted">Measured with the next request.</p>}
-    </section>
-    <section aria-label="Team"><h3>Team</h3><SessionTeam runId={runId} activity={activity} stale={stale} onOpenTeam={onOpenTeam} /></section>
+    </section>}
+    {runId && <section aria-label="Team"><h3>Team</h3>
+      <SessionTeam runId={runId} activity={activity} stale={stale} onOpenTeam={onOpenTeam} /></section>}
     {progress && <section aria-label="Plan">
       <h3>Plan</h3>
       <p className="sp-session-line"><span>{progress.label}</span></p>
@@ -144,6 +138,7 @@ export default function SessionPanel({ bot, model, connection, folder, pinned, c
         <i aria-hidden="true">{mark[step.status]}</i>{step.step}</li>)}</ol>
       {plan.length > PLAN_STEPS && <p className="sp-session-muted">+{plan.length - PLAN_STEPS} more steps in the chat</p>}
     </section>}
-    <section aria-label="Files"><h3>Files</h3><SessionFiles runId={runId} changes={changes} onReviewFile={onReviewFile} /></section>
+    {changes.some(item => item.changes.length) && <section aria-label="Files"><h3>Files</h3>
+      <SessionFiles runId={runId} changes={changes} onReviewFile={onReviewFile} /></section>}
   </aside>;
 }

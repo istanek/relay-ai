@@ -61,7 +61,7 @@ try {
   await about.getByText(version, { exact: true }).waitFor(); await about.getByText("@Igor Stanek™", { exact: true }).waitFor();
   assert.equal(await about.locator("dd").innerText(), version);
   await capture("about-light.png");
-  await page.getByRole("button", { name: "Bots & tasks transfer", exact: true }).click();
+  await page.getByRole("button", { name: "Import & export", exact: true }).click();
   const exportCard = page.getByRole("region", { name: "Export bots and tasks", exact: true });
   const importCard = page.getByRole("region", { name: "Import bots and tasks", exact: true });
   await importCard.waitFor();
@@ -108,7 +108,7 @@ try {
   const tasks = (await api("/api/tasks")).tasks, copiedTask = tasks.find(task => task.bot_id === copied.id);
   assert.equal(tasks.length, 2); assert.equal(copiedTask.enabled, 0); assert.equal(copiedTask.cron, "0 9 * * 1-5");
   await api("/api/ui-preferences", { theme: "dark" }, "PATCH"); await page.reload(); await openSettings();
-  await page.getByRole("button", { name: "Bots & tasks transfer", exact: true }).click(); await capture("transfer-dark.png");
+  await page.getByRole("button", { name: "Import & export", exact: true }).click(); await capture("transfer-dark.png");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(400, 780)); await page.waitForTimeout(250);
   const assertNoOverflow = async () => {
     const sizes = await page.locator(".sp-bot-transfer").evaluate(element => ({ client: element.clientWidth, scroll: element.scrollWidth, page: document.documentElement.scrollWidth, viewport: window.innerWidth }));
@@ -120,7 +120,9 @@ try {
   await input.setInputFiles({ name: longName, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(incoming)) });
   await page.getByRole("button", { name: "Check compatibility", exact: true }).waitFor(); await assertNoOverflow();
   await picker.scrollIntoViewIfNeeded(); await capture("transfer-mobile-long-file.png");
-  await page.getByRole("button", { name: "About", exact: true }).click(); await about.getByText(version, { exact: true }).waitFor();
+  // The compact section picker replaces the grouped navigation buttons at this width.
+  await page.getByRole("combobox", { name: "Settings section", exact: true }).selectOption({ label: "About" });
+  await about.getByText(version, { exact: true }).waitFor();
   await capture("about-mobile-dark.png");
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ passed: true, version, buildDirectory: buildDirectory(root, ".next-handoff"), nativeControls: true, metadataProvider: "local fixture", inferenceRequests: false, clipboardWritten: false, checks: ["manifest version in About", "native export download", "keyboard file chooser", "invalid JSON recovery", "explicitly confirmed copy import", "imported tasks paused", "400px narrow layout"] }, null, 2));

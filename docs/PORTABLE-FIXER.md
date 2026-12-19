@@ -14,7 +14,7 @@ A Fixer folder is produced in one of two ways:
 
 - **Exported from an installed Relay AI for Windows.** Every Windows release carries the prepared portable
   application in `resources/portable-export/`; `scripts/prepare-portable-export.mjs` builds it while `npm run dist`
-  packages the release. **Settings > Connections > Portable Fixer** copies it to a folder you choose, together with
+  packages the release. **Settings > Import & export > Portable Fixer** copies it to a folder you choose, together with
   one encrypted connection. This is the normal way and is described first.
 - **Built by a developer** with `scripts/portable-fixer.mjs`, from a fresh build and an unpacked release runtime,
   without a connection. See [Build a test folder](#build-a-test-folder).
@@ -24,7 +24,7 @@ The build notes, measured sizes and test runs recorded when the export was built
 
 ## Export the complete app to USB
 
-1. In Relay AI, open **Settings > Connections > Portable Fixer**. Save any pending connection changes first.
+1. In Relay AI, open **Settings > Import & export > Portable Fixer**. Save any pending connection changes first.
 2. Choose a saved connection and model. Enter and confirm an export password.
 3. Choose **Choose folder…** and select the USB drive or another writable folder in the Windows folder picker.
 4. Choose **Export Fixer app** and wait for the completed folder path. Progress is shown while copying; **Cancel
@@ -109,7 +109,7 @@ registration and uninstall retry each file replacement for about 300 ms before r
 
 ## Reuse the NVIDIA Inference key from Relay AI
 
-1. In Relay AI, open **Settings > Connections > Portable Fixer**. Save any pending connection changes first: export
+1. In Relay AI, open **Settings > Import & export > Portable Fixer**. Save any pending connection changes first: export
    uses the last saved configuration.
 2. Select the existing **NVIDIA Inference** connection, then choose **Portable model** from the available models
    reported by that server. **Search models** filters the list without changing your selection. If the endpoint has

@@ -87,12 +87,19 @@ function EarlierAnswer({ part, searchMatch }: { part: PresentedResponse; searchM
   </>;
 }
 
-function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId, promptCost }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string;
+function TurnResponses({ regenerate, parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId, promptCost }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace"> & Partial<Pick<AgentRun, "status" | "ended">>; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string;
   /** The size and wait of the prompt the working round is reading (roundStatus). */
-  promptCost?: ContextInfo["promptCost"] }) {
+  regenerate?: ReactNode; promptCost?: ContextInfo["promptCost"] }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [earlierStepsOpen, setEarlierStepsOpen] = useState(false);
   const runId = run?.id, workspace = run?.workspace;
+  const lastAuthor = new Map<string, string>();
+  let previous: string | undefined;
+  for (const part of parts) {
+    if (!part.content.trim()) continue;
+    if (previous !== part.bot.id) lastAuthor.set(part.id, part.bot.name);
+    previous = part.bot.id;
+  }
   const artifactContext = useMemo(() => runId && workspace ? { id: runId, workspace } : undefined, [runId, workspace]);
   // Live prose stays on screen in order; older tool rows fold without discarding
   // their rounds. Finished: the answer, with the rest in history.
@@ -125,10 +132,21 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
             <div className="sp-reply" lang={replyLanguage(part.content)}><ResponseText content={part.content} /></div>
           </details>
         : part.content.trim() && <>
-        <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>{roundStatus(part, promptCost)}</small>}</div>
+        {(done || lastAuthor.has(part.id) || part.id === activeMessageId) && <div className="sp-author">
+          <strong>{part.bot.name}</strong>
+          {done && part.id === answerId && run?.status === "completed" && !!run.ended &&
+            <time className="rs-completed" dateTime={new Date(run.ended).toISOString()}>
+              {new Date(run.ended).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+            </time>}
+          {!done && part.id === activeMessageId && <small>{roundStatus(part, promptCost)}</small>}
+        </div>}
         {part.revisionLabel && <p className={styles.revision} data-review-revision-label role="note"><strong>{part.revisionLabel}</strong></p>}
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`} lang={replyLanguage(part.content)}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
-        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} /></div>
+        <div className="sp-message-actions">
+          <CopyCodeButton content={part.content} label="Copy response" iconOnly />
+          <SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} />
+          {part.id === answerId && regenerate}
+        </div>
         {/* Non-Jev verification notes retain their existing presentation. */}
         {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}

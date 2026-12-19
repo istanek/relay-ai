@@ -38,7 +38,9 @@ const resize = async (width, height) => {
 const slug = label => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Where the shell's parts sit (relative to the card) and what keeps the footer or a section out of reach.
 const measure = () => page.evaluate(() => {
-  const view = document.querySelector(".sp-settings-view"), card = view.querySelector(".sp-settings-card"), list = card.querySelector(".sp-settings-tabs");
+  const view = document.querySelector(".sp-settings-view"), card = view.querySelector(".sp-settings-card");
+  const chooser = card.querySelector("select[aria-label='Settings section']");
+  const list = chooser.getClientRects().length ? chooser : card.querySelector(".relay-nav-list");
   // The card's own footer (sections can hold footers of their own); an earlier build, measured for a baseline, kept it in the content.
   const footer = card.querySelector(":scope > footer, :scope > .sp-settings-content > footer"), body = card.querySelector(".sp-settings-body") ?? card.querySelector(".sp-settings-content > p:last-of-type");
   const found = [];
@@ -49,7 +51,7 @@ const measure = () => page.evaluate(() => {
   const listScroll = list.scrollTop; list.scrollTop = 0;
   const origin = card.getBoundingClientRect(), round = value => Math.round(value * 2) / 2;
   const rect = node => { if (!node) return null; const r = node.getBoundingClientRect(); return [r.left - origin.left, r.top - origin.top, r.width, r.height].map(round); };
-  const sections = [...list.querySelectorAll("button")], actions = [...footer.querySelectorAll("button")];
+  const sections = list === chooser ? [chooser] : [...list.querySelectorAll("button")], actions = [...footer.querySelectorAll("button")];
   const shape = { card: [origin.left, origin.top, origin.width, origin.height].map(round), list: rect(list), scrollbar: round(list.offsetWidth - list.clientWidth), sections: sections.map(rect),
     title: rect(card.querySelector(".sp-settings-content > header h2")), close: rect(card.querySelector(".sp-settings-content > header button")),
     body: rect(body), footer: rect(footer), note: rect(footer.querySelector("span")), actions: actions.map(rect) };
@@ -72,7 +74,7 @@ const measure = () => page.evaluate(() => {
 });
 // Each section focused as from the keyboard, which scrolls the list just enough: no scrolling box may cut its ring.
 const listRings = () => page.evaluate(() => {
-  const list = document.querySelector(".sp-settings-card > .sp-settings-tabs"), cut = [];
+  const list = document.querySelector(".sp-settings-card .relay-nav-list"), cut = [];
   for (const node of list.querySelectorAll("button")) {
     node.focus();
     const style = getComputedStyle(node);
@@ -119,15 +121,18 @@ try {
   const settings = page.getByRole("region", { name: "Settings", exact: true }), list = settings.getByRole("navigation", { name: "Settings sections", exact: true });
   const footer = settings.locator(".sp-settings-card > footer");
   await settings.locator("fieldset.sp-settings-body").waitFor();
-  const labels = await list.getByRole("button").allInnerTexts();
-  assert.equal(labels.length, 14, "14 sections");
+  const chooser = list.getByRole("combobox", { name: "Settings section", exact: true });
+  const labels = await list.locator(".relay-nav-list button").allInnerTexts();
+  assert.equal(labels.length, 17, "All 17 sections are present in the grouped navigation");
+  assert.deepEqual(await list.locator("select option").allTextContents(), labels, "The compact section picker reaches the same pages");
   const smallest = {};
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     for (const [width, height] of theme === "light" ? [...wide, ...lightOnly] : wide) {
       await resize(width, height);
       for (const label of labels) {
-        await list.getByRole("button", { name: label, exact: true }).click();
+        if (width <= 860) await chooser.selectOption({ label });
+        else await list.getByRole("button", { name: label, exact: true }).click();
         await settings.getByRole("heading", { name: label, level: 2, exact: true }).waitFor();
         // Sections that read their data show it before the capture (bounded: a slow route is not this check's subject).
         await page.waitForFunction(() => !/Loading|Checking the local server/.test(document.querySelector(".sp-settings-content")?.innerText ?? ""), null, { timeout: 3000 }).catch(() => {});
@@ -136,7 +141,7 @@ try {
         smallest[`${width}x${height}`] = Math.min(smallest[`${width}x${height}`] ?? Infinity, result.visible);
         await capture(`${slug(label)}-${theme}-${width}x${height}.png`);
       }
-      if (theme === "light" && width > 820) {
+      if (theme === "light" && width > 860) {
         await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
         for (const message of await listRings()) problems.push({ key: `${theme} ${width}x${height} focus`, message });
       }
@@ -144,7 +149,7 @@ try {
   }
   console.log(`Sections: ${labels.length} in ${Object.keys(geometry).length} layouts measured; the content shows at least ${Object.entries(smallest).map(([size, px]) => `${px} px at ${size}`).join(", ")}.`);
 
-  // The mouse reaches the footer in the smallest wide window: Done closes Settings, Save settings saves and closes it.
+  // The mouse reaches the footer in the smallest wide window: Save settings keeps the current editor open and Done closes it.
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await resize(1024, 600);
   await list.getByRole("button", { name: "Local models", exact: true }).click();
@@ -153,9 +158,16 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.locator("fieldset.sp-settings-body").waitFor();
   assert.equal(await settings.getByRole("heading", { level: 2 }).innerText(), "Connections");
+  await settings.getByRole("region", { name: "Fixture provider", exact: true }).locator(".sp-connection-heading").click();
+  await settings.getByRole("textbox", { name: "Name", exact: true }).fill("Updated fixture");
   const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await mouseClick(footer.getByRole("button", { name: "Save settings", exact: true }));
-  assert.equal((await saved).status(), 200); await settings.waitFor({ state: "detached" });
+  assert.equal((await saved).status(), 200);
+  const done = footer.getByRole("button", { name: "Done", exact: true });
+  await done.waitFor();
+  await settings.getByRole("region", { name: "Updated fixture", exact: true }).waitFor();
+  await mouseClick(done);
+  await settings.waitFor({ state: "detached" });
   console.log("Mouse: Done on Local models and Save settings on Connections at 1024x600 passed.");
 
   writeFileSync(join(output, "geometry.json"), JSON.stringify({ geometry, problems }, null, 1));

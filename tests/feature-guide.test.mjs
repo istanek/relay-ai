@@ -59,8 +59,14 @@ test("the controls the guide sends you to exist", () => {
     assert.ok(guide.includes(`**${label}**`), label);
     assert.ok(source("extensions/relay-tab/popup.html").includes(label), label);
   }
-  assert.ok(guide.includes("**Export chat**") && source("app/page.tsx").includes('label="Export chat"'));
-  assert.ok(source("app/ToolApproval.tsx").includes("The Approvals switch under the message box, or Settings &rarr; Agent &rarr; Approvals, changes it back."));
+  // Chat options now hold export at all widths, with the destination visible.
+  assert.ok(guide.includes("**Chat options → Export chat to Obsidian**"));
+  assert.ok(source("app/ChatStart.tsx").includes('label="Export chat to Obsidian"'));
+  for (const label of ["Change approvals for all agents…", "Switch to Auto…", "Approve and enable Auto for all"]) {
+    assert.ok(guide.includes(`**${label}**`), label);
+    assert.ok(source("app/ToolApproval.tsx").includes(label), label);
+  }
+  assert.ok(guide.includes("**Approvals: auto** inside the message box to switch back to Ask"));
 });
 
 test("the bundled guide carries the parts a user is looking for", () => {

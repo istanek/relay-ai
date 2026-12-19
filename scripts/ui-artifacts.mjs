@@ -93,18 +93,22 @@ try {
   await start();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
+  // MCP now has its own section. Scope every operation to the isolated fixture server.
+  await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
   await settings.getByRole("button", { name: "Add MCP server", exact: true }).click();
   await settings.getByLabel("Server name", { exact: true }).fill("Local test tools");
   await settings.getByLabel("Transport", { exact: true }).selectOption("stdio");
   await settings.getByLabel("Executable", { exact: true }).fill("node");
   await settings.getByLabel("Arguments (JSON array)", { exact: true }).fill(JSON.stringify([join(root, "tests/fixtures/mcp-server.mjs")]));
   await settings.getByRole("button", { name: "Save server", exact: true }).click();
-  await settings.getByRole("button", { name: "Connect / refresh tools", exact: true }).click();
+  const mcp = settings.getByRole("article").filter({ has: page.getByText("Local test tools", { exact: true }) });
+  await mcp.getByRole("button", { name: "Connect / refresh tools", exact: true }).click();
   await settings.getByText("Connected: echo", { exact: true }).waitFor();
   await shot("mcp-settings.png");
   console.log("MCP settings and actual stdio connection passed.");
-  await settings.getByRole("button", { name: "Remove", exact: true }).click(); // closes fixture child before the server exits
+  await mcp.getByRole("button", { name: "Remove", exact: true }).click();
+  await mcp.getByRole("button", { name: "Remove server", exact: true }).click();
+  await mcp.waitFor({ state: "detached" });
   await settings.getByRole("button", { name: "Skills", exact: true }).click();
   await settings.getByRole("button", { name: "Add a skill", exact: true }).click();
   await settings.getByRole("button", { name: "Paste SKILL.md", exact: true }).click();
@@ -175,6 +179,8 @@ try {
   assert.equal(await settings.getByLabel("Coding approvals").count(), 0);
   await shot("agent-settings.png");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  await settings.getByText("Settings saved.", { exact: true }).waitFor();
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   await settings.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Approvals: auto", exact: true }).click();
   await page.getByRole("button", { name: "Approvals: ask", exact: true }).waitFor();
@@ -189,10 +195,12 @@ try {
   await input.fill("Create notes.md, index.html and an image.");
   await page.getByRole("button", { name: "Send message" }).click();
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
-  // 2026-11-12: since the tabbed task panel (7b33bb2 of 2026-10-30, docs/TEAM-ACTIVITY-PANEL.md) a task opens the panel on
-  // Team, and an automatic preview is stored for its tab without switching to it. The code being generated is one tab
-  // away: Code & files is marked as having content, and shows it when chosen.
-  const filesTab = page.getByRole("tab", { name: "Code & files" });
+  // The Files tab marks the cached preview without interrupting the owner's default Team map.
+  const filesTab = page.getByRole("tab", { name: /^Files\b/ });
+  const fileMenu = panel.locator("details.sp-reader-actions");
+  const openUtilities = async () => {
+    if (!await fileMenu.evaluate(node => node.open)) await fileMenu.getByLabel("More file actions", { exact: true }).click();
+  };
   await filesTab.locator('[aria-label="Content available"]').waitFor();
   assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true", "a task opens its panel on Team");
   await filesTab.click();
@@ -200,38 +208,39 @@ try {
   assert.match(await panel.locator(".sp-review-source").textContent(), /# Project notes/);
   assert.equal(existsSync(join(temp.path, "notes.md")), false);
   await shot("live-code-generation.png"); releaseCode();
-  let approval = page.getByRole("region", { name: "Approval required" });
-  await approval.getByText("notes.md", { exact: true }).waitFor();
+  const approval = page.getByRole("region", { name: "Approval required" });
+  await approval.locator("header").getByText("notes.md", { exact: true }).waitFor();
   const activeChat = (await (await sessionFetch(env, url + "/api/conversations")).json()).conversations.find(chat => chat.running);
   assert.ok(activeChat);
   await shot("coding-approval-action.png");
   // Review survives switching chats; detaching the UI does not approve the action.
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.locator(`[data-conversation-id="${activeChat.id}"] .sp-rail-item`).click();
-  await approval.getByText("notes.md", { exact: true }).waitFor();
+  await approval.locator("header").getByText("notes.md", { exact: true }).waitFor();
   await approval.getByRole("button", { name: "Approve once" }).click();
-  await approval.getByText("index.html", { exact: true }).waitFor();
+  await approval.locator("header").getByText("index.html", { exact: true }).waitFor();
   await approval.getByRole("button", { name: "Approve once" }).click();
   await page.locator(".sp-team-node .sp-team-status").filter({ hasText: "Generating an image" }).waitFor();
-  await page.locator(".sp-receipt summary").click();
+  await page.locator(".sp-receipt > summary").click();
   const toolHistory = page.getByRole("list", { name: "Tool history", exact: true });
   await toolHistory.getByText("Generating an image", { exact: true }).waitFor();
   assert.ok(await toolHistory.locator("li").count() >= 3);
   await shot("run-details-live.png");
   releaseImage();
-  // 2026-11-12: the generated image is still previewed automatically, but not where this used to look for it. The panel
-  // is on Team (the chat was reopened above, and a preview does not switch tabs), and at the run's end a verified HTML
-  // deliverable is what the run shows: "the website wins over its supporting image" (artifactFromRun in
-  // lib/client/chatTurns.ts since be2471a of 2026-10-22, tests/website-delivery.test.mjs). So the image is read in
-  // Code & files while the run still works, its last answer held back; then the run ends and index.html takes its place.
+  // The generated image appears first in Files. A verified HTML deliverable takes its place at completion.
+  // The answer now leads with the website and keeps the supporting notes under the remaining files.
   await filesTab.click();
   await panel.locator(".sp-image-preview img").waitFor();
   assert.equal(await panel.locator(".sp-image-preview img").evaluate(img => img.complete && img.naturalWidth > 0), true);
   releaseAnswer();
-  await page.getByRole("button", { name: "Review notes.md", exact: true }).waitFor();
+  const outputs = page.locator(".sp-result-files").last();
+  await outputs.getByRole("button", { name: "Review index.html", exact: true }).waitFor();
+  await outputs.locator("summary").filter({ hasText: /^\d+ more files?$/ }).click();
+  const notesButton = outputs.getByRole("button", { name: "Review notes.md", exact: true });
+  await notesButton.waitFor();
   await panel.locator("h2", { hasText: "index.html" }).waitFor();
   await input.fill("Unsent artifact draft");
-  await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
+  await notesButton.click();
   await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   await panel.getByRole("button", { name: "Edit file", exact: true }).click();
@@ -253,6 +262,7 @@ try {
   await panel.getByRole("button", { name: "Cancel edit", exact: true }).click();
   await panel.getByRole("button", { name: "Discard edits", exact: true }).click();
   writeFileSync(join(temp.path, "notes.md"), markdown);
+  await openUtilities();
   await panel.getByRole("button", { name: "Refresh code file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   assert.equal(await panel.locator("table").count(), 1);
@@ -267,14 +277,17 @@ try {
     assert.ok(existsSync(join(vault, ...path.split("/"))), `${path} is in the vault`);
     return path;
   };
+  await openUtilities();
   await panel.getByRole("button", { name: "Export to Obsidian", exact: true }).click();
   await savedNote(panel, "Markdowns");
-  await page.getByRole("button", { name: "Export chat", exact: true }).click();
-  const chatExport = page.locator(".sp-topbar .sp-export-result");
-  await chatExport.getByRole("status").click();
-  await savedNote(chatExport, "Chats");
+  // Export moved to Chat options alongside the session controls. The saved path appears directly in that menu.
+  const options = page.locator(".sp-topbar .rs-options");
+  await options.getByLabel("Chat options", { exact: true }).click();
+  await options.getByRole("button", { name: "Export chat to Obsidian", exact: true }).click();
+  await savedNote(options, "Chats");
+  await options.locator("summary").press("Escape");
   const reportButton = page.getByRole("button", { name: "Export report to Obsidian", exact: true });
-  if (!await reportButton.isVisible()) await page.locator(".sp-receipt summary").click();
+  if (!await reportButton.isVisible()) await page.locator(".sp-receipt > summary").click();
   await reportButton.click(); await savedNote(page.locator(".sp-receipt"), "Reports");
   console.log("Obsidian Markdown, chat and report exports passed.");
   assert.equal(await page.evaluate(() => window.previewExecuted), undefined);
@@ -285,11 +298,12 @@ try {
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   let opened = null;
   await page.route("**/api/artifacts", async route => { opened = route.request().postDataJSON(); await route.fulfill({ json: { opened: true } }); });
-  await page.getByRole("button", { name: "Open index.html in default app", exact: true }).click();
+  await outputs.getByRole("button", { name: "Open index.html in default app", exact: true }).click();
   assert.equal(opened.file, "index.html"); assert.ok(opened.runId); assert.equal(opened.root, temp.path);
   assert.equal(await input.inputValue(), "Unsent artifact draft");
-  await page.getByRole("button", { name: "Review index.html", exact: true }).click();
+  await outputs.getByRole("button", { name: "Review index.html", exact: true }).click();
   await panel.getByRole("button", { name: "Current file", exact: true }).click();
+  await openUtilities();
   await panel.getByRole("button", { name: "Open index.html in default app" }).waitFor();
   await page.getByRole("button", { name: "Close task panel" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -307,10 +321,11 @@ try {
   });
   await settings.getByRole("button", { name: "Local models", exact: true }).click();
   const offlineRow=settings.getByRole("list",{name:"Downloaded models"}).locator("li").filter({hasText:"nvidia/example-NVFP4"});
-  await offlineRow.locator("small").filter({hasText:/Safetensors.*NVFP4/}).waitFor();
   assert.equal(await offlineRow.getByRole("button",{name:"Load",exact:true}).count(),0);
   await offlineRow.getByText("Needs a separate server",{exact:true}).waitFor();
+  // Hardware and format metadata moved into the installed model's Details panel.
   await offlineRow.getByRole("button",{name:/^Details for/}).click();
+  await offlineRow.locator(".sp-lm-row-details p").filter({hasText:/Safetensors.*NVFP4/}).waitFor();
   await offlineRow.getByText(/managed llama.cpp server loads GGUF only/).waitFor();
   await offlineRow.scrollIntoViewIfNeeded();await shot("offline-safetensors-visible.png");
   await settings.getByRole("button",{name:"Delete nvidia/example-NVFP4 from library",exact:true}).click();
@@ -341,7 +356,7 @@ try {
     assert.equal(q.get("format"), "gguf"); return route.fulfill({ json: { models: [{id:"unsloth/example",downloads:1000,gated:false}] } });
   });
   await settings.getByRole("textbox", { name: "Search Hugging Face" }).fill("example");
-  await settings.getByRole("button", { name: "Search", exact: true }).click();
+  await settings.locator(".sp-library-search").getByRole("button", { name: "Search", exact: true }).click();
   await settings.getByRole("button", { name: /unsloth\/example/ }).click();
   await settings.getByLabel("GGUF file").selectOption("example-Q4.gguf");
   await settings.getByText("May fit, with limitations", {exact:true}).waitFor();
@@ -370,7 +385,7 @@ try {
   await settings.getByRole("button", { name: "Dark", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await settings.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
+  await notesButton.click();
   await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   await shot("markdown-preview-dark.png");

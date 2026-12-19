@@ -34,6 +34,16 @@ function identity(snapshot: string | null, fallback: string): BotIdentity {
 const delegatedRole = (row: Row) => row.coding ? "Implementation" : row.work === "files" ? "Specialist" : "Consultation";
 const WAITING_DETAIL = "A teammate that runs commands has the working folder to itself. "
   + "This one starts when the teammates it waits for have finished.";
+
+/** Some older runs have only an actor change. The run's start is not the time it changed hands. */
+function transferTime(runId: string, from: string, to: string): number | undefined {
+  const event = db().prepare(`SELECT e.created FROM task_attempts a JOIN task_events e ON e.task_id=a.task_id AND e.run_id=a.run_id
+    WHERE a.run_id=? AND e.type='task_owner_transferred' AND json_valid(e.payload)
+      AND json_extract(e.payload,'$.fromBotId')=? AND json_extract(e.payload,'$.toBotId')=?
+    ORDER BY e.sequence DESC LIMIT 1`).get(runId, from, to) as { created: number } | undefined;
+  return event?.created;
+}
+
 /** Read the current attempt and its actual descendants. No fabricated planned workers or inferred context edges. */
 export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActivitySnapshot | null {
   const store = db();
@@ -80,19 +90,26 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
         : row.status !== "running" ? "See the chat for the recorded result and verification." : row.cancel_requested ? "Stop was accepted. No further agent work will start; local resources are being released." : row.approval ? "Review the pending action in the chat."
         : waiting ? WAITING_DETAIL : working ? "Coordinating the assigned work and collecting results." : reviewing ? row.step_label || "Reviewing the returned results and task checks."
         : row.step_label || (row.phase === "model_wait" ? "The model is processing the request." : "Working on this task."),
-      ...(original.id !== bot.id ? { detail: `Task transferred from ${original.name}. ${status}.` } : {}),
+      ...(original.id !== bot.id ? {
+        transferredFrom: original, transferredAt: transferTime(row.id, original.id, bot.id),
+        detail: `Task transferred from ${original.name}. ${status}.`,
+      } : {}),
       started: row.started, ended: row.ended, lastSignal: row.last_signal, lastEvidence: row.last_evidence,
       ...(row.model ? { model: row.model } : {}), ...(row.endpoint ? { connection: connection(row.endpoint) } : {}),
       ...(row.id === runId ? {} : row.coding ? { work: "code" as const } : WORK.includes(row.work ?? "") ? { work: row.work as TeamActivityWork } : {}) };
   });
-  for (const row of family) if (row.parent_id && nodes.some(node => node.id === row.parent_id)) edges.push({ id: `assigned:${row.id}`, from: row.parent_id, to: row.id, kind: "assignment", label: "Assigned task" });
+  for (const row of family) if (row.parent_id && nodes.some(node => node.id === row.parent_id)) {
+    edges.push({ id: `assigned:${row.id}`, from: row.parent_id, to: row.id, kind: "assignment", label: "Assigned task",
+      signals: [{ id: row.id, at: row.started }] });
+  }
   const ids = family.map(row => row.id);
   const sources = store.prepare(`SELECT e.*,m.conversation_id AS message_conversation,m.bot_snapshot AS message_bot,
     r.conversation_id AS run_conversation,r.bot_snapshot AS run_bot,c.bot_id,c.title
     FROM run_context_events e LEFT JOIN messages m ON m.id=e.source_message_id LEFT JOIN runs r ON r.id=e.source_run_id
     JOIN conversations c ON c.id=coalesce(m.conversation_id,r.conversation_id)
     WHERE e.run_id IN (${ids.map(() => "?").join(",")}) ORDER BY e.created DESC,e.delivery_id,e.source_key LIMIT 65`).all(...ids) as {
-      run_id: string; source_run_id: string | null; source_message_id: string | null; kind: string; message_conversation: string | null; run_conversation: string | null; message_bot: string | null; run_bot: string | null; bot_id: string; title: string;
+      run_id: string; delivery_id: string; created: number; source_run_id: string | null; source_message_id: string | null; kind: string;
+      message_conversation: string | null; run_conversation: string | null; message_bot: string | null; run_bot: string | null; bot_id: string; title: string;
     }[];
   for (const source of sources.slice(0, 64)) {
     const bot = identity(source.message_bot || source.run_bot, source.bot_id);
@@ -105,10 +122,16 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
         detail: "This teammate's notes, sources or answer were shown on the team board. This does not start it again or confirm that the reader used them." }
         : { role: conversationId === root.conversation_id ? "Earlier in this chat" : "From another chat", status: "Context retrieved",
           detail: "An excerpt from this chat was delivered by session search. This does not start the source agent or confirm that the recipient used it." }) });
+    if (id === source.run_id) continue;
     const key = `${id}:${source.run_id}:${board ? "board" : source.kind}`;
-    if (id !== source.run_id && !edges.some(edge => edge.id === key)) edges.push({ id: key, from: id, to: source.run_id, kind: "context",
+    const existing = edges.find(edge => edge.id === key);
+    const signal = { id: source.delivery_id, at: source.created };
+    // One session search can deliver several excerpts from the same source in a single message.
+    if (!existing) edges.push({ id: key, from: id, to: source.run_id, kind: "context", signals: [signal],
       label: board ? "Notes read" : source.kind === "result" ? "Result delivered" : "Context retrieved" });
+    else if (!existing.signals?.some(item => item.id === signal.id)) existing.signals?.push(signal);
   }
+  for (const edge of edges) edge.signals?.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   return { runId, title: root.title, running: activity.running, checkedAt: now, started: root.started, ended: activity.running ? null : root.ended,
     phase: activity.phase, phaseStatus: activity.phaseStatus, activity, nodes, edges, limited: activity.totalRuns > 64 || sources.length > 64 };
 }

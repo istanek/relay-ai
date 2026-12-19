@@ -6,7 +6,23 @@ import { STAGE_LABELS } from "@/lib/tools/toolMetadata";
 import { canAllowForTask, canStopAskingForApproval, commandDownloads } from "@/lib/tools/toolApprovalPolicy";
 import BotAvatar from "./BotAvatar";
 
-export default function ToolApproval({ conversationId, runId }: { conversationId: string; runId: string }) {
+function AutoDecision({ confirm, busy }: { confirm: () => void; busy: boolean }) {
+  const [confirming, setConfirming] = useState(false);
+  return <details onToggle={event => { if (!event.currentTarget.open) setConfirming(false); }}>
+    <summary>Change approvals for all agents…</summary>
+    <p>Auto lets every agent write files and run commands until you switch back to Ask.
+      Risky actions, repairs and some actions after reading outside content still require approval.</p>
+    {confirming ? <div role="group" aria-label="Confirm Auto for all agents">
+      <strong>Approve this action and switch all agents to Auto?</strong>
+      <button type="button" disabled={busy} onClick={() => setConfirming(false)}>Keep asking</button>
+      <button type="button" disabled={busy} onClick={confirm}>Approve and enable Auto for all</button>
+    </div> : <button type="button" disabled={busy} onClick={() => setConfirming(true)}>Switch to Auto…</button>}
+  </details>;
+}
+
+export default function ToolApproval({ conversationId, runId, botName, onStop, stopping }: {
+  conversationId: string; runId: string; botName: string; onStop: () => void; stopping: boolean;
+}) {
   const [request, setRequest] = useState<ToolApprovalRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -27,13 +43,14 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     return () => { controller.abort(); clearTimeout(timer); };
   }, [conversationId, runId]);
   const decide = async (approved: boolean, stopAsking = false, forTask = false, allowCommands: string[] = []) => {
-    if (!request || busy) return;
+    if (!request || busy || stopping) return;
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: request.id, runId: request.runId, approved, ...(stopAsking ? { stopAsking: true } : {}), ...(forTask ? { forTask: true } : {}),
           ...(allowCommands.length ? { allowCommands } : {}) }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save this decision.");
+      if (stopAsking) window.dispatchEvent(new Event("relay:approvals"));
       setRequest(current => current?.id === request.id ? null : current);
     } catch (caught) { setError((caught as Error).message); }
     finally { setBusy(false); }
@@ -59,9 +76,15 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
     commands: on ? skipped.filter(item => item !== command) : [...skipped, command] });
   const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk || request.requiredReason ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
-  return <section className="sp-tool-approval" aria-label="Approval required">
+  const actor = browser?.bot.name || schedule?.requestedBy.name || handoff?.from.name ||
+    (request.parentRunId ? request.teammate ? "Teammate" : "Coding worker" : botName);
+  const target = site || request.args.path || request.args.file_path || request.args.command;
+  return <section key={request.id} className="sp-tool-approval" aria-label="Approval required">
     {/* Announced when it appears: a run waiting for you is not something to find by tabbing (audit 2026-10-21). */}
-    <header role="alert"><strong>{title}</strong><span>{subtitle}</span></header>
+    <header role="alert"><strong>{title}</strong><span>{actor} · {subtitle}</span>
+      {typeof target === "string" && target && <code dir="auto">{target}</code>}
+    </header>
+    <div className="rs-decision" tabIndex={0} role="region" aria-label="Review this action">
     {request.parentRunId && <p className="sp-modal-note">{request.teammate ? "A teammate working on this task" : "The coding worker"} is requesting this action. Your decision applies to its exact command and files.</p>}
     {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
     : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}{schedule.sameChat && " · in this chat"}</p></div></div>
@@ -81,25 +104,28 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
         </label>)}
       </fieldset>}</>
     : browser ? <><p>{browser.bot.name} {browserDone(browser)}. The page now wants to send {browserSends(browser)} to <strong>{site}</strong> (external site).</p>
-      <p role="note"><strong>Why this pauses:</strong> {browser.reason}</p>
+      <p role="note"><strong>Why this pauses</strong> {browser.reason}</p>
       <small>Page: {browser.page} · Request: {browser.request.method} {browser.request.target}{(browser.request.count ?? 1) > 1 && ` · ${browser.request.count} requests${browser.request.differ ? " with different contents" : ", all the same"}`}</small>
       {browser.text !== undefined && <details open key={request.id}><summary>Text typed</summary><div className="sp-approval-arguments"><pre>{browser.text}</pre></div></details>}
       <p>Nothing has been sent yet. {(browser.request.count ?? 1) > 1 ? "One answer covers all of them: declining cancels them and the agent continues without them." : "Declining cancels this request and the agent continues without it."} The browser has no accounts or saved sign-ins.</p></>
-    : <><p>The agent is waiting. Review this action before it runs.</p>
-    {request.requiredReason && <p role="note"><strong>Why this pauses:</strong> {request.requiredReason}</p>}
-    {request.risk && <p role="note"><strong>Why this pauses:</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
+    : <>
+    {request.requiredReason && <p role="note"><strong>Why this pauses</strong> {request.requiredReason}</p>}
+    {request.risk && <p role="note"><strong>Why this pauses</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
+    {canAllow && <details><summary>Allow this command for future runs of this task…</summary>
+      <p>{allowNote(request)}</p>
+      <button type="button" disabled={busy} onClick={() => void decide(true, false, true)}>Approve and allow for this task</button>
+    </details>}
+    {canStopAsking && <AutoDecision confirm={() => void decide(true, true)} busy={busy || stopping} />}
+    {offered.length > 0 && <button type="button" disabled={busy || !chosen.length} onClick={() => void decide(true, false, false, chosen)}>
+      {`Create task and allow ${chosen.length} command${chosen.length === 1 ? "" : "s"}`}</button>}
+    </div>
     {error && <p role="alert">{error}</p>}
-    {canStopAsking && <p className="sp-modal-note">Auto approval runs file writes, edits and commands directly. A command that reaches beyond the workspace still pauses. The Approvals switch under the message box, or Settings &rarr; Agent &rarr; Approvals, changes it back.</p>}
-    {canAllow && <p className="sp-modal-note">{allowNote(request)}</p>}
-    <footer><button type="button" disabled={busy} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
-      {canStopAsking && <button type="button" disabled={busy} onClick={() => void decide(true, true)}>Approve and stop asking</button>}
-      {canAllow && <button type="button" disabled={busy} onClick={() => void decide(true, false, true)}>Approve and allow for this task</button>}
-      {offered.length > 0 && <button type="button" disabled={busy || !chosen.length} onClick={() => void decide(true, false, false, chosen)}>
-        {`Create task and allow ${chosen.length} command${chosen.length === 1 ? "" : "s"}`}</button>}
-      <button type="button" className="sp-approve-once" disabled={busy} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
+    <footer><button type="button" disabled={busy || stopping} onClick={onStop}>{stopping ? "Stopping…" : "Stop task"}</button>
+      <button type="button" disabled={busy || stopping} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
+      <button type="button" className="sp-approve-once" disabled={busy || stopping} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
   </section>;
 }
 

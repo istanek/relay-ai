@@ -7,15 +7,16 @@ import "./sessionPanel.css";
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /**
- * The working folder, under the message box: one button with the folder's name, which opens a menu. The menu shows
+ * The working folder, in the chat header: one button with the folder's name, which opens a menu. The menu shows
  * the folder's whole path, opens its files, and chooses another folder, from the ones recent tasks worked in or
  * anywhere on the computer. A chat keeps the folder it started in; choosing another applies to new chats, which
  * `pinned` says while the two differ.
  */
-export default function WorkspacePicker({ folder, path, pinned, onBrowseFiles }: {
+export default function WorkspacePicker({ folder, path, pinned, onNotes, onBrowseFiles }: {
   /** The chosen folder and how to change it; `path` is the open chat's own folder, which can differ from it. */
-  folder: WorkingFolder; path: string; pinned: string; onBrowseFiles: () => void;
+  folder: WorkingFolder; path: string; pinned: string; onBrowseFiles: () => void; onNotes: () => void;
 }) {
+  const [copy, setCopy] = useState("");
   const canBrowse = Boolean(folder.workspace?.canBrowse);
   const [open, setOpen] = useState(false), [recent, setRecent] = useState<string[] | null>(null);
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), id = useId();
@@ -41,9 +42,11 @@ export default function WorkspacePicker({ folder, path, pinned, onBrowseFiles }:
       : event.key === "Home" ? 0 : event.key === "End" ? all.length - 1 : -1;
     if (next >= 0 && all.length) { event.preventDefault(); all[next].focus(); }
   };
-  return <div ref={root} className="sp-folder" onKeyDown={keys}>
+  return <div ref={root} className="sp-folder" onKeyDown={keys} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }}>
     <button ref={trigger} type="button" className="sp-folder-button" aria-haspopup="menu" aria-expanded={open} aria-controls={id}
-      onClick={() => setOpen(value => !value)}>
+      onClick={() => { setCopy(""); setOpen(value => !value); }}>
       <svg className="sp-folder-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.folder} /></svg>
       <span className="sp-visually-hidden">Working folder: </span><strong>{path ? nameOf(path) : "Not chosen"}</strong>
       <svg className="sp-folder-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
@@ -52,6 +55,11 @@ export default function WorkspacePicker({ folder, path, pinned, onBrowseFiles }:
       <p className="sp-folder-current"><small>{pinned ? "This chat works in" : "Working folder"}</small>{path || "Not chosen"}</p>
       {pinned && <p className="sp-folder-note">It stays where it started. New chats use <strong>{nameOf(pinned)}</strong>.</p>}
       <button type="button" role="menuitem" onClick={act(onBrowseFiles)}><strong>Show files</strong></button>
+      <button type="button" role="menuitem" onClick={act(onNotes)}><strong>Project notes</strong></button>
+      {path && <button role="menuitem" type="button" onClick={async () => {
+        try { await navigator.clipboard.writeText(path); setCopy("Copied"); }
+        catch { setCopy("Copy failed. Select the path above."); }
+      }}><strong aria-live="polite">{copy || "Copy path"}</strong></button>}
       {recent && recent.length > 0 && <>
         <p className="sp-folder-heading">Recent</p>
         {recent.map(item => <button key={item} type="button" role="menuitem" onClick={act(() => void folder.save({ folder: item }))}>

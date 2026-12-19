@@ -126,7 +126,7 @@ export function restoreDatabase(name: string): { status: "restored" | "failed"; 
 export type BackupRemoval = { checked: number; removed: string[]; failed: { name: string; reason: string }[] };
 /** One pass over the backups, finished: `upTo` is the last request it covered. */
 export type BackupRemovalPass = BackupRemoval & { upTo: number; finished: number };
-/** What GET /api/backups says of the removals, for the page that asked for one and for Settings > Diagnostics. */
+/** What GET /api/backups says of the removals, for the page that asked for one and for Settings > Backup & restore. */
 export type BackupRemovalStatus = {
   /** The last request taken since the app started, and the last one finished: a page follows its own until `done` reaches it. */
   requested: number; done: number;
@@ -274,7 +274,7 @@ async function removalPass(requests: readonly RemovalRequest[], status: BackupRe
       if (holdsAny(partial, plan.family)) throw new Error("the rewritten copy still holds the chat");
       const { atime, mtime } = statSync(target);
       replaceFile(partial, target);
-      // Settings > Diagnostics shows a backup's date from its file: it is still the day the copy was taken.
+      // Settings > Backup & restore shows a backup's date from its file: it is still the day the copy was taken.
       try { utimesSync(target, atime, mtime); } catch { /* Only the date shown. */ }
       result.removed.push(name);
     } catch (error) {

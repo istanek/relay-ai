@@ -40,24 +40,26 @@ or make your own, up to 20.
 | **Fixer** | Computer diagnostics, Windows ARM64 compatibility, installation troubleshooting and repairs you approve. Starts read-only. |
 
 The bot menu in the header switches between them, and each keeps its own list of conversations.
-**×** beside a chat removes it from the list at once and deletes it ten seconds later; until then
-**Undo** at the bottom of the window brings it back, and **Delete now** deletes it straight away.
-Tick **Also remove it from backups** beside them to take it out of the daily backups as well
-(see **Your data** below); it is off unless you tick it. The ten seconds stop while the pointer or
-the keyboard is on that bar, and go on when it leaves.
-Closing the app within those ten seconds deletes it too. A deletion that cannot go ahead when the
-time is up (the chat's own task is still running, say) brings the chat back and says why.
-The portable Fixer's chat list works the same way, without the backups choice: it takes no daily backups.
-The settings icon beside the bot opens its profile, instructions, model, collaboration and tools tabs.
-The header's **Team** button opens the team view of the open chat's task. Sending a request does not
-open it by itself; **Open this view when a task starts**, at the foot of the team view, turns that on. A chat that is working
-has a dot in the chat list, and the bot menu says for each bot whether it is working or needs
-attention. **Your team** and **Tasks** are also available in the sidebar.
+Open **•••** beside a chat to rename or delete it. Chats with saved notes show what will be removed.
+A deleted chat leaves the list immediately. For ten seconds you can choose **Undo**, or open **Options**
+to delete it now or remove it from daily backups as well. Removing backup copies is off by default.
+The timer pauses while you use the bar with a pointer or keyboard. Closing the window commits the deletion.
+If the deletion fails, Relay restores the chat to the list and explains why. Portable Fixer has no daily backups.
+
+The sidebar **Agents** button and the agent's name in the header open the roster.
+Use **Chat options → Agent settings** for the selected agent's profile, instructions, memory, teammates,
+model, permissions and versions. **Team** in the header opens the current task's map. On a desktop,
+a new chat shows **Session** beside the message box. Starting work or opening a chat with a previous
+run brings up **Team**. Close it for the current task or clear **Open Team with chats and new tasks**
+to change the default. On narrow screens, open **Team** when you need it. Running chats and chats
+waiting for review have status indicators. **Tasks** opens the schedules. Open a row for its
+instructions, permissions, history and schedule controls.
+
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
 connection, and a list of teammates it is allowed to involve.
 
 **A bot's changes are kept and can be taken back.** Every saved change of a bot leaves a version:
-one you made, one a bot made through its tools, and one an import made. The **History** tab of the
+one you made, one a bot made through its tools, and one an import made. The **Versions** tab of the
 bot's settings lists them, the newest first, with who made each and what it changed. **Restore**
 brings a version back: its name, instructions, model, teammates and tools. It does not change
 computer access, and it is saved as a version of its own, so a restore can be taken back too. The
@@ -82,7 +84,7 @@ a program works or that its version is compatible.
 Enable **Allow repair commands** to offer shell commands and managed Python/Node
 runtime setup. Every command or installation waits for confirmation, including in
 global Auto mode. The approval card explains this and offers **Approve once**, without
-an ineffective **Approve and stop asking** option. Commands run with your normal OS permissions and can reach
+an option to turn off future checks. Commands run with your normal OS permissions and can reach
 beyond those folders; the workspace is not an OS sandbox. No administrator access
 is granted automatically. Verify a repair with a separate approved diagnostic command.
 
@@ -94,7 +96,7 @@ Fixer once without replacing your bots; deleting Fixer keeps it deleted.
 
 ### Export Fixer to USB
 
-Open **Settings → Connections → Portable Fixer** in the Windows desktop app.
+Open **Settings → Import & export → Portable Fixer** in the Windows desktop app.
 Choose a saved connection and model, enter an export password twice, choose the
 USB folder, then select **Export Fixer app**. The export includes the app, Fixer's
 icon and that connection's existing API key encrypted with the password. Progress
@@ -119,10 +121,10 @@ the provider key. Restore it by importing **Fixer connection.json** from the
 original export. `portable-manifest.json` describes the app and contains no key.
 
 Fixer and every bot in Relay AI accept image files and images pasted with
-**Ctrl+V**, with a preview before Send. **Chrome** opens the browser connection
+**Ctrl+V**, with a preview before Send. **Add source → Chrome** opens the browser connection
 controls directly, without listing or capturing desktop windows. Pairing and
 managing the browser connection do not require a model. **Screenshot** attaches
-one frame from a window or display you choose. The **Share screen** icon next to Chrome and Screenshot
+one frame from a window or display you choose. **Share screen** in the same menu
 makes a recent frame available to
 the selected bot in that chat, refreshed about every three seconds. A model with
 image input is required; known text-only models prompt you to choose another.
@@ -285,11 +287,20 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   delegates, and the teammate reports what they found as its own result, or writes the file it was
   asked for from it. The caller weighs what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
   it has now, the bot that delegates also reads how they ended: how many came back with a result
-  and how many did not. The **Team** tab of the side panel shows this work as it happens: the card
-  of the bot that delegates counts its subagents, every card names the model and connection its
-  bot works on, and each teammate's card lists its tasks with
-  what the teammate may do (read only, run commands, write files or write code), how long it has
-  run and, for a teammate waiting for one that runs commands, that it waits for its turn.
+  and how many did not. The **Team** map shows the agents involved and the direction of their work.
+  Arrows show assigned tasks, results delivered back to another agent and shared context such as
+  notes read from the team board. A handoff keeps the original sender visible.
+  Each task opens in **By task**. An agent who works for the owner and for another teammate can appear
+  on both levels of the tree. Choose **By agent** to give each participant one portrait. Select that
+  portrait to inspect the individual assignments and any earlier chats that supplied context. Switching
+  views keeps your selected agent and does not send work or replay past transfers.
+  The map fits the panel as you resize it. During a task, a light travels along the arrow for each new
+  transfer, including later deliveries on the same connection. Finished tasks with recorded transfer
+  times have **Replay** below the map. It plays the recorded order with shortened pauses. **Stop replay**
+  ends playback. With reduced motion enabled, use **Step through** to inspect one transfer at a time.
+  Select an agent to see its connections, task, model and status, or follow a connection to its other
+  participant. Repeated assignments are grouped and each has a link to its chat. **Show timeline**
+  lists individual assignments in time order. **Show map** returns to the diagram.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision
@@ -345,7 +356,7 @@ keeps all recorded usage and does not start or resume work automatically.
 
 ### Your files
 
-A working folder you choose under the message box (a new install uses `Spark Workspace`
+You choose a working folder in the chat header (a new install uses `Spark Workspace`
 in your home directory). Inside it the agents can list, read, search, write and edit files, and
 run commands. The folder's name there is a button: its menu shows the whole path, opens the
 folder's files (**Show files**) and chooses another folder, from the ones recent tasks worked
@@ -372,15 +383,14 @@ differ.
   are asked; one that cannot, such as a coding teammate, says in its answer that it has to be
   prepared first. On macOS and Linux the app installs none: you install it yourself.
 
-**Workspace browser**, opened with **Show files** in the folder's menu under the message box, shows what is there. Clicking a code file the agent changed
-opens **Changes** beside the chat, showing recorded before/after text and individual edits.
-**Current file** retains syntax highlighting, editing and copy. Markdown and images open in preview.
-File links in answers also open this side panel. While the side panel is closed, a narrow
-**Session** panel takes its place beside the chat: the bot, model and folder the chat works
-with, how full the model's window was at the last request, the team of the current task with
-what each teammate is doing, the plan, and the files the task wrote or edited (click one to
-review it). Its arrow hides it to a strip at the edge; the window keeps the chat when it is too
-narrow for both. For HTML, use **Open** to launch it in
+**Show files** in the folder menu opens the **Files** panel. Links in answers open the same panel.
+Markdown and images have previews. PDF details include the size, download and reader actions.
+For edited files, **Changes** shows the recorded edits while **Current file** reads the live version.
+When editing, Tab and Shift+Tab move between controls. Escape focuses the toolbar. Ctrl+S or ⌘+S saves.
+In narrow windows the open panel fills the work area. Close it to return to the conversation.
+
+**Chat options → Show session panel** opens the model, folder, context use and available plan,
+team and files. Closing Session hides it for the current chat. For HTML, use **Open** to launch it in
 the default application. **Open coding details** shows the worker's own recorded chat;
 **Back to parent chat** returns to the main task.
 
@@ -417,7 +427,7 @@ resulting files and run fresh checks itself before completion, even when the wor
   independently of the chat model). A result carries its title, its address and at most 2,000
   characters of its text, enough to judge whether to open it; the page itself is read with
   **Fetch a page**. When the provider refuses its saved key, that search and the
-  following ones come from DuckDuckGo and say so, and Settings → Jev, X & search shows the refusal
+  following ones come from DuckDuckGo and say so, and Settings → Search shows the refusal
   until the key is replaced or the settings are saved again.
 - **X.com search**, with a per-run cap on passes.
 - **Fetch a page** as text. Public web addresses only: a page on this computer or your local
@@ -550,7 +560,7 @@ check what it did, and choose **I have reviewed it · release**.
 
 ## Approvals: what it asks before doing
 
-Two modes, switched with **Approvals: ask / auto** under the message box or in
+Two modes, switched with **Approvals: ask / auto** in the message box or in
 **Settings → Agent → Approvals**. They apply to every bot:
 
 - **Auto** — tools run without asking, except what always asks: handing the task to another bot,
@@ -619,13 +629,12 @@ commands** also allows the ones you left ticked. If the chat had read a web page
 or an MCP result before the bot asked, the card says so: allow only commands you recognise. A bot
 cannot ask for a command that always asks.
 
-An ordinary approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
-Actions requiring individual consent, including Fixer repair commands, do not offer **Approve and stop asking**.
-"Approve and stop asking" switches to Auto from the card itself, without opening settings and
-without interrupting the waiting run — **Approvals: auto** under the message box switches back to
-Ask. Switching to Auto with that button asks you to confirm first; bots with computer access still ask for each repair,
-and a switch that fails says so. Approving never
-happens by accident: rejecting never changes the mode, and a card you have not answered survives
+An ordinary approval card offers **Approve once**, **Reject and stop** and **Stop task**.
+To change the default, open **Change approvals for all agents…**, select **Switch to Auto…** and
+confirm **Approve and enable Auto for all**. This approves the pending action and changes the
+mode for every agent. Some requests, including computer repairs, always require individual consent.
+Use **Approvals: auto** inside the message box to switch back to Ask.
+Rejecting keeps the current mode. An unanswered request survives
 switching to another chat and back. It does not survive restarting the app, because the run it
 belongs to does not either.
 
@@ -887,7 +896,7 @@ in history. Repeating the same finding without new evidence stops that recovery.
 actions or switch models. Uncertainty alone does not start a correction; deterministic
 file and command checks can still trigger repairs.
 
-**Settings → Jev, X & search** has **Use Jev** (which needs its API key) and, under it, one switch for
+**Settings → Answer checks** has **Use Jev** (which needs its API key) and, under it, one switch for
 each of its three jobs: **Routing and request checks** before the work starts, **Suggestions and
 content checks** during it (including the order of search results), and **Final answer review**
 after it. Turning off the final review keeps the other two. Settings saved before the split keep
@@ -966,7 +975,7 @@ response spent its whole limit on thinking in at least three of a model's ten ne
 of that model think one step lower, its own tasks and its work as a teammate each by their own count: Medium where your choice thinks without a cap (Auto, On, High,
 Max), then Low, never Off. Only runs since Relay was last updated are counted: what an earlier
 version met may be what the update fixed. You get a notification each time. Your own setting is not rewritten: the
-model menu keeps showing what you chose, and **Settings → Diagnostics → Changes Relay made by
+model menu keeps showing what you chose, and **Settings → Backup & restore → Changes Relay made by
 itself** lists each change with **Undo**. Choosing a level yourself also ends it. Relay takes a
 change back by itself, and tells you, when the runs after it end worse than the runs before it
 (failed, out of budget, needing attention, a concern from Jev, or checks that failed), or when the
@@ -1094,14 +1103,14 @@ page keeps its text, then renamed over the backup, which keeps its date. A backu
 in place, so an interruption leaves it as it was. It is off unless you tick it, because the backups
 are how a chat deleted by mistake comes back. It runs in the background, so the app stays usable
 however long the history: a note above the message box says how far it is and when it is done,
-and **Settings → Diagnostics** shows it too, with **Back up now** and **Restore** waiting until it
+and **Settings → Backup & restore** shows it too, with **Back up now** and **Restore** waiting until it
 has finished. If the app is closed before then, it is finished the next time the app starts, and
 the copy it was editing is deleted first. A backup that cannot be rewritten is reported, and
-**Settings → Diagnostics** shows which and why. A database an earlier restore set aside is not
+**Settings → Backup & restore** shows which and why. A database an earlier restore set aside is not
 changed.
 
-Set up **Obsidian** export in **Settings → Obsidian**, then use **Export chat** at the top of a
-chat, or the export buttons on a run's details and on a file: reports, notes and code
+Set up **Obsidian** export in **Settings → Obsidian**, then use **Chat options → Export chat to Obsidian**
+in the header, or the export buttons in run details and files. Reports, notes and code
 reviews land in your vault under the bot that produced them, dated —
 `Agents/Einstein/Reports/2026-10-05 Plague in Siberia.md`. Exporting the same thing twice in a day
 gives `(2)`; nothing is overwritten.

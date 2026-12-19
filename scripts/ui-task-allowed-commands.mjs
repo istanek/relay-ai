@@ -94,6 +94,8 @@ try {
   await page.getByRole("button", { name: "Review approval", exact: true }).click();
   const card = page.getByRole("region", { name: "Approval required" });
   const allow = card.getByRole("button", { name: "Approve and allow for this task", exact: true });
+  // Standing permission is a separate choice in the redesigned approval, outside the one-time actions.
+  await card.getByText("Allow this command for future runs of this task…", { exact: true }).click();
   await allow.waitFor();
   const text = await card.innerText();
   assert.match(text, /Approval required even in Auto mode/);
@@ -101,7 +103,8 @@ try {
   assert.match(text, /Allowing it for the task lets later runs of Vendor digest run this exact command without waiting after they read outside content\./);
   assert.match(text, /You can remove it under the task in Tasks\./);
   assert.match(text, /echo allowed-fixture/);
-  assert.equal(await card.getByRole("button", { name: "Approve and stop asking", exact: true }).count(), 0, "Auto mode is no answer to this card");
+  assert.equal(await card.getByText("Change approvals for all agents…", { exact: true }).count(), 0, "Auto mode is no answer to this card");
+  assert.equal(await card.getByRole("button", { name: "Approve and enable Auto for all", exact: true, includeHidden: true }).count(), 0);
   await capture("card.png");
   await allow.click();
   let now = await until("its first run completed", ranTimes(1));
@@ -118,6 +121,7 @@ try {
   // Tasks lists the command under the task; Remove takes it off.
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await page.getByRole("heading", { name: "Vendor digest", exact: true }).waitFor();
+  await page.getByRole("button", { name: "More · Vendor digest", exact: true }).click();
   const list = page.locator("details.sp-task-commands");
   await list.locator("summary").click();
   assert.match(await list.innerText(), /Allowed commands \(1\)/);
@@ -138,7 +142,9 @@ try {
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Remind me tomorrow to check the build output.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await page.getByRole("button", { name: "Continue with Spark", exact: true }).click({ timeout: 4000 }).catch(() => {});
+  const stay = page.getByRole("button", { name: "Stay with Spark", exact: true });
+  await stay.or(card).first().waitFor();
+  if (await stay.isVisible()) await stay.click();
   const both = card.getByRole("button", { name: "Create task and allow 1 command", exact: true });
   await both.waitFor();
   const planned = await card.innerText();

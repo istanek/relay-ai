@@ -13,10 +13,11 @@ if (!build) throw new Error('Set SPARK_BUILD_DIR to the production build to veri
 const temp = tempWorkspace(), output = join(root, 'tests/.tmp/ui-team-panel');
 mkdirSync(output, { recursive: true });
 let stream;
-const provider = await fakeProvider((body, response) => {
+const provider = await fakeProvider((body, response, _count, request) => {
+  if (request.method === 'GET') return response.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
   if (body.stream) { stream = response; return; }
   response.end(JSON.stringify({ choices: [{ message: { content: 'Health fixture' }, finish_reason: 'stop' }] }));
-});
+}, { metadata: true });
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|AGENT_|OLLAMA_|TYPESAFE_|SEARCH_|IMAGE_GENERATOR_|REDUCER_|OBSIDIAN_)/i.test(key)) delete env[key];
 delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
@@ -31,8 +32,19 @@ const errors = [], checks = [];
 try {
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')); win.setMinimumSize(320, 500); win.setContentSize(size.width, size.height); }, { width, height });
-  const capture = async name => { const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64')); writeFileSync(join(output, name + '.png'), Buffer.from(png, 'base64')); };
+  const capture = async name => {
+    // Prime the hidden Electron surface so a resize or tab switch has actually been painted in the proof.
+    const png = await app.evaluate(async ({ BrowserWindow }) => {
+      const { webContents } = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http'));
+      const frame = () => webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+      await frame();
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return (await frame()).toPNG().toString('base64');
+    });
+    writeFileSync(join(output, name + '.png'), Buffer.from(png, 'base64'));
+  };
   const details = page.getByRole('region', { name: 'Selected agent details' });
   const assertSelectedVisible = async name => {
     await details.getByRole('heading', { name, exact: true }).waitFor();
@@ -49,23 +61,42 @@ try {
   await page.reload(); await resize(1680, 1100);
   const sessionToken = await app.evaluate(() => globalThis.__sparkChatHttpSession.token);
   let mode = 'real', polls = 0;
+  const transfers = [];
   await page.route('**/api/runs/*/activity', async route => {
     polls++;
     if (mode === 'error') return route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } });
     const response = await route.fetch({ headers: { ...route.request().headers(), 'x-spark-desktop-session': sessionToken } });
     const data = await response.json();
-    if ((mode === 'team' || mode === 'large' || mode === 'retry') && data.nodes) {
+    if (['team', 'large', 'retry', 'nested', 'recorded'].includes(mode) && data.nodes) {
       const rootNode = data.nodes[0];
       rootNode.bot = { id: 'spark', name: 'Spark', avatar: '♧', color: '#8bceb3' }; rootNode.role = 'Orchestrator'; rootNode.status = 'Coordinating';
       const worker = (id, name, role, status, state, avatar, color) => ({ ...rootNode, id, runId: id, bot: { id, name, avatar, color }, role, status, state, detail: id === 'mia' ? 'Connecting tasks, filters, and storage. Working from the shared design and storage guidance.' : 'Recorded activity for the layout fixture.', task: 'Build a simple task list app.' });
       data.title = 'Task list · build'; data.phase = 'work';
       data.nodes = [rootNode, worker('picaso', 'Picaso', 'UI design', 'Design shared', 'completed', '♧', '#d9b058'), worker('mia', 'Mia', 'Implementation', 'Building app', 'working', 'M', '#b49af9'), worker('einstein', 'Einstein', 'From another chat', 'Context retrieved', 'source', 'E', '#9b9ba6')];
       data.edges = [{ id: 'a', from: data.runId, to: 'picaso', kind: 'assignment', label: 'Assigned task' }, { id: 'b', from: data.runId, to: 'mia', kind: 'assignment', label: 'Assigned task' }, { id: 'c', from: 'picaso', to: 'mia', kind: 'context', label: 'Context retrieved' }, { id: 'd', from: 'einstein', to: 'mia', kind: 'context', label: 'Context retrieved' }];
+      data.edges[2].signals = transfers;
+      if (mode === 'recorded') {
+        data.running = false; data.ended = Date.now();
+        data.edges[0].signals = [{ id: 'assignment-a', at: transfers[0].at - 1 }];
+        data.edges[2].signals = transfers.slice(0, 1);
+      }
       if (mode === 'retry') {
         Object.assign(data.nodes[1], { status: 'Limit reached', state: 'attention', ended: Date.now() - 1000 });
         data.nodes.push({ ...worker('picaso-retry', 'Picaso', 'UI design', 'Responding', 'working', '♧', '#d9b058'),
           bot: data.nodes[1].bot, started: Date.now(), ended: null });
         data.edges.push({ id: 'retry', from: data.runId, to: 'picaso-retry', kind: 'assignment', label: 'Assigned task' });
+      }
+      if (mode === 'nested') {
+        // The same Mia contributes directly to Spark and as a reader for Picaso. An unrelated working
+        // Picaso comes first, so losing the user's selection cannot accidentally select Mia by default.
+        Object.assign(data.nodes[1], { work: 'read', state: 'working', status: 'Reviewing design', ended: null });
+        data.nodes.push({ ...worker('mia-research', 'Mia', 'Reader', 'Notes shared', 'completed', 'M', '#b49af9'),
+          bot: data.nodes[2].bot, work: 'read', task: 'Review the filter design.', ended: transfers[2].at });
+        data.edges.push(
+          { id: 'read', from: 'picaso', to: 'mia-research', kind: 'assignment', label: 'Assigned task' },
+          { id: 'notes', from: 'picaso', to: 'mia-research', kind: 'context', label: 'Context retrieved', signals: [{ id: 'notes-v1', at: transfers[1].at }] },
+          { id: 'result', from: 'mia-research', to: 'picaso', kind: 'context', label: 'Result delivered', signals: [{ id: 'result-v1', at: transfers[2].at }] },
+        );
       }
       if (mode === 'large') {
         data.nodes.push(worker('fixer', 'Fixer', 'Verification', 'Review completed', 'completed', 'F', '#8bceb3'), worker('mia-followup', 'Mia', 'Implementation', 'Applying review', 'working', 'M', '#b49af9'));
@@ -77,15 +108,113 @@ try {
   const input = page.getByRole('textbox', { name: 'Message', exact: true });
   await input.fill('Create a file named panel-fixture.txt with a short greeting.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  const team = page.getByRole('tab', { name: 'Team', exact: true }), browser = page.getByRole('tab', { name: 'Browser' }), code = page.getByRole('tab', { name: 'Code & files' });
+  // The owner's new default is the visual Team map. Files now contains both the folder and the document.
+  const team = page.getByRole('tab', { name: 'Team', exact: true }), browser = page.getByRole('tab', { name: 'Browser' }), code = page.getByRole('tab', { name: /^Files\b/ });
   await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true');
-  await page.locator('.sp-team-node').first().waitFor(); assert.equal(await page.locator('.sp-team-node').count(), 1); checks.push('send opens Team with the real single owner');
-  await browser.click(); await page.getByText('When the agent opens a browser, its live view will appear here.').waitFor();
+  const map = page.locator('.sp-team-view[data-graph="true"] .sp-team-map');
+  const byTask = page.getByRole('button', { name: 'By task', exact: true });
+  const byAgent = page.getByRole('button', { name: 'By agent', exact: true });
+  const assertGrouping = async grouped => {
+    assert.equal(await byTask.getAttribute('aria-pressed'), String(!grouped));
+    assert.equal(await byAgent.getAttribute('aria-pressed'), String(grouped));
+  };
+  await map.locator('.sp-team-node').first().waitFor();
+  await assertGrouping(false);
+  assert.equal(await map.locator('.sp-team-node').count(), 1); checks.push('send opens Team with the real single owner');
+  await browser.click(); await page.getByText('When the agent opens a page, its live view will appear here.').waitFor();
   await browser.press('ArrowRight'); assert.equal(await code.getAttribute('aria-selected'), 'true'); await code.press('Home'); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('keyboard tab navigation');
+  // Observe insertions so a short animation cannot disappear between two Playwright reads.
+  await map.locator('.sp-team-node').waitFor();
+  const watchTransfers = () => page.locator('.sp-team-view').evaluateHandle(element => {
+    const ids = [], selector = '.sp-team-signal[data-link]';
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const added of record.addedNodes) {
+        if (!(added instanceof Element)) continue;
+        if (added.matches(selector)) ids.push(added.dataset.link);
+        for (const child of added.querySelectorAll(selector)) ids.push(child.dataset.link);
+      }
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    return { ids, observer };
+  });
+  const watcher = await watchTransfers();
+  const seen = () => watcher.evaluate(({ ids }) => ids);
+  const signals = map.locator('.sp-team-signal[data-link]');
+  const pollOnce = async () => {
+    // The following request is scheduled only after the preceding snapshot has been read.
+    await page.waitForResponse('**/api/runs/*/activity');
+    await page.waitForRequest('**/api/runs/*/activity');
+  };
+  transfers.push({ id: 'design-v1', at: Date.now() });
   mode = 'team'; await page.locator('[data-agent-id="agent:mia"]').waitFor();
-  await page.locator('[data-agent-id="agent:mia"]').click(); await page.getByRole('region', { name: 'Selected agent details' }).getByText(/Connecting tasks/).waitFor();
-  assert.equal(await page.locator('.sp-team-connections > path').count(), 4);
+  await page.locator('[data-agent-id="agent:mia"]').click();
+  const miaDetail = details.getByText(/Connecting tasks/);
+  await miaDetail.waitFor();
+  const links = map.locator('.sp-team-connections > path');
+  await links.nth(3).waitFor({ state: 'attached' });
+  assert.equal(await links.count(), 4);
+  assert.ok(await links.evaluateAll(paths => paths.every(path => path.getTotalLength() > 0)), 'each recorded relationship draws a connecting line');
+  assert.equal(await map.locator('.sp-team-connections > path[data-related="true"]').count(), 3, 'selecting Mia highlights one assignment and two sources');
+  const connections = details.getByRole('group', { name: 'Connections for Mia' });
+  assert.equal(await connections.getByRole('button').count(), 3);
   await capture('team-wide'); checks.push('synthetic collaboration map and selected context sources');
+  const initial = await seen();
+  assert.equal(initial.filter(id => id === 'c').length, 1, 'Picaso sharing the design with Mia animates the new connection once');
+  await signals.first().waitFor({ state: 'detached' });
+  await pollOnce();
+  assert.deepEqual(await seen(), initial, 'polling unchanged transfers must not replay them');
+  transfers.push({ id: 'design-v2', at: Date.now() });
+  await page.waitForFunction(({ ids }) => ids.filter(id => id === 'c').length >= 2, watcher);
+  await signals.first().waitFor({ state: 'detached' });
+  assert.deepEqual(await seen(), [...initial, 'c'], 'a new transfer animates only its existing route');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  transfers.push({ id: 'design-v3', at: Date.now() });
+  await pollOnce();
+  assert.deepEqual(await seen(), [...initial, 'c'], 'reduced motion suppresses live signals');
+  await watcher.evaluate(({ observer }) => observer.disconnect());
+  await watcher.dispose();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  checks.push('live transfers animate once per event, including repeated use of one route, and respect reduced motion');
+  // Reopen on a finished snapshot. The user controls playback, and undated legacy arrows remain static.
+  await browser.click(); mode = 'recorded'; await team.click();
+  const replay = page.getByRole('button', { name: 'Replay', exact: true });
+  await replay.waitFor();
+  assert.equal(await signals.count(), 0, 'archived activity must not masquerade as fresh messages');
+  await replay.click();
+  await map.locator('.sp-team-signal[data-link="a"]').waitFor({ state: 'attached' });
+  assert.match(await page.locator('.sp-team-current').innerText(), /Spark → Picaso/);
+  await map.locator('.sp-team-signal[data-link="c"]').waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: 'Stop replay' }).click();
+  assert.equal(await signals.count(), 0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Step through' }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.match(await page.locator('.sp-team-current').innerText(), /Picaso → Mia/);
+  assert.equal(await signals.count(), 0, 'stepping shows the selected route without animation');
+  await page.getByRole('button', { name: 'Finish', exact: true }).click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await browser.click(); mode = 'team'; await team.click();
+  await page.locator('[data-agent-id="agent:mia"]').click();
+  checks.push('recorded transfers replay in time order, stop immediately, and allow static steps');
+  await resize(1800, 1250);
+  await capture('team-tall');
+  const fill = await map.evaluate(element => element.clientHeight / element.closest('.sp-team-overview').clientHeight);
+  assert.ok(fill >= 0.8, `three-row map occupies at least 80% of the overview at 1800×1250, got ${Math.round(fill * 100)}%`);
+  checks.push(`three-row map occupies ${Math.round(fill * 100)}% of the tall overview`);
+  await resize(1680, 1100);
+  await details.getByRole('button', { name: 'Hide details', exact: true }).click();
+  await miaDetail.waitFor({ state: 'hidden' });
+  await details.getByRole('button', { name: 'Show details', exact: true }).click();
+  await miaDetail.waitFor();
+  checks.push('details collapse and expand independently of the map');
+  await page.getByRole('button', { name: 'Show timeline', exact: true }).click();
+  const timeline = page.getByRole('list', { name: 'Activity timeline', exact: true });
+  await timeline.getByText('Task owner', { exact: true }).waitFor();
+  assert.equal(await timeline.getByRole('listitem').count(), 3, 'two assignees and the owner, with source history separate');
+  await page.getByRole('button', { name: 'Show map', exact: true }).click();
+  await map.waitFor();
+  await assertSelectedVisible('Mia');
+  checks.push('the optional timeline and the map keep the selected agent');
   await page.locator('[data-agent-id="agent:picaso"]').click();
   mode = 'retry'; await details.locator('header').getByText('Responding', { exact: true }).waitFor();
   assert.equal(await page.locator('.sp-team-node').count(), 4, 'limit recovery reuses the existing agent card');
@@ -98,6 +227,45 @@ try {
   await assignments.locator('summary').filter({ hasText: 'Responding' }).waitFor();
   await capture('team-retry'); checks.push('limit recovery keeps one card per bot, preserves selection and lists both assignments');
   mode = 'team'; await assignments.waitFor({ state: 'hidden' });
+  mode = 'nested';
+  const miaNodes = map.locator('.sp-team-node[data-bot-id="mia"]');
+  await miaNodes.filter({ hasText: 'Notes shared' }).click();
+  const assertNested = async grouped => {
+    await assertGrouping(grouped);
+    await assertSelectedVisible('Mia');
+    assert.equal(await map.locator('.sp-team-node[aria-pressed="true"]').getAttribute('data-bot-id'), 'mia');
+    assert.equal(await miaNodes.count(), grouped ? 1 : 2);
+    const nodes = map.locator('.sp-team-node');
+    assert.equal(await nodes.count(), grouped ? 4 : 5);
+    const boxes = await nodes.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
+    assert.ok(boxes.every((box, i) => boxes.slice(i + 1).every(other =>
+      box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top)), 'agent cards must not overlap');
+    const curves = await links.evaluateAll(paths => paths.map(path => path.getAttribute('d')));
+    assert.equal(curves.length, grouped ? 6 : 7, 'only the two equivalent context routes merge');
+    assert.equal(new Set(curves).size, curves.length, 'every distinct transfer has its own curve');
+  };
+  await assertNested(false);
+  const levels = await miaNodes.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+  assert.notEqual(levels[0], levels[1], 'Mia works on separate levels of the task tree');
+  await pollOnce();
+  await signals.first().waitFor({ state: 'detached' });
+  const groupingWatch = await watchTransfers();
+  await capture('team-by-task');
+  await byAgent.click(); await assertNested(true);
+  const miaAssignments = details.locator('.sp-team-assignments[aria-label="Assignments for Mia"]');
+  assert.deepEqual(await miaAssignments.locator('[data-assignment-run]').evaluateAll(items => items.map(item => item.dataset.assignmentRun).sort()), ['mia', 'mia-research']);
+  await capture('team-by-agent');
+  await page.getByRole('button', { name: 'Show timeline', exact: true }).click();
+  await timeline.waitFor();
+  assert.equal(await timeline.getByRole('listitem').count(), 4, 'the timeline keeps Mia’s two assignments separate');
+  await page.getByRole('button', { name: 'Show map', exact: true }).click();
+  await map.waitFor(); await assertNested(true);
+  await byTask.click(); await assertNested(false);
+  await pollOnce(); await assertNested(false);
+  assert.deepEqual(await groupingWatch.evaluate(({ ids }) => ids), [], 'regrouping and returning from the timeline must not cause transfers to replay');
+  await groupingWatch.evaluate(({ observer }) => observer.disconnect());
+  await groupingWatch.dispose();
+  checks.push('grouping keeps both Mia assignments, selection and distinct routes without replaying transfers');
   await resize(1680, 900); mode = 'large'; await page.locator('[data-agent-id="agent:mia-followup"]').waitFor();
   const overview = page.locator('.sp-team-overview');
   assert.ok(await overview.evaluate(node => node.scrollHeight > node.clientHeight), 'deep team map needs scrolling');
@@ -144,8 +312,10 @@ try {
   await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.waitFor();
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click(); await page.locator('.sp-team-node .sp-team-status').filter({ hasText: 'Stopped' }).waitFor(); checks.push('real Stop stays available and updates graph');
   await code.click(); await page.getByRole('button', { name: 'Edit file', exact: true }).click(); await editor.fill('Saved fixture edit'); await page.getByRole('button', { name: 'Save file', exact: true }).click(); await editor.waitFor({ state: 'hidden' }); checks.push('file saves after the agent stops');
+  await team.click(); await byAgent.click(); await assertGrouping(true);
   await page.getByRole('button', { name: 'Close task panel', exact: true }).click();
   await input.fill('Say hello again.'); await page.getByRole('button', { name: 'Send message', exact: true }).click(); await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('next task reopens Team');
+  await map.locator('.sp-team-node').waitFor(); await assertGrouping(false); checks.push('a new task starts on By task');
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click();
   await capture('single-owner');
   assert.deepEqual(errors, []);

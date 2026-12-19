@@ -3,16 +3,15 @@ import type { BrowserViewTarget, ReviewTarget } from "../types";
 export type TaskPanelTab = "team" | "browser" | "code";
 export type TaskPanelState = {
   open: boolean; locked: boolean; tab: TaskPanelTab; runId: string | null; pending: boolean; dismissed: boolean;
+  /** Only a manual choice may replace the chat when there is no space for a split view. */
+  manual?: "panel" | "session";
   browser: BrowserViewTarget | null; code: Exclude<ReviewTarget, BrowserViewTarget> | null;
 };
-export const EMPTY_TASK_PANEL: TaskPanelState = Object.freeze({ open: false, locked: false, tab: "team", runId: null, pending: false, dismissed: false, browser: null, code: null });
-/**
- * Whether a task that starts opens the panel on Team: the user's preference (teamViewOnTask, lib/storage/uiPreferences.ts),
- * kept here by the preferences provider (app/UiPreferences.tsx) so that the reducer needs no argument for it. Off
- * unless turned on (owner's decision, 2026-12-18: "nechal bych team view v aplikaci po zadani promptu zavrene ... na
- * default view bych to chtel mit vypnute"); until then every prompt opened the panel.
- */
-export const teamView = { opensOnTask: false };
+export const EMPTY_TASK_PANEL: TaskPanelState = Object.freeze({
+  open: false, locked: false, tab: "team", runId: null, pending: false, dismissed: false, browser: null, code: null,
+});
+/** Kept in sync with the current profile by app/UiPreferences.tsx. */
+export const teamView = { opensOnTask: true };
 /**
  * The panel of a new attempt. With the preference on it opens on Team. Otherwise it stays as the user left it: open on
  * Team when it was open, closed when it was closed. A closed one stores automatic previews without opening for them,
@@ -25,17 +24,22 @@ export function startTaskPanel(previous: TaskPanelState = EMPTY_TASK_PANEL): Tas
 export function observeTaskPanel(panel: TaskPanelState, runId: string, active: boolean): TaskPanelState {
   if (panel.runId === runId) return panel;
   if (panel.pending) return { ...panel, pending: false, runId };
+  // Opening a saved chat follows its last run even if it is finished. A tab or editor the user
+  // picked while loading keeps its target when the snapshot arrives.
+  if (!panel.runId && !panel.locked && !panel.open && !panel.dismissed) return { ...fresh(panel), runId };
+  if (active && (panel.locked || (panel.manual === "panel" && panel.tab !== "team") || (!panel.runId && panel.dismissed))) {
+    return { ...panel, runId };
+  }
   // A server continuation can finish between polls. The Team tab follows the
   // latest observed attempt even if the renderer never saw its active state.
   // File/browser inspection and unsaved editor work keep their own target.
   if (!active && panel.tab === "team" && !panel.locked) return { ...panel, runId };
-  if (active && panel.locked) return { ...panel, runId };
   // A run the renderer did not start (a reload, a chat opened while it works, a task that runs here): as above.
   return active ? { ...fresh(panel), runId } : panel;
 }
 export function previewTaskPanel(panel: TaskPanelState, target: ReviewTarget, explicit: boolean): TaskPanelState {
   const tab = target.kind === "browser" ? "browser" : "code";
   const cached = { ...panel, [tab]: target };
-  return explicit ? { ...cached, open: true, tab, dismissed: false }
+  return explicit ? { ...cached, open: true, tab, dismissed: false, manual: "panel" }
     : { ...cached, open: panel.open || !panel.dismissed, tab: panel.open || panel.dismissed ? panel.tab : tab };
 }

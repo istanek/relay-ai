@@ -24,7 +24,7 @@ import { log } from "../platform/log";
  * What it does: new runs of that model think one step lower, Medium where the user's choice thinks without a cap
  * (Auto, On, High, Max) and Low after Medium. Never Off: whether a model thinks at all stays the user's choice. The
  * change is a record laid over the user's setting (lib/storage/selfAdjustments.ts), announced through the attention
- * channel and listed with Undo in Settings > Diagnostics.
+ * channel and listed with Undo in Settings > Backup & restore.
  *
  * How it goes back: by the user (Undo), by the user choosing another level (the record ends), and by itself when the
  * runs since the change end worse than those before it, or when the change did not help at its lowest step.
@@ -129,7 +129,7 @@ function subjectNow(): (endpoint: string, model: string) => Subject | null {
 }
 
 const told = (item: SelfAdjustment, reason: string) => needsAttention({ kind: "self_adjusted", title: adjustmentTitle(item), reason });
-const UNDO = "Undo in Settings > Diagnostics.";
+const UNDO = "Undo in Settings > Backup & restore.";
 
 /** Carries the decisions out: the list is saved once, each change is logged, and one that changes what runs use is announced. */
 function carryOut(decisions: readonly Decision[], now: number) {

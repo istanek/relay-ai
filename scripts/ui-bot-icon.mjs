@@ -104,7 +104,8 @@ async function openIconEditor() {
 async function savedIcon() { return (await api("/api/bots")).bots.find(item => item.id === bot.id).avatarImage; }
 async function retained() {
   assert.equal(await savedIcon(), savedAvatar, "The saved avatar stays unchanged.");
-  assert.equal(await dialog().locator("header .sp-bot-avatar img").getAttribute("src"), savedAvatar, "The draft retains the existing avatar.");
+  // Profile holds the editable avatar. Previewing a generated alternative must leave it alone.
+  assert.equal(await dialog().locator(".sp-avatar-overview .sp-bot-avatar img").getAttribute("src"), savedAvatar, "The draft retains the existing avatar.");
 }
 async function generate(kind) {
   const item = scenario(kind);

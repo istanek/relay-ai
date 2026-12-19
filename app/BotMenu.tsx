@@ -34,9 +34,8 @@ export default function BotMenu({ bots, active, open, onOpen, disabled, onSelect
     <button ref={trigger} type="button" className="sp-bot-trigger" aria-label={`Choose bot: ${active.name}`} aria-description={activeStatus?.label} aria-expanded={open} aria-controls={id} disabled={disabled} onClick={() => onOpen(!open)}>
       <BotAvatar bot={active} /><span className="sp-bot-current"><strong>{active.name}</strong></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
     </button>
-    <button type="button" className="sp-header-bot-settings" aria-label="Bot settings" disabled={disabled} onClick={() => { onOpen(false); onConfigure(active); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button>
-    {open && <div className="sp-team-popover" id={id} role="region" aria-label="Your team">
-      <header><strong>Your team</strong><button type="button" aria-label="Close team menu" onClick={close}>×</button></header>
+    {open && <div className="sp-team-popover" id={id} role="region" aria-label="Agents">
+      <header><strong>Agents</strong><button type="button" aria-label="Close team menu" onClick={close}>×</button></header>
       <nav aria-label="Bots">{bots.map(bot => { const activity = status(bot.id); return <div className="sp-team-row" key={bot.id}>
         <button type="button" aria-label={bot.name} aria-pressed={active.id === bot.id} data-bot-status={activity?.kind} data-bot-status-label={activity?.label} disabled={disabled} onClick={() => { close(); onSelect(bot.id); }}>
           <BotAvatar bot={bot} /><span><strong>{bot.name}</strong><small>{bot.description}</small></span>
@@ -47,7 +46,7 @@ export default function BotMenu({ bots, active, open, onOpen, disabled, onSelect
         </button>
         <button type="button" className="sp-team-configure" aria-label={`Configure ${bot.name}`} disabled={disabled} onClick={() => { close(); onConfigure(bot); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button>
       </div>; })}</nav>
-      <footer><button type="button" disabled={disabled} onClick={() => { close(); onCreate(); }}>+ New bot</button></footer>
+      <footer><button type="button" disabled={disabled} onClick={() => { close(); onCreate(); }}>+ New agent</button></footer>
     </div>}
   </div>;
 }

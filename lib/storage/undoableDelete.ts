@@ -54,7 +54,7 @@ export function chatDeleteQuery(choice?: ChatDeleteChoice | null): string {
 export function backupRemovalNotice(title: string, backups?: { failed?: number } | null): string | null {
   const failed = Number(backups?.failed) || 0;
   if (!failed) return null;
-  return `“${title}” was deleted, but ${failed === 1 ? "one backup" : `${failed} backups`} could not be rewritten and may still hold it. Settings › Diagnostics shows which and why.`;
+  return `“${title}” was deleted, but ${failed === 1 ? "one backup" : `${failed} backups`} could not be rewritten and may still hold it. Settings › Backup & restore shows which and why.`;
 }
 
 /**

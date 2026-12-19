@@ -6,7 +6,7 @@ import type { RoutingDecision } from "@/lib/client/routingConfirmation";
 import BotAvatar from "./BotAvatar";
 import styles from "./routingConfirmation.module.css";
 
-type Participant = { bot: BotIdentity; model: string; connection: string };
+type Participant = { bot: BotIdentity & { description?: string }; model: string; connection: string };
 export type RoutingProposal = { current: Participant; target: Participant; reviewer?: Participant; existingContext?: boolean };
 
 export default function RoutingConfirmation({ proposal, onDecide }: {
@@ -35,8 +35,10 @@ export default function RoutingConfirmation({ proposal, onDecide }: {
       + `Either way, other teammates can still help with images, texts and reviews. The chat stays with ${current}.`,
     stay: ownChat ? `${current} writes it alone` : `${current} writes it`, transfer: `${target} writes it, ${reviewer} reviews`, targetRole: "Coding teammate",
   } : {
-    label: "Confirm task transfer", title: `Pass this task to ${target}?`, description: "Jev recommends this teammate for your request.",
-    stay: `Stay with ${current}`, transfer: `Transfer to ${target}`, targetRole: "Suggested bot",
+    label: "Confirm task transfer", title: `Pass this task to ${target}?`, description: proposal.target.bot.description?.trim()
+      ? `${target} matches this request. ${proposal.target.bot.description.trim()}`
+      : `${target} was suggested for this task based on their role. Choose who should handle it.`,
+    stay: `Stay with ${current}`, transfer: `Transfer to ${target}`, targetRole: "Suggested agent",
   };
   return <dialog ref={dialog} className={styles.dialog} aria-label={text.label} aria-describedby="routing-confirmation-description"
     onCancel={event => { event.preventDefault(); onDecide("cancel"); }}>
@@ -47,7 +49,7 @@ export default function RoutingConfirmation({ proposal, onDecide }: {
     <p id="routing-confirmation-description">{text.description}</p>
     {proposal.existingContext && <p>The coordinator keeps this conversation and uses its context to brief the coding teammate.</p>}
     {ownChat ? <div>{participant(proposal.current, "Writes the code")}</div>
-      : <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, text.targetRole)}</div>}
+      : <div className={styles.options}>{participant(proposal.current, "Current agent")}{participant(proposal.target, text.targetRole)}</div>}
     {proposal.reviewer && <div className={styles.reviewer}>{participant(proposal.reviewer, "Reviews the code")}</div>}
     <footer><button type="button" onClick={() => onDecide("stay")}>{text.stay}</button>
       <button type="button" className={styles.transfer} onClick={() => onDecide("transfer")}>{text.transfer}</button></footer>

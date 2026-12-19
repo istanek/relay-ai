@@ -1,22 +1,34 @@
 "use client";
 import StopTeammate from "./StopTeammate";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
-import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
+import TeamMap, { AgentLinks } from "./TeamMap";
+import type { TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
 import BotAvatar from "./BotAvatar";
 import TeamViewPreference from "./TeamViewPreference";
-import { teamActivityPresentation, teamModelLabel, teamWorkLabel } from "@/lib/client/teamActivityPresentation";
+import { teamActivityPresentation, teamModelLabel, teamWorkLabel, type TeamMapMode, type TeamMapNode } from "@/lib/client/teamActivityPresentation";
 
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`; };
-/** Delegated runs listed on a bot's card; the rest are in its details. */
-const CARD_TASKS = 3;
 const phases = [{ id: "intake", label: "Intake" }, { id: "assign", label: "Assign" }, { id: "work", label: "Work" }, { id: "review", label: "Review" }, { id: "done", label: "Done" }];
-export default function TeamActivityView({ runId, running, bot, active, onOpenConversation }: {
-  runId: string | null; running: boolean; bot: BotIdentity; active: boolean; onOpenConversation: (id: string) => void;
-}) {
-  const [data, setData] = useState<TeamActivitySnapshot | null>(null), [stale, setStale] = useState(false), [selected, setSelected] = useState<string | null>(null);
-  const [refresh, setRefresh] = useState(0), [detailsExpanded, setDetailsExpanded] = useState(true);
-  const detail = useRef<HTMLElement>(null), detailId = useId(), detailBodyId = useId();
+function MapGrouping({ mode, onChange }: { mode: TeamMapMode; onChange: (mode: TeamMapMode) => void }) {
+  return <div className="sp-map-grouping" role="group" aria-label="Group team map">
+    <button type="button" aria-pressed={mode === "tasks"} onClick={() => onChange("tasks")}>By task</button>
+    <button type="button" aria-pressed={mode === "agents"} onClick={() => onChange("agents")}>By agent</button>
+  </div>;
+}
+
+function SourceChats({ node, open }: { node: TeamMapNode; open: (id: string) => void }) {
+  if (!node.sources?.length) return null;
+  return <div className="sp-team-assignments">
+    <h4>Context sources ({node.sources.length})</h4>
+    {node.sources.map(source => <button key={source.id} type="button" className="sp-team-open-chat"
+      onClick={() => open(source.conversationId)}>{source.task || "Open source chat"}<span aria-hidden="true">↗</span></button>)}
+  </div>;
+}
+
+function useTeamSnapshot(runId: string | null, running: boolean, active: boolean) {
+  const [raw, setData] = useState<TeamActivitySnapshot | null>(null), [stale, setStale] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     if (!runId || !active) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
@@ -27,35 +39,69 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
         const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/activity`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
         if (!response.ok) throw new Error("Activity unavailable");
         const snapshot: TeamActivitySnapshot = await response.json();
-        if (!controller.signal.aborted) { live = snapshot.running; setData(teamActivityPresentation(snapshot)); setStale(false); }
+        if (!controller.signal.aborted) { live = snapshot.running; setData(snapshot); setStale(false); }
       } catch { if (!controller.signal.aborted) setStale(true); }
       finally { if (!controller.signal.aborted && live) timer = setTimeout(read, 2000); }
     };
     void read();
     return () => { controller.abort(); if (timer) clearTimeout(timer); };
   }, [runId, running, active, refresh]);
-  const node = data?.nodes.find(item => item.id === selected) || data?.nodes.find(item => item.id !== data.runId && item.state === "working") || data?.nodes[0];
-  const parent = node && node.id !== data?.runId && data?.edges.find(edge => edge.kind === "assignment" && edge.to === node.id);
-  const owner = parent && data?.nodes.find(item => item.id === parent.from);
-  const context = node ? data?.edges.filter(edge => edge.kind === "context" && edge.to === node.id) || [] : [];
-  const selectNode = (id: string) => { setSelected(id); setDetailsExpanded(true); detail.current?.scrollTo({ top: 0 }); };
-  return <div className="sp-team-view">
-    <div className="sp-team-overview">
-    <header className="sp-team-heading"><div><h2>Team activity</h2><p>Who’s working on what</p></div><span className={data?.running || running ? "is-live" : ""}><i />{data ? data.running ? "Live" : "Recorded" : running ? "Starting" : "Recorded"}</span></header>
-    {stale && <div className="sp-team-stale" role="status">Updates unavailable. {data ? "Showing the last recorded activity." : "The chat remains available."}<button type="button" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
-    {data ? <>
-      <div className="sp-team-task"><span aria-hidden="true">⑂</span><span>{data.title}</span><time aria-label="Run duration">{duration((data.ended ?? data.checkedAt) - data.started)}</time></div>
-      <CollaborationMap data={data} selected={node?.id ?? null} detailId={detailId} onSelect={selectNode} />
-      <div className="sp-team-legend"><span><i />Work assignment</span>{data.edges.some(edge => edge.kind === "context") && <span><i className="context" />Shared context</span>}</div>
-      {data.limited && <p className="sp-team-footnote">Showing a bounded activity record. Open the chats for the full history.</p>}
-    </> : <div className="sp-team-wait"><BotAvatar bot={bot} /><h3>{bot.name}</h3><p>{runId ? stale ? "Activity could not be loaded." : "Loading task activity…" : running ? "Receiving your task…" : "No run was started. See the chat for details."}</p></div>}
+  return { raw, stale, refresh: () => setRefresh(value => value + 1) };
+}
+
+export default function TeamActivityView({ runId, running, bot, active, onOpenConversation, routingNote, mode, onMode }: {
+  mode: TeamMapMode; onMode: (mode: TeamMapMode) => void;
+  routingNote?: string;
+  runId: string | null; running: boolean; bot: BotIdentity; active: boolean; onOpenConversation: (id: string) => void;
+}) {
+  const { raw, stale, refresh } = useTeamSnapshot(runId, running, active);
+  const [selected, setSelected] = useState<{ id: string; bot: string } | null>(null);
+  const [graph, setMapOpen] = useState(true);
+  const data = useMemo(() => raw ? teamActivityPresentation(raw, mode) : null, [raw, mode]);
+  const [detailsExpanded, setDetailsExpanded] = useState(true);
+  const detail = useRef<HTMLElement>(null), detailId = useId(), detailBodyId = useId();
+  const chosen = selected && (data?.nodes.find(item => item.id === selected.id) ?? data?.nodes.find(item => item.bot.id === selected.bot));
+  const node = chosen ?? data?.nodes.find(item => item.id !== data.runId && item.state === "working") ?? data?.nodes[0];
+  const selectNode = (id: string) => {
+    const target = data?.nodes.find(item => item.id === id);
+    if (!target) return;
+    setSelected({ id, bot: target.bot.id });
+    setDetailsExpanded(true);
+    detail.current?.scrollTo({ top: 0 });
+  };
+  return <div className="sp-team-view" data-graph={graph}>
+    <header className="sp-team-heading">
+      <h2>{graph ? "Team map" : "Timeline"}</h2>
+      {data && <time aria-label="Run duration">{duration((data.ended ?? data.checkedAt) - data.started)}</time>}
+      {graph && data && <MapGrouping mode={mode} onChange={onMode} />}
+      {data && <button type="button" className="sp-team-switch"
+        onClick={() => setMapOpen(open => !open)}>{graph ? "Show timeline" : "Show map"}</button>}
+    </header>
+    {stale && <div className="sp-team-stale" role="status">Updates unavailable. {data ? "Showing the last recorded activity." : "The chat remains available."}
+      <button type="button" onClick={refresh}>Retry</button></div>}
+    <div className="sp-team-overview" key={mode}>
+      {data && raw ? <>
+        {graph ? <>
+          <TeamMap data={data} mode={mode} stale={stale} selected={node?.id ?? null}
+            highlight={!!chosen} detailId={detailId} onSelect={selectNode} />
+        </> : <ActivityTimeline data={raw} onOpen={onOpenConversation} refresh={refresh} />}
+        {routingNote && <p className="sp-team-footnote">{routingNote}</p>}
+        {data.limited && <p className="sp-team-footnote">Showing recent activity. Open the chats for the full history.</p>}
+      </> : <div className="sp-team-wait"><BotAvatar bot={bot} /><h3>{bot.name}</h3>
+        <p>{runId ? stale ? "Activity could not be loaded." : "Loading activity…" : running ? "Receiving your task…" : "No recorded activity yet."}</p>
+      </div>}
     </div>
-    {data && <>
-      {node && <section ref={detail} id={detailId} className="sp-team-detail" aria-label="Selected agent details">
+    {data && graph && <>
+      {node && <section key={mode} ref={detail} id={detailId} className="sp-team-detail" aria-label="Selected agent details">
         <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span><button type="button" className="sp-team-details-toggle" aria-expanded={detailsExpanded} aria-controls={detailBodyId} onClick={() => setDetailsExpanded(value => !value)}>{detailsExpanded ? "Hide details" : "Show details"}<span aria-hidden="true">{detailsExpanded ? "⌄" : "⌃"}</span></button></header>
         <div id={detailBodyId} hidden={!detailsExpanded}>
+        <div className="sp-team-role">{node.role}{node.work && " · " + teamWorkLabel[node.work]}</div>
+        {node.assignmentSummary && <div className="sp-team-assignment-counts">{node.assignmentSummary}</div>}
+        {node.subagents && <div className="sp-subagent-summary" data-subagents>{node.subagents}</div>}
+        <AgentLinks node={node} data={data} onSelect={selectNode} />
+        {node.task !== node.detail && !node.assignments && !(node.state === "source" && node.sources) && <p className="sp-team-assignment">{node.task}</p>}
         <p>{node.detail}</p>
-        {teamModelLabel(node) && <p className="sp-team-assignment">Model: {teamModelLabel(node)}</p>}
+        {teamModelLabel(node) && <p className="sp-team-assignment" data-team-model>Model: {teamModelLabel(node)}</p>}
         {node.assignments ? <div className="sp-team-assignments" aria-label={`Assignments for ${node.bot.name}`}>
           <h4>Assignments ({node.assignments.length})</h4>
           {node.assignments.map(assignment => <details key={assignment.id} data-assignment-run={assignment.runId ?? assignment.id}>
@@ -67,93 +113,97 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
             {assignment.started !== null && <small>Started {new Date(assignment.started).toLocaleTimeString()} · {assignment.ended === null ? "Running" : `Ended ${new Date(assignment.ended).toLocaleTimeString()}`}</small>}
             <small>Run {assignment.runId ?? "not recorded"}</small>
             <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(assignment.conversationId)}>Open assignment chat<span aria-hidden="true">↗</span></button>
-            {assignment.state === "working" && assignment.runId && <StopTeammate runId={assignment.runId} name={node.bot.name} onStopped={() => setRefresh(value => value + 1)} />}
+            {assignment.state === "working" && assignment.runId && <StopTeammate runId={assignment.runId} name={node.bot.name} onStopped={refresh} />}
           </details>)}
-        </div> : <><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.work ? `${teamWorkLabel[node.work]} · ` : ""}{node.task}</p>{node.error && <p className="sp-team-assignment-error">{node.error}</p>}</>}
-        {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" aria-controls={detailId} onClick={() => selectNode(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
+        </div> : node.error && <p className="sp-team-assignment-error">{node.error}</p>}
+        <SourceChats node={node} open={onOpenConversation} />
+        {node.started !== null && node.id !== data.runId && !node.assignments && <small>
+          {duration((node.ended ?? data.checkedAt) - node.started)} · Started {timeOf(node.started)}
+        </small>}
         {node.lastSignal && <small>Last activity {new Date(node.lastSignal).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</small>}
-        {node.id !== data.runId && !node.assignments && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
-        {node.id !== data.runId && !node.assignments && node.state === "working" && node.runId && <StopTeammate runId={node.runId} name={node.bot.name} onStopped={() => setRefresh(value => value + 1)} />}
+        {node.id !== data.runId && !node.assignments && !(node.state === "source" && node.sources) &&
+          <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
+        {node.id !== data.runId && !node.assignments && node.state === "working" && node.runId && <StopTeammate runId={node.runId} name={node.bot.name} onStopped={refresh} />}
         </div>
       </section>}
-      <footer className="sp-team-footer">
-        <div className="sp-team-phase-heading"><span>Overall task</span><strong role="status">{data.phaseStatus || phases.find(phase => phase.id === data.phase)?.label}</strong></div>
-        <ol className={`sp-team-phases${data.phase === "done" ? " is-complete" : ""}`} aria-label="Task stages">{phases.map(phase => <li key={phase.id} aria-current={data.phase === phase.id ? "step" : undefined}><i />{phase.label}</li>)}</ol>
-        <div className="sp-team-footnote">Current stage for this run · Select an agent for details</div>
-        <TeamViewPreference />
-      </footer>
     </>}
+    <footer className="sp-team-footer">
+      {data && <div className="sp-team-phase-heading">
+        <span>{stale ? "Last update" : data.running ? "Live" : "Recorded"}</span><strong role="status">
+          {data.phaseStatus || phases.find(phase => phase.id === data.phase)?.label}
+        </strong>
+      </div>}
+      {data?.phase && <ol className={"sp-team-phases" + (data.phase === "done" ? " is-complete" : "")} aria-label="Task phase">
+        {phases.map(phase => <li key={phase.id} aria-current={data.phase === phase.id ? "step" : undefined}>
+          <i aria-hidden="true" />{phase.label}
+        </li>)}
+      </ol>}
+      <TeamViewPreference />
+    </footer>
   </div>;
 }
 
-function CollaborationMap({ data, selected, detailId, onSelect }: { data: TeamActivitySnapshot; selected: string | null; detailId: string; onSelect: (id: string) => void }) {
-  const map = useRef<HTMLDivElement>(null), marker = useId().replaceAll(":", "");
-  const [paths, setPaths] = useState<{ id: string; d: string; context: boolean }[]>([]);
-  // Grouping can create multiple parents or a return edge to the same bot. Use shortest distance from the root.
-  const depths = new Map([[data.runId, 0]]), pending = [data.runId];
-  while (pending.length) {
-    const from = pending.shift()!;
-    for (const edge of data.edges.filter(edge => edge.kind === "assignment" && edge.from === from)) {
-      if (depths.has(edge.to)) continue;
-      depths.set(edge.to, depths.get(from)! + 1); pending.push(edge.to);
-    }
-  }
-  const depth = (id: string) => depths.get(id) ?? 1;
-  const workers = data.nodes.filter(node => node.state !== "source" && node.id !== data.runId);
-  const levels = [...new Set(workers.map(node => depth(node.id)))].sort((a, b) => a - b);
-  const sources = data.nodes.filter(node => node.state === "source"), root = data.nodes.find(node => node.id === data.runId);
-  useEffect(() => {
-    const element = map.current; if (!element) return;
-    const measure = () => {
-      const origin = element.getBoundingClientRect();
-      const cards = new Map([...element.querySelectorAll<HTMLButtonElement>("[data-agent-id]")].map(card => [card.dataset.agentId!, card.getBoundingClientRect()]));
-      const next = data.edges.flatMap((edge, index) => {
-        const from = cards.get(edge.from), to = cards.get(edge.to); if (!from || !to) return [];
-        const context = edge.kind === "context";
-        const x1 = (context ? from.right : from.left + from.width / 2) - origin.left, y1 = (context ? from.top + from.height / 2 : from.bottom) - origin.top;
-        const x2 = (context ? to.right : to.left + to.width / 2) - origin.left, y2 = (context ? to.top + to.height / 2 : to.top) - origin.top;
-        const middle = (y1 + y2) / 2, side = origin.width - 8 - (index % 3) * 5;
-        let d = `M${x1},${y1} V${middle} H${x2} V${y2 - 5}`;
-        if (context) {
-          const targetX = to.left + to.width / 2 - origin.left, targetY = to.bottom - origin.top;
-          if (Math.abs(from.top - to.top) < 4) {
-            const sourceX = from.left + from.width / 2 - origin.left, sourceY = from.bottom - origin.top, lane = Math.max(sourceY, targetY) + 24;
-            d = `M${sourceX},${sourceY} V${lane} H${targetX} V${targetY}`;
-          } else if (from.top > to.bottom && from.right < to.left) {
-            const lane = targetY + 24, elbow = (from.right + to.left) / 2 - origin.left;
-            d = `M${x1},${y1} H${elbow} V${lane} H${targetX} V${targetY}`;
-          } else d = `M${x1},${y1} H${side} V${y2} H${x2 + 2}`;
-        }
-        return [{ id: edge.id, context, d }];
-      });
-      setPaths(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
-    };
-    measure(); const observer = new ResizeObserver(measure); observer.observe(element);
-    element.querySelectorAll("[data-agent-id]").forEach(card => observer.observe(card));
-    return () => observer.disconnect();
-  }, [data]);
-  const card = (node: TeamActivityNode) => <button key={node.id} type="button" className={`sp-team-node ${node.state}${selected === node.id ? " selected" : ""}`} data-agent-id={node.id} data-bot-id={node.bot.id} aria-controls={detailId} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
-    <div><BotAvatar bot={node.bot} /><span><strong>{node.bot.name}</strong><small>{node.role}{node.assignments ? ` · ${node.assignments.length} assignments` : ""}</small>{teamModelLabel(node) && <small className="sp-team-model" data-team-model>{teamModelLabel(node)}</small>}</span></div>
-    <span className={`sp-team-status ${node.state}`}><span className="sp-team-state-icon" aria-hidden="true">{node.state === "working" ? "ϟ" : node.state === "completed" ? "✓" : node.state === "attention" ? "!" : node.state === "source" ? "↗" : "○"}</span>{node.status}</span>
-    {node.assignmentSummary && <small className="sp-team-assignment-counts">{node.assignmentSummary}</small>}
-    {node.subagents && <small className="sp-subagent-summary" data-subagents>{node.subagents}</small>}
-    {node.tasks && <span className="sp-subagents">
-      {node.tasks.slice(0, CARD_TASKS).map(task => <span key={task.id} className={`sp-subagent ${task.state}`} data-subagent-run={task.runId ?? task.id}>
-        <span className="sp-subagent-task"><i aria-hidden="true" />{task.task}</span>
-        <span className="sp-subagent-doing">
-          {task.work && <em>{teamWorkLabel[task.work]}</em>}
-          {/* A card with one task already says its status above; with several, each row says its own. */}
-          {node.tasks!.length > 1 && <span>{task.status}</span>}
-          {task.started !== null && <time>{duration((task.ended ?? data.checkedAt) - task.started)}</time>}
-        </span>
-      </span>)}
-      {node.tasks.length > CARD_TASKS && <small>+{node.tasks.length - CARD_TASKS} more · select the card for all</small>}
-    </span>}
-  </button>;
-  return <div className="sp-team-map" ref={map} aria-label="Team collaboration map">
-    <svg className="sp-team-connections" aria-hidden="true"><defs><marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z" /></marker></defs>{paths.map(path => <path key={path.id} d={path.d} className={path.context ? "context" : "assignment"} markerEnd={path.context ? undefined : `url(#${marker})`} />)}</svg>
-    {root && <div className="sp-team-level root">{card(root)}</div>}
-    {levels.map(level => <div className="sp-team-level" key={level}>{workers.filter(node => depth(node.id) === level).map(card)}</div>)}
-    {sources.length > 0 && <div className="sp-team-level sources">{sources.map(card)}</div>}
-  </div>;
+const timeOf = (value: number) => new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** The timeline follows assignments in time order. Repeated assignments to one agent share a card only on the map. */
+function ActivityTimeline({ data, onOpen, refresh }: {
+  data: TeamActivitySnapshot; onOpen: (id: string) => void; refresh: () => void;
+}) {
+  const sources = data.nodes.filter(node => node.state === "source");
+  const agents = data.nodes.filter(node => node.state !== "source").sort((left, right) =>
+    left.id === data.runId ? -1 : right.id === data.runId ? 1 : (left.started ?? 0) - (right.started ?? 0));
+  const byId = new Map(data.nodes.map(node => [node.id, node]));
+  return <>
+    <ol className="sp-activity-log" aria-label="Activity timeline">
+      {agents.map(node => {
+        const root = node.id === data.runId;
+        const assigned = data.edges.find(edge => edge.kind === "assignment" && edge.to === node.id);
+        const parent = assigned && byId.get(assigned.from);
+        const inputs = data.edges.filter(edge => edge.kind === "context" && edge.to === node.id);
+        const handoff = root && node.detail.startsWith("Task transferred from");
+        return <li key={node.id} className={`sp-team-node ${node.state}`} data-bot-id={node.bot.id}>
+          <div>
+            <BotAvatar bot={node.bot} />
+            <strong>{node.bot.name}</strong>
+            <small>{root ? "Task owner" : node.role}</small>
+            {node.started !== null && <time dateTime={new Date(node.started).toISOString()}>{timeOf(node.started)}</time>}
+          </div>
+          <p className={`sp-team-status ${node.state}`} role={root ? "status" : undefined}>{node.status}</p>
+          {!root && <p>{node.task}</p>}
+          {(handoff || node.state === "attention") && node.detail !== node.status && <p>{node.detail}</p>}
+          {node.error && <p className="sp-team-assignment-error">{node.error}</p>}
+          {!root && <div className="sp-timeline-actions">
+            <button type="button" className="sp-team-open-chat" onClick={() => onOpen(node.conversationId)}>
+              {node.ended === null ? "Open worker chat" : "View result and checks"} ↗
+            </button>
+            {node.state === "working" && node.runId && <StopTeammate runId={node.runId} name={node.bot.name} onStopped={refresh} />}
+          </div>}
+          <details>
+            <summary>{root ? "Task details" : parent ? `Assigned by ${parent.bot.name}` : "Assignment details"}</summary>
+            {root && <p>{node.task}</p>}
+            {!handoff && node.state !== "attention" && node.detail !== node.status && <p>{node.detail}</p>}
+            {node.work && <p>{teamWorkLabel[node.work]}</p>}
+            {teamModelLabel(node) && <p>{teamModelLabel(node)}</p>}
+            {node.lastEvidence !== null && <p>Last evidence · {timeOf(node.lastEvidence)}</p>}
+            {node.lastSignal !== null && <p>Last activity · {timeOf(node.lastSignal)}</p>}
+            {node.ended !== null && <p>Ended · {timeOf(node.ended)}</p>}
+            {inputs.map(edge => {
+              const source = byId.get(edge.from);
+              return source && <button key={edge.id} className="sp-team-open-chat" type="button" onClick={() => onOpen(source.conversationId)}>
+                {edge.label} · {source.bot.name} ↗
+              </button>;
+            })}
+          </details>
+        </li>;
+      })}
+    </ol>
+    {sources.length > 0 && <details className="sp-context-sources"><summary>Shared context · {sources.length}</summary>
+      {sources.map(node => <div key={node.id}>
+        <button type="button" className="sp-team-open-chat" onClick={() => onOpen(node.conversationId)}>
+          {node.bot.name} · {node.task} ↗
+        </button>
+        <p>{node.detail}</p>
+      </div>)}
+    </details>}
+  </>;
 }

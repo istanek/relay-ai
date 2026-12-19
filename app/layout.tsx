@@ -10,6 +10,9 @@ import "./kioskPolish.css";
 import "./fileChanges.css";
 import "./focusedChat.css";
 import "./screenShare.css";
+import "./relay.css";
+import "./settingsDesign.css";
+import "./workDesign.css";
 import { uiPreferences } from "@/lib/storage/uiPreferences";
 import UiPreferencesProvider from "./UiPreferences";
 import DesktopTitleBar from "./DesktopTitleBar";
@@ -29,7 +32,7 @@ export default function RootLayout({
   const preferences = uiPreferences();
   return (
     <html lang="en" data-theme={preferences.theme}>
-      <body><UiPreferencesProvider initial={preferences}><DesktopTitleBar />{children}</UiPreferencesProvider></body>
+      <body><UiPreferencesProvider initial={preferences}><DesktopTitleBar>{children}</DesktopTitleBar></UiPreferencesProvider></body>
     </html>
   );
 }

@@ -9,6 +9,10 @@ export type TeamActivityRunNode = {
   status: string; detail: string; started: number | null; ended: number | null;
   lastSignal: number | null; lastEvidence: number | null;
   error?: string;
+  /** Original owner of this same run, when another agent took over. This is not a second run. */
+  transferredFrom?: BotIdentity;
+  /** Time of the matching recorded ownership transfer, if available. */
+  transferredAt?: number;
   /** Absent for the task's own run and for a run delegated before this was recorded. */
   work?: TeamActivityWork;
   /** The model the run was started with and the name of its connection (the connection's ID once it is no longer configured). */
@@ -25,7 +29,11 @@ export type TeamActivityNode = TeamActivityRunNode & {
   /** How many runs this bot's runs started and how they stand, e.g. "3 subagents · 2 working · 1 done". */
   subagents?: string;
 };
-export type TeamActivityEdge = { id: string; from: string; to: string; kind: "assignment" | "context"; label: string };
+export type TeamActivityEdge = {
+  id: string; from: string; to: string; kind: "assignment" | "context"; label: string;
+  /** A child run per assignment or a tool delivery per context transfer, in time order. Absent on older snapshots. */
+  signals?: { id: string; at: number }[];
+};
 export type TeamActivitySnapshot = {
   runId: string; title: string; running: boolean; checkedAt: number; started: number; ended: number | null;
   phase: "intake" | "assign" | "work" | "review" | "done" | null;

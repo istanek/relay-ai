@@ -1,8 +1,36 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relay AI</title><link rel="stylesheet" href="popup.css"></head>
-<body><h1>Chrome for Relay</h1><p>Pair this browser once. Ask Relay to read a website and it will use your active Chrome tab, with your existing login.</p>
-<div id="pairing"><label for="code">Pairing code from Relay</label><input id="code" autocomplete="off" spellcheck="false" placeholder="Paste pairing code"><p class="note">Pair once. This browser remembers the connection until you forget it.</p></div>
-<label class="automatic-option"><input id="automatic" type="checkbox" checked><span>Connect the active tab when I ask Relay to read a page</span></label><p class="note">Starts read-only for that request. It does not read pages while waiting or enable clicks and typing.</p>
-<button id="pair">Pair browser</button><p id="status" role="status"></p>
-<button id="forget" class="secondary" hidden>Forget pairing</button>
-<p class="note">You can pair from any tab, including chrome://extensions. Afterwards, close this popup and work from Relay. Stop sharing ends access; browser pairing stays saved. Clicks and typing still require separate permission in Relay.</p><script src="popup.js" type="module"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Relay AI</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <svg width="26" height="26" viewBox="0 0 30 30" fill="currentColor" aria-hidden="true">
+      <path d="M1 7h12l7 8-7 8H1l7-8zM16 7h6l7 8-7 8h-6l7-8z"/>
+    </svg>
+    <h1>Relay AI</h1>
+    <span>Chrome</span>
+  </header>
+  <p id="status" role="status"></p>
+  <div id="sharing" hidden>
+    <button id="stop">Stop sharing</button>
+    <p class="note">Pairing stays saved. Check Relay for the current access level.</p>
+  </div>
+  <div id="pairing" hidden>
+    <label for="code">Pairing code from Relay</label>
+    <input id="code" autocomplete="off" spellcheck="false" placeholder="Paste pairing code">
+    <p class="note">Pairing saves this browser. No page is read during pairing.</p>
+  </div>
+  <label class="automatic-option">
+    <input id="automatic" type="checkbox" checked>
+    <span>Connect the active tab when I ask Relay to read a page</span>
+  </label>
+  <p class="note">New requests start read-only. Control needs separate permission in Relay.</p>
+  <button id="pair" hidden>Pair browser</button>
+  <button id="forget" class="secondary" hidden>Forget pairing</button>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

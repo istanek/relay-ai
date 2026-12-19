@@ -10,8 +10,8 @@
   flex-shrink: 0;
   padding: 3px 9px;
   border: 1px solid currentColor;
-  border-radius: 999px;
-  font-size: 10px;
+  border-radius: 5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
@@ -40,9 +40,9 @@
   gap: 8px;
   min-height: 18px;
   margin: 0;
-  padding: 4px 20px 12px;
+  padding: 6px 16px 10px;
   color: var(--sp-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -115,15 +115,15 @@
   padding: 12px 20px;
   border-top: 1px solid var(--sp-line);
   color: var(--sp-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .badge {
   padding: 4px 9px;
   border: 1px solid var(--sp-line-strong);
-  border-radius: 999px;
+  border-radius: 5px;
   background: var(--sp-surface);
   color: var(--sp-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 button.badge { cursor: pointer; }
 .badge[data-tone="danger"] { border-color: currentColor; background: var(--sp-danger-bg); color: var(--sp-danger); }
@@ -142,7 +142,7 @@ button.badge { cursor: pointer; }
   border-radius: 6px;
   background: var(--sp-surface);
   color: var(--sp-danger);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 .end:hover:not(:disabled) { border-color: var(--sp-danger); background: var(--sp-danger-bg); }
