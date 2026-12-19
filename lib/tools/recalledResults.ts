@@ -75,7 +75,7 @@ function historyPage(result: Record<string, unknown>, listed: Listed): Recalled[
   if (/^(?:run|contract):/.test(query)) return [];
   const heads: Head[] = [...text.matchAll(HISTORY_HEAD)]
     .map(found => ({ at: found.index, end: found.index + found[0].length, message: found[1], role: found[2], tool: found[3] }));
-  const shown: Recalled[] = heads.filter(head => head.role === "tool" && head.tool).map(head => ({ tool: head.tool, message: head.message }));
+  const shown: Recalled[] = heads.flatMap(head => head.role === "tool" && head.tool ? [{ tool: head.tool, message: head.message }] : []);
   return !text || beginsNamed(text, heads, listed) ? shown : [{ tool: null }, ...shown];
 }
 
