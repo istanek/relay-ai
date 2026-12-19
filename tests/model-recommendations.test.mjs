@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { modelCatalog } from "../lib/models/modelCatalog.ts";
 import { recommendedModels, suggestedStarter } from "../lib/models/modelRecommendations.ts";
+import { starterPick } from "../lib/client/starterPick.ts";
 import { assessModelFit } from "../lib/models/modelFit.ts";
 import { parseNvidiaMemory, inspectHardware } from "../lib/models/modelHardware.ts";
 import { listDownloads, stopModelDownloads } from "../lib/models/modelLibrary.ts";
@@ -58,6 +59,23 @@ test("provisional starter reflects free shared memory and never turns unknown hy
   assert.equal(suggestedStarter(candidates(hardware({ ramTotal: 8 * GiB, ramAvailable: 6 * GiB, gpus: [{ name: "Discrete", total: 48 * GiB, free: 46 * GiB, unified: false }] }))), null);
   process.env.LLAMA_EXTRA_ARGS = "--parallel 4"; assert.equal(suggestedStarter(models), null);
   process.env.LLAMA_EXTRA_ARGS = ""; process.env.LLAMA_NGL = "0"; assert.equal(suggestedStarter(models), null);
+});
+// What Get models marks in the shortlist (lib/client/starterPick.ts), as the list shows it: the model and the badge's words.
+const marked = data => { const pick = starterPick(data); return pick && `${pick.id}: ${pick.label}`; };
+// The shortlist as the server answers with it, each model with the status of its check, in the catalog's order.
+const shortlist = (...statuses) => candidates().map((model, i) => ({ ...model, assessment: { ...model.assessment, status: statuses[i] },
+  manifest: { repo: model.repo, revision: "c".repeat(40), files: [{ path: model.file, bytes: model.assessment.weightBytes }] } }));
+test("Get models marks a complete fit Recommended: the server's pick among them, the first of them otherwise", () => {
+  assert.equal(marked({ models: shortlist("fits", "fits"), suggestedId: "qwen36-35b" }), "qwen36-35b: Recommended");
+  assert.equal(marked({ models: shortlist("fits", "fits"), suggestedId: null }), "qwen38-27b: Recommended");
+  assert.equal(marked({ models: shortlist("caution", "fits"), suggestedId: null }), "qwen36-35b: Recommended");
+  assert.equal(marked({ models: shortlist("fits", "not-recommended"), suggestedId: "qwen38-27b" }), "qwen38-27b: Recommended");
+  // A build that could not be verified on Hugging Face has no manifest: there is nothing to review or download.
+  const unverified = shortlist("fits", "fits").map((model, i) => i ? model : { ...model, manifest: null });
+  assert.equal(marked({ models: unverified, suggestedId: null }), "qwen36-35b: Recommended");
+  assert.equal(marked({ models: shortlist("not-recommended", "unknown"), suggestedId: null }), null);
+  assert.equal(marked({ models: [], suggestedId: null }), null);
+  assert.equal(marked(null), null, "nothing is marked before the list is read, or when reading it failed");
 });
 test("metadata is pinned and cached, hardware is recomputed, and recommendation browsing starts no downloads", async () => {
   const f = await fixture(); const first = await recommendedModels();

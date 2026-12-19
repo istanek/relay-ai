@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { modelCatalog } from "@/lib/models/modelCatalog";
+import { starterPick } from "@/lib/client/starterPick";
 import type { ModelRecommendation, ModelRecommendations as RecommendationsResponse } from "@/lib/models/modelRecommendationTypes";
 const size = (n: number) => n >= 1024 ** 4 ? `${(n / 1024 ** 4).toFixed(1)} TiB` : `${(n / 1024 ** 3).toFixed(1)} GiB`;
 const context = (n: number) => `${Math.round(n / 1024)}K`;
@@ -32,8 +33,8 @@ export default function ModelRecommendations({ disabled, onChoose, installedFile
     return () => controller.abort();
   }, [refresh, windowEpoch]);
   const hardware = data?.hardware, unified = hardware?.gpus.some(g => g.unified), notes = hardware?.notes ?? [];
-  const fits = data?.models.filter(model => model.assessment?.status === "fits" && model.manifest);
-  const preferred = fits?.find(model => model.id === data?.suggestedId)?.id ?? fits?.[0]?.id;
+  // Which model is marked, and with which words: lib/client/starterPick.ts.
+  const pick = starterPick(data), preferred = pick?.id;
   const ranked = [...modelCatalog].sort((a,b) => Number(b.id === preferred) - Number(a.id === preferred));
   return <section className="sp-recommendations" aria-label="Recommended local models" aria-busy={loading}>
     <header className="sp-lm-section-head"><h3>Recommended for this computer</h3>
@@ -52,7 +53,7 @@ export default function ModelRecommendations({ disabled, onChoose, installedFile
       const key = entry.file.toLowerCase(), installed = installedFiles?.has(key), transfer = downloading?.get(key), noteId = `${id}-${entry.id}`;
       return <article className="sp-recommendation" data-preferred={suggested || undefined} key={entry.id} aria-label={entry.name}>
         <div className="sp-recommendation-main">
-          <div className="sp-recommendation-title"><h4>{entry.name}</h4>{suggested && <span className="sp-starter-badge">Recommended</span>}</div>
+          <div className="sp-recommendation-title"><h4>{entry.name}</h4>{suggested && <span className="sp-starter-badge">{pick?.label}</span>}</div>
           <p>{entry.description}</p>
           <div className="sp-model-badges">{fit?.kvBytes === null
             ? <button type="button" className={`sp-fit-badge ${status} has-info`} aria-expanded={Boolean(explained[entry.id])} aria-controls={noteId} onClick={() => toggle(entry.id)}>{statusText}</button>
