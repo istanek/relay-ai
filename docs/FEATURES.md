@@ -982,7 +982,7 @@ file in its own folder on this computer. It keeps the newest 40 and none longer 
 deleted chat takes its own with it, and none is kept of a chat that used Google sources. Keeping
 one sends nothing anywhere. They are the cases on which a change can later be tried before Relay
 makes it. A request sent while the switch is off is never kept, also when you turn the switch on
-before the response comes. Turning the switch off drops at once what Relay holds for this in
+again right after the run. Turning the switch off drops at once what Relay holds for this in
 memory and removes the kept requests within a day, also when you turn it back on right away.
 
 **Run details > Jev usage** shows actual Jev requests across the task, including its workers and
