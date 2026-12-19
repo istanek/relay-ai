@@ -7,7 +7,7 @@ import { combinedSignal } from "../platform/limits";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import type { AgentMemoryEntry } from "../types";
 import { saveLearnedProcedure, type LearnedProcedure } from "./learnedProcedures";
-import { coveredByMethodNote, coveredByNote, coveredByProcedure, holdsLesson, isLesson, lessonCue, lessonValue, LESSON_CHARS } from "./lessonShape";
+import { coveredByMethodNote, coveredByNote, coveredByProcedure, holdsLesson, isLesson, lessonCue, lessonValue, plain, LESSON_CHARS } from "./lessonShape";
 import { EVIDENCE_PROMPT, NOTHING_PROMPT, PROCEDURE_FIRST_PROMPT, SHAPE_PROMPT } from "./lessonShape";
 import { log } from "../platform/log";
 import { learningEvidenceScope, learningRequestIndex, outsideResults, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
@@ -74,8 +74,6 @@ function teamRecord(runId: string): string {
   }).join("\n");
 }
 
-/** A note's text as it is compared and counted: without case and spacing. What a quote may differ by is quoteSupported's. */
-const normalize = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 /** One run of the evidence, without an elision: what retires a note. */
 const supported = (excerpt: string, quote: unknown): quote is string => quoteSupported(excerpt, quote);
 function parseLearning(text: string): { lessons: Record<string, unknown>[]; retire: Record<string, unknown>[]; procedures: Record<string, unknown>[] } {
@@ -155,15 +153,16 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
 /** A lesson to keep. topic: what its note is about, in a few words. key: the name the note is kept under (lessonName). */
 type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; topic: string; key: string; content: string; sourceId: string; cue: string | null };
 /**
- * The name a lesson's note is kept under: its topic and a digest of its text without case and spacing. A label of the
- * app's own and no more: what a note says is read from its text (lib/memory/lessonShape.ts), never from its name.
+ * The name a lesson's note is kept under: its topic and a digest of its text as a note's text is compared (plain in
+ * lib/memory/lessonShape.ts). A label of the app's own and no more: what a note says is read from its text, by the
+ * rules of that module, never from its name.
  *
  * nth: which of the lesson's names, from 0. The first is the digest of the text alone, as it always was. The next
  * ones are digests of the text and that number, of the same shape, for a lesson whose first name a note has
  * (freeName).
  */
 const lessonName = (topic: string, content: string, nth = 0) =>
-  `learned:${topic}:${createHash("sha256").update(nth ? `${normalize(content)}\n${nth}` : normalize(content)).digest("hex").slice(0, 12)}`;
+  `learned:${topic}:${createHash("sha256").update(nth ? `${plain(content)}\n${nth}` : plain(content)).digest("hex").slice(0, 12)}`;
 /** What a lesson is judged against: a note's text. Not its name: a note can come to say something else under the name it has. */
 type NoteText = Pick<AgentMemoryEntry, "value">;
 /** The note a kept lesson is written as: a note of the workspace, under the lesson's name. */

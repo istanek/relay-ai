@@ -77,7 +77,12 @@ export const PROCEDURE_FIRST_PROMPT = 'A way of working that takes several steps
   + 'Do not repeat the procedure as a lesson. ';
 export const NOTHING_PROMPT = ' An empty answer is a valid and expected outcome: most runs teach nothing durable.';
 
-const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+/**
+ * A text as it is compared: without case and spacing. One reading for whether a note holds a lesson (holdsLesson,
+ * isLesson) and for the digest in the name the lesson check gives a lesson's note (lib/memory/learning.ts). The two
+ * have to agree: a note the check wrote under a lesson's first name then holds that lesson, and makes it known.
+ */
+export const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 
 /** The cue the model gave, or null: one line of CUE_MIN to CUE_MAX characters that does not just repeat the topic or the note. */
 export function lessonCue(cue: unknown, lesson: { topic: string; note: string }): string | null {
