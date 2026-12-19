@@ -142,6 +142,8 @@
   min-height: 32px;
   box-shadow: none;
 }
+/* The transfer card's buttons stay 40px touch targets: the floor above outweighs the card's own (settingsExtras.module.css). */
+.sp-settings-card.relay-settings .sp-settings-body .relay-settings-pane .sp-bot-transfer button { min-height: 40px; }
 .relay-settings .sp-agent-fields { gap: 14px; }
 .relay-settings .sp-add-connection select { max-width: 160px; }
 .relay-settings .sp-connections-list, .relay-settings .sp-integration-card, .relay-settings .sp-lm-now { border-radius: 8px; }
