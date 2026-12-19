@@ -155,6 +155,8 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
 type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; key: string; content: string; sourceId: string; cue: string | null };
 /** What a lesson is judged against: a note's text. Not its name: a note can come to say something else under the name it has. */
 type NoteText = Pick<AgentMemoryEntry, "value">;
+/** The note a kept lesson is written as: a note of the workspace, under the lesson's name. */
+const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
 /**
  * What one proposed lesson comes to: the note to keep, or why it is left out. recallable: the answer's procedure, if a
  * later run can read it. notes: what the bot has and keeps, and the lessons of this answer that are kept before this
@@ -249,7 +251,6 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
     return left;
   };
   const source = { conversationId, runId };
-  const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
   // The lessons that are kept beside the notes that stay when `retiring` are set aside.
   const keptBeside = () => {
     const staying = now.filter(note => !retiring.some(item => item.id === note.id)), kept: KeptLesson[] = [];
