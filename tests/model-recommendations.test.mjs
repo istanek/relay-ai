@@ -1,6 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { modelCatalog } from "../lib/models/modelCatalog.ts";
 import { recommendedModels, suggestedStarter } from "../lib/models/modelRecommendations.ts";
@@ -76,6 +77,35 @@ test("Get models marks a complete fit Recommended: the server's pick among them,
   assert.equal(marked({ models: shortlist("not-recommended", "unknown"), suggestedId: null }), null);
   assert.equal(marked({ models: [], suggestedId: null }), null);
   assert.equal(marked(null), null, "nothing is marked before the list is read, or when reading it failed");
+});
+test("Get models marks the server's provisional starter while no check is a complete fit, and says that it is provisional", () => {
+  // Up to 3.2.0 the list marked whatever the server named: "Recommended" on a complete fit, "Starter pick · verify fit"
+  // otherwise. The redesign of 3.3.0 marked a complete fit only; the owner asked for the provisional pick back
+  // (2026-12-19). From the server's rule to the list's words, on the computers of the test above.
+  process.env.LLAMA_NGL = "99"; process.env.LLAMA_EXTRA_ARGS = "";
+  const answer = models => ({ models, suggestedId: suggestedStarter(models) });
+  assert.deepEqual(starterPick(answer(candidates())), { id: "qwen36-35b", confirmed: false, label: "Starter pick · verify fit" });
+  assert.equal(marked(answer(candidates(hardware({ ramTotal: 32 * GiB, ramAvailable: 30 * GiB })))), "qwen38-27b: Starter pick · verify fit");
+  // Occupied memory, a full disk, no GPU: the server names no model and the list marks none.
+  for (const short of [{ ramAvailable: 8 * GiB }, { diskFree: GiB }, { gpus: [] }]) {
+    const models = candidates(hardware(short)); assert.equal(suggestedStarter(models), null); assert.equal(marked(answer(models)), null);
+  }
+  // A complete fit is never called provisional, and comes before a model that is not one.
+  assert.deepEqual(starterPick({ models: shortlist("fits", "caution"), suggestedId: "qwen38-27b" }), { id: "qwen38-27b", confirmed: true, label: "Recommended" });
+  assert.equal(marked({ models: shortlist("fits", "caution"), suggestedId: "qwen36-35b" }), "qwen38-27b: Recommended");
+  assert.equal(marked({ models: shortlist("caution", "caution"), suggestedId: "qwen36-35b" }), "qwen36-35b: Starter pick · verify fit");
+  assert.equal(marked({ models: shortlist("caution", "caution"), suggestedId: null }), null);
+  assert.equal(marked({ models: [] }), null, "an answer that names no model marks none");
+});
+test("the list shows the pick's own words on its badge, and says No confirmed fit above a provisional pick too", () => {
+  // The app has no component harness here: what the list does with the pick is read at the source.
+  const source = readFileSync(new URL("../app/ModelRecommendations.tsx", import.meta.url), "utf8");
+  assert.match(source, /const pick = starterPick\(data\), preferred = pick\?\.id;/, "the marked model is the pick");
+  assert.match(source, /suggested = preferred === entry\.id;/);
+  assert.match(source, /\{suggested && <span className="sp-starter-badge">\{pick\?\.label\}<\/span>\}/, "the badge says the pick's words");
+  assert.match(source, /<article className="sp-recommendation" data-preferred=\{suggested \|\| undefined\}/, "the pick's card has the accent edge");
+  assert.match(source, /className=\{suggested \? "sp-lm-primary" : "sp-lm-quiet"\}/, "the pick's Review download is the primary button");
+  assert.match(source, /\{data && !pick\?\.confirmed && <p role="status" className="sp-modal-note">No confirmed fit\. /);
 });
 test("metadata is pinned and cached, hardware is recomputed, and recommendation browsing starts no downloads", async () => {
   const f = await fixture(); const first = await recommendedModels();

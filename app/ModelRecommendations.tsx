@@ -39,7 +39,7 @@ export default function ModelRecommendations({ disabled, onChoose, installedFile
   return <section className="sp-recommendations" aria-label="Recommended local models" aria-busy={loading}>
     <header className="sp-lm-section-head"><h3>Recommended for this computer</h3>
       <button type="button" className="sp-lm-quiet" disabled={loading} onClick={() => { setLoading(true); setRefresh(n => n + 1); }}><span aria-hidden="true">↻ </span>Refresh recommendations</button></header>
-    {data && !preferred && <p role="status" className="sp-modal-note">No confirmed fit. Check memory and disk space before downloading.</p>}
+    {data && !pick?.confirmed && <p role="status" className="sp-modal-note">No confirmed fit. Check memory and disk space before downloading.</p>}
     {hardware ? <details className="sp-recommendation-hardware"><summary>Hardware · {size(hardware.ramAvailable)} RAM available</summary>
       <div className="sp-model-badges"><span>{hardware.gpus.map(g => g.name).join(" · ") || hardware.cpu}</span><span>{size(hardware.ramTotal)} RAM</span><span>{size(hardware.ramAvailable)} RAM available</span>{unified ? <span>Unified memory · counted once</span> : hardware.gpus.map((g, i) => <span key={i}>{g.total === null ? "GPU memory unknown" : `${size(g.total)} GPU memory`}</span>)}{hardware.diskFree !== null && <span>{size(hardware.diskFree)} disk free</span>}
         {notes.length > 0 && <button type="button" className="sp-lm-info" aria-label="Notes on these readings" aria-expanded={Boolean(explained.hardware)} aria-controls={`${id}-hardware`} onClick={() => toggle("hardware")}>i</button>}</div>
