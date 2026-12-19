@@ -1,7 +1,7 @@
 # Relay AI architecture diagram
 
-Snapshot: **19 December 2026**, release 3.3.0. The labels were checked against `main` at commit `a0341a6`, the
-last commit before the release's documents; the commits after it change the documents and the version only.
+Snapshot: **19 December 2026**, release 3.3.0. The labels were checked against the code at commit `a33f9c9`; the
+commits after it change the documents, the guide generated from them and the version only.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
