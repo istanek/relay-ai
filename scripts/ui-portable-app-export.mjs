@@ -158,8 +158,10 @@ try {
   proof.architecture = await app.evaluate(() => process.arch);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByRole("button", { name: "Connections", exact: true }).click();
-  await settings.getByText("Portable Fixer", { exact: true }).click();
+  // The redesign moved the export from Connections to Import & export, which it shares with the transfer of bots and
+  // tasks. That page's heading has the same text as the export's summary, so the summary is the one named.
+  await settings.getByRole("button", { name: "Import & export", exact: true }).click();
+  await settings.locator("summary", { hasText: /^Portable Fixer$/ }).click();
   const section = settings.locator("details").filter({ has: page.locator("summary", { hasText: /^Portable Fixer$/ }) });
   await section.getByRole("combobox", { name: "Saved connection", exact: true }).selectOption("nvidia");
   await section.getByRole("searchbox", { name: "Search models", exact: true }).fill("portable-app");
@@ -319,6 +321,11 @@ try {
   const chat = await api("/api/conversations", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ title: "Local preparation persistence fixture", bot_id: "fixer" }) });
   assert.equal(chat.status, 200); assert.ok(chat.body.conversation.id);
+  // The redesigned dialog shows one step at a time and opens a working connection on Connect manually. The saved key
+  // is under Other options > Manage saved key, and Forget asks once more there before it removes the key.
+  await dialog.getByRole("button", { name: "Other options", exact: true }).click();
+  await dialog.getByRole("button", { name: /^Manage saved key\s*Lock or remove the saved connection\.$/ }).click();
+  await dialog.getByRole("button", { name: "Forget saved key…", exact: true }).click();
   await dialog.getByRole("button", { name: "Forget saved key", exact: true }).click();
   await until(async () => !(await api("/api/portable")).body.vault.stored, "forget removes the local vault", 15000);
   writeFileSync(join(localRoot, "workspace", "keep-local.txt"), "Local workspace must survive repeated preparation.\n");
@@ -346,8 +353,11 @@ try {
   assert.equal(reopened.requiresKey, true);
   assert.equal(reopened.configured, false, "Forgotten credentials cannot become an apparently configured keyless connection");
   assert.deepEqual(reopened.bot.computerAccess, { commands: "disabled", readFolders: [] });
-  assert.equal(await page.getByRole("dialog", { name: "Connection & access", exact: true })
-    .getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
+  // With no saved connection the redesigned dialog opens on its list of choices; the form that holds Test connection
+  // is Connect manually.
+  const setup = page.getByRole("dialog", { name: "Connection & access", exact: true });
+  await setup.getByRole("button", { name: /^Connect manually\s*Set the server, model and optional API key\.$/ }).click();
+  assert.equal(await setup.getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
   assert.ok((await api("/api/conversations")).body.conversations.some(item => item.id === chat.body.conversation.id));
   assert.equal(probes.length, 1, "Reopening and preparation do not silently probe or restore the key");
   proof.localPreparation = { firstPreparationMs, repeatedPreparationMs, isolatedDestination: true,

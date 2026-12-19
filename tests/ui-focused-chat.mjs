@@ -93,11 +93,15 @@ try {
   };
   const check = (value, message) => assert.ok(value,message);
   const message=page.getByRole('textbox',{name:'Message',exact:true});
-  const team=page.getByRole('region',{name:'Your team',exact:true});
+  // 2026-12-19, the redesign of 3.3.0: the bot menu's region is named "Agents" (app/BotMenu.tsx:37). It was "Your team".
+  const team=page.getByRole('region',{name:'Agents',exact:true});
   const openTeam=async()=>{if(!await team.isVisible())await page.getByRole('button',{name:/^Choose bot:/}).click();};
   const selectBot=async name=>{await openTeam();await team.getByRole('button',{name,exact:true}).click();};
+  // 2026-12-19: the header has no "Bot settings" button beside "Choose bot" any more (0e29acb:app/BotMenu.tsx:37). The
+  // active agent's settings open from the header's Chat options (•••) > "Agent settings" (app/ChatStart.tsx:28 and
+  // 33-35, app/page.tsx:1554-1555); another agent's still open from its row of the menu (app/BotMenu.tsx:47).
   const configure=async name=>{
-    if(await page.getByRole('button',{name:'Choose bot: '+name,exact:true}).count()) await page.getByRole('button',{name:'Bot settings',exact:true}).click();
+    if(await page.getByRole('button',{name:'Choose bot: '+name,exact:true}).count()) { await page.getByLabel('Chat options',{exact:true}).click(); await page.getByRole('button',{name:'Agent settings',exact:true}).click(); }
     else { await openTeam(); await team.getByRole('button',{name:'Configure '+name,exact:true}).click(); }
   };
   const settings=page.getByRole('region',{name:'Settings',exact:true});
@@ -123,16 +127,28 @@ try {
     assert.deepEqual(clipped.failures, [], name + ' outline fits its clipping ancestors');
   };
   await message.waitFor();
-  const titleCentered = async () => {
-    const header = await page.locator('.sp-topbar').boundingBox(), title = await page.locator('.sp-header-context').boundingBox();
-    assert.ok(Math.abs(header.x + header.width / 2 - title.x - title.width / 2) < 2, 'Chat title and activity are centered together in the header');
+  // 2026-12-19: the redesigned header is a row with the working folder and the chat's name at its left and the actions
+  // (Team, the agent, the model, Chat options) at its right (app/page.tsx:1532-1561, app/relay.css:66-69). Until then
+  // the title stood centred between the bot menu and the actions (0e29acb:app/focusedChat.css:34 and 50), and this
+  // asserted the centre. It now asserts where the title's group stands: at the header's left edge, clear of the actions.
+  // Under 661 px the two are rows, the actions above the title (app/relay.css:128-132).
+  const titleBesideActions = async () => {
+    const bar = await page.locator('.sp-topbar').evaluate(header => {
+      const style = getComputedStyle(header), edges = selector => { const { left, right, top, bottom } = header.querySelector(selector).getBoundingClientRect(); return { left, right, top, bottom }; };
+      return { left: header.getBoundingClientRect().left + parseFloat(style.paddingLeft), rows: style.flexDirection === 'column-reverse', title: edges('.sp-header-context'), actions: edges('.sp-header-actions') };
+    });
+    assert.ok(Math.abs(bar.title.left - bar.left) < 2, 'Working folder and chat title start at the left edge of the header');
+    assert.ok(bar.rows ? bar.actions.bottom <= bar.title.top + .5 : bar.title.right <= bar.actions.left + .5, 'Chat title and header actions do not overlap');
   };
-  await titleCentered();
+  await titleBesideActions();
   await openTeam();
-  assert.equal(await team.getByRole('button', {name:'Bot settings',exact:true}).count(), 0, 'Active bot settings moved out of the team menu footer');
+  // The active agent's settings are named "Agent settings" now (app/ChatStart.tsx:35): neither name may be in the menu.
+  assert.equal(await team.getByRole('button', {name:/^(?:Bot|Agent) settings$/}).count(), 0, 'Active bot settings moved out of the team menu footer');
   await page.keyboard.press('Escape');
   const sidebarHandle = page.getByRole('separator', { name: 'Conversation sidebar width' });
-  for (const [key, width] of [['End', 360], ['Home', 224]]) {
+  // 2026-12-19: the redesigned history is 222 px at its narrowest (SIDEBAR_WIDTH.min, lib/storage/uiPreferenceTypes.ts:4).
+  // It was 224, here and in the two places below.
+  for (const [key, width] of [['End', 360], ['Home', 222]]) {
     await sidebarHandle.focus(); await page.keyboard.press(key);
     await page.waitForFunction(expected => document.querySelector('[aria-label="Conversation sidebar width"]').getAttribute('aria-valuenow') === String(expected), width);
     assert.equal(Math.round((await page.locator('.sp-sidebar').boundingBox()).width), width);
@@ -143,26 +159,35 @@ try {
     return { labelFits: label.scrollWidth <= label.clientWidth, shortcut: shortcut.textContent, nowrap: getComputedStyle(shortcut).whiteSpace,
       contained: shortcut.getBoundingClientRect().right <= element.getBoundingClientRect().right };
   });
-  assert.deepEqual(searchLayout, { labelFits: true, shortcut: 'Ctrl+K', nowrap: 'nowrap', contained: true });
+  // 2026-12-19: the row reads "Search" and its shortcut "Ctrl K" (app/ChatHistory.tsx:107-108); it read "Search chats"
+  // and "Ctrl+K". The shortcut still has to be kept on one line: "Ctrl K" has a space to break at, and the rule that
+  // gave it white-space: nowrap (0e29acb:app/focusedChat.css:43) has no successor in app/relay.css:45.
+  assert.deepEqual(searchLayout, { labelFits: true, shortcut: 'Ctrl K', nowrap: 'nowrap', contained: true });
   await capture('sidebar-minimum');
   const handleBounds = await sidebarHandle.boundingBox();
   await page.mouse.move(handleBounds.x + handleBounds.width / 2, 250); await page.mouse.down();
   await page.mouse.move(1, 250, { steps: 8 });
-  assert.equal(Math.round((await page.locator('.sp-sidebar').boundingBox()).width), 224);
+  assert.equal(Math.round((await page.locator('.sp-sidebar').boundingBox()).width), 222);
   await page.mouse.move(1300, 250, { steps: 8 });
   assert.equal(Math.round((await page.locator('.sp-sidebar').boundingBox()).width), 360);
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelector('[aria-label="Conversation sidebar width"]').getAttribute('aria-disabled') === 'false');
   await sidebarHandle.focus(); await page.keyboard.press('Home');
-  await page.waitForFunction(() => document.querySelector('[aria-label="Conversation sidebar width"]').getAttribute('aria-valuenow') === '224');
+  await page.waitForFunction(() => document.querySelector('[aria-label="Conversation sidebar width"]').getAttribute('aria-valuenow') === '222');
   await page.getByRole('button',{name:'New chat',exact:true}).click();
   check(await page.locator('.sp-bot-bar, .sp-bot-tasks').count()===0,'No permanent bot/task rails');
   await capture('chat-dark');
-  const intro=await page.locator('.sp-intro').boundingBox(),composer=await page.locator('.sp-composer').boundingBox();
+  // 2026-12-19: an empty chat greets with "What would you like to prepare?" in .rs-start, which stands in the message
+  // box's own group, right above it (app/ChatStart.tsx:51, app/page.tsx:1628-1635, app/relay.css:159). The greeting was
+  // .sp-intro, "What shall we work on?" (0e29acb:app/page.tsx:1650-1651).
+  await page.locator('.sp-chat-empty').getByRole('heading',{name:'What would you like to prepare?',exact:true}).waitFor();
+  const intro=await page.locator('.rs-start').boundingBox(),composer=await page.locator('.sp-composer').boundingBox();
   check(composer.y-intro.y-intro.height<40,'Greeting and composer are one group');
-  await page.getByRole('button',{name:'Explore a topic',exact:true}).click();
-  assert.equal(await message.inputValue(),'Help me research ');
-  assert.equal(inferenceCalls,0,'Suggestions fill the draft without sending');
+  // 2026-12-19: the redesign took the start suggestions away ("Explore a topic", "Build something", "Work with a file",
+  // 0e29acb:app/page.tsx:1710-1711; its own commit 840a18e8 says in tests/response-presentation.test.mjs:183 that model
+  // setup and recent work replace them). The step that pressed "Explore a topic" and read "Help me research " in the
+  // message box has nothing left to press. What stays asserted is that nothing was sent before the first message.
+  assert.equal(inferenceCalls,0,'An empty chat sends nothing before the first message');
   await message.fill('Unsent Spark draft');
   await page.getByRole('button',{name:'Tasks',exact:true}).click();
   check(await page.getByRole('heading',{name:/Tasks/}).count()>0,'Task planning remains available');
@@ -176,11 +201,15 @@ try {
   await openSettings();await closeSettings();assert.equal(await message.inputValue(),'Unsent Spark draft');
   await openSettings();
   assert.equal(await settings.locator('.sp-connection-symbol svg').count(), await settings.locator('.sp-connection-symbol').count());
+  // Read here, while Connections is the section shown: the export below is in another section now.
+  assert.doesNotMatch(await settings.locator('.sp-connections-list').innerText(), /[▣◈]/);
+  // 2026-12-19: the Portable Fixer export left Connections for the section "Import & export" (app/AgentSettings.tsx:
+  // 388-394, app/SettingsNavigation.tsx:25), which is not rendered until it is opened (SettingsPane, :84-88).
+  await settings.getByRole('button',{name:'Import & export',exact:true}).click();
   await settings.locator('summary').filter({hasText: /^Portable Fixer$/}).click();
   await checkFocusRing(settings.getByLabel('Export password', {exact:true}), 'Export password');
   await checkFocusRing(settings.getByLabel('Confirm export password', {exact:true}), 'Confirm export password');
   await capture('export-focus-ring');
-  assert.doesNotMatch(await settings.locator('.sp-connections-list').innerText(), /[▣◈]/);
   await closeSettings();
   await openTeam();await page.keyboard.press('End');await page.keyboard.press('Escape');
   check(await page.getByRole('button',{name:/^Choose bot:/}).evaluate(element=>element===document.activeElement),'Team menu restores keyboard focus');
@@ -208,11 +237,18 @@ try {
   await editor.getByRole('tab',{name:'Profile',exact:true}).click();
   assert.equal(await editor.getByLabel('Name',{exact:true}).inputValue(),'Spark preview');
   await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+  // 2026-12-19: Cancel over an edited bot no longer closes the editor at once. It asks "Save changes to the bot?" with
+  // Save changes, Discard changes and Keep editing (app/BotSettings.tsx:29-33 and 175-181); Discard changes closes it.
+  const unsavedBot=editor.getByRole('group',{name:'Unsaved changes',exact:true});
+  assert.equal(await unsavedBot.getByRole('alert').textContent(),'Save changes to the bot?');
+  await unsavedBot.getByRole('button',{name:'Discard changes',exact:true}).click();await editor.waitFor({state:'hidden'});
   assert.deepEqual(await getBots(),originalBots,'Cancel does not persist changes');
   await configure('Spark');
   await editor.getByLabel('Specialty',{exact:true}).fill('Plan, make and review work with your team.');
+  // 2026-12-19: the tabs are Profile, Instructions, Memory, Collaboration, Model, Tools & access, Versions
+  // (app/BotSettings.tsx:25-28), so the tab to the right of Model is Tools & access. It was Collaboration.
   await editor.getByRole('tab',{name:'Model',exact:true}).focus();await page.keyboard.press('ArrowRight');
-  assert.equal(await editor.getByRole('tab',{name:'Collaboration',exact:true}).getAttribute('aria-selected'),'true');
+  assert.equal(await editor.getByRole('tab',{name:'Tools & access',exact:true}).getAttribute('aria-selected'),'true');
   await editor.getByRole('button',{name:'Save bot',exact:true}).click();await editor.waitFor({state:'hidden'});
   const savedBot=(await getBots()).find(b=>b.id==='spark');
   assert.equal(savedBot.description,'Plan, make and review work with your team.');
@@ -220,7 +256,8 @@ try {
 
   await openSettings();await capture('connections-dark');
   const connection=settings.getByRole('region',{name:'Fixture provider',exact:true});
-  check((await connection.innerText()).includes('Selected')&&(await connection.innerText()).includes('Available'),'Selection and health are separate');
+  // 2026-12-19: a saved connection that lists its models reads "Server online" (app/AgentSettings.tsx:467). It read "Available".
+  check((await connection.innerText()).includes('Selected')&&(await connection.innerText()).includes('Server online'),'Selection and health are separate');
   check((await settings.getByRole('region',{name:'Offline fixture',exact:true}).innerText()).includes('Offline'),'An unavailable saved model is not shown as online');
   await connection.getByRole('button',{name:/Fixture provider/}).click();
   await connection.locator('summary').filter({hasText:'Advanced options'}).click();
@@ -241,9 +278,15 @@ try {
   await connection.getByLabel('Base URL',{exact:true}).fill(oldUrl);
   await connection.getByLabel('Name',{exact:true}).fill('Focused fixture');
   await settings.getByRole('button',{name:'Agent',exact:true}).click();
-  await settings.getByRole('button',{name:'Connections',exact:true}).click();
+  // A section that holds unsaved edits says so in its name (app/SettingsNavigation.tsx:71-75, since 2026-10-21), and the
+  // renamed connection is such an edit of Connections (lib/client/settingsDraft.ts:14 and 30).
+  await settings.getByRole('button',{name:'Connections (unsaved changes)',exact:true}).click();
   assert.equal(await settings.getByRole('region',{name:'Focused fixture',exact:true}).getByLabel('Name',{exact:true}).inputValue(),'Focused fixture');
-  await settings.getByRole('button',{name:'Save settings',exact:true}).click();await settings.waitFor({state:'hidden'});
+  // 2026-12-19: Save settings saves and keeps Settings open, saying "Settings saved." (app/AgentSettings.tsx:211-267 and
+  // 592-594); with nothing unsaved the footer's button is Done, which closes Settings (:601-603). Every save closed it before.
+  await settings.getByRole('button',{name:'Save settings',exact:true}).click();
+  await settings.getByRole('status').filter({hasText:'Settings saved.'}).waitFor();
+  await settings.getByRole('button',{name:'Done',exact:true}).click();await settings.waitFor({state:'hidden'});
   const config=await (await authenticatedFetch('/api/agent-settings')).json();
   assert.equal(config.connections.endpoints.find(e=>e.id==='test').label,'Focused fixture');
   await openSettings();
@@ -251,6 +294,11 @@ try {
   const custom=settings.getByRole('region',{name:'Custom server',exact:true});
   check((await custom.innerText()).includes('Not checked'),'New unsaved connection not shown as available');
   await closeSettings();
+  // Settings does not close over an unsaved edit: it asks to save or discard it first (app/AgentSettings.tsx:194 and
+  // 582-590, since 2026-10-21). The connection added only to look at its status is discarded, and Settings closes.
+  const unsavedSettings=settings.getByRole('group',{name:'Unsaved changes',exact:true});
+  assert.equal(await unsavedSettings.getByRole('alert').textContent(),'Unsaved changes in Connections. Save before leaving?');
+  await unsavedSettings.getByRole('button',{name:'Discard changes',exact:true}).click();await settings.waitFor({state:'hidden'});
   // Model rows are UI fixtures; do not download or load a real model.
   await page.route(url=>url.pathname==='/api/local-models'&&!url.search,async route=>{
     if(route.request().method()!=='GET')return route.continue();
@@ -269,19 +317,29 @@ try {
   await selectBot(fixtures.names.researcher);await page.locator(`[data-conversation-id="${fixtures.research}"] .sp-rail-item`).click();
   await page.waitForFunction(()=>document.querySelector('.sp-stream').scrollHeight>document.querySelector('.sp-stream').clientHeight);
   await capture('conversation-dark');
-  // Real export with a long filename: feedback stays within the header and details remain accessible.
+  // Real export with a long filename: the header keeps its height and the saved path stays readable.
+  // 2026-12-19: the header's own "Export chat" button, with a compact "Exported" under it that opened the path
+  // (0e29acb:app/page.tsx:1534, .sp-export-result), is the item "Export chat to Obsidian" of the header's Chat options
+  // (app/ChatStart.tsx:28 and 36). It answers in the menu, under the item, with "Saved: <path>" (app/ObsidianSettings.tsx:
+  // 13-15, not compact); the menu hangs under the header (app/relay.css:75-78 and 98), so what has to fit is the path
+  // inside the menu (app/relay.css:99, app/interface.css:641) and the menu inside the window.
   const vault = join(temp.path, 'vault'); mkdirSync(vault);
   const savedVault = await authenticatedFetch('/api/obsidian', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({action:'save',vault,automaticBackup:false}) });
   assert.ok(savedVault.ok);
   const headerHeight = await page.locator('.sp-topbar').evaluate(el=>el.getBoundingClientRect().height);
-  await page.getByRole('button',{name:'Export chat',exact:true}).click();
-  const exported=page.locator('.sp-export-result > summary');await exported.waitFor();
-  assert.equal(await exported.textContent(),'Exported');
+  const chatOptions=page.locator('.sp-topbar .rs-options');
+  await chatOptions.getByLabel('Chat options',{exact:true}).click();
+  await chatOptions.getByRole('button',{name:'Export chat to Obsidian',exact:true}).click();
+  const exported=chatOptions.locator('.sp-obsidian-export > small');await exported.waitFor();
+  // A failed export answers in the same place with its reason, as an alert (app/ObsidianSettings.tsx:14-15).
+  assert.equal(await exported.getAttribute('role'),'status');
+  assert.match(await exported.textContent(),/^Saved: Agents\/[^/]+\/Chats\/\d{4}-\d{2}-\d{2} Archive of telescope observations\.md$/);
   assert.equal(await page.locator('.sp-topbar').evaluate(el=>el.getBoundingClientRect().height),headerHeight);
-  const exportBox=await page.locator('.sp-header-actions > .sp-obsidian-export').boundingBox(), headerBox=await page.locator('.sp-topbar').boundingBox();
-  check(exportBox.y+exportBox.height<=headerBox.y+headerBox.height,'Export confirmation fits inside the header');
-  await exported.click();check(await page.locator('.sp-export-result > span').isVisible(),'Export path can be expanded');
-  await capture('export-details');await exported.click();
+  const exportBox=await exported.boundingBox(), menuBox=await page.locator('.sp-topbar .rs-options > div').boundingBox(), windowBox=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+  check(exportBox.x>=menuBox.x&&exportBox.x+exportBox.width<=menuBox.x+menuBox.width&&exportBox.y+exportBox.height<=menuBox.y+menuBox.height,'Export confirmation fits inside the Chat options menu');
+  check(menuBox.x>=0&&menuBox.x+menuBox.width<=windowBox.width&&menuBox.y+menuBox.height<=windowBox.height,'Chat options menu with the confirmation fits inside the window');
+  check(await exported.isVisible(),'Export path is shown without opening anything further');
+  await capture('export-details');await chatOptions.locator('summary').press('Escape');
   await selectBot('Spark');await page.getByRole('button',{name:'New chat',exact:true}).click();
   await message.fill('STREAM_UI Please explain this fixture.');await page.getByRole('button',{name:'Send message',exact:true}).click();
   await page.getByText('First sentence from the streaming fixture.',{exact:false}).first().waitFor();
@@ -307,6 +365,8 @@ try {
     await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
     await closeSettings();await capture('chat-'+theme);
     await openSettings();await capture('connections-'+theme);
+    // Portable Fixer is in Import & export, as above.
+    await settings.getByRole('button',{name:'Import & export',exact:true}).click();
     await settings.locator('summary').filter({hasText: /^Portable Fixer$/}).click();
     await checkFocusRing(settings.getByLabel('Confirm export password', {exact:true}), 'Export focus in '+theme);
     await capture('export-focus-'+theme);
@@ -315,12 +375,19 @@ try {
   }
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(390,844));
   await page.waitForTimeout(200);await capture('chat-narrow');
-  await titleCentered();
-  const narrowBot = await page.locator('.sp-bot-menu').boundingBox(), narrowModel = await page.locator('.sp-header-actions').boundingBox();
-  assert.ok(narrowBot.x + narrowBot.width <= narrowModel.x, 'Bot/settings and model controls do not overlap');
+  await titleBesideActions();
+  // 2026-12-19: the bot menu is one of the header actions now, followed by the model and by Chat options, which took the
+  // bot's settings (app/page.tsx:1541-1560). It stood left of the actions, with its settings button, and had to end before
+  // them; the three controls of the one row have to follow each other without overlapping (app/BotMenu.tsx:23,
+  // app/ModelPicker.tsx:108, app/ChatStart.tsx:19).
+  const narrowBot = await page.locator('.sp-bot-menu').boundingBox(), narrowModel = await page.locator('.sp-topbar .sp-model-control').boundingBox(), narrowOptions = await page.locator('.sp-topbar .rs-options').boundingBox();
+  assert.ok(narrowBot.x + narrowBot.width <= narrowModel.x && narrowModel.x + narrowModel.width <= narrowOptions.x, 'Bot, model and settings controls do not overlap');
   check(await page.getByRole('button',{name:'Open navigation',exact:true}).isVisible(),'Mobile navigation is accessible');
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
   await openSettings();await capture('connections-narrow');
+  // Under 861 px the sections are a picker in place of the row of buttons (app/SettingsNavigation.tsx:62-67,
+  // app/settingsDesign.css:259-273).
+  await settings.getByRole('combobox',{name:'Settings section',exact:true}).selectOption({label:'Import & export'});
   await settings.locator('summary').filter({hasText: /^Portable Fixer$/}).click();
   await checkFocusRing(settings.getByLabel('Confirm export password', {exact:true}), 'Narrow export focus');
   await capture('export-focus-narrow');await closeSettings();
@@ -329,7 +396,7 @@ try {
   check(extent.scroll<=extent.width+1,'No horizontal overflow on a narrow window');
   await editor.getByRole('button',{name:'Cancel',exact:true}).click();
   assert.deepEqual(errors,[]);
-  writeFileSync(join(output,'proof.json'),JSON.stringify({passed:true,buildDirectory:build,isolatedData:true,mockProviders:true,checks:['sidebar keyboard and pointer bounds','search shortcut fits at minimum width','connection SVG icons','focused empty chat','suggestions never send','draft survives bots/settings/tasks','avatar retained','bot tabs keyboard/cancel/save/validation','connection settings save','selected/available/offline/unverified connection status','late connection result discarded','manual local loading','long history','stream and Stop','tool approval','light/dark','narrow navigation']},null,2));
+  writeFileSync(join(output,'proof.json'),JSON.stringify({passed:true,buildDirectory:build,isolatedData:true,mockProviders:true,checks:['sidebar keyboard and pointer bounds','search shortcut fits at minimum width','connection SVG icons','focused empty chat','nothing sent before the first message','draft survives bots/settings/tasks','avatar retained','bot tabs keyboard/cancel/save/validation','connection settings save','selected/available/offline/unverified connection status','late connection result discarded','manual local loading','long history','stream and Stop','tool approval','light/dark','narrow navigation']},null,2));
   console.log('PASS: Focused UI, isolated settings, streaming, approval and theme checks. '+output);
 } catch(error) {
   console.error(log.slice(-2000));

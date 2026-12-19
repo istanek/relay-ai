@@ -127,7 +127,15 @@ try {
     const row = page.getByRole("navigation", { name: "Chats", exact: true }).locator(`[data-conversation-id="${conversation.id}"]`);
     await row.waitFor();
     const response = deletes();
+    // 2026-12-19, the redesign (840a18e8): Rename and Delete of a chat are in its row's menu, which "Actions for <title>"
+    // opens (app/ChatHistory.tsx:83-94); Delete stood in the row itself (0e29acb:app/page.tsx:1597-1604). Pressed first,
+    // as scripts/ui-run-activity.mjs deletes a chat.
+    await row.getByRole("button", { name: `Actions for ${conversation.title}`, exact: true }).click();
     await row.getByRole("button", { name: `Delete ${conversation.title}`, exact: true }).click();
+    // The chat waits ten seconds for Undo (lib/storage/undoableDelete.ts); Delete now sends it at once. Since the redesign
+    // Delete now is inside the toast's closed "Options" (app/page.tsx:1743-1747), where it stood in the toast itself
+    // (0e29acb:app/page.tsx:1776). Opened first, as scripts/ui-run-activity.mjs does.
+    await page.locator(".sp-undo-toast summary").click();
     await page.getByRole("button", { name: "Delete now", exact: true }).click();
     return response;
   };

@@ -139,6 +139,22 @@ async function closePortableWindow() {
   app = undefined; page = undefined;
 }
 const dialog = () => page.getByRole("dialog", { name: "Connection & access", exact: true });
+// Since the redesign Connection & access shows one step at a time (app/portable/PortableSettings.tsx): the list of
+// choices, the saved connection, the import or the manual form. It opens on the saved connection while that is locked,
+// on the manual form once a connection works and on the list otherwise. A choice is a button named by its title and
+// its line of explanation; the saved connection is offered as Unlock while locked and as Manage saved key otherwise.
+const choices = {
+  unlock: /^Unlock connection\s*Use the password from your export\.$/,
+  saved: /^Manage saved key\s*Lock or remove the saved connection\.$/,
+  import: /^Import connection from Relay AI\s*Use an encrypted file and its password\.$/,
+  manual: /^Connect manually\s*Set the server, model and optional API key\.$/,
+};
+// `back` is the footer's way to the list: "Other options" from the saved connection or once a connection works, "Back"
+// until then, and null when the list already shows.
+async function openStep(back, choice) {
+  if (back) await dialog().getByRole("button", { name: back, exact: true }).click();
+  await dialog().getByRole("button", { name: choice }).click();
+}
 async function launchPortable() {
   app = await _electron.launch({ executablePath: join(portableCopy, "runtime", "Fixer.exe"),
     cwd: isolated, env: cleanEnvironment(), timeout: 60000 });
@@ -187,20 +203,29 @@ async function checkConnectionButton() {
   await editModel.fill(model);
   assert.equal(await testButton().isEnabled(), true);
 
-  // A delayed real provider request must not paint stale success after a model edit or close.
-  for (const cancellation of ["edit", "close"]) {
+  // A delayed real provider request must not paint stale success after a model edit, a close or a change of step.
+  for (const cancellation of ["edit", "close", "step"]) {
     probeMode = "delayed"; releaseProbe = undefined;
     await testButton().click();
     await until(() => typeof releaseProbe === "function", "provider probe begins");
     assert.equal(await dialog().getByRole("button", { name: "Save settings", exact: true }).isDisabled(), true);
-    assert.equal(await dialog().getByRole("button", { name: "Forget saved key", exact: true }).isDisabled(), true);
+    // Forget was a disabled button beside the form. It is with the saved connection now, a step away from the test.
+    assert.equal(await dialog().getByRole("button", { name: /^Forget saved key/ }).count(), 0, "No Forget beside a running test.");
     if (cancellation === "edit") await editModel.fill("changed-during-probe-fixture");
-    else {
+    else if (cancellation === "close") {
       await dialog().getByRole("button", { name: "Close settings", exact: true }).click();
       await page.getByRole("button", { name: "Settings", exact: true }).click();
+    } else {
+      // The way to Forget ends the test: Forget is offered, enabled, only where no test runs any more.
+      await openStep("Other options", choices.saved);
+      assert.equal(await dialog().getByRole("button", { name: "Forget saved key…", exact: true }).isEnabled(), true);
     }
     releaseProbe(); releaseProbe = undefined;
     await page.waitForTimeout(150);
+    if (cancellation === "step") {
+      await openStep("Other options", choices.manual);
+      assert.equal(await testButton().isEnabled(), true, "The test that the change of step ended is no longer running.");
+    }
     assert.equal(await result().count(), 0, "An obsolete test response stays hidden.");
     if (cancellation === "edit") await editModel.fill(model);
   }
@@ -208,7 +233,11 @@ async function checkConnectionButton() {
   const key = dialog().getByLabel("API key", { exact: false });
   await key.fill("unsaved-key-fixture");
   assert.equal(await testButton().isDisabled(), true, "An unsaved key cannot test the previous saved credential.");
+  // Cancel no longer closes over an unsaved change: it asks first, and Discard closes.
   await dialog().getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog().getByText("Discard changes?", { exact: true }).waitFor();
+  await dialog().getByRole("button", { name: "Discard", exact: true }).click();
+  await dialog().waitFor({ state: "hidden" });
   assert.equal((await api("/api/portable")).body.connection.model, model);
   proof.connectionTest = { savedCredentialUsed: true, boundedInference: true, noNewHistory: true,
     successAndLatency: true, invalidKey: true, modelMissing: true, unavailable: true, timeout: true,
@@ -220,6 +249,12 @@ async function checkForgetAndReimport() {
   // Forget/import must ignore abandoned drafts from the manual connection form.
   await dialog().getByLabel("Model", { exact: true }).fill("discarded-before-forget-fixture");
   await dialog().getByLabel("API key", { exact: false }).fill("discarded-session-key-fixture");
+  // Forget is with the saved connection: leaving the form with drafts asks first, and Forget itself asks once more.
+  await dialog().getByRole("button", { name: "Other options", exact: true }).click();
+  await dialog().getByText("Discard changes?", { exact: true }).waitFor();
+  await dialog().getByRole("button", { name: "Discard", exact: true }).click();
+  await openStep(null, choices.saved);
+  await dialog().getByRole("button", { name: "Forget saved key…", exact: true }).click();
   await dialog().getByRole("button", { name: "Forget saved key", exact: true }).click();
   await dialog().waitFor({ state: "hidden" });
   const forgotten = (await api("/api/portable")).body;
@@ -229,12 +264,17 @@ async function checkForgetAndReimport() {
   assert.equal(forgotten.connection.model, model, "Forget must not save the draft model or key.");
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  // Nothing is saved now: the dialog opens on the list of choices, and the saved connection, the way to Forget, is not
+  // among them. The key field and Test connection are in the manual form.
+  await dialog().getByRole("button", { name: choices.manual }).waitFor();
+  assert.equal(await dialog().getByRole("button", { name: /^(?:Manage saved key|Unlock connection)/ }).count(), 0);
+  await openStep(null, choices.manual);
   assert.equal(await dialog().getByLabel("API key", { exact: false }).inputValue(), "");
   assert.equal(await dialog().getByRole("button", { name: "Forget saved key", exact: true }).count(), 0);
   assert.equal(await dialog().getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
   await dialog().getByText("Import the encrypted connection or save its API key before testing.", { exact: true }).waitFor();
-  const importSection = dialog().locator("details.pf-import");
-  if (!await importSection.evaluate(details => details.open)) await importSection.locator("summary").click();
+  // The import was a section to unfold; it is a step of its own, and the file field exists only there.
+  await openStep("Back", choices.import);
   // Runtime proof bundles can have minimal metadata; exercise the real export format.
   await dialog().getByLabel("Encrypted connection file", { exact: true }).setInputFiles({
     name: "portable-manifest.json", mimeType: "application/json",
@@ -282,6 +322,8 @@ async function checkLockConnection() {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const savedBefore = readFileSync(join(portableCopy, "profile", "portable.json"), "utf8");
   const probesBefore = probes.length;
+  // With a working connection the dialog opens on the manual form; Lock is with the saved connection.
+  await openStep("Other options", choices.saved);
   await dialog().getByRole("button", { name: "Lock connection", exact: true }).click();
   await dialog().waitFor({ state: "hidden" });
   const locked = (await api("/api/portable")).body;
@@ -290,9 +332,13 @@ async function checkLockConnection() {
   assert.deepEqual(locked.bot.computerAccess, { commands: "disabled", readFolders: [] });
   assert.equal(readFileSync(join(portableCopy, "profile", "portable.json"), "utf8"), savedBefore, "Lock preserves the encrypted export on disk.");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  // Locked, the dialog opens on the saved connection, where Lock would be; Test connection is in the manual form.
+  await dialog().getByLabel("Connection password", { exact: true }).waitFor();
   assert.equal(await dialog().getByRole("button", { name: "Lock connection", exact: true }).count(), 0);
+  await openStep("Other options", choices.manual);
   assert.equal(await dialog().getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
   assert.equal(probes.length, probesBefore, "A locked connection cannot issue a UI connection probe.");
+  await openStep("Back", choices.unlock);
   await capture("portable-explicitly-locked");
   await dialog().getByLabel("Connection password", { exact: true }).fill(fixturePassword);
   await dialog().getByLabel("Connection password", { exact: true }).press("Enter");
@@ -488,8 +534,11 @@ try {
   scanPrivateValues(mainProfile);
 
   await launchPortable(); await dialog().waitFor();
+  // A first start opens on the list of choices: Test connection is in the manual form, the file field in the import.
+  await openStep(null, choices.manual);
   assert.equal(await dialog().getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
   await dialog().getByText("Save or import a connection first.", { exact: true }).waitFor();
+  await openStep("Back", choices.import);
   await dialog().getByLabel("Encrypted connection file", { exact: true }).setInputFiles(exportedFile);
   await dialog().getByLabel("Import password", { exact: true }).fill(fixturePassword);
   await capture("portable-import");
@@ -512,8 +561,11 @@ try {
   assert.deepEqual(locked.body.vault, { stored: true, locked: true });
   assert.equal(locked.body.connection.hasKey, false); assert.equal(locked.body.configured, false);
   assert.deepEqual(locked.body.bot.computerAccess, { commands: "disabled", readFolders: [] });
+  // A locked start opens on the saved connection; Test connection and its reason are in the manual form.
+  await openStep("Other options", choices.manual);
   assert.equal(await dialog().getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
   await dialog().getByText("Unlock the saved connection first.", { exact: true }).waitFor();
+  await openStep("Back", choices.unlock);
   await capture("portable-locked");
   await dialog().getByLabel("Connection password", { exact: true }).fill("wrong fixture password");
   await dialog().getByRole("button", { name: "Unlock connection", exact: true }).click();
@@ -535,7 +587,9 @@ try {
   const reimportRestart = (await api("/api/portable")).body;
   assert.deepEqual(reimportRestart.vault, { stored: true, locked: true });
   assert.equal(reimportRestart.connection.hasKey, false);
+  await openStep("Other options", choices.manual);
   assert.equal(await dialog().getByRole("button", { name: "Test connection", exact: true }).isDisabled(), true);
+  await openStep("Back", choices.unlock);
   await dialog().getByLabel("Connection password", { exact: true }).waitFor();
   proof.forgetAndReimport.lockedAfterRestart = true;
   proof.forgetAndReimport.nativeWindowCloseQuits = true;

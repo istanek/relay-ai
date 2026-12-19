@@ -51,16 +51,30 @@ try {
   const settings=page.getByRole('dialog',{name:'Connection & access',exact:true});
   const open=async()=>{if(!await settings.isVisible())await page.getByRole('button',{name:'Settings',exact:true}).click();};
   const close=async()=>settings.getByRole('button',{name:'Close settings',exact:true}).click();
+  // 2026-12-19: the redesigned dialog shows one step at a time (app/portable/PortableSettings.tsx:69): the saved
+  // connection while it is locked, otherwise the form with Test connection, Allow repair commands and Save settings.
+  // Other options in the footer (:303-304) lists the steps, each a button of a title and a description (:10-22), chosen
+  // by its title as scripts/ui-portable-fixer.mjs does: "Manage saved key" has Lock connection (:207), "Connect
+  // manually" is the form.
+  const choose=async name=>{await settings.getByRole('button',{name:'Other options',exact:true}).click();await settings.getByRole('button',{name}).click();};
   const send=async text=>{await page.getByRole('textbox',{name:'Message',exact:true}).fill(text);await page.getByRole('button',{name:'Send message',exact:true}).click();};
-  await size(1000,760);await page.getByRole('heading',{name:'What needs fixing?',exact:true}).waitFor();
+  // 2026-12-19: the empty chat's heading follows the connection (app/portable/page.tsx:445): "Connect a model to start"
+  // while the fixture's connection is locked, "What needs fixing?" once it is unlocked, where it is waited for below.
+  await size(1000,760);await page.getByRole('heading',{name:'Connect a model to start',exact:true}).waitFor();
   if(await settings.isVisible())await close();
-  const palette=await page.locator('.pf-shell').evaluate(el=>({background:getComputedStyle(el).backgroundColor,accent:getComputedStyle(el).getPropertyValue('--pf-accent').trim()}));
-  assert.deepEqual(palette,{background:'rgb(21, 22, 25)',accent:'#b6a0f5'});
+  // 2026-12-19: Fixer follows the app's theme where it had a dark palette of its own, and a new profile is light
+  // (lib/storage/uiPreferences.ts:51, app/interface.css:3). The shell's background is --pf-bg: var(--sp-bg)
+  // (app/portable/portable.css:3,15), light-dark(#fcfbf7, #191b1a) (app/interface.css:4). --pf-accent is var(--sp-accent)
+  // (portable.css:8), light-dark(#af3e20, #ff9876) (interface.css:13): a pair, which the build's stylesheet writes in
+  // its own way, where it was one colour, so the check reads the colour that the shell's --pf-accent resolves to.
+  const palette=await page.locator('.pf-shell').evaluate(el=>{const probe=el.appendChild(document.createElement('span'));probe.style.color='var(--pf-accent)';const accent=getComputedStyle(probe).color;probe.remove();return {background:getComputedStyle(el).backgroundColor,accent};});
+  assert.deepEqual(palette,{background:'rgb(252, 251, 247)',accent:'rgb(175, 62, 32)'});
   const avatar=await page.locator('.pf-brand-mark img').getAttribute('src');assert.ok(avatar?.startsWith('data:image/'));
   await capture('empty');await open();await capture('locked-settings');
   await settings.locator('input[type=password]').first().fill(password);await settings.getByRole('button',{name:'Unlock connection',exact:true}).click();
-  await settings.waitFor({state:'hidden'});await open();await settings.getByRole('button',{name:'Lock connection',exact:true}).waitFor();
-  await settings.getByRole('button',{name:'Test connection',exact:true}).click();await settings.locator('.pf-test-success').waitFor();
+  await settings.waitFor({state:'hidden'});await page.getByRole('heading',{name:'What needs fixing?',exact:true}).waitFor();
+  await open();await choose(/Manage saved key/);await settings.getByRole('button',{name:'Lock connection',exact:true}).waitFor();
+  await choose(/Connect manually/);await settings.getByRole('button',{name:'Test connection',exact:true}).click();await settings.locator('.pf-test-success').waitFor();
   await capture('connection-tested');await settings.getByLabel('Allow repair commands',{exact:true}).check();
   await settings.getByRole('button',{name:'Save settings',exact:true}).click();await settings.waitFor({state:'hidden'});
   await send('Describe the fixture.');await page.getByText('The fixture is ready.',{exact:true}).waitFor();await page.getByRole('button',{name:'Stop run',exact:true}).waitFor({state:'hidden'});
@@ -68,10 +82,15 @@ try {
   const approval=page.getByRole('region',{name:'Action approval',exact:true});await approval.waitFor();await capture('approval');
   await approval.getByRole('button',{name:'Approve once',exact:true}).click();await page.getByText('Approved command finished.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Stop run',exact:true}).waitFor({state:'hidden'});
-  await open();await settings.getByRole('button',{name:'Lock connection',exact:true}).click();await settings.waitFor({state:'hidden'});await open();await settings.getByRole('button',{name:'Unlock connection',exact:true}).waitFor();await close();
+  await open();await choose(/Manage saved key/);await settings.getByRole('button',{name:'Lock connection',exact:true}).click();await settings.waitFor({state:'hidden'});await open();await settings.getByRole('button',{name:'Unlock connection',exact:true}).waitFor();await close();
   for(const [w,h] of [[780,620],[390,720]]) {
     await size(w,h);await capture(`chat-${w}`);await open();await capture(`settings-${w}`);
-    const bounds=await settings.boundingBox();assert.ok(bounds.x>=0 && bounds.x+bounds.width<=w+1 && bounds.y>=0 && bounds.y+bounds.height<=h+1,'Settings stay inside the viewport');
+    const inside=async()=>{const bounds=await settings.boundingBox();assert.ok(bounds.x>=0 && bounds.x+bounds.width<=w+1 && bounds.y>=0 && bounds.y+bounds.height<=h+1,'Settings stay inside the viewport');};
+    // 2026-12-19: on the locked connection the dialog opens on the saved connection, which has no Save settings
+    // (app/portable/PortableSettings.tsx:69, 307); the form, the longest step and the one with that footer, is measured too.
+    // The footer of the dialog as it opens is still measured, by the button the footer has on every step, Cancel (:305).
+    await inside();const cancel=await settings.getByRole('button',{name:'Cancel',exact:true}).boundingBox();assert.ok(cancel.y+cancel.height<=h,'Footer remains reachable');
+    await choose(/Connect manually/);await inside();
     const save=await settings.getByRole('button',{name:'Save settings',exact:true}).boundingBox();assert.ok(save.y+save.height<=h,'Footer remains reachable');await close();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal page overflow');
   }
