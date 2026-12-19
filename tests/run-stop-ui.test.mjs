@@ -89,7 +89,8 @@ test("a handoff's history offers no Stop: the task is stopped in the recipient's
   assert.equal(stopOffered(true, false, false), true, "the recipient's own view of the same task keeps its Stop");
   // The wiring, pinned at the source as above. The view is a handoff's history when the chat belongs to another bot than
   // the one whose part is shown, and the panels' button exists under the rule: the rule decides whether it is in the
-  // page, not a stylesheet, so no width shows it.
+  // page, not a stylesheet, so no width shows it. scripts/ui-handoff-views.mjs looks at both panels of a handoff's
+  // history in a narrow window while the recipient's task works, and stops the task in the recipient's own view.
   const lines = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8').split(/\r?\n/), page = lines.join('\n');
   assert.match(page, /const historicalBotView = Boolean\(activeId && conversationOwner !== activeBotId\);/);
   assert.match(page, /const panelStop = stopOffered\(showStop, !!delegation, historicalBotView\) && <button type="button" className="rs-panel-stop"/);
