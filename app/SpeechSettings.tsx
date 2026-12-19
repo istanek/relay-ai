@@ -1,8 +1,9 @@
 "use client";
 import { useSectionDraft } from "./SettingsDrafts";
-import { reportSettingsStep } from "@/lib/client/settingsDraft";
+import { useReadWhenShown } from "./useReadWhenShown";
+import { followRead, reportSettingsStep } from "@/lib/client/settingsDraft";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * Settings > Voice. The runtime is whisper.cpp, installed into this profile the same way llama.cpp is, and the page's
@@ -83,38 +84,44 @@ export default function SpeechSettings({ active = true }: { active?: boolean }) 
   const [argsText, setArgsText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // What the page shows, for a read that answers later: the saved state it was filled from, and whether a voice is being edited.
+  const shown = useRef<{ status: Status | null; voiceEdited: boolean }>({ status: null, voiceEdited: false });
 
-  // A read given a signal can be abandoned: once the signal is aborted, neither its answer nor its failure reaches the
-  // page. The poll of an install gives none, and each of its answers is shown.
-  const read = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const response = await fetch("/api/speech?voices=1", { cache: "no-store", signal });
-      const next = await response.json();
-      if (signal?.aborted) return null;
-      if (!response.ok) throw new Error(next.error || "Could not read the speech settings.");
-      setStatus(next);
+  // A read given a signal can be abandoned: once the signal is aborted, its answer does not reach the page. The poll
+  // of an install gives none, and each of its answers is shown. A read of a visit is the one made each time the
+  // section is shown: after the first it leaves what the user picked and has not installed or saved, the speech model
+  // and a voice being edited, and fills the rest with what is saved now.
+  const read = useCallback(async (signal?: AbortSignal, visit = false) => {
+    const response = await fetch("/api/speech?voices=1", { cache: "no-store", signal });
+    const next = await response.json();
+    if (signal?.aborted) return;
+    if (!response.ok) throw new Error(next.error || "Could not read the speech settings.");
+    const before = visit ? shown.current : null;
+    setStatus(next);
+    setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
+    if (before?.status) {
+      const installed = before.status.installed?.model ?? "base", provider = before.status.voice.provider;
+      setChosen(current => followRead(current, installed, next.installed?.model ?? "base"));
+      // The select follows the provider saved now while it still shows the one saved before; one the user moved stays.
+      if (!before.voiceEdited) setDraft(current => current && providerVoice(next, followRead(current.provider, provider, next.voice.provider)));
+    } else {
       if (next.installed?.model) setChosen(next.installed.model);
-      setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
       setDraft(current => current ?? next.voice);
-      return next as Status;
-    } catch (failure) { if (!signal?.aborted) setError((failure as Error).message); return null; }
+    }
   }, []);
 
-  // Read when the section is shown, and again each time it is shown until a read has succeeded: the section stays
-  // mounted behind the others, where a read that failed used to stand until Settings was closed. Leaving the section
-  // before the read has answered abandons it, so the read started on the way back is the only one that fills the page.
-  const unread = !status;
-  useEffect(() => {
-    if (!active || !unread) return;
-    const controller = new AbortController(); setError("");
-    void read(controller.signal);
-    return () => controller.abort();
-  }, [active, unread, read]);
+  // Read each time the section is shown. It stays mounted behind the others, where main mounted it anew, and what it
+  // lists comes from outside the app too: the voices installed in Windows, the voices of the ElevenLabs account, the
+  // NVIDIA driver. Leaving the section before the read has answered abandons it, so the read started on the way back
+  // is the only one that fills the page, and a change saved here ends it, because its answer would be older than the
+  // change. A read that failed is made again on return; its message is taken down then, and no message of a save.
+  const readVisit = useCallback((signal: AbortSignal) => read(signal, true), [read]);
+  const endVisitRead = useReadWhenShown(active, readVisit, setError);
 
   // Polled only while something is happening: a download has a number that moves, and an idle page should not ask.
   useEffect(() => {
     const busy = status && BUSY.includes(status.install.phase);
-    if (busy && !timer.current) timer.current = setInterval(() => void read(), 700);
+    if (busy && !timer.current) timer.current = setInterval(() => void read().catch(failure => setError((failure as Error).message)), 700);
     if (!busy && timer.current) { clearInterval(timer.current); timer.current = null; }
     return () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
   }, [status, read]);
@@ -125,7 +132,7 @@ export default function SpeechSettings({ active = true }: { active?: boolean }) 
       const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || "That did not work.");
-      setStatus(next);
+      endVisitRead(); setStatus(next);
     } catch (failure) { setError((failure as Error).message); }
   }
 
@@ -133,6 +140,7 @@ export default function SpeechSettings({ active = true }: { active?: boolean }) 
     JSON.stringify({ ...draft, key: undefined }) !== JSON.stringify(providerVoice(status, draft.provider))));
   const changed = voiceEdited || Boolean(draft && status && draft.provider !== status.voice.provider);
   useSectionDraft("speech", "Read aloud", changed, () => save(), () => keepVoice.current?.focus());
+  useLayoutEffect(() => { shown.current = { status, voiceEdited }; });
 
   if (!status) return <div className="sp-agent-fields"><p className="sp-modal-note">{error || "Reading…"}</p></div>;
 
@@ -359,7 +367,7 @@ export default function SpeechSettings({ active = true }: { active?: boolean }) 
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || "That voice could not be saved.");
       reportSettingsStep(next);
-      setStatus(next); setDraft(next.voice); setArgsText(null); setTried("Voice saved."); return true;
+      endVisitRead(); setStatus(next); setDraft(next.voice); setArgsText(null); setTried("Voice saved."); return true;
     } catch (failure) { setError((failure as Error).message); return false; }
     finally { setVoiceSaving(false); }
   }

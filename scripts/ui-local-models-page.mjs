@@ -66,6 +66,8 @@ const results = [["unsloth/Qwen3-Coder-Next-GGUF", 412380], ["unsloth/Qwen3-Code
 let app, serverProcess, page, log = "", windowSaves = 0, loads = 0, recommendationRequests = 0, fitChecks = 0, factsReads = 0;
 // Fixture switches: whether the Local · llama.cpp connection exists yet, a chat that runs, and a window save that never answers.
 let connectionExists = true, chatRunning = false, holdWindow = null, captures = 0;
+// What /api/model-library?runtime=1 says about the engine (lib/models/nativeRuntime.ts runtimeUpdateStatus); null: nothing, and no engine line.
+let engine = null;
 // The running model's measured speed (Diagnostics medians at the Reasoning level its next run starts at); null before its first measured run.
 let measuredSpeed = { runs: 12, decodeTps: 38.2, ttftMs: 870, level: "low", mixed: false, next: "low" };
 const errors = [];
@@ -177,6 +179,7 @@ try {
   await page.route("**/api/model-library?*", route => {
     const query = new URL(route.request().url()).searchParams, repo = query.get("repo");
     if (repo) return route.fulfill({ json: catalog.find(item => item.repo === repo)?.manifest ?? { repo, revision: "a".repeat(40), files: [{ path: "model-Q4_K_M.gguf", bytes: 18 * GiB }] } });
+    if (query.has("runtime") && engine) return route.fulfill({ json: engine });
     return route.fulfill({ json: { models: results } });
   });
   await page.route("**/api/model-library", route => {
@@ -665,6 +668,33 @@ try {
   assert.equal(await decisionRow.getByRole("region", { name: "Image support" }).count(), 0);
   assert.deepEqual(errors, []);
   console.log("Decision model: its own row without Load, Run and Stop through its own action, and what it is for passed.");
+
+  // Shown again. Settings keeps a visited section mounted behind the others, where main mounted the page anew on every
+  // return, and the page read the measured speed and the engine line once for as long as Settings stayed open. Both
+  // are read again each time Local models is shown (app/LocalModelsPage.tsx; EngineBuild in app/ModelLibrary.tsx).
+  const leaveAndReturn = async () => {
+    await settings.getByRole("button", { name: "Connections", exact: true }).click(); await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  };
+  await card.getByText("Speed is measured from the first chat", { exact: true }).waitFor();
+  // While Connections is shown a run finishes and measures the model, and the engine is a hand-placed one that has
+  // not said which build it is.
+  measuredSpeed = { runs: 1, decodeTps: 41.5, ttftMs: 640, level: "low", mixed: false, next: "low" };
+  engine = { installed: { release: "", backend: "", arch: "arm64", installed: 0, managed: false, path: "D:\\llama.cpp\\llama-server.exe" }, latest: null, updatable: false };
+  await leaveAndReturn();
+  await card.getByText("41.5 tok/s · first token 640 ms · median of 1 run at Low reasoning", { exact: true }).waitFor();
+  assert.equal(await card.getByText("Speed is measured from the first chat", { exact: true }).count(), 0);
+  await capture("speed-on-return-light-1440.png");
+  await tab("Advanced").click();
+  const engineLine = settings.getByRole("region", { name: "Runtime", exact: true }).locator("p").filter({ hasText: /^Engine / });
+  await engineLine.filter({ hasText: "Engine build unknown · it has not reported one yet; start the local model · not installed by this app" }).waitFor();
+  // The model started meanwhile, and its server said which build it is.
+  engine = { ...engine, installed: { ...engine.installed, release: "b13465" } };
+  await leaveAndReturn();
+  await engineLine.filter({ hasText: "Engine b13465 · not installed by this app" }).waitFor();
+  await capture("engine-on-return-light-1440.png");
+  engine = null;
+  assert.deepEqual(errors, []);
+  console.log("Shown again: the measured speed and the engine line are read on each return to Local models passed.");
   console.log(`PASS: Local models views, Installed card in every state and rows, Get models with review and outcomes, Advanced, sticky and short/narrow layouts, keyboard and screen-reader access; ${captures} app-only captures in tests/.tmp/ui-local-models-page. No real model, runtime, download or inference.`);
 } catch (error) { console.error(log.slice(-2000)); if (page) { await capture("failure.png").catch(() => {}); console.error((await page.locator("body").innerText()).slice(-4000)); } throw error; }
 finally { if (app) await app.close(); if (serverProcess && serverProcess.exitCode === null) { const exited = once(serverProcess, "exit"); serverProcess.kill(); await exited; } await provider.close(); temp.cleanup(); }
