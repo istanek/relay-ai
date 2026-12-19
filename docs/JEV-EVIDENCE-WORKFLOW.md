@@ -39,9 +39,12 @@ the chat model's server (`lib/models/serverProcess.ts`). When the start itself b
 cancels that setup too; a setup that was already under way goes on. The app forgets a process only when it has
 ended: one that is still alive after the wait (`LLAMA_STOP_TIMEOUT_MS`, ten seconds unless set) stays the running
 server, the stop fails with that reason, and no second server is started beside it. A start that waited for that
-stop is not begun: when the server that is still there serves the model the start was for, or the start named none,
-as a question does, it is given that server, and a start of another model is refused. A start that has been told to
-stop is not joined by a later one, which waits for its end. Once the app has begun to quit, the module is
+stop is not begun. It is one start for all who asked for it, a question and a **Run** of the model it is for
+alike, and each of them is answered by what it asked for: one that named a model, as **Run** does, is given the
+server that is still there when it serves that model and is refused otherwise, and one that named no model, as a
+question does, is given that server whatever its model, also when a **Run** that is refused had joined its start
+or taken its place. A start that has been told to stop is not joined by a later one, which waits for its end.
+Once the app has begun to quit, the module is
 closed for good before the server is stopped: nothing is started after that, and a question gets no address, which
 is a local service that did not answer. The state the row reads (`decisionServerState`) is about one model: the
 server's while it serves or is being stopped (`stopping`), else the model that is being started, which a start

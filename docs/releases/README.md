@@ -199,8 +199,10 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   server was not started and the model should be run again, under a model that runs. That row now shows the model
   as running, with **Stop** and the note that it did not stop, until the server has ended, and **Run** on another
   model says on its own row that it was not started. A question, or **Run** of the model that is still running, is
-  given that server instead of being refused. Tried with simulated servers only; the row was not looked at in the
-  running app.
+  given that server instead of being refused. When a question and **Run** on another model both came during that
+  stop, each is answered for itself: the question is given the model that is still running, and **Run** says on
+  its own row that it was not started. Tried with simulated servers only; the row was not looked at in the running
+  app.
 
 ## Published releases
 
