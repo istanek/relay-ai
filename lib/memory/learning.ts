@@ -158,8 +158,8 @@ type KeptLesson = { kind: (typeof LESSON_KINDS)[number]; topic: string; key: str
  * app's own and no more: what a note says is read from its text (lib/memory/lessonShape.ts), never from its name.
  *
  * nth: which of the lesson's names, from 0. The first is the digest of the text alone, as it always was. The next
- * ones are digests of the text and that number, of the same shape, for a lesson whose first name a note has that
- * says something else (freeName).
+ * ones are digests of the text and that number, of the same shape, for a lesson whose first name a note has
+ * (freeName).
  */
 const lessonName = (topic: string, content: string, nth = 0) =>
   `learned:${topic}:${createHash("sha256").update(nth ? `${normalize(content)}\n${nth}` : normalize(content)).digest("hex").slice(0, 12)}`;
@@ -169,20 +169,23 @@ type NoteText = Pick<AgentMemoryEntry, "value">;
 const asNote = (lesson: KeptLesson) => ({ scope: "workspace" as const, key: lesson.key, value: lessonValue(lesson) });
 /**
  * A kept lesson under the first of its names (lessonName) that none of `present` has: the notes that are in memory
- * when the lesson is written. A lesson is a note of the workspace, so only the names of the workspace count.
+ * before the lesson is written, those its answer retires among them, and the lessons kept before it. A lesson is a
+ * note of the workspace, so only the names of the workspace count.
  *
- * A note that has the lesson's first name and holds its text makes the lesson known, and it never comes here
- * (judgeLesson). So a note found here under that name says something else: the bot rewrote a note the check had
- * written, with its memory tool, which keeps the name. That is no state of memory an answer has to wait for, and no
- * reason to call the lesson known. At e52151b the lesson was called known by the name, wrongly.
+ * A note that stays, has the lesson's first name and holds its text makes the lesson known, and the lesson never
+ * comes here (judgeLesson). So a note found here under that name is one the bot rewrote with its memory tool, which
+ * keeps the name the check gave: it says something else now, or the answer retires it. That is no state of memory an
+ * answer has to wait for, and no reason to call the lesson known. At e52151b the lesson was called known by the
+ * name, wrongly.
+ *
+ * The name of a note the answer retires is taken like any other. Restoring a note is refused while a note of its
+ * name exists (restoreAgentMemory), and what the app sets aside by itself has to have a way back.
  */
 function freeName(lesson: KeptLesson, present: readonly Pick<AgentMemoryEntry, "scope" | "key">[]): KeptLesson {
   const taken = new Set(present.filter(note => note.scope !== "global").map(note => note.key));
-  for (let nth = 0; nth <= taken.size; nth++) {
-    const named = { ...lesson, key: lessonName(lesson.topic, lesson.content, nth) };
-    if (!taken.has(named.key) && memoryTakes(asNote(named))) return named;
-  }
-  return lesson;
+  let nth = 0, key = lesson.key;
+  while (taken.has(key)) key = lessonName(lesson.topic, lesson.content, ++nth);
+  return { ...lesson, key };
 }
 /**
  * What one proposed lesson comes to: the note to keep, or why it is left out. recallable: the answer's procedure, if a
@@ -290,17 +293,18 @@ function keepAnswer(answer: Pick<ReturnType<typeof parseLearning>, "lessons" | "
   const source = { conversationId, runId };
   // Of some notes, those the answer does not retire: what its lessons are judged beside.
   const notRetired = (notes: readonly AgentMemoryEntry[]) => notes.filter(note => !retiring.some(item => item.id === note.id));
-  // The lessons that are kept beside the notes that stay when `retiring` are set aside, each under a name none of
-  // those has (freeName). The name of a note that is set aside in the same change is free.
+  // The lessons that are kept beside the notes that stay when `retiring` are set aside, each under a name that no
+  // note has that is in memory before the change, a retired one either (freeName).
   const keptBeside = () => {
-    const staying = notRetired(now), kept: KeptLesson[] = [], beside = () => [...staying, ...kept.map(asNote)];
-    return { kept, left: judged(beside, lesson => { kept.push(freeName(lesson, beside())); return undefined; }) };
+    const staying = notRetired(now), kept: KeptLesson[] = [];
+    const keep = (lesson: KeptLesson) => { kept.push(freeName(lesson, [...now, ...kept.map(asNote)])); return undefined; };
+    return { kept, left: judged(() => [...staying, ...kept.map(asNote)], keep) };
   };
   let { kept, left } = keptBeside();
   // A note the answer retires and gives again, word for word, in a lesson it keeps is neither contradicted nor new:
   // what the note says is the lesson's text and no more (isLesson). It is not retired, and the lesson is then known by
-  // it. Otherwise the note would be set aside and written once more: the record would count a contradicted note, and
-  // one the lesson check had written could not be restored beside its twin of the same name.
+  // it. Otherwise the note would be set aside and written once more under its next name: the record would count a
+  // contradicted note and a new lesson where nothing changed.
   //
   // By the note's text, whatever its name: a note the bot rewrote under the name the lesson check gave it says
   // something else, and is retired like any other.

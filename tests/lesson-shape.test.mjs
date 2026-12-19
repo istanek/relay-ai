@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun, listMessages, saveReceipt, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { forgetAgentMemory, listAgentMemories, listArchivedMemories, putAgentMemory, restoreAgentMemory } from "../lib/memory/agentMemory.ts";
+import { archiveAgentMemory, forgetAgentMemory, listAgentMemories, listArchivedMemories, putAgentMemory, restoreAgentMemory } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, prepareRunLearning } from "../lib/memory/learning.ts";
 import { cancelRunLearning, settleRunLearning, startRunLearning } from "../lib/memory/runLearning.ts";
 import { listLearnedProcedures } from "../lib/memory/learnedProcedures.ts";
@@ -803,14 +803,22 @@ test("a note is a lesson again by what it says, not by its name: one the bot rew
   // The part below runs on the memory it ran on: the lesson written here is forgotten again.
   forgetAgentMemory(written.id, root, written.updated, "spark");
   // The same answer with a valid retirement of that note. The note does not say what the lesson says, so it is not the
-  // lesson given again: it is set aside, and the lesson is written in its place.
+  // lesson given again: it is set aside, and the lesson is written. The name of a note that is set aside is taken like
+  // any other, so the lesson has its next name here too.
   const third = task(root, "completed", "Start the development server a third time."), once = result(third, SERVER);
   await model(moved(PORT(3211), edited.id, once.id));
   const outcome = await learn(third, root);
   assert.deepEqual([outcome.status, outcome.saved, outcome.retired, outcome.retiredNotes, outcome.leftOut], ["saved", 1, 1, [kept.key], undefined]);
-  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => [note.key, note.value]),
-    [[kept.key, `Agent-derived workspace lesson (recheck before reuse): ${PORT(3211)}\nEvidence message: ${once.id}`]]);
+  const [corrected, ...beyond] = listAgentMemories(root, "", "spark");
+  assert.deepEqual([beyond, corrected.value], [[], `Agent-derived workspace lesson (recheck before reuse): ${PORT(3211)}\nEvidence message: ${once.id}`]);
+  assert.match(corrected.key, /^learned:dev server port:[a-f0-9]{12}$/); assert.notEqual(corrected.key, kept.key);
   assert.deepEqual(listArchivedMemories(root, "spark").map(note => [note.id, note.value, note.reason]), [[edited.id, PORT(3300), "contradicted"]]);
+  // The way back: the note the app set aside is put back as it was, beside the lesson. Under the note's own name the
+  // lesson would stand in its way, and Restore is refused while a note of that name exists.
+  assert.deepEqual({ ...restoreAgentMemory(edited.id, root, "spark") }, { ...edited });
+  assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key).sort(), [corrected.key, kept.key].sort());
+  // The part below runs on the memory it ran on: the note is set aside again.
+  assert.equal(archiveAgentMemory(edited.id, "contradicted"), true);
   // The other way round: a note under a name of the bot's own that says exactly what the lesson says. The answer
   // retires it and gives it again word for word, so it is neither contradicted nor new, whatever it is called.
   const plain = putAgentMemory({ scope: "workspace", key: "node version", value: "In this workspace the tests need Node 26.12.1 to run." }, root,

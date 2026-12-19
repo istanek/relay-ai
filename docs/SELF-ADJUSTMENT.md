@@ -185,8 +185,9 @@ trial below). A lesson about the same thing that says something else is kept (`s
   note after its text: "learned:", the topic and a digest of the text (`lessonName` in `lib/memory/learning.ts`).
   The name stays when the bot rewrites the note with its memory tool. A lesson whose name a note has that says
   something else takes its next name, a digest of the text and a number, of the same shape (`freeName`), and is
-  written beside that note. The name of a note that the same answer retires is free, and the lesson takes it.
-  Before, a note of the lesson's name made the lesson known, whatever that note had come to say.
+  written beside that note. The name of a note that the same answer retires is taken as well: Restore is refused
+  while a note of the same name exists, and a note the app sets aside by itself has to have a way back. Before, a
+  note of the lesson's name made the lesson known, whatever that note had come to say.
 - **Whether memory takes a lesson's text is asked of memory, before the lesson is kept** (`memoryTakes` in
   `lib/memory/agentMemory.ts`). A note may not hold a character that is no text (a zero-width space, a mark of
   writing direction, a NUL) or what reads as a credential, in its words or in its name, which is the lesson's topic
@@ -205,9 +206,8 @@ trial below). A lesson about the same thing that says something else is kept (`s
   called (`isLesson` and `holdsLesson` in `lib/memory/lessonShape.ts`). The lesson check names a note after its
   text, and the name stays when the bot rewrites the note with its memory tool. Before, a note of the lesson's name
   counted as a note that already says the lesson, also when it had come to say something else: the corrected value
-  was left out as known by the very note its answer retired. Such a note
-  is now retired and the lesson written under the same name, so restoring the old one is refused until the new one
-  is renamed or forgotten. When the answer does not retire it, the lesson is written beside it under its next name.
+  was left out as known by the very note its answer retired. Such a note is now retired like any other, and the
+  lesson is written under its next name, so the old one can be restored beside it.
 - The record counts what is in memory: the lessons written and the notes set aside. It does so also when
   `MEMORY.md` cannot be written after the rows are; that is logged, and the next change writes the file again.
 - Not seen: an opposite said with another word ("enabled" and "disabled", "passes" and "fails"), a value written as a
