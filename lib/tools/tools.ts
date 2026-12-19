@@ -37,7 +37,7 @@ import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside
 import { listWorkspacePage } from "./workspaceListing";
 import { boundedNumber } from "../platform/limits";
 import { pageSource, sourcePageWireBytes } from "./sourcePaging";
-import { historyListing, historyText, HISTORY_PAGE } from "./recalledResults";
+import { historyListing, historyText, runRecordQuery, HISTORY_PAGE } from "./recalledResults";
 import { sourceReadPosition } from "../review/sourceReadCoverage";
 import type { Attachment, Emit, PlanStep } from "../types";
 import { prepareVerificationPlan, verificationForModel, verifyTask } from "../review/verification";
@@ -1074,8 +1074,7 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
     }
     case "history_recall": {
       const query = String(args.query ?? "").toLowerCase();
-      const contractOnly = query.startsWith("contract:");
-      const evidenceRun = contractOnly ? query.slice(9) : query.startsWith("run:") ? query.slice(4) : undefined;
+      const { contractOnly, run: evidenceRun } = runRecordQuery(query);
       const durable = evidenceRun ? runEvidenceContract(context.conversationId, evidenceRun) : undefined;
       if (evidenceRun && !durable) throw new Error("That run does not belong to this conversation.");
       if (evidenceRun && !contractOnly) {

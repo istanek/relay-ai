@@ -18,8 +18,8 @@ import { botToolText } from "../team/botImage";
 
 /**
  * An earlier result, as the recall that returned it names it: its tool, the message it is, the chat of that message
- * where it is another chat than the recall's, and the archive that holds it. tool null: text the recall returned
- * without saying whose it is.
+ * where it is another chat than the recall's, and the archive that holds it. tool null: text of which the records do
+ * not say whose it is.
  */
 type Recalled = { tool: string | null; message?: string; chat?: string; archive?: string };
 
@@ -27,14 +27,22 @@ type Recalled = { tool: string | null; message?: string; chat?: string; archive?
 type HistoryMessage = { id: string; role: string; name: string; content: string; tool_calls: string };
 type HistoryFile = { message_id: string; name: string; kind: string; text: string };
 /** A message as a listing of history_recall holds it: its id, and the text it is written as (historyEntry). */
-export type ListedMessage = { id: string; text: string };
+type ListedMessage = { id: string; text: string };
+
+/**
+ * What a query of history_recall asks of a run's own record. contractOnly: the run's contract ("contract:" and the
+ * run's id), which lists no message. run: the id the query names, after "contract:" or after "run:", which asks for
+ * the run's index; empty or undefined when it names none. "run:" without an id is a search for those four characters.
+ */
+export function runRecordQuery(query: string): { contractOnly: boolean; run: string | undefined } {
+  const contractOnly = query.startsWith("contract:");
+  return { contractOnly, run: contractOnly ? query.slice(9) : query.startsWith("run:") ? query.slice(4) : undefined };
+}
 
 /** The head of each message history_recall shows: its id, its role and, of a tool result, the tool. */
 export const historyLine = (row: { id: string; role: string; name?: string }): string => `[${row.id}] ${row.role}${row.name ? ` (${row.name})` : ""}: `;
-/** How the line of a file attached to a message begins, under the message's own text. */
-const ATTACHED = "\n[attachment ";
-/** The line history_recall shows of each file attached to a message: its name and, of a document, its text. */
-const historyAttachment = (file: HistoryFile): string => `${ATTACHED}${file.name}] ${file.kind === "document" ? file.text : "[image]"}`;
+/** The line history_recall shows of each file attached to a message, under the message's own text: its name and, of a document, its text. */
+const historyAttachment = (file: HistoryFile): string => `\n[attachment ${file.name}] ${file.kind === "document" ? file.text : "[image]"}`;
 /** A message as history_recall lists it: its head, its text, and a line for each file attached to it. */
 const historyEntry = (row: HistoryMessage, files: readonly HistoryFile[]): string =>
   `${historyLine(row)}${row.content}${files.map(historyAttachment).join("")}`;
