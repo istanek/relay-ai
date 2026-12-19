@@ -19,12 +19,19 @@ export const EMPTY_TASK_PANEL: TaskPanelState = Object.freeze({
  */
 export const teamView = { opensOnTask: false };
 /**
+ * Whether the user has the panel open. One that only a saved chat's picture or document opened by itself
+ * (observeTaskPanel) is not theirs: it shows a tab nobody chose. A tab, a file or a page the user picked and an edit
+ * mark the panel as asked for, and one kept open from an earlier attempt is on Team.
+ */
+const leftOpen = (panel: TaskPanelState) => panel.open && (panel.manual === "panel" || panel.tab === "team");
+/**
  * The panel of a new attempt. With the preference on it opens on Team. Otherwise it stays as the user left it: open on
- * Team when it was open, closed when it was closed. A closed one stores automatic previews without opening for them,
- * as after the user's own close; the header's Team button, a tab or a clicked file or page opens it.
+ * Team when they had it open, closed when it was closed. A closed one stores automatic previews without opening for
+ * them, as after the user's own close; the header's Team button, a tab or a clicked file or page opens it.
  */
 const fresh = (panel: TaskPanelState): TaskPanelState => ({
-  ...(teamView.opensOnTask ? { ...EMPTY_TASK_PANEL, open: true } : { ...EMPTY_TASK_PANEL, open: panel.open, dismissed: !panel.open }),
+  ...(teamView.opensOnTask ? { ...EMPTY_TASK_PANEL, open: true }
+    : { ...EMPTY_TASK_PANEL, open: leftOpen(panel), dismissed: !leftOpen(panel) }),
   ...(panel.sessionHidden ? { sessionHidden: true } : {}),
 });
 export function startTaskPanel(previous: TaskPanelState = EMPTY_TASK_PANEL): TaskPanelState { return { ...fresh(previous), pending: true }; }

@@ -447,6 +447,38 @@ test("an edit started in a panel that opened by itself makes the panel the user'
   assert.deepEqual([panelShown(state.panel, false), sessionShown(state.panel, true)], [false, true]);
 });
 
+// Owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19: Team stays closed until the
+// user opens it; a panel they left open stays open, on Team, for the next task. On main the panel that a reopened
+// chat's picture had opened by itself counted as left open, so the next request turned it to Team
+// (0e29acb:lib/client/taskPanelState.ts:21-23).
+test("a panel that only a reopened chat's picture opened does not turn to Team with the next task", () => {
+  const reopened = openChat(EMPTY_CHAT_VIEW, snapshot([pictured("latest")]));
+  assert.deepEqual([reopened.panel.open, reopened.panel.tab, reopened.panel.manual], [true, "code", undefined]);
+  let state = reduce(reopened, { type: "runStarted", resume: false }, { type: "turnAdded", id: "turn-1", question: "Q", attachments: [] });
+  assert.deepEqual([state.panel.open, state.panel.dismissed, state.panel.code, state.reviewTarget], [false, true, null, null]);
+  assert.equal(sessionShown(state.panel, true), true, "Session stands beside the chat while the task works");
+  // What the new run makes is kept for Files, as for any task that started with the panel closed.
+  state = reduce(stream(state, { type: "run", run: run("next", "running") }), { type: "previewShown", target: picture("next") });
+  assert.deepEqual([state.panel.open, state.panel.runId, state.panel.code], [false, "next", picture("next")]);
+  assert.equal(reduce(reopened, { type: "runStarted", resume: true }).panel.open, false, "Continue is a new attempt too");
+  // A run this window did not start, in the open chat.
+  state = reduce(reopened, { type: "polled", snapshot: snapshot([pictured("latest"), run("scheduled", "running")]), turns: [] });
+  assert.deepEqual([state.panel.open, state.panel.dismissed, state.panel.runId], [false, true, "scheduled"]);
+  // A tab or a file the user picked there, or an edit of the document: the panel is theirs and stays open, on Team.
+  const own = [[{ type: "panelTab", tab: "code" }], [{ type: "panelTab", tab: "team" }], [{ type: "reviewOpened", target: picture("latest") }],
+    [{ type: "editorLock", locked: true }, { type: "editorLock", locked: false }]];
+  for (const actions of own) {
+    state = reduce(reopened, ...actions, { type: "runStarted", resume: false });
+    assert.deepEqual([state.panel.open, state.panel.tab, state.panel.dismissed], [true, "team", false], actions[0].type);
+  }
+  // Left open, it stays open task after task, though the mark of the user's choice does not outlive a task.
+  state = stream(state, { type: "run", run: run("one", "running") });
+  state = reduce(stream(state, { type: "run", run: run("one", "completed") }), { type: "runStarted", resume: false });
+  assert.deepEqual([state.panel.open, state.panel.tab, state.panel.manual], [true, "team", undefined]);
+  state = reduce(stream(state, { type: "run", run: run("two", "running") }), { type: "runStarted", resume: true });
+  assert.deepEqual([state.panel.open, state.panel.tab], [true, "team"]);
+});
+
 test("the page hands a reopened chat's preview to the panel right after its snapshot", () => {
   // app/page.tsx has no component harness here, so the order the two cases above replay is pinned at its source.
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
