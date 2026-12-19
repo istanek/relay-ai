@@ -95,7 +95,7 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
         <legend>Commands {schedule.requestedBy.name} asks to run without waiting</legend>
         <p className="sp-modal-note">Once a run of this task has read a web page, search results or an MCP result, its commands wait for
           you. The ones you allow here run without waiting, written exactly so. Create task alone allows none, and you can remove an
-          allowed command under the task in Tasks.</p>
+          allowed command under More on the task in Tasks.</p>
         {schedule.commandsAfter && <p role="note" className="sp-modal-warn">{schedule.requestedBy.name} asks for them in a chat that has
           read outside content ({schedule.commandsAfter}). Allow only commands you recognise.</p>}
         {offered.map(item => <label className="sp-bot-check" key={item.command}>
@@ -142,7 +142,7 @@ function allowNote(request: ToolApprovalRequest): string {
   return `Allowing it for the task lets later runs of ${request.taskAllow?.taskName ?? "this task"} run this exact command without waiting after they`
     + ` read outside content.${files.length ? ` It waits again when ${files.join(", ")} ${files.length > 1 ? "change" : "changes"}.` : ""}`
     + `${commandDownloads(String(request.args.command)) ? " This command downloads, and what it brings can differ on every run." : ""}`
-    + " You can remove it under the task in Tasks.";
+    + " You can remove it under More on the task in Tasks.";
 }
 
 /** The site as people read it: the host name, with the scheme only when it is not https. */

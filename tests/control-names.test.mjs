@@ -28,3 +28,15 @@ test("Settings names the switch over unattended work by the buttons the Tasks pa
   for (const name of sentence.slice(1)) assert.ok(bar.includes(`>${name}</button>`), `app/AutonomyBar.tsx has no button "${name}"`);
   assert.match(read("app/TasksPanel.tsx"), /<h1>Tasks<\/h1>[\s\S]*<AutonomyBar /, "the bar stands in the Tasks panel");
 });
+
+test("an approval card says where an allowed command is removed as the Tasks panel has it", () => {
+  // The commands a task may run without waiting are listed among the task's details, and a button of its row opens those.
+  const row = read("app/TasksPanel.tsx");
+  const opens = /aria-expanded=\{expanded\}[^>]*>\s*\{expanded \? "\w+" : "(\w+)"\}<\/button>/.exec(row)?.[1];
+  assert.ok(opens, "the button that opens a task's details was not found in app/TasksPanel.tsx");
+  const details = row.indexOf('{expanded && <div className="sp-task-details">');
+  assert.ok(details > 0 && row.indexOf("<TaskAllowedCommands ") > details, "the allowed commands are among the details that button opens");
+  // Both cards that allow a command say it: the schedule card, and "Approve and allow for this task".
+  const places = [...said("app/ToolApproval.tsx").matchAll(/remove (?:it|an allowed command) (under [^.<]+)\./g)].map(match => match[1]);
+  assert.deepEqual(places, [`under ${opens} on the task in Tasks`, `under ${opens} on the task in Tasks`]);
+});
