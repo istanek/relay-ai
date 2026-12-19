@@ -80,11 +80,13 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   // section is shown again, because the Local · llama.cpp card under Connections changes the window and the connection
   // can be removed there. Hidden, the page does not read; the read fills only these facts, never a field being typed.
   const serverKey = JSON.stringify([server?.ours, server?.running, server?.model, server?.loading, server?.launchedContext, server?.contextTokens]);
+  const factsRead = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!active) return;
-    const controller = new AbortController();
+    const controller = factsRead.current = new AbortController();
     fetch("/api/local-models/window", { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json();
+      if (controller.signal.aborted) return;
       if (!response.ok || !data.window) throw new Error(data.error || "Could not read the server context window.");
       setFacts(data.window); setFactsError(""); setConnected(typeof data.connection === "boolean" ? data.connection : null);
     }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
@@ -101,6 +103,8 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     return () => controller.abort();
   }, [servingModel]);
   const windowSaved = (saved: WindowSaved) => {
+    // A read still under way was asked before this save: its answer is older than what the save returns.
+    factsRead.current?.abort();
     // A save that could not read the facts back still saved: read them again rather than show the old window.
     if (saved.window) setFacts(saved.window); else setFactsRevision(value => value + 1);
     setConnected(true); onWindowSaved(saved);
