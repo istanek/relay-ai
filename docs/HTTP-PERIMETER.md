@@ -93,6 +93,13 @@ internals), a key from the app's own settings, or anything the app set while
 running. PATH, proxies and the user's own variables stay because the shell is
 the user's shell, not a sandbox.
 
+`electron/main.js` records the launch environment once, before it loads
+config.env. When the app restarts itself (**Try again** in the window that
+reports a failed start), the next process is started with that recorded
+environment, not with what this process has added to its own since
+(`electron/launch-environment.js`): it would otherwise record the loaded
+config, the server's port and the decrypted keys as the user's launch.
+
 In the desktop app config.env holds no key, only `saved-encrypted:NAME`
 markers: saved keys are in `config.secrets.json`, encrypted with `safeStorage`
 (DPAPI on Windows), so a command that prints config.env or copies the profile

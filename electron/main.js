@@ -24,6 +24,7 @@ import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
 import { createPortableAppExport } from "./portable-export.js";
 import { startSpectreSupervisor } from "./spectre-supervisor.js";
 import { beginSession, endSession, uncaughtRecord } from "./session-record.js";
+import { withEnvironment } from "./launch-environment.js";
 
 /**
  * The window, and the server under it.
@@ -613,7 +614,8 @@ function showFailure(error) {
     if (restarting) return;
     if (event.url === "about:blank?retry") {
       restarting = true;
-      app.relaunch();
+      // The next process takes what it inherits for the environment the user launched the app with (launch-environment.js).
+      withEnvironment(process.env, globalThis.__sparkChatLaunchEnvironment, () => app.relaunch());
       app.quit();
     } else if (event.url === "about:blank?copy") {
       void clipboard.writeText(`${displayName} ${app.getVersion()}\n${message}`)

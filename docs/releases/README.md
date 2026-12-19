@@ -280,6 +280,13 @@ The source is ahead of 3.2.0 by the changes below. A change made after a release
   decision models, a question that starts one therefore ends the note on the row of another. And a model's file
   can no longer be deleted in the first moments of its start, or while its server is still ending. Tried with
   simulated servers only; the row was not looked at in the running app.
+- **The Chrome extension is 0.3.9: reload it after this update.** The Relay Tab extension has the redesigned popup,
+  and while a tab is shared the popup offers **Stop sharing**, which ends the share from Chrome and keeps the
+  pairing. Download the extension again (**Download extension** in the Chrome pairing dialog), replace the files in
+  its folder and choose **Reload** for it in `chrome://extensions`. A browser that still runs 0.3.8 goes on reading
+  pages, and Relay shows **Reload Relay Tab in chrome://extensions (expected 0.3.9, running 0.3.8)** when its tab
+  connects. With the new files and no Reload, **Stop sharing** in the popup answers that the extension could not
+  respond and the tab stays shared; that notice names the cause. Not tried in a real Chrome.
 
 ## Published releases
 
