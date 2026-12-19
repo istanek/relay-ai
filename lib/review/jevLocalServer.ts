@@ -271,7 +271,7 @@ export function startDecisionServer(file?: string): Promise<string> {
   if (current.starting && !current.stop?.signal.aborted && (!file || file === current.target)) return current.starting;
   if (running() && (!file || file === current.file)) { current.used = Date.now(); return Promise.resolve(address()); }
   // The earlier start is told to stop here, before this start's own means of stopping takes its place in the state.
-  const earlier = current.starting || current.stopping || current.pid ? stopDecisionServer() : null;
+  const earlier = current.starting || current.stopping || current.pid ? ending() : null;
   // Made before the first wait of this start, so that a stop reaches it wherever it waits.
   const stop = new AbortController();
   current.stop = stop;
@@ -315,6 +315,15 @@ export function startDecisionServer(file?: string): Promise<string> {
  * asked for at the same time are one.
  */
 export function stopDecisionServer(): Promise<{ stopped: boolean }> {
+  return ending();
+}
+
+/**
+ * The stop under way, begun here when there is none. It is what a stop that was asked for waits for
+ * (stopDecisionServer), and what a start waits for before it puts a server in the place of what was there
+ * (startDecisionServer).
+ */
+function ending(): Promise<{ stopped: boolean }> {
   const current = state();
   // The start under way is told at once, wherever it waits: it spawns nothing after this, or ends what it spawned.
   current.stop?.abort();
