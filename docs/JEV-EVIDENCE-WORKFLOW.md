@@ -52,12 +52,12 @@ names from its first moment. Why a start or a stop failed is kept there as two t
 once and be about two models. Why the last start failed is kept with the model that was to run (`error`,
 `errorFile`) until the next start or stop begins. That a stop which was asked for, by **Stop**, by the ten minutes
 without a question or by the quit, did not end the server is kept with that server's process and said while the
-server serves (`stopError`, which is about the state's model; `error` says it too when no start has failed
-since). A stop that is the first step of a start says nothing of the server: that failure is the start's. A stop
-that fails answers only after the start that waited for it has been dealt with, so the state read on its answer
-names no start that is already over. What is about a server that did not end goes when that server's process
-has. The row shows what is about its model, the server's word first (`lib/client/decisionModelRow.ts`), and keeps
-no copy. A model's file counts as in use (`decisionModelInUse`) while a start for it is under way or the process
+server serves (`stopError`, which is about the state's model). A stop that is the first step of a start says
+nothing of the server: that failure is the start's. A stop that fails answers only after the start that waited
+for it has been dealt with, so the state read on its answer names no start that is already over. What is about
+a server that did not end goes when that server's process has. The row shows what is about its model, the
+server's word first (`lib/client/decisionModelRow.ts`), and keeps no copy. A model's file counts as in use
+(`decisionModelInUse`) while a start for it is under way or the process
 spawned for it has not ended, and is not deleted then. After a start the server must list the
 model, and where it says what it puts out, that must include `decisions`. A model that is not ready in time or
 cannot start is a local service that did not answer, with what follows from that below. It gets no key and no pinned model: the server

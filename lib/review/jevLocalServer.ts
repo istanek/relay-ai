@@ -119,11 +119,11 @@ const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, por
  * What the row in Local models and the routes read. `running` is a server that serves: questions go to `url`.
  * `stopping` is a stop under way whose process is still there. `file` is the one model this is about: the server's
  * while it serves or is being stopped, also when the start of another model already waits for its end; else the model
- * that is being started; else the one a reason is about. `error` is why the last start or stop failed, while that
- * holds, and `errorFile` the model that reason is about: for a start the one that was to run, which is not `file`
- * while another model's server is the one that is there. `stopError` says, of the server that serves, that a stop
- * which was asked for did not end it. It is about `file`, and it is apart from `error` because a start that failed
- * with that stop or after it says its own, on its own row, and leaves this standing.
+ * that is being started; else the one a reason is about. `error` is why the last start failed, while that holds, and
+ * `errorFile` the model that was to run, which is not `file` while another model's server is the one that is there.
+ * `stopError` says, of the server that serves, that a stop which was asked for did not end it. It is about `file`,
+ * and it is apart from `error` because both may hold at once: a start that failed with that stop or after it says
+ * its own, on its own row, and leaves this standing.
  */
 export type DecisionServerState = { running: boolean; starting: boolean; stopping: boolean; file: string | null; model: string; url: string;
   error: string | null; errorFile: string | null; stopError: string | null; models: { file: string; name: string; bytes: number }[] };
@@ -183,12 +183,10 @@ export function decisionServerState(fresh = false): DecisionServerState {
   // The name the server lists the model under is known once a process was spawned for it.
   const model = on || stopping || (starting && about === current.file) ? current.alias : "";
   // That a stop did not end the server is said while that server serves: its row then has the Stop to press again,
-  // and not while it is being stopped or replaced. A start that failed with that stop or after it is the later of
-  // the two, so it is the one `error` names.
+  // and not while it is being stopped or replaced.
   const stopError = on && current.unstopped === current.pid ? NOT_STOPPED : null;
-  return { running: on, starting, stopping, file: about, model, url: on ? address() : "", error: reason?.text ?? stopError,
-    errorFile: reason?.file ?? (stopError ? current.file : null), stopError,
-    models: decisionModels(fresh).map(({ file, name, bytes }) => ({ file, name, bytes })) };
+  return { running: on, starting, stopping, file: about, model, url: on ? address() : "", error: reason?.text ?? null,
+    errorFile: reason?.file ?? null, stopError, models: decisionModels(fresh).map(({ file, name, bytes }) => ({ file, name, bytes })) };
 }
 
 /**

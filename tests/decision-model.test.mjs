@@ -591,7 +591,8 @@ test("why a Stop failed stands on the row for as long as that server is there: w
   await startDecisionServer(file);
   await assert.rejects(stopDecisionServer(), { message: NOT_STOPPED });
   let state = await polled();
-  assert.deepEqual([state.running, state.error, state.errorFile], [true, NOT_STOPPED, file]);
+  // It is said of the server that serves, apart from why a start failed, which nothing here did.
+  assert.deepEqual([state.running, state.file, state.stopError, state.error, state.errorFile], [true, file, NOT_STOPPED, null, null]);
   assert.deepEqual(decisionRow(file, state, "", ""), { control: "running", problem: NOT_STOPPED });
   // Stop pressed again: while it is on its way the earlier reason is not shown, on this row or another, and it ends with the server.
   assert.deepEqual(decisionRow(file, state, "decision_stop", ""), { control: "stopping", problem: "" });
@@ -602,7 +603,7 @@ test("why a Stop failed stands on the row for as long as that server is there: w
   h.exit(h.children[1], null);
   assert.deepEqual(await again, { stopped: true });
   state = await polled();
-  assert.deepEqual([state.error, state.errorFile], [null, null]);
+  assert.deepEqual([state.stopError, state.error, state.errorFile], [null, null, null]);
   assert.deepEqual(decisionRow(file, state, "", ""), { control: "idle", problem: "" });
 });
 
@@ -821,7 +822,8 @@ for (const decisions of [1, 2]) {
       const state = await polled();
       assert.deepEqual(decisionRow(file, state, "", ""), { control: "running", problem: NOT_STOPPED }, "the reason of the Stop was replaced by that of the question's start");
       for (const other of others) assert.deepEqual(decisionRow(other, state, "", ""), { control: "idle", problem: "" }, "a row nobody pressed says why a start was refused");
-      assert.deepEqual([state.stopError, state.error, state.errorFile], [NOT_STOPPED, NOT_STOPPED, file]);
+      // No start failed: the question's was given the server. So the state says one thing, of the server that serves.
+      assert.deepEqual([state.file, state.stopError, state.error, state.errorFile], [file, NOT_STOPPED, null, null]);
       assert.equal(h.children.length, 1, "nothing was started beside it"); assert.equal(ownedPid(), h.children[0].pid);
       // It ends with the server, in the state too: a later process must not inherit it with a process id used again.
       h.exit(h.children[0]);
@@ -1052,7 +1054,7 @@ test("Run of the model that is still running, which joined a question's start be
   const refused = await stop.answer;
   assert.equal(refused.status, 409);
   const state = (await refused.json()).decision;
-  assert.deepEqual([state.stopError, state.error, state.errorFile], [NOT_STOPPED, NOT_STOPPED, file]);
+  assert.deepEqual([state.file, state.stopError, state.error, state.errorFile], [file, NOT_STOPPED, null, null]);
   assert.deepEqual(decisionRow(file, state, "", ""), { control: "running", problem: NOT_STOPPED });
   assert.equal(h.children.length, 1);
   h.exit(h.children[0]);
