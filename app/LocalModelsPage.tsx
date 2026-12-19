@@ -36,6 +36,8 @@ export default function LocalModelsPage(props: LocalModelsPageProps) {
 function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved }: {
   /** null until the user picks a view: Installed when anything is installed or running, else Get models. */
   view: LocalView | null; onView: (view: LocalView) => void;
+  /** Whether Local models is the section shown. Settings keeps it mounted behind the others. */
+  active?: boolean;
   models: OfflineModel[]; scanned: boolean; server: LocalServerView | null; busy: string | null; failure: string | null; scanError: string | null; refreshing: boolean;
   /** A chat runs: the server refuses loads, stops and window changes until it finishes. */
   running: boolean; botName: string; selected: boolean;

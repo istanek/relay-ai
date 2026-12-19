@@ -1491,9 +1491,9 @@ export default function Home() {
   // Focus into the page's own dialogs, kept there, Escape to close and back where it was (app/useDialogFocus.ts).
   const deleteModelDialog = useDialogFocus(Boolean(deleteCandidate), localBusy === "delete" ? undefined : () => setDeleteCandidate(null));
   const deleteChatDialog = useDialogFocus(Boolean(chatToDelete), () => setChatToDelete(null));
-  const localModelsPanel = <LocalModelsPage view={localView} onView={setLocalView} models={localModels} scanned={localScanned} server={localServer}
-    busy={localBusy} failure={localServer?.error || localError} scanError={localScanError} refreshing={localRefreshing}
-    running={running || conversations.some(chat => chat.running)} botName={activeBot.name} selected={localSelected}
+  const localModelsPanel = (active: boolean) => <LocalModelsPage active={active} view={localView} onView={setLocalView} models={localModels}
+    scanned={localScanned} server={localServer} busy={localBusy} failure={localServer?.error || localError} scanError={localScanError}
+    refreshing={localRefreshing} running={running || conversations.some(chat => chat.running)} botName={activeBot.name} selected={localSelected}
     onLoad={model => void loadLocal(model)} onStop={() => void stopLocal()} onRefresh={() => void refreshLocal()}
     onDelete={model => { setDeleteError(""); setDeleteCandidate(model); }} onWindowSaved={saved => setLocalConnection(saved.connection)} />;
   const openTeam = () => {
