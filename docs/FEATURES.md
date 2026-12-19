@@ -289,7 +289,8 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   it has now, the bot that delegates also reads how they ended: how many came back with a result
   and how many did not. The **Team** map shows the agents involved and the direction of their work.
   Arrows show assigned tasks, results delivered back to another agent and shared context such as
-  notes read from the team board. A handoff keeps the original sender visible.
+  notes read from the team board. The map shows each recorded handoff, even when the task
+  returns to its original owner.
   Each task opens in **By task**. An agent who works for the owner and for another teammate can appear
   on both levels of the tree. Choose **By agent** to give each participant one portrait. Select that
   portrait to inspect the individual assignments and any earlier chats that supplied context. Switching

@@ -8,7 +8,8 @@ export function teamTransfers(links: Link[]): Transfer[] {
     const { from, to, kind, label } = link;
     const signals = link.signals?.length ? link.signals : [{ id: link.id, at: null }];
     return signals.map(({ id, at }) => ({
-      key: JSON.stringify([from, to, kind, label, id]), link, at,
+      // On the next handoff the old recipient moves from the root to a previous-owner portrait.
+      key: JSON.stringify(kind === "handoff" ? [kind, id] : [from, to, kind, label, id]), link, at,
     }));
   }).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
 }

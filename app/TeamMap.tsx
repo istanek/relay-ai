@@ -2,7 +2,7 @@
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { TeamMapMode, TeamMapNode, TeamMapSnapshot } from "@/lib/client/teamActivityPresentation";
-import { teamCurve, teamLanes, teamLinks, teamMapLayout, type Lane, type Link } from "@/lib/client/teamMapLayout";
+import { mapHandoffs, teamCurve, teamLanes, teamLinks, teamMapLayout, type Lane, type Link } from "@/lib/client/teamMapLayout";
 import { TransferSignal, useTeamMotion } from "./TeamMotion";
 import BotAvatar from "./BotAvatar";
 
@@ -59,6 +59,7 @@ export default function TeamMap({ data, mode, selected, detailId, onSelect, high
   const marker = useId().replaceAll(":", "");
   const { points, height, portraitScale } = teamMapLayout(data, width, available);
   const links = useMemo(() => teamLinks(data), [data]);
+  const { portraits } = useMemo(() => mapHandoffs(data), [data]);
   const lanes = useMemo(() => teamLanes(links), [links]);
   const kinds = Object.keys(names).filter(kind => links.some(link => link.kind === kind)) as Lane[];
   const motion = useTeamMotion(links, data.running, stale);
@@ -68,7 +69,7 @@ export default function TeamMap({ data, mode, selected, detailId, onSelect, high
     return from && to ? teamCurve(from, to, width, lanes[index]) : null;
   });
   const actor = (id: string) => data.nodes.find(node => node.id === id)?.bot.name
-    ?? data.nodes.find(node => "previous:" + node.id === id)?.transferredFrom?.name;
+    ?? portraits.find(prior => prior.id === id)?.bot.name;
   const step = motion.replay?.link;
   const caption = step && `${actor(step.from)} → ${actor(step.to)} · ${step.label}`;
 
@@ -89,15 +90,18 @@ export default function TeamMap({ data, mode, selected, detailId, onSelect, high
         })}
       </svg>
       {data.nodes.map(node => {
-        const point = points.get(node.id)!, prior = points.get("previous:" + node.id);
+        const point = points.get(node.id)!;
         const style = { width: point.width, top: point.y, left: point.x };
         const pressed = selected === node.id;
         const subtitle = mapCaption(node, mode, node.id === data.runId);
         return <div key={node.id} className="sp-map-pair">
-          {node.transferredFrom && prior && <div className="sp-map-before" style={{ width: prior.width, top: prior.y, left: prior.x }}>
-            <span className="sp-map-face"><BotAvatar bot={node.transferredFrom} /></span>
-            <strong>{node.transferredFrom.name}</strong><span>Handed over</span>
-          </div>}
+          {portraits.filter(item => item.owner === node.id).map(({ id, bot }) => {
+            const prior = points.get(id)!;
+            return <div key={id} className="sp-map-before" style={{ width: prior.width, top: prior.y, left: prior.x }}>
+              <span className="sp-map-face"><BotAvatar bot={bot} /></span>
+              <strong>{bot.name}</strong><span>Handed over</span>
+            </div>;
+          })}
           <button type="button" className={`sp-team-node ${node.state}`} data-agent-id={node.id} data-bot-id={node.bot.id}
             style={style} aria-controls={detailId} aria-pressed={pressed} onClick={() => onSelect(node.id)}
             aria-label={[...new Set([node.bot.name, node.role, subtitle, node.status])].join(", ")}>
@@ -133,11 +137,13 @@ export function AgentLinks({ data, node, onSelect }: {
 }) {
   const links = teamLinks(data).filter(edge => edge.from === node.id || edge.to === node.id);
   if (!links.length) return null;
+  const { portraits } = mapHandoffs(data);
   return <div className="sp-team-sources" role="group" aria-label={`Connections for ${node.bot.name}`}>
     {links.map(edge => {
       const incoming = edge.to === node.id;
-      const peer = data.nodes.find(item => item.id === (incoming ? edge.from : edge.to));
-      const other = peer?.bot ?? node.transferredFrom;
+      const peerId = incoming ? edge.from : edge.to;
+      const peer = data.nodes.find(item => item.id === peerId);
+      const other = peer?.bot ?? portraits.find(item => item.id === peerId)?.bot;
       if (!other) return null;
       const from = incoming ? other : node.bot, to = incoming ? node.bot : other;
       const label = <><span>{from.name} <i aria-hidden="true">→</i><span className="sp-visually-hidden"> to </span> {to.name}</span>

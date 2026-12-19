@@ -9,7 +9,7 @@ export type TeamMapNode = TeamActivityNode & {
   /** Reuse a sender already on the map, including a previous owner shared by two recipients. */
   transferredFromId?: string;
 };
-export type TeamMapSnapshot = Omit<TeamActivitySnapshot, "nodes"> & { nodes: TeamMapNode[] };
+export type TeamMapSnapshot = Omit<TeamActivitySnapshot, "nodes"> & { nodes: TeamMapNode[]; grouping: TeamMapMode };
 
 const latest = (nodes: TeamActivityNode[]) => nodes.reduce((chosen, node) => (node.started ?? -1) >= (chosen.started ?? -1) ? node : chosen);
 const maximum = (values: (number | null)[]) => values.some(value => value !== null) ? Math.max(...values.filter((value): value is number => value !== null)) : null;
@@ -173,5 +173,5 @@ export function teamActivityPresentation(snapshot: TeamActivitySnapshot, mode: T
     } satisfies TeamActivityNode;
   });
   if (mode === "agents") reuseSenders(nodes);
-  return { ...snapshot, nodes, edges: cardEdges(snapshot.edges, aliases) };
+  return { ...snapshot, grouping: mode, nodes, edges: cardEdges(snapshot.edges, aliases) };
 }

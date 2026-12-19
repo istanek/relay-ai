@@ -42,8 +42,11 @@ automatic opening preference. Earlier profiles saved the old default even for un
 `teamViewChosen` marker distinguishes an explicit choice going forward. The Team map uses the grouped
 run snapshot. TaskPanel keeps the grouping for the active run across tabs. The default groups by assignment
 level. By agent groups across levels by bot id and retains individual assignments and source chats.
-Changing the grouping resets the motion baseline. `teamMapLayout` places agents by assignment depth, including the original actor of a
-transferred task. The map measures its available width and height after reserving the legend and detail.
+Changing the grouping resets the motion baseline. `teamMapLayout` places agents by assignment depth.
+For ownership changes, the snapshot follows the parent run's `task_owner_transferred` events in order.
+The map reuses previous owners' portraits and keys each handoff by run and event sequence, even when
+the task returns to its first owner. Older speaker changes without an event have no replay timestamp.
+The map measures its available width and height after reserving the legend and detail.
 Only recorded deliveries draw result arrows. Grouped edges retain the ids and timestamps of their child
 runs and delivered messages. TeamMotion tracks these per connection across polls, including the final
 snapshot. Recorded playback is local and opt-in. The timeline uses ungrouped runs.

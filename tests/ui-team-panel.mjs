@@ -67,6 +67,14 @@ try {
     if (mode === 'error') return route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } });
     const response = await route.fetch({ headers: { ...route.request().headers(), 'x-spark-desktop-session': sessionToken } });
     const data = await response.json();
+    if (mode === 'return' && data.nodes) {
+      const spark = { id: 'spark', name: 'Spark', avatar: 'S', color: '#8bceb3' };
+      const mia = { id: 'mia', name: 'Mia', avatar: 'M', color: '#aa88ff' };
+      Object.assign(data.nodes[0], { bot: spark, transferredFrom: mia, transferredAt: 200, handoffs: [
+        { id: 'out', from: spark, to: mia, at: 100 }, { id: 'back', from: mia, to: spark, at: 200 },
+      ] });
+      data.running = false;
+    }
     if (['team', 'large', 'retry', 'nested', 'recorded'].includes(mode) && data.nodes) {
       const rootNode = data.nodes[0];
       rootNode.bot = { id: 'spark', name: 'Spark', avatar: '♧', color: '#8bceb3' }; rootNode.role = 'Orchestrator'; rootNode.status = 'Coordinating';
@@ -192,6 +200,16 @@ try {
   assert.match(await page.locator('.sp-team-current').innerText(), /Picaso → Mia/);
   assert.equal(await signals.count(), 0, 'stepping shows the selected route without animation');
   await page.getByRole('button', { name: 'Finish', exact: true }).click();
+  await browser.click(); mode = 'return'; await team.click();
+  await map.locator('.sp-map-before').waitFor();
+  assert.equal(await map.locator('.sp-map-before').count(), 1);
+  assert.equal(await map.locator('.sp-team-connections > path.handoff').count(), 2);
+  await page.getByRole('button', { name: 'Step through' }).click();
+  assert.match(await page.locator('.sp-team-current').innerText(), /Spark → Mia/);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.match(await page.locator('.sp-team-current').innerText(), /Mia → Spark/);
+  await page.getByRole('button', { name: 'Finish', exact: true }).click();
+  checks.push('both legs of a handoff back to the original owner replay in sequence');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await browser.click(); mode = 'team'; await team.click();
   await page.locator('[data-agent-id="agent:mia"]').click();

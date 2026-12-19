@@ -1,5 +1,6 @@
 import type { TeamMapSnapshot } from "./teamActivityPresentation";
 import type { TeamActivityEdge } from "../team/teamActivityTypes";
+import type { BotIdentity } from "../team/botTypes";
 
 export type Lane = "assignment" | "result" | "context" | "handoff";
 export type Link = Omit<TeamActivityEdge, "kind"> & { kind: Lane };
@@ -8,20 +9,43 @@ const RADIUS = 27, LABELS = 9 + 20 + 18, CLEARANCE = 8;
 const MIN_ROW = 151, MAX_ROW = 240;
 const previous = (id: string) => "previous:" + id;
 
-/** A returned result is a recorded delivery. Finishing an assignment alone does not establish one. */
-export function teamLinks(data: TeamMapSnapshot): Link[] {
-  const links: Link[] = data.edges.map(edge => ({
-    ...edge, kind: edge.kind === "context" && edge.label === "Result delivered" ? "result" : edge.kind,
-  }));
+/** A run can return to an earlier owner. Draw every recorded hop without adding work to that owner's history. */
+export function mapHandoffs(data: TeamMapSnapshot) {
+  const portraits: { id: string; owner: string; bot: BotIdentity }[] = [];
+  const links: Link[] = [];
   for (const node of data.nodes) {
+    if (node.handoffs?.length) {
+      const points = new Map([[node.bot.id, node.id]]);
+      const point = (bot: BotIdentity) => {
+        const existing = points.get(bot.id) ?? (data.grouping === "agents" && data.nodes.find(n => n.bot.id === bot.id)?.id);
+        if (existing) return existing;
+        const id = previous(node.id) + ":" + bot.id;
+        points.set(bot.id, id);
+        portraits.push({ id, owner: node.id, bot });
+        return id;
+      };
+      for (const { id, from, to, at } of node.handoffs) {
+        links.push({ id, from: point(from), to: point(to), label: "Handed over", kind: "handoff", signals: [{ id, at }] });
+      }
+      continue;
+    }
     if (!node.transferredFrom) continue;
     const id = previous(node.id);
+    if (!node.transferredFromId) portraits.push({ id, owner: node.id, bot: node.transferredFrom });
     links.push({
       id, from: node.transferredFromId ?? id, to: node.id, label: "Handed over", kind: "handoff",
       ...(node.transferredAt !== undefined && { signals: [{ id, at: node.transferredAt }] }),
     });
   }
-  return links;
+  return { portraits, links };
+}
+
+/** A returned result is a recorded delivery. Finishing an assignment alone does not establish one. */
+export function teamLinks(data: TeamMapSnapshot): Link[] {
+  const links: Link[] = data.edges.map(edge => ({
+    ...edge, kind: edge.kind === "context" && edge.label === "Result delivered" ? "result" : edge.kind,
+  }));
+  return links.concat(mapHandoffs(data).links);
 }
 
 /** Use the shortest assignment path. An agent may receive work from multiple parents or delegate back. */
@@ -33,10 +57,11 @@ function levels(data: TeamMapSnapshot) {
     }
   }
   const groups = new Map<number, string[]>();
+  const { portraits } = mapHandoffs(data);
   for (const node of data.nodes) {
     const depth = node.state === "source" ? Infinity : depths.get(node.id) ?? 1;
     const ids = groups.get(depth) ?? [];
-    if (node.transferredFrom && !node.transferredFromId) ids.push(previous(node.id));
+    for (const prior of portraits) if (prior.owner === node.id) ids.push(prior.id);
     ids.push(node.id);
     groups.set(depth, ids);
   }

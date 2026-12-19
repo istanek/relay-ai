@@ -35,13 +35,35 @@ const delegatedRole = (row: Row) => row.coding ? "Implementation" : row.work ===
 const WAITING_DETAIL = "A teammate that runs commands has the working folder to itself. "
   + "This one starts when the teammates it waits for have finished.";
 
-/** Some older runs have only an actor change. The run's start is not the time it changed hands. */
-function transferTime(runId: string, from: string, to: string): number | undefined {
-  const event = db().prepare(`SELECT e.created FROM task_attempts a JOIN task_events e ON e.task_id=a.task_id AND e.run_id=a.run_id
-    WHERE a.run_id=? AND e.type='task_owner_transferred' AND json_valid(e.payload)
-      AND json_extract(e.payload,'$.fromBotId')=? AND json_extract(e.payload,'$.toBotId')=?
-    ORDER BY e.sequence DESC LIMIT 1`).get(runId, from, to) as { created: number } | undefined;
-  return event?.created;
+/** Only the parent run can change owner, up to four times. The next speaker may not have sent a message yet. */
+function ownership(row: Row, root: boolean): Pick<TeamActivityNode, "bot" | "handoffs" | "transferredFrom" | "transferredAt"> {
+  const original = identity(row.bot_snapshot, row.bot_id);
+  const bot = row.actor ? identity(row.actor, row.bot_id) : original;
+  if (root) {
+    const events = db().prepare(`WITH transfers AS (
+      SELECT e.sequence,e.created,json_extract(e.payload,'$.fromBotId') AS sender,json_extract(e.payload,'$.toBotId') AS recipient
+      FROM task_attempts a JOIN task_events e ON e.task_id=a.task_id AND e.run_id=a.run_id
+      WHERE a.run_id=? AND e.type='task_owner_transferred' AND json_valid(e.payload)
+      ORDER BY e.sequence DESC LIMIT 4
+    ) SELECT t.*,(SELECT m.bot_snapshot FROM messages m WHERE m.run_id=?
+      AND CASE WHEN json_valid(m.bot_snapshot) THEN json_extract(m.bot_snapshot,'$.id') END=t.recipient
+      ORDER BY m.created DESC,m.rowid DESC LIMIT 1) AS snapshot
+      FROM transfers t ORDER BY t.sequence`).all(row.id, row.id) as {
+      sequence: number; created: number; sender: unknown; recipient: unknown; snapshot: string | null;
+    }[];
+    const actors = new Map([[original.id, original], [bot.id, bot]]);
+    const handoffs = events.flatMap(({ sequence, created, sender, recipient, snapshot }) => {
+      if (typeof sender !== "string" || !sender || typeof recipient !== "string" || !recipient || sender === recipient) return [];
+      const from = actors.get(sender) ?? identity(null, sender);
+      const to = actors.get(recipient) ?? identity(snapshot, recipient);
+      actors.set(recipient, to);
+      return [{ id: `handoff:${row.id}:${sequence}`, at: created, from, to }];
+    });
+    const last = handoffs.at(-1);
+    if (last) return { bot: last.to, handoffs, transferredFrom: last.from, transferredAt: last.at };
+  }
+  // A legacy speaker change alone has no known transfer time.
+  return original.id === bot.id ? { bot } : { bot, transferredFrom: original };
 }
 
 /** Read the current attempt and its actual descendants. No fabricated planned workers or inferred context edges. */
@@ -81,8 +103,8 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
     const status = row.status !== "running" ? terminalRunLabel[row.status] : row.cancel_requested ? "Stop accepted · finishing cleanup" : row.approval ? "Waiting for your approval"
       : waiting ? "Waiting for its turn" : working ? "Coordinating" : reviewing ? "Reviewing results" : row.phase === "model_wait" ? "Waiting for model"
       : row.phase === "model_output" ? "Responding" : row.phase === "step" ? row.step_label || "Working" : row.phase === "finishing" ? "Finishing" : "Preparing";
-    const original = identity(row.bot_snapshot, row.bot_id), bot = identity(row.actor || row.bot_snapshot, row.bot_id);
-    return { id: row.id, runId: row.id, conversationId: row.conversation_id, bot,
+    const owner = ownership(row, row.id === runId);
+    return { id: row.id, runId: row.id, conversationId: row.conversation_id, ...owner,
       role: row.id === runId ? row.child_count ? "Orchestrator" : "Task owner" : delegatedRole(row),
       task: (row.task || row.title).slice(0, 180), status, ...(row.error ? { error: row.error.slice(0, 1000) } : {}),
       state: row.status === "running" ? row.cancel_requested ? "stopped" : row.approval ? "attention" : "working" : row.status === "completed" ? "completed" : row.status === "stopped" ? "stopped" : "attention",
@@ -90,10 +112,7 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
         : row.status !== "running" ? "See the chat for the recorded result and verification." : row.cancel_requested ? "Stop was accepted. No further agent work will start; local resources are being released." : row.approval ? "Review the pending action in the chat."
         : waiting ? WAITING_DETAIL : working ? "Coordinating the assigned work and collecting results." : reviewing ? row.step_label || "Reviewing the returned results and task checks."
         : row.step_label || (row.phase === "model_wait" ? "The model is processing the request." : "Working on this task."),
-      ...(original.id !== bot.id ? {
-        transferredFrom: original, transferredAt: transferTime(row.id, original.id, bot.id),
-        detail: `Task transferred from ${original.name}. ${status}.`,
-      } : {}),
+      ...(owner.transferredFrom && { detail: `Task transferred from ${owner.transferredFrom.name}. ${status}.` }),
       started: row.started, ended: row.ended, lastSignal: row.last_signal, lastEvidence: row.last_evidence,
       ...(row.model ? { model: row.model } : {}), ...(row.endpoint ? { connection: connection(row.endpoint) } : {}),
       ...(row.id === runId ? {} : row.coding ? { work: "code" as const } : WORK.includes(row.work ?? "") ? { work: row.work as TeamActivityWork } : {}) };

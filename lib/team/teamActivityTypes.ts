@@ -9,7 +9,9 @@ export type TeamActivityRunNode = {
   status: string; detail: string; started: number | null; ended: number | null;
   lastSignal: number | null; lastEvidence: number | null;
   error?: string;
-  /** Original owner of this same run, when another agent took over. This is not a second run. */
+  /** Confirmed changes of owner in task event order, including returns to an earlier owner. */
+  handoffs?: { id: string; at: number; from: BotIdentity; to: BotIdentity }[];
+  /** Most recent sender, or the original owner when only a speaker change was recorded. */
   transferredFrom?: BotIdentity;
   /** Time of the matching recorded ownership transfer, if available. */
   transferredAt?: number;

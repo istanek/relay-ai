@@ -184,6 +184,42 @@ test('a same-run transfer uses the recorded time of the change in ownership', ()
   assert.equal(node.transferredAt, event.created);
 });
 
+test('ownership follows each recorded handoff before the next reply, including returns and repeated routes', () => {
+  const { run } = begin(setup());
+  const read = () => teamActivitySnapshot(run.id).nodes[0];
+  const transfer = (fromBotId, toBotId) =>
+    recordTaskHandoff(run.id, { fromBotId, toBotId, endpoint: 'test', model: 'fixture' });
+  transfer('spark', 'mia');
+  const first = read();
+  assert.equal(first.bot.id, 'mia');
+  const reply = (id, name) => addMessage(run.conversation_id, 'assistant', '', {
+    runId: run.id, botSnapshot: JSON.stringify({ id, name, avatar: name[0], color: '#aa88ff', instructions: 'PRIVATE' }),
+  });
+  reply('mia', 'Mia at the time');
+  transfer('mia', 'einstein');
+  assert.equal(read().bot.id, 'einstein', 'the last message still belongs to Mia');
+  reply('einstein', 'Einstein at the time');
+  transfer('einstein', 'spark');
+  const returned = read();
+  assert.equal(returned.bot.id, 'spark');
+  assert.equal(returned.transferredFrom.name, 'Einstein at the time');
+  assert.equal(returned.handoffs[1].from.name, 'Mia at the time');
+  assert.equal(returned.handoffs[0].id, first.handoffs[0].id);
+  assert.equal(returned.handoffs.length, 3);
+  transfer('spark', 'mia');
+  const final = read();
+  assert.equal(final.bot.id, 'mia');
+  assert.equal(final.transferredFrom.id, 'spark');
+  assert.deepEqual(final.handoffs.map(({ from, to }) => [from.id, to.id]), [
+    ['spark', 'mia'], ['mia', 'einstein'], ['einstein', 'spark'], ['spark', 'mia'],
+  ]);
+  const events = db().prepare("SELECT sequence,created FROM task_events WHERE run_id=? AND type='task_owner_transferred' ORDER BY sequence").all(run.id);
+  assert.deepEqual(final.handoffs.map(({ id, at }) => [id, at]), events.map(event => [`handoff:${run.id}:${event.sequence}`, event.created]));
+  assert.equal(final.transferredAt, events[3].created);
+  assert.deepEqual(read().handoffs, final.handoffs);
+  assert.ok(!JSON.stringify(final.handoffs).includes('PRIVATE'));
+});
+
 // What a delegated run may do in the working folder is recorded when it is delegated (lib/team/delegation.ts). The
 // Team view reads it, and says of a run that has to wait for the folder that it waits.
 test('a delegated run says what it may do, and one waiting for the working folder says so', () => {
