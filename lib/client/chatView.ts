@@ -1,5 +1,5 @@
 import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "../types";
-import { EMPTY_TASK_PANEL, observeTaskPanel, previewTaskPanel, startTaskPanel, type TaskPanelState, type TaskPanelTab } from "./taskPanelState";
+import { EMPTY_TASK_PANEL, closeTaskPanel, observeTaskPanel, previewTaskPanel, startTaskPanel, type TaskPanelState, type TaskPanelTab } from "./taskPanelState";
 import type { BotIdentity } from "../team/botTypes";
 import { isBrowserScreenshot } from "../integrations/browserTypes";
 import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Stage, type Turn } from "./chatTurns";
@@ -242,7 +242,7 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
       return samePreview(state.reviewTarget, action.target) || shownLive(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target, panel: previewTaskPanel(state.panel, action.target, false) };
     case "reviewOpened": return { ...state, panel: previewTaskPanel(state.panel, action.target, true), reviewTarget: action.target, closedPreviewRunId: null, reviewNotice: "" };
     case "previewClosed": return {
-      ...state, panel: { ...state.panel, open: false, dismissed: true, manual: action.showSession ? "session" : undefined },
+      ...state, panel: closeTaskPanel(state.panel, action.showSession),
       closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId,
       reviewTarget: null,
     };

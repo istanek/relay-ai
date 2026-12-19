@@ -6,8 +6,13 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
 
 
 /**
- * The owner chose a visible Session on an empty desktop chat and the Team map for every task and saved conversation.
- * The profile here must exercise the default without an environment override. A manual opt-out must persist too.
+ * The task panel as a user gets it (owner's decision of 2026-12-18, said again for the redesigned interface on
+ * 2026-12-19): neither a prompt nor a chat with an earlier run opens the Team view, and Session stands beside the chat
+ * whenever Team is closed, until its own control hides it for that chat ("urcite session nech default at je neco
+ * videt, nechci vsechno zavrene"). The header's Team button opens the map; left open it stays open for the next task. The
+ * choice at its foot, "Open Team with chats and new tasks", opens it with every task and saved chat and is stored.
+ * The profile here has no environment override; the other checks that look at the panel set the choice for their own
+ * profile (SPARK_TEAM_VIEW_ON_TASK=open).
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-team-view-default.mjs
  */
@@ -61,7 +66,7 @@ try {
     await choice.setChecked(value);
     await page.waitForFunction(async on => (await (await fetch("/api/ui-preferences")).json()).preferences.teamViewOnTask === on, value);
   };
-  let sent = 0;
+  let sent = 0, hidden = false;
   /** Sends a request and looks at the panel while the task works and after its answer. */
   const task = async (open, why) => {
     sent++;
@@ -75,6 +80,7 @@ try {
     await teamButton.waitFor();
     assert.equal(await working.isVisible(), true);
     assert.equal(await panel.count(), open ? 1 : 0, `${why} (while the task works)`);
+    if (!open && !hidden) await session.waitFor();
     await answer(sent).waitFor();
     await page.waitForTimeout(300);
     assert.equal(await panel.count(), open ? 1 : 0, `${why} (after the answer)`);
@@ -82,24 +88,24 @@ try {
       assert.equal(await teamTab.getAttribute("aria-selected"), "true");
       await map.locator(".sp-team-node").waitFor();
       assert.equal(await session.count(), 0, "Session and Team share the same side pane");
-    }
+    } else if (hidden) assert.equal(await session.count(), 0, "a hidden Session stays hidden");
+    else await session.waitFor();
   };
 
-  assert.equal((await get("/api/ui-preferences")).preferences.teamViewOnTask, true);
+  // A new profile: the choice is off, an empty chat shows Session, and a prompt does not open the Team view.
+  assert.equal((await get("/api/ui-preferences")).preferences.teamViewOnTask, false);
   await session.waitFor();
   await capture("new-session.png");
-  await task(true, "a new profile opens the Team map with the first task");
-  assert.equal(await choice.isChecked(), true);
-  await capture("team-default.png");
+  await task(false, "a prompt does not open the Team view");
+  await capture("closed-after-prompt.png");
   const id = (await get("/api/conversations")).conversations[0].id;
   const history = page.locator(`[data-conversation-id="${id}"] > button[data-navigate]`);
-  await closeTeam();
-  await fresh.click(); await session.waitFor();
-  await history.click();
-  await map.waitFor();
-  await answer(1).waitFor();
-  await capture("reopened-chat.png");
-  await closeTeam();
+  /** Leaves the chat and comes back to it, as a user who opens a saved chat does. */
+  const reopen = async () => { await fresh.click(); await session.waitFor(); await history.click(); await answer(sent).waitFor(); };
+  await reopen();
+  await page.waitForTimeout(300);
+  assert.equal(await panel.count(), 0, "a chat with an earlier run opens with the Team view closed");
+  await session.waitFor();
 
   // Agents in the sidebar opens the roster. Team in the header opens the graph for the current run.
   await page.getByRole("button", { name: "Agents", exact: true }).click();
@@ -110,29 +116,52 @@ try {
   await teamButton.click();
   await map.waitFor();
   assert.equal(await teamTab.getAttribute("aria-selected"), "true");
+  assert.equal(await choice.isChecked(), false);
   await panel.getByRole("button", { name: "Show timeline", exact: true }).click();
   await panel.getByRole("list", { name: "Activity timeline", exact: true }).getByText("Task owner", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "Show map", exact: true }).click();
   await map.waitFor();
   await capture("opened-by-button.png");
 
-  // Opting out preserves both manual choices and applies when returning to the same conversation.
-  await setAutomatic(false);
-  await task(true, "a panel the user left open stays open after opting out");
+  // Left open, it stays open on Team for the next task; closed, it stays closed.
+  await task(true, "a panel the user left open stays open");
   await closeTeam();
-  await task(false, "a closed panel stays closed after opting out");
-  await fresh.click();
-  await history.click();
-  await answer(3).waitFor();
-  assert.equal(await panel.count(), 0, "the saved opt-out also applies to a historical run");
+  await session.waitFor();
+  await task(false, "a panel the user closed stays closed");
+
+  // Session can be hidden for this chat: it stays hidden for the next task, and coming back to the chat shows it again.
+  await session.getByRole("button", { name: "Hide session panel", exact: true }).click();
+  await session.waitFor({ state: "detached" });
+  hidden = true;
+  await task(false, "a hidden Session leaves the chat alone for the next task");
+  await reopen();
+  hidden = false;
+  await session.waitFor();
+
+  // The choice opens Team with a task and with a saved chat, and is stored.
   await teamButton.click();
-  assert.equal(await choice.isChecked(), false);
   await setAutomatic(true);
   await closeTeam();
-  await task(true, "re-enabling automatic opening brings back Team for the next task");
+  await task(true, "with the choice on a prompt opens the Team view");
   await capture("choice-on.png");
+  await closeTeam();
+  await reopen();
+  await map.waitFor();
+  await capture("reopened-chat.png");
 
-  // On a compact display the map must not cover the message field without an explicit request.
+  // Turned off again, a prompt and a saved chat leave a closed panel closed.
+  await setAutomatic(false);
+  await closeTeam();
+  await task(false, "with the choice off again a prompt does not open it");
+  await reopen();
+  await page.waitForTimeout(300);
+  assert.equal(await panel.count(), 0, "the saved off also applies to a chat with an earlier run");
+
+  // On a compact display a map the choice opened must not cover the message field without an explicit request.
+  await teamButton.click();
+  await setAutomatic(true);
+  await closeTeam();
+  await task(true, "the choice opens Team again before the window gets small");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
     .find(window => window.webContents.getURL().startsWith("http")).setContentSize(720, 520));
   await panel.waitFor({ state: "detached" });
@@ -147,10 +176,11 @@ try {
   assert.equal((await get("/api/ui-preferences")).preferences.teamViewOnTask, true, "closing once cannot reset the saved choice");
 
   assert.equal(requests.length, sent); assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ sessionOnNewChat: true, openByDefault: true,
-    reopenedWithHistory: true, openedByButton: true, staysAsLeftAfterOptOut: true, choiceStored: true,
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ sessionOnNewChat: true, closedByDefault: true,
+    closedWithHistory: true, sessionBesideClosedTeam: true, sessionHiddenStaysHidden: true, openedByButton: true,
+    staysAsLeft: true, choiceStored: true, choiceOpensHistory: true,
     compactChatKeepsDraft: true, requests: requests.length, errors }, null, 2));
-  console.log("Session opens on new desktop chats. Team opens with tasks and history, supports the timeline and honors opt-out.");
+  console.log("Session stands beside the chat while Team is closed and can be hidden. Team stays closed until its button or the stored choice opens it, supports the timeline and stays as it was left.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close(); temp.cleanup();

@@ -36,10 +36,12 @@ saves or discards them. Independent section saves can succeed or fail separately
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
-The desktop opens `SessionPanel` for idle chats and `TaskPanel` on Team for new tasks and existing runs.
-Narrow screens wait for an explicit panel choice. The per-task dismissal is separate from the profile's
-automatic opening preference. Earlier profiles saved the old default even for unrelated changes. The
-`teamViewChosen` marker distinguishes an explicit choice going forward. The Team map uses the grouped
+The desktop shows `SessionPanel` beside the chat whenever the task panel is closed, until the user hides it for
+that chat (`sessionShown` and `closeTaskPanel` in `lib/client/taskPanelState.ts`). `TaskPanel` opens on Team when the user asks for it, and by
+itself for new tasks and existing runs only once the profile's preference `teamViewOnTask` is on; it is off
+until chosen. Narrow screens wait for an explicit panel choice. The per-task dismissal is separate from that
+preference. Earlier builds saved a default even for unrelated changes, so a stored off counts as a choice only
+with the `teamViewChosen` marker. The Team map uses the grouped
 run snapshot. TaskPanel keeps the grouping for the active run across tabs. The default groups by assignment
 level. By agent groups across levels by bot id and retains individual assignments and source chats.
 Changing the grouping resets the motion baseline. `teamMapLayout` places agents by assignment depth.

@@ -16,10 +16,11 @@ for an approval is no longer said anywhere while it is not open.
   new attempt; closed, it stays closed. The same holds for a run the window did not start itself (a reload, a chat
   opened while it works, a task that runs in the open chat). When the server's run ID arrives, a tab the user chose or
   a close made in the meantime is kept (`observeTaskPanel`).
-- **Open this view when a task starts**, at the foot of the Team view, brings the earlier behaviour back: every new
-  attempt opens the panel on Team once. It is a stored preference, off unless turned on (`teamViewOnTask`,
-  `lib/storage/uiPreferences.ts`). The desktop checks that were written when every task opened the panel set it for
-  their own profile (`SPARK_TEAM_VIEW_ON_TASK=open`, which counts only while nothing is stored);
+- **Open Team with chats and new tasks**, at the foot of the Team view, opens the panel on Team by itself: once for
+  every new attempt, and for a chat opened with an earlier run. It is a stored preference, off unless turned on
+  (`teamViewOnTask`, `lib/storage/uiPreferences.ts`; a stored off counts as a choice only with the
+  `teamViewChosen` marker). The desktop checks that look at the panel set it for their own profile
+  (`SPARK_TEAM_VIEW_ON_TASK=open`, which counts only while nothing is chosen);
   `scripts/ui-team-view-default.mjs` checks the app as a user gets it.
 - While the panel is open, an automatic browser or file preview is stored for its tab without switching to it. While
   it is closed, by the user or because the task did not open it, previews are still stored but do not open it during
@@ -40,8 +41,10 @@ for an approval is no longer said anywhere while it is not open.
 ## Session panel
 
 While the side panel is closed, a narrow panel beside the chat (`app/SessionPanel.tsx`) says what the chat is working
-with. It is shown only where the window leaves the chat at least 520 pixels beside it, and its arrow hides it to a strip
-at the edge; that choice is kept on this computer. Hidden, it reads nothing.
+with: on an empty chat, while a task works and in a chat with earlier runs (`sessionShown`,
+`lib/client/taskPanelState.ts`). It is shown only where the window has room for it beside the chat; in a smaller
+window **Chat options → Show session panel** puts it in the chat's place. Its arrow hides it for the current chat,
+through that chat's next tasks, and another chat starts with it again. Hidden, it reads nothing.
 
 - **Environment**: the bot, the model and its connection for the next message, and the chat's working folder, which
   opens the workspace browser.

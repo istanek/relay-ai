@@ -5,20 +5,28 @@ export type TaskPanelState = {
   open: boolean; locked: boolean; tab: TaskPanelTab; runId: string | null; pending: boolean; dismissed: boolean;
   /** Only a manual choice may replace the chat when there is no space for a split view. */
   manual?: "panel" | "session";
+  /** The user hid Session in this chat. It stays hidden for the chat's next tasks; another chat shows it again. */
+  sessionHidden?: true;
   browser: BrowserViewTarget | null; code: Exclude<ReviewTarget, BrowserViewTarget> | null;
 };
 export const EMPTY_TASK_PANEL: TaskPanelState = Object.freeze({
   open: false, locked: false, tab: "team", runId: null, pending: false, dismissed: false, browser: null, code: null,
 });
-/** Kept in sync with the current profile by app/UiPreferences.tsx. */
-export const teamView = { opensOnTask: true };
+/**
+ * Whether a chat that opens or a task that starts opens the panel on Team: the user's preference (teamViewOnTask,
+ * lib/storage/uiPreferences.ts), kept in sync with the current profile by app/UiPreferences.tsx. Off until the
+ * profile says otherwise (owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19).
+ */
+export const teamView = { opensOnTask: false };
 /**
  * The panel of a new attempt. With the preference on it opens on Team. Otherwise it stays as the user left it: open on
  * Team when it was open, closed when it was closed. A closed one stores automatic previews without opening for them,
  * as after the user's own close; the header's Team button, a tab or a clicked file or page opens it.
  */
-const fresh = (panel: TaskPanelState) => teamView.opensOnTask ? { ...EMPTY_TASK_PANEL, open: true }
-  : { ...EMPTY_TASK_PANEL, open: panel.open, dismissed: !panel.open };
+const fresh = (panel: TaskPanelState): TaskPanelState => ({
+  ...(teamView.opensOnTask ? { ...EMPTY_TASK_PANEL, open: true } : { ...EMPTY_TASK_PANEL, open: panel.open, dismissed: !panel.open }),
+  ...(panel.sessionHidden ? { sessionHidden: true } : {}),
+});
 export function startTaskPanel(previous: TaskPanelState = EMPTY_TASK_PANEL): TaskPanelState { return { ...fresh(previous), pending: true }; }
 /** Bind the first server id without undoing a close or a tab choice made during startup. */
 export function observeTaskPanel(panel: TaskPanelState, runId: string, active: boolean): TaskPanelState {
@@ -36,6 +44,23 @@ export function observeTaskPanel(panel: TaskPanelState, runId: string, active: b
   if (!active && panel.tab === "team" && !panel.locked) return { ...panel, runId };
   // A run the renderer did not start (a reload, a chat opened while it works, a task that runs here): as above.
   return active ? { ...fresh(panel), runId } : panel;
+}
+/** Whether the task panel is drawn: it is open, and the window has room beside the chat or the user asked for it. */
+export const panelShown = (panel: TaskPanelState, canSplit: boolean) => panel.open && (canSplit || panel.manual === "panel");
+/**
+ * Whether Session stands beside the chat: whenever the panel is closed and the window has room for both, until the
+ * user hides it (owner's word of 2026-12-19: "urcite session nech default at je neco videt, nechci vsechno zavrene").
+ * Where there is no room it takes the chat's place only when the user asks for it.
+ */
+export const sessionShown = (panel: TaskPanelState, canSplit: boolean) =>
+  !panel.open && (panel.manual === "session" || (canSplit && !panel.sessionHidden));
+/**
+ * The panel after a close. Closing the task panel leaves Session as it was, so Session takes the panel's place unless
+ * the user hid it; Session's own control says whether it shows (true) or is hidden (false).
+ */
+export function closeTaskPanel(panel: TaskPanelState, showSession?: boolean): TaskPanelState {
+  const { sessionHidden, ...rest } = panel, hidden = showSession === undefined ? sessionHidden : !showSession;
+  return { ...rest, open: false, dismissed: true, manual: showSession ? "session" : undefined, ...(hidden ? { sessionHidden: true } : {}) };
 }
 export function previewTaskPanel(panel: TaskPanelState, target: ReviewTarget, explicit: boolean): TaskPanelState {
   const tab = target.kind === "browser" ? "browser" : "code";
