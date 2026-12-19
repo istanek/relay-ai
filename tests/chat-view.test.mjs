@@ -430,6 +430,23 @@ test("a reopened chat opens by itself only for what its last, ended run left", t
   assert.deepEqual([state.panel.open, state.panel.tab, state.panel.code], [true, "team", picture("latest")]);
 });
 
+test("an edit started in a panel that opened by itself makes the panel the user's own", () => {
+  // A panel nobody asked for leaves the screen when the window gets too small for it and the chat, and the editor of
+  // app/CodeReview.tsx drops its unsaved text when it is taken off the screen. Before the redesign an open panel was
+  // always drawn; in the redesign every panel that could hold an editor had been asked for, until a reopened chat
+  // opened its document by itself again.
+  const notes = run("latest", "completed", { receipt: JSON.stringify({ changes: [{ path: "notes.md", sha256: "2" }] }) });
+  let state = openChat(EMPTY_CHAT_VIEW, snapshot([notes]));
+  assert.deepEqual([state.panel.open, state.panel.code?.path, panelShown(state.panel, false)], [true, "notes.md", false]);
+  state = reduce(state, { type: "editorLock", locked: true });
+  assert.deepEqual([state.panel.locked, panelShown(state.panel, true), panelShown(state.panel, false)], [true, true, true],
+    "a window that gets small shows the editor in the chat's place");
+  state = reduce(state, { type: "editorLock", locked: false });
+  assert.deepEqual([state.panel.locked, panelShown(state.panel, false)], [false, true], "and the saved file stays until the user closes it");
+  state = reduce(state, { type: "previewClosed" });
+  assert.deepEqual([panelShown(state.panel, false), sessionShown(state.panel, true)], [false, true]);
+});
+
 test("the page hands a reopened chat's preview to the panel right after its snapshot", () => {
   // app/page.tsx has no component harness here, so the order the two cases above replay is pinned at its source.
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
