@@ -54,6 +54,13 @@ page sees itself as visible and focused until sharing ends. Without rendering, a
 scroll moves the content directly instead of sending a wheel, and a screenshot that
 stalls is requested once more.
 
+Version 0.3.9 has the redesigned popup. While a tab is shared the popup names it
+and offers **Stop sharing**, which ends that tab's access from Chrome and keeps
+the pairing. The popup follows a share that Relay starts or ends while it is
+open. Stop sharing needs this version's background code: after replacing the
+files choose **Reload** in `chrome://extensions`, otherwise the popup answers
+that the extension could not respond and the tab stays shared.
+
 Version 0.3.8 recovers once from a closed proof-request connection when Forget
 overlaps a new pairing invitation. It keeps the original deadline and server
 authentication, and never replays the forgetting request. Reload the updated
