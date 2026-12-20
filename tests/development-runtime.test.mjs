@@ -101,6 +101,7 @@ test("where no runtime can be downloaded, a failed check names the runtime it fo
   await assert.rejects(ensureDevelopmentRuntime("python", root), error => {
     assert.ok(error.message.includes(`Python was found at ${python} but did not pass the check`), "the Python that was found is named");
     assert.match(error.message, /The check said: [^\n]*bad option: -I\. Automatic/, "with what the check said, in its last line");
+    assert.doesNotMatch(error.message, /Runtime check failed/, "without the helper's own words before it");
     assert.match(error.message, /Python 3\.10 or newer with the venv and ensurepip modules/, "and what the check asks for");
     assert.match(error.message, /download supports Windows only/);
     assert.ok(error.message.length < 900 && !error.message.includes("\n"), "one line, not the whole output");
