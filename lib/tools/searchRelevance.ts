@@ -6,7 +6,7 @@ import { codingReviewApplicability } from "../review/reviewApplicability";
 import { getRun } from "../storage/db";
 import { taskContext } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
-import { combinedSignal, excerpt } from "../platform/limits";
+import { excerpt } from "../platform/limits";
 
 const LIMIT = 8, TIMEOUT_MS = 2500;
 // A conservative product gate, not a measured relevance-accuracy guarantee. Uncertain candidates retain provider order.
@@ -42,7 +42,8 @@ export async function prioritizeSearchResults(query: string, results: SearchResu
   context.progress?.(`Jev is comparing relevance of ${candidates.length} search results`);
   const answers = await withTaskUsageContext(context.runId, () => withTaskUsagePhase("research_relevance", () => judgeStart({
     purpose: "research_relevance", request: excerpt(query, 1200), conversationId: context.conversationId, runId: context.runId,
-    state: { candidates }, questions, metered: true, signal: combinedSignal(context.signal, Math.min(TIMEOUT_MS, availableMs)),
+    // The wait is the asked service's own limit (judgeStart), within the time the run keeps for its answer.
+    state: { candidates }, questions, metered: true, signal: context.signal, until: context.waitUntil,
   })), true);
   // A cancelled task is not an unavailable optional service. Stop must propagate through the tool call.
   context.signal?.throwIfAborted();

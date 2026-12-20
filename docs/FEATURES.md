@@ -747,7 +747,12 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   request, and the note is a single task's observation, to be rechecked like any other. A run is
   learned from when it completed and Jev did not find a problem in its answer: a run Jev supported,
   one Jev reached no conclusion about, and one that had no review. A run that ended **Review
-  needed** and a repeating scheduled run teach nothing.
+  needed** and a repeating scheduled run teach nothing. The lesson check runs right after the
+  run. When the bot's model and Jev's decision model are both on this computer, a teammate's
+  lesson check waits until the whole task has ended and the checks then run one after another,
+  so that they do not slow down Jev's checks of the task on the same GPU; a new request in the
+  chat ends lesson checks that have not finished, as it always did, and so do **Stop** and
+  closing Relay: a lesson check that was still waiting for its task is then not made at all.
   A lesson about how to work is kept with the situation it applies to (the line **Applies when:**
   in the note) and is not kept without one. A way of working of several steps is kept as a
   learned procedure, which a later task reads when its situation arises, not as one more note.
@@ -957,8 +962,12 @@ all three on or off, as the single switch had them.
 model version) or **This computer**, a decision model on this computer, for example NVIDIA
 Nemotron 3.5 Decision. Leave the **Local service address** empty and Relay runs the decision model
 you have in **Local models** itself; or give the address of a llama-server you run yourself. Jev
-asks it the same questions with the same thresholds and sends it no key. **With a TypeSafe key set, a review goes to
-TypeSafe whenever the local server does not answer**, and the review says so. To keep everything
+asks it the same questions with the same thresholds and sends it no key. A decision model on this
+computer reads each question on your GPU, beside whatever else runs there, so Jev waits longer for
+it than for TypeSafe when a question is large: up to 6 seconds for a check before or during the
+work, and up to 90 seconds for the final review, though never past the run's own time limit.
+**With a TypeSafe key set, a question goes to TypeSafe whenever the local server does not answer
+it**, and a review says so. To keep everything
 on this computer, remove the TypeSafe key: Jev is then unavailable for a task the local server
 does not answer.
 
@@ -1068,7 +1077,7 @@ Point the app at whatever you have:
   **Decision model**. Its row has **Run** and **Stop** instead of **Load**: it runs in a server of
   its own beside the chat model. With **Decision model** set to **This computer** and no address
   given, Relay starts it when Jev is turned on, once after the app starts, and whenever a question
-  comes and it is not running; it stops after ten minutes without a question. The row says
+  comes and it is not running; it stops after ten minutes without a question it takes. The row says
   **Starting…** from the first moment of a start, also one Relay began by itself, and **Run** on
   that model then joins the start. **Stop** waits until the model's server has really ended, and
   the row says **Stopping…** meanwhile, whoever stops it. If the server has not ended in time, the
@@ -1082,10 +1091,41 @@ Point the app at whatever you have:
   models, a question that starts one therefore ends the note on the row of another. A model's file
   cannot be deleted while its server is starting, running or still ending. Once Relay has begun to
   close, it starts no decision model. A question that comes while it is still loading waits for it
-  as long as that question may take. When it is not ready by then or cannot start (a llama.cpp
+  as long as TypeSafe would be waited for: 2.5 seconds, or 30 for the final review. When it is not ready by then or cannot start (a llama.cpp
   older than b13335, not enough memory), the review goes to TypeSafe if its key is set, and Jev is
-  unavailable without one. Relay does not check memory before starting it: the model takes about
-  9 GB next to the chat model.
+  unavailable without one. The decision model runs beside the chat model whenever the GPU has
+  room for both. With the llama.cpp that Relay installed for an NVIDIA GPU, Relay asks how much
+  GPU memory is free before each start and starts the model with as much room for a question as
+  that memory allows. NVIDIA Nemotron 3.5 Decision 8B takes about 17.7 GiB with room for a
+  question of 32,768 tokens, 10.6 GiB with 16,384 and 7.5 GiB with 8,192 (its file is 4.8 GiB;
+  measured on one computer, 20 December 2026). With about 17.7 GiB of GPU memory free it runs with the
+  largest, as it always did. With less it runs with a smaller one: beside a large chat model,
+  and also alone on a GPU of 12 or 16 GiB, where 3.3.0 started it with the largest. When there
+  is no room for the smallest, as on a GPU of 8 GiB with a desktop on it, Relay starts nothing
+  by itself and the model's row says how much is missing; **Run** starts it all the same, with
+  the smallest, and it then takes the computer's memory where the GPU's is short. That is for
+  the one start: after ten minutes without a question, and when Relay is started again, the
+  model stays stopped there until you press **Run** again. A question
+  is the task's evidence and one thing asked about it. One that is larger than the room the
+  model runs with is not sent to it: it goes to TypeSafe if its key is set, and has no answer
+  without one. With the largest room every question is sent. With 16,384 or 8,192 tokens most
+  final reviews of real tasks are larger than the room, since a review is shown up to 48 kB of
+  what the task's tools returned, so they are not answered on this computer. The checks before
+  and during the work fit the smallest, except the routing question of a team of eleven or
+  more. A model that was started with less room keeps it until it is stopped, also after the
+  chat model is unloaded: press **Stop** and **Run** to give it more, or leave it ten minutes
+  without a question it can take.
+  For another decision model Relay counts the file and about 1 GiB, a low guess, and knows only
+  the largest room for it: where that does not fit, Relay starts nothing by itself and **Run**
+  starts it with the largest. Where the GPU's memory is short, Windows lets a model
+  use the computer's memory in its place: the model then starts, but it takes memory the rest
+  of the computer needs, and one such start left Relay without a response for half a
+  minute. Relay no longer starts it that way by itself. A start that runs out of memory after all says
+  **The GPU ran out of memory**. Unload the chat model or close another program that uses the
+  GPU, then press **Run**. After a start that failed, Relay does not try
+  again with every question: for five minutes a question goes to TypeSafe, or without its key
+  gets no answer, and then the next question starts the model again. **Run** starts it at any
+  time.
 - **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >

@@ -8,7 +8,6 @@ import { judgeStart, typeSafeMask } from "./typesafe";
 import { clearChoice } from "./jevDecisionPolicy";
 import { taskRequestAllowance } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
-import { combinedSignal } from "../platform/limits";
 
 export type AssistanceContext = { conversationId: string; runId?: string; signal?: AbortSignal; waitUntil?: number };
 type Status = "skipped" | "unavailable" | "uncertain" | "none" | "suggested";
@@ -31,11 +30,13 @@ function skipReason(ctx: AssistanceContext, reserve = 3) {
   if (ctx.waitUntil !== undefined && ctx.waitUntil - Date.now() < 1000) return "time_reserved";
   return "";
 }
-async function ask(ctx: AssistanceContext, input: Omit<Parameters<typeof judgeStart>[0], "conversationId" | "runId" | "metered" | "signal">) {
+async function ask(ctx: AssistanceContext, input: Omit<Parameters<typeof judgeStart>[0], "conversationId" | "runId" | "metered" | "signal" | "until">) {
   if (skipReason(ctx)) return null;
-  const timeout = Math.min(2500, ctx.waitUntil === undefined ? 2500 : Math.max(1, ctx.waitUntil - Date.now()));
+  // How long the answer is waited for is the asked service's own limit (judgeStart), within the time the run keeps for
+  // its answer. Until 2026-12-20 a signal of 2.5 s was made here, TypeSafe's limit, which also ended the wait for a
+  // decision model on this computer and kept the question from being handed on to TypeSafe.
   const answer = await withTaskUsageContext(ctx.runId!, () => withTaskUsagePhase(input.purpose, () => judgeStart({ ...input,
-    conversationId: ctx.conversationId, runId: ctx.runId, metered: true, signal: combinedSignal(ctx.signal, timeout) })), true);
+    conversationId: ctx.conversationId, runId: ctx.runId, metered: true, signal: ctx.signal, until: ctx.waitUntil })), true);
   ctx.signal?.throwIfAborted();
   // Access can change while the service is answering. A stale result is never consumed.
   return skipReason(ctx, 0) ? null : answer;

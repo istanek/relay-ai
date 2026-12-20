@@ -28,6 +28,8 @@ export type JevService = {
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const TYPESAFE_URL = "https://api.typesafe.ai/v1";
 export const LOCAL_LABEL = "local decision model";
+/** What a failure calls the local service, in a review's detail and in the log; reviewSummary knows a timeout by it. */
+export const LOCAL_JEV = "Jev's service on this computer";
 const NOT_LOCAL = "Jev's local service must be an http address on this computer (127.0.0.1 or localhost).";
 
 /**

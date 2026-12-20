@@ -1101,3 +1101,66 @@ test("a start that named no model, failed and was waited for by nobody is no unh
     assert.deepEqual(unhandled, []);
   } finally { process.off("unhandledRejection", noted); }
 });
+
+// What ggml writes when the GPU's driver refuses it (ggml_cuda_error, then ggml_abort): the error, the device and the
+// statement in the server's log, with its prefix and colours, and last a bare line that says where it gave up. That
+// last line is all the owner's log kept of the failed start of 2026-12-20; the lines above it are as the source of
+// ggml-cuda.cu writes them, not taken from that failure.
+const CUDA_GAVE_UP = "D:\\a\\llama.cpp\\llama.cpp\\ggml\\src\\ggml-cuda\\ggml-cuda.cu:115: CUDA error";
+const cudaEnd = reason => [`\u001b[34m0.41.102.557\u001b[0m \u001b[31mE CUDA error: ${reason}\u001b[0m`,
+  "\u001b[34m0.41.102.561\u001b[0m \u001b[31mE   current device: 0, in function alloc at D:\\a\\llama.cpp\\llama.cpp\\ggml\\src\\ggml-cuda\\ggml-cuda.cu:543\u001b[0m",
+  "\u001b[34m0.41.102.563\u001b[0m \u001b[31mE   cudaMalloc((void **) &ptr, size)\u001b[0m", CUDA_GAVE_UP, ""].join("\n");
+
+test("a start that the GPU's driver ended says why it ended, not where: a GPU without memory is named as that", llamaOnly, async () => {
+  const h = setup();
+  h.ready = false;
+  const endsWith = text => { h.onSpawn = child => setTimeout(() => { child.stderr.emit("data", text); h.exit(child); }, 5); };
+  endsWith(cudaEnd("out of memory"));
+  await assert.rejects(startDecisionServer(), error => {
+    assert.equal(error.message, "The GPU ran out of memory while the decision model was starting (CUDA error: out of memory). "
+      + "Unload the chat model or close another program that uses the GPU, then run the decision model again.");
+    return true;
+  });
+  assert.doesNotMatch(decisionServerState().error, /ggml-cuda\.cu|\u001b|0\.41\.102/, "neither the place, the colours nor the log's clock");
+  // Another error of the driver is passed on by its name, in the sentence a failed start always had.
+  endsWith(cudaEnd("unspecified launch failure"));
+  await assert.rejects(startDecisionServer(), /could not start the decision model \(CUDA error: unspecified launch failure\)\. It needs llama\.cpp b13335/);
+  // When the line that names the error is no longer among what was kept of the output, the last line stands, as before.
+  endsWith(`${CUDA_GAVE_UP}\n`);
+  await assert.rejects(startDecisionServer(), /could not start the decision model \(D:\\a\\llama\.cpp[^)]*ggml-cuda\.cu:115: CUDA error\)/);
+});
+
+test("after a start that failed a question begins no new one for a while; Run does, and so does a question once the while is over", llamaOnly, async () => {
+  const h = setup();
+  process.env.JEV_LOCAL_RETRY_MS = "150";
+  // An engine that does not serve the model: the first question's start spawns a server, which is ended.
+  h.outputs = ["text"];
+  assert.equal(await managedJevAddress(1000), "");
+  assert.equal(h.children.length, 1);
+  // A task asks Jev every few seconds. Until 2026-12-20 each of these questions spawned a server again.
+  assert.equal(await managedJevAddress(1000), ""); assert.equal(await managedJevAddress(1000), "");
+  assert.equal(h.children.length, 1, "no second start for the questions that follow a failed one");
+  assert.match(decisionServerState().error, /does not serve this decision model/, "the row still says why the start failed");
+  // Run is the user's word and starts the model at once; when that works, the wait is over for the questions too.
+  h.outputs = ["decisions"];
+  const url = await startDecisionServer(h.files[0]);
+  assert.equal(h.children.length, 2); assert.equal(await managedJevAddress(1000), url);
+  // A Run that fails begins the wait again, and when it is over the next question starts the model.
+  await stopDecisionServer(); h.outputs = ["text"];
+  await assert.rejects(startDecisionServer(h.files[0]), /does not serve this decision model/);
+  assert.equal(await managedJevAddress(1000), ""); assert.equal(h.children.length, 3);
+  await pause(200); h.outputs = ["decisions"];
+  assert.match(await managedJevAddress(1000), /^http:\/\/127\.0\.0\.1:\d+\/v1$/); assert.equal(h.children.length, 4);
+});
+
+test("a start that was stopped did not fail: the next question starts the model at once", llamaOnly, async () => {
+  const h = setup();
+  h.ready = false;
+  const starting = startDecisionServer();
+  await until(() => h.children.length === 1);
+  await stopDecisionServer();
+  await assert.rejects(starting, /stopped while it was starting/);
+  h.ready = true;
+  assert.match(await managedJevAddress(1000), /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+  assert.equal(h.children.length, 2);
+});
