@@ -23,8 +23,10 @@ establish that it runs. Confirm:
 
 Any model that answers will do for most of the walk. The approval card and the files under an answer need a model
 that calls tools, sharing a screen needs one that reads images, and the arrows of the Team map need a bot with a
-teammate it delegates to. The owner had not tried the redesign in the installed app before this release, so please
-report whatever looks wrong, also where no step asks for it.
+teammate it delegates to. TODO-GATE(whether the owner tried the redesign and its repairs in a preview before this
+release; the draft read "The owner had not tried the redesign in the installed app before this release, so please
+report whatever looks wrong, also where no step asks for it.") Please report whatever looks wrong, also where no
+step asks for it.
 
 ### The start screen and the sidebar
 
@@ -39,11 +41,11 @@ report whatever looks wrong, also where no step asks for it.
 
 ### The header and Chat options
 
-1. Open a chat and read the header: the working folder's name, the chat's name, then the agent, the model and
-   **•••** (Chat options).
+1. Open a chat and read the header: the working folder's name, the chat's name, **Team** when the chat has a
+   task, then the agent, the model and **•••** (Chat options).
 2. Press the folder's name. Its menu has **Show files**, **Project notes**, **Copy path** and **Choose a
    folder…**.
-3. Send a request: **Team** appears in the header.
+3. Press **New chat**: the header has no **Team**. Send a request: **Team** appears, before the agent.
 4. Press **•••**: **Hide session panel** (or **Show session panel**), **Agent settings** and **Export chat to
    Obsidian**.
 5. Press **Agent settings**: the agent's editor opens. Its last tab is **Versions**; it was **History**.
@@ -55,7 +57,9 @@ report whatever looks wrong, also where no step asks for it.
 2. Send a request: **Context**, **Team**, **Plan** and **Files** appear as the task has them.
 3. Press **›** (Hide session panel) in its header: it goes. Send another request in the same chat: it stays
    hidden.
-4. Open another chat: Session is back.
+4. Press **New chat**, or open another chat: Session is back. A chat whose last run left a picture or a document
+   opens that in Session's place instead (step 5 of the next section).
+   <!-- PENDING-REPAIR: 7 a generated image opens by itself when its chat is opened again -->
 5. Hide it again and press **•••**, then **Show session panel**: it returns.
 6. Make the window narrow and press **•••**, then **Show session panel**: Session takes the chat's place until
    **Hide session panel**.
@@ -68,8 +72,9 @@ report whatever looks wrong, also where no step asks for it.
 3. Close it with **×** (Close task panel) and send another request: it stays closed.
 4. Press **Team**, tick **Open Team with chats and new tasks** at the foot of the Team view, send a request and
    then open an earlier chat that has a task: the Team view opens by itself both times. Untick it again.
-5. Needs an image generator. With the choice off, open a chat whose last run generated an image: the image opens by
-   itself on the panel's **Files** tab, in Session's place. Send a request there: the panel closes.
+5. Needs an image generator, and a window wide enough for the chat and the panel. With the choice off, open a chat
+   whose last run generated an image: the image opens by itself on the panel's **Files** tab, in Session's place.
+   Send a request there: the panel closes.
    <!-- PENDING-REPAIR: 7 a generated image opens by itself when its chat is opened again -->
 
 ### Add source and Approvals
@@ -166,11 +171,11 @@ Needs a model that calls tools.
 
 ### A handoff's history
 
-Needs a model that hands its task to another bot, which you confirm on the card **Transfer this task?**. The view
-of the handoff's history is the chat as the bot that gave the task away had it: it says "Task transferred to
-<recipient>" with **Open current task** where the message box would be. While the recipient's task works, neither
-the Team view nor **Session** has a Stop there, in a narrow window too. The task is stopped in the recipient's
-chat, one press on **Open current task** away.
+Needs a model that hands its task to another bot, which you confirm on the card **Transfer this task?**. In the
+recipient's chat press **View <giver> history**, above the conversation. That view is the chat as the bot that
+gave the task away had it: it says "Task transferred to <recipient>" with **Open current task** where the message
+box would be. While the recipient's task works, neither the Team view nor **Session** has a Stop there, in a
+narrow window too. The task is stopped in the recipient's chat, one press on **Open current task** away.
 <!-- PENDING-REPAIR: 8 no Stop in the view of a handoff's history -->
 
 ### Deleting a chat
@@ -222,7 +227,7 @@ Needs a bot with a coding teammate.
 
 1. Start a new chat and ask for code, such as "Build a calculator as one HTML file". If **Who writes the code?**
    appears, choose the answer in which the teammate writes and the bot reviews. While the run works, the line
-   "<teammate> writes code · <bot> reviews" stands above the message box.
+   "<teammate> writes code · <bot> reviews" stands under the message box.
 2. When it has finished, send "Does this make sense?" in the same chat: the bot answers it as an ordinary
    message, without that line and without a coding worker's activity.
 3. Send "Could you tell me why the fix failed?" and then "Don't change anything, just tell me what happened.":
@@ -261,8 +266,9 @@ it did.
 
 ### A task in one chat, and a bot that comes back to its own
 
-1. **Tasks → New task**: set **Schedule** to **Repeat at an interval**, tick **Continue in one chat** under **Run
-   conditions** (off by default, and not offered for **Once**) and press **Create task**.
+1. **Tasks → New task**: give it a name and instructions, set **Schedule** to **Repeat at an interval**, tick
+   **Continue in one chat** under **Run conditions** (off by default, and not offered for **Once**) and press
+   **Create task**.
 2. Press **Run now** on the task's row, and again when the first run has ended: both runs are in one chat named
    "Task: <task name>", the second below the first, and **More** on the row says "Continues in one chat".
 3. In an ordinary chat write "In two minutes come back to this chat and tell me how many files are in the working
@@ -284,8 +290,8 @@ How the first run ends depends on the model.
    panel may show its **Plan**.
 3. Two minutes later the scheduled run starts in the same chat by itself: it answers its own question, gets no
    step "Task not finished yet" about report.txt, and **Session** shows no **Plan** of the first task.
-4. Press **Continue**: it continues the scheduled run, not the report. To take the report up again, ask for it in
-   a new message.
+4. Where the scheduled run's answer offers **Continue task** (it ended unfinished or needing review), press it: it
+   continues the scheduled run, not the report. To take the report up again, ask for it in a new message.
 
 ### A task that waits for new mail
 
@@ -293,9 +299,9 @@ Needs a real Google account with Gmail. This was not tried with a real account b
 
 1. In **Settings → Google Workspace** connect the account, enable **Gmail** under **Account services**, tick Gmail
    for the task's bot under **Bot access** and press **Save access**.
-2. **Tasks → New task**: set **Schedule** to **Repeat at an interval**; under **Run conditions** set **Run** to
-   **only when new mail arrived** and type a **Gmail search** without dates, such as `from:billing@example.com`.
-   Press **Create task**.
+2. **Tasks → New task**: give it a name and instructions and set **Schedule** to **Repeat at an interval**; under
+   **Run conditions** set **Run** to **only when new mail arrived** and type a **Gmail search** without dates, such
+   as `from:billing@example.com`. Press **Create task**.
 3. Let the first scheduled time pass: the first check starts nothing. **More** on the task says "Runs only when
    new mail matches … · last checked …".
 4. Send a message that matches the search to that account. At the next scheduled time a run starts, is told how
@@ -308,9 +314,9 @@ Needs a real Google account with Gmail. This was not tried with a real account b
 Needs a model that does what the instructions say: read a page, then run a command.
 
 1. Set **Approvals: auto** in the message box.
-2. **Tasks → New task**: give **Instructions** such as "Read https://example.com, then run node -v and report
-   both". Under **Run conditions** leave **Run commands without waiting for me, even after reading the web or an
-   MCP server** unticked. Press **Create task**, then **Run now**.
+2. **Tasks → New task**: give it a name and **Instructions** such as "Read https://example.com, then run node -v
+   and report both". Under **Run conditions** leave **Run commands without waiting for me, even after reading the
+   web or an MCP server** unticked. Press **Create task**, then **Run now**.
 3. When the row says **Waiting for approval**, press **Review approval**: the card "Approval required even in
    Auto mode" shows the command and, on the card itself, the button **Approve and allow for this task** with what
    it allows written beside it. Press it.
@@ -383,7 +389,8 @@ Needs a model on an OpenAI-compatible connection; the local llama.cpp model will
    file does. Turn the switch on again while that run still works: still no file for the request sent while it
    was off.
 5. Quit and start Relay: the file of step 3, kept before the switch went off, is gone within the first seconds.
-6. With the switch on, repeat steps 2 and 3 and delete the chat: its file is gone.
+6. With the switch on, repeat steps 2 and 3, delete the chat and press **Delete now** under **Options** on the
+   Undo bar, or wait until the bar has gone: its file is gone.
 7. Set **Generation per response (tokens)** back to what it was.
 
 ## Jev
@@ -450,8 +457,9 @@ after GitHub has refused the address, so it cannot be produced on demand.
 ### The starter pick
 
 Open Settings → Local models → **Get models** and read **Recommended for this computer**. A model whose check is a
-complete fit is marked **Recommended**. While no check is a complete fit, the list says that no fit is confirmed
-and the model to begin with is marked **Starter pick · verify fit**.
+complete fit is marked **Recommended**. While no check is a complete fit, the list says "No confirmed fit. Check
+memory and disk space before downloading." and the model to begin with, where Relay can name one, is marked
+**Starter pick · verify fit**.
 <!-- PENDING-REPAIR: 4 the provisional starter pick in Get models -->
 
 ## The Chrome extension 0.3.9
@@ -469,9 +477,10 @@ before the release.
 4. Ask about the page again and open the popup: "Sharing with Relay · …" and **Stop sharing**.
 5. Press **Stop sharing**: the share ends in Relay and the popup says "Browser paired · no tab shared…". The next
    question about a page connects without a new code.
-6. Pair a browser anew (**Add source**, **Chrome**, **Pair another browser**, and the code in the extension): when
-   the dialog has closed, the bar under the header says "Chrome paired. Ask about your current page in chat."
-   until you next open a source or leave the chat.
+6. Pair the browser anew: in the extension's popup press **Forget pairing**; in Relay press **Add source**,
+   **Chrome** and **Pair another browser**; type the code into the popup and press **Pair browser**. When the
+   dialog has closed, the bar under the header says "Chrome paired. Ask about your current page in chat." until
+   you next open a source or leave the chat.
    <!-- PENDING-REPAIR: 6 Chrome pairing confirmation -->
 
 ## What this guide leaves out

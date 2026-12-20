@@ -338,22 +338,23 @@ itself. After the update the Chrome extension has to be reloaded.
   that does not answer. It needs llama.cpp b13335 or newer: an older engine that Relay installed is not started,
   and the row says which build is in use (**Update the engine** is under Local models → Advanced → Runtime). It
   also needs about 9 GB of memory next to the chat model, which Relay does not check before starting it.
-- **Relay does not lose a decision model it started, and its row says what is being done.** A stop reaches a start
-  wherever it waits, also in its first moments, while the engine is still being set up or a port found, and waits
-  until the server has really ended; the row says **Stopping…** meanwhile, whoever stops the model: you, the ten
-  minutes without a question, or **Run** on another decision model. When the server of a running model has not
-  ended in time, the model is still shown as running and Relay starts no second one beside it. After **Stop**, or
-  the ten minutes, its row says that it did not stop, with **Stop** to press again, until the server has ended;
-  **Run** on another decision model says on its own row that it was not started; and a question that comes then is
-  answered by the model that still runs. Once Relay has begun to close it starts no decision model: not for the
-  question of a run that is still finishing, not for **Run**, not by itself; such a question is treated as one the
-  local model did not answer. The row says **Starting…** from the first moment of a start, also of one Relay began
-  by itself, and **Run** on a model that is already being started joins that start. Why a start failed is shown on
-  the row of the model that was to run. The reason goes when a decision model is next started or stopped, by you
-  or by Relay itself, so with several decision models a question that starts one ends the note on the row of
-  another; a reason about a server that had not ended goes with that server at the latest. A model's file cannot
-  be deleted in the first moments of its start, or while its server is still ending. All of this was tried with
-  simulated servers only, not with a real model, and the row was not looked at in the running app.
+- **Relay does not lose a decision model it started, starts none while it closes, and its row says what is being
+  done.** A stop reaches a start wherever it waits, also in its first moments, while the engine is still being set
+  up or a port found, and waits until the server has really ended; the row says **Stopping…** meanwhile, whoever
+  stops the model: you, the ten minutes without a question, or **Run** on another decision model. When the server
+  of a running model has not ended in time, the model is still shown as running and Relay starts no second one
+  beside it. After **Stop**, or the ten minutes, its row says that it did not stop, with **Stop** to press again,
+  until the server has ended; **Run** on another decision model says on its own row that it was not started; and a
+  question that comes then is answered by the model that still runs. Once Relay has begun to close it starts no
+  decision model: not for the question of a run that is still finishing, not for **Run**, not by itself; such a
+  question is treated as one the local model did not answer. The row says **Starting…** from the first moment of a
+  start, also of one Relay began by itself, and **Run** on a model that is already being started joins that start.
+  Why a start failed is shown on the row of the model that was to run. The reason goes when a decision model is
+  next started or stopped, by you or by Relay itself, so with several decision models a question that starts one
+  ends the note on the row of another; a reason about a server that had not ended goes with that server at the
+  latest. A model's file cannot be deleted in the first moments of its start, or while its server is still ending.
+  All of this was tried with simulated servers only, not with a real model, and the row was not looked at in the
+  running app.
 - **A model that thinks although asked not to no longer loses the app's own short requests.** Titles, the choice
   of a bot for a request, summaries and the lessons after a run are asked with thinking switched off. A server
   that ignores that switch (GLM-5.3-Flash behind vLLM, in the owner's trial) spent the whole answer on thinking:
@@ -440,9 +441,11 @@ itself. After the update the Chrome extension has to be reloaded.
   confirmation after a pairing (`tests/chrome-pairing-confirmation.test.mjs`); `lib/client/starterPick.ts` for the
   provisional starter pick in Get models (`tests/model-recommendations.test.mjs`); `stopOffered` in
   `lib/client/runStop.ts`, by which the view of a handoff's history has no Stop (`tests/run-stop-ui.test.mjs`);
-  and `app/useReadWhenShown.ts`, by which Google Workspace, Voice, Obsidian and parts of Local models read their
-  state again each time the section is shown (`tests/settings-shown-again.test.mjs`).
-  <!-- PENDING-REPAIR: 3 4 5 6 8 9 (these modules and tests are on the repair branches, not in this tree) -->
+  `app/useReadWhenShown.ts`, by which Google Workspace, Voice, Obsidian and parts of Local models read their state
+  again each time the section is shown (`tests/settings-shown-again.test.mjs`); and `observeTaskPanel` with
+  `leftOpen` in `lib/client/taskPanelState.ts`, by which a chat that is opened again opens what its last run left
+  to show and a panel that only this opened closes with the next request (`tests/chat-view.test.mjs`).
+  <!-- PENDING-REPAIR: 3 4 5 6 7 8 9 (these modules and tests are on the repair branches, not in this tree) -->
 - **The Chrome extension.** `extensions/relay-tab/manifest.json` is 0.3.9. The popup follows the worker's state
   every second and sends `disconnect`, which `background.js` answers through `client.disconnect()` in `client.js`:
   it stops the share and keeps the stored pairing. Relay compares the version the extension reports with the
@@ -465,8 +468,8 @@ itself. After the update the Chrome extension has to be reloaded.
 - **A coding request.** `codingFollowUpAction` in `lib/team/codingRequest.ts` reads a later message sentence by
   sentence (`asksForWork`); it stays a local pattern with no model call, asked by `send` in `app/page.tsx` and by
   `app/api/chat/route.ts`. The first message of a chat that has a team starts a coding run whatever it says, as
-  before. `tests/coding-request.test.mjs` holds fifteen messages that start no run and twelve requests in English
-  and Czech; `scripts/ui-coding-orchestration.mjs` follows both in the desktop app.
+  before. `tests/coding-request.test.mjs` holds the messages that start no run and the requests that start one, in
+  English and Czech; `scripts/ui-coding-orchestration.mjs` follows both in the desktop app.
 - **A stalled teammate.** `stalledFor` in `lib/team/stalledTeammate.ts` is the rule (`STALL_MS` 15 minutes,
   `STALL_IN_STEP_MS` 45 minutes; the first moves up only where `LLM_FIRST_BYTE_SECONDS` makes the model stream's
   own silence limit longer than ten minutes). `stopStalledTeammates` in `lib/team/delegation.ts` looks every 30
@@ -563,7 +566,8 @@ itself. After the update the Chrome extension has to be reloaded.
   on (`OFF_IGNORED_TOKENS`) the model joins the set `offNeedsEffort`, so every later Off request to that model at
   that address carries the lowest effort (`offWithEffort`), and an answer cut with nothing said is asked for once
   more. The set is kept in memory only, so after a restart the first such answer finds the model again; it is
-  logged once a model as `provider.off_ignored`. `tests/thinking-off.test.mjs` has the two cases.
+  logged once a model as `provider.off_ignored`. `tests/thinking-off.test.mjs` covers both, and a model that
+  honours the switch.
 - **The engine line.** In `lib/models/nativeRuntime.ts`, `latestRuntime(signal, fresh)` records why a read of the
   llama.cpp release list gave nothing and lets a failed read stand for `CATALOG_RETRY` (60 s) unless `fresh`;
   `usableCuda` raises the usable CUDA version to the one a managed engine was built for. The line is `EngineBuild`
@@ -580,18 +584,21 @@ itself. After the update the Chrome extension has to be reloaded.
 
 ## Models and platforms
 
-Model quality still matters. The redesign and its repairs were checked by the desktop checks with a scripted
-model; the owner had not tried them in the installed app before this release. The scripts that need a real model,
-a real Google account, Linux or a packaged x64 program were updated by reading and not run. With a real model:
-the rules of the lesson check about quotes, known lessons and what it leaves out come from a trial on one; the
-note that tells a bot to declare a command's files was tried with GLM-5.3-Flash on two servers, where recorded
-requests sent again checked completion first in 8 of 8; and the request with thinking switched off was measured on
-GLM-5.3-Flash behind vLLM. Not tried with a real model or service: whether a model asked for a new chat uses the
-scheduling tool that way; the mail condition with a real Gmail account; a teammate that really hangs, and its card
-in the Team view; the starts and stops of the decision model, which were tried with simulated servers only and
-whose row was not looked at in the running app; and the extension 0.3.9 in a real Chrome. How well a given model
-keeps to the rule about answers written for a person, for which no request was sent to a model, and how well it
-merges two notes has not been measured.
+Model quality still matters. TODO-GATE(one sentence from the final verification and the owner's trial: which
+desktop checks ran on the release build with a scripted model and how they ended, and whether the owner tried the
+redesign and its repairs in a preview; the draft read "The redesign and its repairs were checked by the desktop
+checks with a scripted model; the owner had not tried them in the installed app before this release.") The scripts
+that need a real model, a real account, Linux, a release stage or a packaged x64 program were updated by reading
+and not run. With a real model: the rules of the lesson check about quotes, known lessons and what it leaves out
+come from a trial on one; the note that tells a bot to declare a command's files was tried with GLM-5.3-Flash on
+two servers, where recorded requests sent again checked completion first in 8 of 8 on each; and the request with
+thinking switched off was measured on GLM-5.3-Flash behind vLLM. Not tried with a real model or service: whether a
+model asked for a new chat uses the scheduling tool that way; the mail condition with a real Gmail account; the
+commands allowed for a task, which the desktop check follows with a scripted model; a teammate that really hangs,
+and its card in the Team view; the starts and stops of the decision model, which were tried with simulated servers
+only and whose row was not looked at in the running app; and the extension 0.3.9 in a real Chrome. How well a
+given model keeps to the rule about answers written for a person, for which no request was sent to a model, and
+how well it merges two notes has not been measured.
 
 This release provides Windows installers for ARM64 and x64 (Intel/AMD), built on a Windows ARM64 computer. The
 desktop checks ran on the ARM64 build. The x64 installer is cross-built and checked for its architecture there;
