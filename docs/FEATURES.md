@@ -1093,11 +1093,15 @@ Point the app at whatever you have:
   older than b13335, not enough memory), the review goes to TypeSafe if its key is set, and Jev is
   unavailable without one. The decision model runs beside the chat model whenever the GPU has
   room for both. With the llama.cpp that Relay installed for an NVIDIA GPU, Relay asks how much
-  GPU memory is free before each start: when that is less than the model's file and about 1 GB
-  beside it, it starts nothing and the model's row says how much is missing, so that a start
-  which cannot work does not take the chat model's memory. The figure is a minimum, not a
-  measurement of what the model takes while it reads a long question; a start that runs out of
-  memory after all says **The GPU ran out of memory**. Unload the chat model or close another
+  GPU memory is free before each start: when that is less than the model needs, it starts
+  nothing and the model's row says how much is missing. NVIDIA Nemotron 3.5 Decision 8B needs
+  about 17.3 GiB: its file of 4.8 GiB and 12.5 GiB beside it, because it is run with room for a
+  question of 32,768 tokens (measured on one computer, 20 December 2026). For another decision
+  model Relay counts the file and about 1 GiB, which is a low guess. Where the GPU's memory is
+  short, Windows lets a model use the computer's memory in its place: the model then starts,
+  but both models get slower and the computer can stop responding, so Relay no longer starts it
+  that way. A start that runs out of memory after all says **The GPU ran out of memory**.
+  Unload the chat model or close another
   program that uses the GPU, then press **Run**. After a start that failed, Relay does not try
   again with every question: for five minutes a question goes to TypeSafe, or without its key
   gets no answer, and then the next question starts the model again. **Run** starts it at any

@@ -16,7 +16,9 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { ggufModel } from "./ggufFixture.mjs";
 import { llamaOnly } from "./llamaRuntime.mjs";
 
-const DECISION = [["general.architecture", "mistral3"], ["mistral3.context_length", 131072], ["mistral3.decision.type", "nvidia-nemotron-decision"],
+/** A decision model's header. NEMOTRON is the type whose memory was measured; the fixture's own type was not. */
+const NEMOTRON = "nvidia-nemotron-decision";
+const decision = type => [["general.architecture", "mistral3"], ["mistral3.context_length", 131072], ["mistral3.decision.type", type],
   ["tokenizer.chat_template", "{{ messages }}"]];
 const initial = { ...process.env };
 let temp;
@@ -32,11 +34,12 @@ afterEach(async () => {
 });
 
 /**
- * One decision model of a few hundred bytes, which with the runtime's allowance needs 1.0 GiB, and an engine with the
- * record `backend` (none: an engine the user placed). `h.gpu` is what nvidia-smi answers, one line for each GPU as
+ * One decision model of a few hundred bytes and of the decision type `type`, and an engine with the record `backend`
+ * (none: an engine the user placed). A type whose memory was not measured needs the file and the runtime's allowance,
+ * 1.0 GiB here; Nemotron needs the 12.5 GiB it was measured to take beside its file. `h.gpu` is what nvidia-smi answers, one line for each GPU as
  * "name, total MiB, free MiB", or null when it cannot be run; `h.smi` counts how often it was asked.
  */
-function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000" } = {}) {
+function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type = "fixture-decision" } = {}) {
   temp = tempWorkspace();
   for (const key of Object.keys(process.env)) if (/^(LLM_|LLAMA_|SPARK_|JEV_)/.test(key)) delete process.env[key];
   useProvider("https://cloud.example/v1");
@@ -48,7 +51,7 @@ function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000" } = {}
   delete process.env.TYPESAFE_API_KEY;
   setSetting("harness.settings", JSON.stringify({ typeSafeEnabled: true, jevService: "local", jevLocalUrl: "" }));
   const folder = join(process.env.SPARK_AGENT_HOME, "models"); mkdirSync(folder, { recursive: true });
-  const file = join(folder, "decision-1.gguf"); writeFileSync(file, ggufModel(DECISION));
+  const file = join(folder, "decision-1.gguf"); writeFileSync(file, ggufModel(decision(type)));
   const h = { file, gpu, smi: 0, children: [] };
   mock.method(process, "kill", (pid, signal) => {
     const child = h.children.find(item => item.pid === pid);
@@ -130,4 +133,15 @@ test("only the app's own engine for NVIDIA is asked about: another engine's memo
     assert.equal(h.smi, 0);
     await stopDecisionServer(); mock.restoreAll(); syncBuiltinESMExports(); closeDb(); delete globalThis.sparkDecisionServer; temp.cleanup(); temp = undefined;
   }
+});
+
+test("Nemotron 3.5 Decision needs what it was measured to take: 12.5 GiB beside its file, which a 95B chat model on 72 GiB does not leave", llamaOnly, async () => {
+  // The owner's GPU on 2026-12-20: 72 GiB, of which the desktop took 3.7 and the chat model's files 53.8.
+  const h = setup({ type: NEMOTRON, gpu: "NVIDIA RTX Spark N1X, 73728, 14848" });
+  assert.match(await startDecisionServer(h.file), SERVES, "14.5 GiB free is room for the model");
+  await stopDecisionServer();
+  // The chat model's own buffers beside its files leave less, and the model is not started into the computer's memory.
+  h.gpu = "NVIDIA RTX Spark N1X, 73728, 11264";
+  await assert.rejects(startDecisionServer(h.file), /was not started: it needs at least 12\.5 GiB of GPU memory and 11\.0 GiB is free\. Unload the chat model/);
+  assert.equal(h.children.length, 1, "nothing was spawned for the start that was refused");
 });

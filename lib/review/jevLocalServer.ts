@@ -77,13 +77,14 @@ import { registerManagedJev } from "./jevManaged";
  *   did not answer. Run starts the model at any time.
  * - **By the GPU's memory.** The model runs beside the chat model whenever both have room. With the app's own engine
  *   for NVIDIA the GPU's free memory is asked before every start, and where it is known to be less than the model's
- *   file and the runtime's allowance beside it, nothing is spawned and the start says how much is missing (noRoom).
- *   The allowance is a low guess, so a start that passes may still end for memory; a server that ended that way says
- *   so, in the words of the driver's error and not of the place where ggml gave up (lastWords).
+ *   file and what the model takes beside it, nothing is spawned and the start says how much is missing (noRoom).
+ *   Nemotron 3.5 Decision 8B was measured to take 17.7 GiB with the flags above, 12.9 of them beside its file; for a
+ *   type that was not measured the figure is a low guess. A start that passes may still end for memory; a server that
+ *   ended that way says so, in the words of the driver's error and not of the place where ggml gave up (lastWords).
  *
- * Not done here: what the model takes with a batch of 32,768 tokens is not measured, the chat model's Load keeps no
- * memory free for it, nothing remembers across restarts which of several decision models was last run, and a server
- * that does not end when told to is told again by the next Stop or Run, never ended by other means.
+ * Not done here: how much less the model takes with a smaller context and batch is not measured, the chat model's
+ * Load keeps no memory free for it, nothing remembers across restarts which of several decision models was last run,
+ * and a server that does not end when told to is told again by the next Stop or Run, never ended by other means.
  */
 const FLAGS = ["-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "32768", "-np", "1"];
 /** How long a start may take, and how long the server stays without a question. */
@@ -108,6 +109,14 @@ const FREE_THE_GPU = "Unload the chat model or close another program that uses t
  * answered "unsupported decision model type: nvidia-nemotron-decision" on 2026-12-18; b13335 serves it.
  */
 const NEEDS_BUILD: Record<string, number> = { "nvidia-nemotron-decision": 13335 };
+/**
+ * What a decision model takes of the GPU's memory beside its file when it is started with FLAGS, by decision type,
+ * where that was measured. NVIDIA Nemotron 3.5 Decision 8B Q4_K_M, a file of 4.84 GiB, took 17.72 GiB of the owner's
+ * GPU at its start on 2026-12-20 (b13465, nvidia-smi before the start and after the server was ready, nothing else
+ * loaded): 12.88 GiB beside the file. That part is asked for by a context and a batch of 32,768 tokens and by the
+ * model's width, not by how its weights are quantized. Rounded down, so that it stays a least figure.
+ */
+const BESIDE_THE_FILE: Record<string, number> = { "nvidia-nemotron-decision": 12.5 * 1024 ** 3 };
 /** The colour codes llama-server writes into its log lines. */
 const COLOUR = /\u001b\[[0-9;]*m/g;
 
@@ -277,16 +286,21 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * Why the GPU has no room for `model`, or null when it has room or its free memory is not known (the owner's word of
  * 2026-12-20: the model is started by memory, and beside a chat model whenever both have room).
  *
- * The model goes into the GPU's memory whole, so it needs its file and the runtime's buffers beside it. The allowance
- * for those is the one a chat model's fit plans with (runtimeOverhead), which is on the low side here: what a batch of
- * 32,768 tokens takes has not been measured. So a start that passes may still end for memory, and then says so
- * (OUT_OF_MEMORY). One that does not pass would have ended that way too, after minutes in which it took what was left
- * from the chat model: on 2026-12-20 a start beside a 95B chat model failed after 144 s, and the app did not respond
- * for 37 s of them. Several GPUs count together, because llama.cpp splits a model's layers across them.
+ * The model goes into the GPU's memory whole, so it needs its file and the runtime's buffers beside it: what its
+ * type was measured to take (BESIDE_THE_FILE), and for a type that was not measured the allowance a chat model's fit
+ * plans with (runtimeOverhead), which is on the low side. So a start that passes may still end for memory, and then
+ * says so (OUT_OF_MEMORY).
+ *
+ * A start that does not pass is not tried, although it might have run: where the GPU's own memory is short, Windows
+ * lets a model take the computer's memory in its place. That is how the model ran beside a 95B chat model on
+ * 2026-12-20, whose files alone left it 14 GiB of the 18 it takes, and how one start there failed after 144 s with
+ * the app not responding for 37 s of them. Several GPUs count together, because llama.cpp splits a model's layers
+ * across them.
  */
 function noRoom(model: LocalModel, gpus: Awaited<ReturnType<typeof gpuMemoryNow>>): string | null {
   if (!gpus.length || gpus.some(gpu => gpu.free === null)) return null;
-  const free = gpus.reduce((sum, gpu) => sum + gpu.free!, 0), wanted = model.bytes + runtimeOverhead(model.bytes);
+  const beside = Math.max(runtimeOverhead(model.bytes), BESIDE_THE_FILE[model.decision ?? ""] ?? 0);
+  const free = gpus.reduce((sum, gpu) => sum + gpu.free!, 0), wanted = model.bytes + beside;
   return free >= wanted ? null
     : `The decision model was not started: it needs at least ${gib(wanted)} of GPU memory and ${gib(free)} is free. ${FREE_THE_GPU}`;
 }
