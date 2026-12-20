@@ -76,6 +76,10 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
  * The time left to the runs that delegated `id`, the least of them; Infinity when none of them has a limit or is of
  * this process. A teammate's run has a limit of its own, counted from its own beginning, and is ended before that
  * by the limit of the run above it (lib/team/delegation.ts).
+ *
+ * A run above whose clock rests, while a teammate of its waits for the user, counts with the time it has when the
+ * clock goes on. No limit of its can end anything meanwhile, so a review below may be given up sooner than it had
+ * to be; the other way a review could outlast the run above once the user has answered.
  */
 export function delegatorsRemainingMs(id: string): number {
   let least = Infinity;

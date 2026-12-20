@@ -130,10 +130,11 @@ test("a question finds no room: it is given no address and nothing is spawned fo
   assert.equal(await managedJevAddress(1000), "");
   assert.equal(h.children.length, 0);
   assert.match(decisionServerState().error, /was not started: it needs at least 1\.0 GiB/);
-  // A review that is asked then says that the model is not running and why. It said "Jev's local service is not set."
+  // A review that is asked then says that the model is not running and of which kind the failure was. It said
+  // "Jev's local service is not set."
   const review = await answerToReview(h, "not-running", 2);
   assert.equal(review.status, "unavailable");
-  assert.match(review.detail, /^Jev's service on this computer is not running\. The decision model was not started: it needs at least 1\.0 GiB of GPU memory and 0\.3 GiB is free\./);
+  assert.equal(review.detail, "Jev's service on this computer is not running. The GPU has no room for the decision model.");
   assert.equal(h.children.length, 0, "and the review began no second start inside the wait after the first");
 });
 
@@ -281,16 +282,16 @@ test("no decision model is installed: the service is not set, and a review says 
   assert.equal(h.children.length, 0);
 });
 
-test("a start's reason reaches a review's detail without the paths of this computer; the model's row keeps them", llamaOnly, async () => {
+test("a review's detail says which kind of failure a start was, never the reason: the reason can hold a path of this computer", llamaOnly, async () => {
   const h = setup();
-  // The server is still loading its model when it ends.
+  // The server is still loading its model when it ends. Its last words name a file in a folder with a space in its
+  // name, which a pattern for paths took for the path's end.
   h.loading = true;
-  const place = "C:\\Users\\somebody\\AppData\\Roaming\\spark-chat\\agent\\models\\decision-1.gguf";
+  const place = "C:\\Users\\Jan Novak\\AppData\\Roaming\\spark-chat\\agent\\models\\decision-1.gguf";
   h.onSpawn = child => setTimeout(() => { child.stderr.emit("data", `llama_model_load: failed to open ${place}: unsupported file\n`); child.alive = false; child.emit("exit", 1, null); }, 5);
   await assert.rejects(startDecisionServer(h.file), /could not start the decision model/);
   assert.ok(decisionServerState().error.includes(place), "the row, on this computer, says which file");
   const review = await answerToReview(h, "path-in-reason", 2);
   assert.equal(review.status, "unavailable");
-  assert.match(review.detail, /^Jev's service on this computer is not running\. llama-server could not start the decision model \(llama_model_load: failed to open a file of this computer: unsupported file\)/);
-  assert.ok(!review.detail.includes("somebody"), review.detail);
+  assert.equal(review.detail, "Jev's service on this computer is not running. The decision model could not be started; its row in Local models says why.");
 });

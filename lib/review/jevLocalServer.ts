@@ -27,7 +27,7 @@ import { LOCAL_WHOLE_CONTEXT } from "./jevLocalLimit";
  *   context and batch are 16,384 or 8,192 tokens (see "By the GPU's memory").
  * - **When it runs.** When the user presses Run; when Jev is on, its service is "This computer" and no address is
  *   given, once after the app starts; and when a question arrives and it is not running. It stops after ten minutes
- *   without a question, at Stop and when the app quits.
+ *   without a question it takes, at Stop and when the app quits.
  * - **A question while it loads** waits for it within the question's own time (managedJevAddress). When it is not
  *   ready by then, or cannot start at all (no decision model, a llama.cpp that does not know the model, not enough
  *   memory), the question is one the local service did not answer, and lib/review/typesafe.ts does what the owner
@@ -89,7 +89,9 @@ import { LOCAL_WHOLE_CONTEXT } from "./jevLocalLimit";
  *   ended that way says so, in the words of the driver's error and not of the place where ggml gave up (lastWords).
  *
  * Not done here: a server that was started with a smaller context keeps it when memory comes free, until it is
- * stopped, by Stop or by ten minutes without a question it takes; a start that ran out of memory is not tried with
+ * stopped, by Stop or by ten minutes without a question it takes, and the question that starts it again waits for
+ * its model to load also when it is then too large for the context the memory still allows; a start that ran out of
+ * memory is not tried with
  * the next smaller context, so the start after it makes the same choice from the same free memory; the model's row
  * does not show the context; the chat model's Load keeps no memory free for the decision model; nothing remembers across restarts which
  * of several decision models was last run; and a server that does not end when told to is told again by the next
@@ -144,16 +146,22 @@ const NEEDS_BUILD: Record<string, number> = { "nvidia-nemotron-decision": 13335 
 const BESIDE_THE_FILE: Record<string, Record<number, number>> = {
   "nvidia-nemotron-decision": { 32768: 12.9 * 1024 ** 3, 16384: 5.9 * 1024 ** 3, 8192: 2.7 * 1024 ** 3 } };
 /**
- * A path of this computer in a start's reason: the engine that is missing, or a file llama-server named in its last
- * words. The reason goes into a review's detail (managedJevWhy), which the chat's later requests carry to its model,
- * and that model may be elsewhere. The model's row, on this computer, shows the reason whole.
+ * What a review's detail says of a start that failed (managedJevWhy): which kind of failure it was, in words of this
+ * module, and never the reason itself. The reason can hold a path of this computer, the engine that is missing or a
+ * file llama-server named in its last words, and a review's detail travels with the chat's later requests to its
+ * model, which may be elsewhere. A pattern that took the paths out of the reason missed those with a space in them
+ * (e2725d51). The reason stays where it was before: on the model's row and in the log.
  */
-const LOCAL_PATH = /(?:[A-Za-z]:[\\/]|\/)(?:[^\s():"'<>|]+[\\/])+[^\s():"'<>|]*/g;
+const NO_ROOM_BRIEF = "The GPU has no room for the decision model.";
+const START_FAILED_BRIEF = "The decision model could not be started; its row in Local models says why.";
 /** The colour codes llama-server writes into its log lines. */
 const COLOUR = /\u001b\[[0-9;]*m/g;
 
-/** Why a start failed. `file` is the model that was to run, and `server` the process, when it failed because that server did not end. */
-type Reason = { file: string; text: string; server?: number };
+/**
+ * Why a start failed. `file` is the model that was to run, and `server` the process, when it failed because that
+ * server did not end. `room`: it was not begun because the GPU had no room (NoRoom).
+ */
+type Reason = { file: string; text: string; server?: number; room?: boolean };
 /**
  * `pid` is the process this module spawned, kept until that process is known to have ended. `port` is set while that
  * server is meant to serve: a server that failed its start has a process id and no port until it is gone. `file` and
@@ -214,6 +222,9 @@ function serverFor(file?: string | null, before = false): string {
 }
 
 /** A stop, or a start that waited for one, that failed because a server's process had not ended. `server` is that process. */
+/** A start that was not begun because the GPU's free memory had no room for the model (roomFor). */
+class NoRoom extends Error {}
+
 class NotEnded extends Error {
   server: number;
   constructor(message: string, server: number) { super(message); this.server = server; }
@@ -225,8 +236,8 @@ class NotEnded extends Error {
  * (`server`) and ends with it (ended). A failure that is about no model is in the log alone and leaves the reason
  * that is kept.
  */
-function keepReason(file: string | null | undefined, text: string, server?: number) {
-  if (file) state().reason = { file, text, ...(server ? { server } : {}) };
+function keepReason(file: string | null | undefined, text: string, server?: number, room = false) {
+  if (file) state().reason = { file, text, ...(server ? { server } : {}), ...(room ? { room } : {}) };
 }
 
 /**
@@ -373,7 +384,7 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
     const room = roomFor(model, await gpuMemoryNow());
     stopped();
     // No room for the smallest context: refused, unless Run asked for this start, alone or with a question.
-    if ("short" in room && !current.named) throw new Error(room.short);
+    if ("short" in room && !current.named) throw new NoRoom(room.short);
     context = "short" in room ? room.least : room.context;
     if ("short" in room) log("warn", "jev.local_server", { state: "no_room", model: model.name, context, reason: room.short.slice(0, 200) });
   }
@@ -487,7 +498,7 @@ export function startDecisionServer(file?: string): Promise<string> {
   // before it. A start that another one has replaced keeps no reason: what the rows show is its successor's.
   const started = begin().catch(error => {
     const reason = error instanceof Error ? error.message : String(error);
-    if (current.starting === started) keepReason(current.target, reason, error instanceof NotEnded ? error.server : undefined);
+    if (current.starting === started) keepReason(current.target, reason, error instanceof NotEnded ? error.server : undefined, error instanceof NoRoom);
     log("warn", "jev.local_server", { state: "failed", reason: reason.slice(0, 300) });
     throw error;
   }).finally(() => {
@@ -621,4 +632,4 @@ shared.__sparkChatStopDecisionModel = () => {
   return stopDecisionServer().catch(() => {});
 };
 registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor, context: () => running() ? state().context ?? null : null,
-  why: () => state().reason?.text.replace(LOCAL_PATH, path => `a file of this computer${path.endsWith(".") ? "." : ""}`) ?? null });
+  why: () => { const reason = state().reason; return reason ? reason.room ? NO_ROOM_BRIEF : START_FAILED_BRIEF : null; } });

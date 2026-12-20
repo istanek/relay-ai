@@ -178,7 +178,9 @@ test("a content check that takes the decision model 2.7 s is answered: it was gi
   assert.deepEqual(sent.map(request => request.to), ["local"], "the decision model answered; TypeSafe was not asked");
   assert.ok(Date.now() - started >= 2600);
   // The answer is also a reading: 2,700 tokens in 2.7 s is slower than the stated 1,200 a second.
-  assert.ok(localReadingSpeed() > 900 && localReadingSpeed() < 1050, String(localReadingSpeed()));
+  // Only that it is slower is asserted: how much slower is this machine's doing. 2.7 s is the least the answer took.
+  assert.equal(globalThis.sparkJevReadings.length, 1);
+  assert.ok(localReadingSpeed() <= 1000, String(localReadingSpeed()));
 });
 
 test("the decision model's limit is the question's, and TypeSafe then gets its own 2.5 s: also for a content check", async t => {
@@ -295,8 +297,9 @@ test("the review's time ends three seconds before the run's, and a run without a
   assert.equal(at(20_000, Infinity), now + 17_000);
 });
 
-test("a teammate's run is told the time of the runs above it, the least of them", () => {
+test("a teammate's run is told the time of the runs above it, the least of them", t => {
   const { temp } = setup();
+  heldClock(t);
   const begin = (seconds, parentRunId) => {
     const entry = beginRun(db.createConversation("Above and below").id, temp.path, "test", "test-model", seconds, parentRunId ? { parentRunId } : {});
     cleanups.push(() => { db.finishRun(entry.run.id, "stopped"); entry.dispose(); });
@@ -306,11 +309,9 @@ test("a teammate's run is told the time of the runs above it, the least of them"
   const owner = begin(40), teammate = begin(60, owner.run.id), reader = begin(60, teammate.run.id);
   assert.equal(delegatorsRemainingMs(owner.run.id), Infinity, "nobody delegated the owner's run");
   for (const below of [teammate, reader]) {
-    const above = delegatorsRemainingMs(below.run.id);
-    assert.ok(above > 38_000 && above <= 40_000, `${above}: the owner's 40 s, not the run's own 60`);
+    assert.equal(delegatorsRemainingMs(below.run.id), 40_000, "the owner's 40 s, not the run's own 60");
   }
   // A run above that has ended, or is not of this process, bounds nothing.
   db.finishRun(owner.run.id, "completed"); owner.dispose();
-  const left = delegatorsRemainingMs(reader.run.id);
-  assert.ok(left > 58_000 && left <= 60_000, String(left));
+  assert.equal(delegatorsRemainingMs(reader.run.id), 60_000);
 });

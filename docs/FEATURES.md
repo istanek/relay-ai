@@ -1077,7 +1077,7 @@ Point the app at whatever you have:
   **Decision model**. Its row has **Run** and **Stop** instead of **Load**: it runs in a server of
   its own beside the chat model. With **Decision model** set to **This computer** and no address
   given, Relay starts it when Jev is turned on, once after the app starts, and whenever a question
-  comes and it is not running; it stops after ten minutes without a question. The row says
+  comes and it is not running; it stops after ten minutes without a question it takes. The row says
   **Starting…** from the first moment of a start, also one Relay began by itself, and **Run** on
   that model then joins the start. **Stop** waits until the model's server has really ended, and
   the row says **Stopping…** meanwhile, whoever stops it. If the server has not ended in time, the

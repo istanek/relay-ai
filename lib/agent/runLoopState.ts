@@ -91,9 +91,10 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
  * teammate's run is ended by the limit of the run above it, whose clock began earlier, so the least of them counts.
  *
  * What the three seconds cost: a review whose answer would have come in the run's last three seconds is not waited
- * for, and one that would be asked in them is not asked, where 3.3.0 asked and TypeSafe usually answered in under a
- * second. That is the price of the run completing whatever the review does; what follows the review is a few
- * writes, and the three seconds are for a process that is busy at that moment.
+ * for, and one that would be asked in its last three and a half is not asked (nobody is asked with under half a
+ * second, lib/review/typesafe.ts), where 3.3.0 asked and TypeSafe usually answered in under a second. That is the
+ * price of the run completing whatever the review does; what follows the review is a few writes, and the three
+ * seconds are for a process that is busy at that moment.
  */
 export function reviewDeadline(ctx: Pick<RunContext, "remainingMs">, above = Infinity): number | undefined {
   const remaining = Math.min(ctx.remainingMs?.() ?? Infinity, above);

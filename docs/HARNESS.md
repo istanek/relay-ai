@@ -765,7 +765,10 @@ a teammate's run it is the earliest limit among its own and those of the runs th
 (`delegatorsRemainingMs`), since the run above ends it. Without that a review still waited for at the limit was
 stopped by it and the run ended `budget_exhausted` with its answer written, which in 3.3.0 took a review asked in
 the run's last 30 s. The price is those three seconds: a review whose answer would have come in them is given up,
-and one that would be asked in them is not asked, where 3.3.0 asked and TypeSafe usually answered.
+and one that would be asked in the run's last three and a half, the half second being the least for which anybody is
+asked, is not asked, where 3.3.0 asked and TypeSafe usually answered. A run above whose clock rests, because another
+teammate of its waits for the user, counts with the time it has when the clock goes on, so a teammate's review may
+then be given up sooner than any limit would have ended it.
 
 Before a run writes anything several questions follow one another: the routing question before the run begins, then
 the request brief (a short first message of a new chat), the skill shortlist and its recheck, with the checkable-
@@ -788,7 +791,9 @@ less, a request whose largest question is estimated above its context (`localJev
 token) is not sent: it is a question the local service did not answer, so TypeSafe is asked when its key is set, and
 without one a start question has no answer and a review is "Jev: unavailable" with the two sizes in its detail. Such
 a request is no use of the server either, so it does not keep it from its idle stop, after which the next question
-starts the model by the memory that is free then. What has to fit is the state and the question together: 26,214
+starts the model by the memory that is free then. That question waits for the model to load, and when the memory
+still allows only a context it is too large for, it is refused after that wait and the server stays ten minutes
+more. What has to fit is the state and the question together: 26,214
 bytes with 8,192 tokens and 52,428 with 16,384. The state of a question before or during the work is at most 8,000
 bytes and its question is small, with one exception: the routing question carries a criterion or two for every
 teammate and is above the smallest context from eleven candidates. A final review's state is the evidence, up to
@@ -799,9 +804,11 @@ context: that would change what the review is shown. A server that the user runs
 no room for the smallest context, a start that a question or the app itself began spawns nothing, and Run starts
 the model all the same, with the smallest context its type is known to run with. That is for the one start: after
 the idle stop or the app's next start the model stays stopped there until Run is pressed again. While the app's own
-model is installed and not running, a review's detail and the log line of a fallback say so and give the start's
-reason, with the paths of this computer taken out of it; with no decision model installed they say that the local
-service is not set. Jev's accuracy on its labelled set, 28 of 30, was measured
+model is installed and not running, a review's detail and the log line of a fallback say so and say of which kind
+the failure was: the GPU has no room, the start failed, or the model was not ready in time. The start's own reason is
+not in them, because it can hold a path of this computer and a review's detail travels to the chat's model with later
+requests; it is on the model's row and in the log line of the start. With no decision model installed they say that
+the local service is not set. Jev's accuracy on its labelled set, 28 of 30, was measured
 with 32,768 tokens; its answers with a smaller context were not compared.
 
 **What the task's own work leaves the decision model.** A run's optional learning step (`startRunLearning` in
