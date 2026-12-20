@@ -1,11 +1,14 @@
-import type { TeamMapSnapshot } from "./teamActivityPresentation";
+import { teamModelLabel, type TeamMapSnapshot } from "./teamActivityPresentation";
 import type { TeamActivityEdge } from "../team/teamActivityTypes";
 import type { BotIdentity } from "../team/botTypes";
 
 export type Lane = "assignment" | "result" | "context" | "handoff";
 export type Link = Omit<TeamActivityEdge, "kind"> & { kind: Lane };
-type Point = { x: number; y: number; row: number; column: number; portraitScale: number; width: number };
+/** `labels` is the height of the text under the portraits of the point's row: an arrow below a card starts or ends under it. */
+type Point = { x: number; y: number; row: number; column: number; portraitScale: number; width: number; labels: number };
 const RADIUS = 27, LABELS = 9 + 20 + 18, CLEARANCE = 8;
+/** The third line of a card that names its model: the line height of `.sp-team-model` in app/teamPanel.css. */
+const MODEL_LINE = 16;
 const MIN_ROW = 151, MAX_ROW = 240;
 const previous = (id: string) => "previous:" + id;
 
@@ -86,19 +89,25 @@ export function teamMapLayout(data: TeamMapSnapshot, width: number, availableHei
   const rows = teamRows(data, width);
   const points = new Map<string, Point>();
   if (!rows.length) return { points, height: 0, portraitScale: 1 };
+  // A card that names its model (app/TeamMap.tsx) has a third line. A row with such a card keeps room for the line
+  // under all its cards, and once one row has it all rows stand that much further apart, so they stay evenly spaced.
+  // A map on which no model is known is laid out as it was.
+  const named = new Set(data.nodes.filter(node => teamModelLabel(node)).map(node => node.id));
+  const lines = rows.map(row => row.some(id => named.has(id)) ? MODEL_LINE : 0), line = Math.max(...lines);
+  const minRow = MIN_ROW + line, maxRow = MAX_ROW + line;
   const spans = rows.length - 1;
-  const top = spans ? 46 : 64, bottom = spans ? 86 : 105;
-  const base = top + spans * MIN_ROW + bottom;
+  const top = spans ? 46 : 64, bottom = (spans ? 86 : 105) + lines[spans];
+  const base = top + spans * minRow + bottom;
   const solo = !spans && rows[0].length === 1;
   const spare = solo ? 0 : Math.max(0, availableHeight - base);
   const portraitScale = 1 + Math.min(0.35, Math.max(0, width - 400) / 1600, spare / (140 * rows.length));
   const growth = RADIUS * (portraitScale - 1);
   const minimumHeight = base + 2 * growth * rows.length;
-  const maximumHeight = top + bottom + 2 * growth + spans * MAX_ROW + 120;
+  const maximumHeight = top + bottom + 2 * growth + spans * maxRow + 120;
   const height = Math.min(base + spare, maximumHeight);
   // Give the rows most of the extra height, then center the group with balanced outer margins.
-  const minimumPitch = MIN_ROW + 2 * growth;
-  const pitch = Math.min(MAX_ROW, minimumPitch + 0.8 * (height - minimumHeight) / Math.max(1, spans));
+  const minimumPitch = minRow + 2 * growth;
+  const pitch = Math.min(maxRow, minimumPitch + 0.8 * (height - minimumHeight) / Math.max(1, spans));
   const firstY = (height + top - bottom - spans * pitch) / 2;
   rows.forEach((row, i) => {
     const gap = Math.min(440, (width - 32) / row.length);
@@ -106,7 +115,7 @@ export function teamMapLayout(data: TeamMapSnapshot, width: number, availableHei
       x: width / 2 + (j - (row.length - 1) / 2) * gap,
       y: firstY + i * pitch,
       width: Math.max(1, Math.min(188, gap - 8)),
-      row: i, column: j, portraitScale,
+      row: i, column: j, portraitScale, labels: LABELS + lines[i],
     }));
   });
   return { points, height, portraitScale };
@@ -143,8 +152,8 @@ export function teamCurve(from: Point, to: Point, width: number, lane: number) {
     const high = from.y - gap - 10 + lane * 2.5;
     return `M${from.x + lane * 7} ${from.y - gap} V${high} H${to.x + lane * 7} V${to.y - gap}`;
   }
-  const start = from.y + (dy > 0 ? gap + LABELS : -gap);
-  const end = to.y + (dy > 0 ? -gap : gap + LABELS);
+  const start = from.y + (dy > 0 ? gap + from.labels : -gap);
+  const end = to.y + (dy > 0 ? -gap : gap + to.labels);
   if (Math.abs(from.row - to.row) === 1) {
     const spread = Math.sign(dx) * 11;
     const x1 = from.x + lane * 10 + spread, x2 = to.x + lane * 10 - spread;

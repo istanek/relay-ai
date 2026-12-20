@@ -354,10 +354,11 @@ async function narrowSharingLayout() {
   await closeDetails();
 }
 async function send(text) { lastPrompt=text;providerRun={step:0,completedAt:0}; await page.getByRole('textbox',{name:'Message',exact:true}).fill(text);await page.getByRole('button',{name:/^Send message$|^Send$/}).click(); }
-// 2026-12-19, follows the redesign (840a18e8): in Relay a waiting approval card has the chat panel to itself and hides
-// the message box with its Stop button (app/relay.css:219-220), so right after Reject and stop a hidden Stop button
-// does not yet say the run ended. The Send button, which the same control becomes (app/page.tsx:1673,
-// app/portable/page.tsx:483), is back only when the card is gone and the run has ended.
+// 2026-12-19: the run has ended when the Stop button is gone and the Send button, which the same control becomes
+// (app/page.tsx, aria-label "Stop agent" or "Send message"; app/portable/page.tsx), is back. The second wait was added
+// for the redesign (840a18e8), where a waiting approval card had the chat panel to itself and hid the message box with
+// its Stop button, so that right after Reject and stop a hidden Stop button did not yet say the run had ended. On the
+// owner's word the card stands above the message box again and hides nothing; both waits hold as they did.
 async function idle() {
   await page.getByRole('button',{name:/^Stop agent$|^Stop run$/}).waitFor({state:'hidden',timeout:45000});
   await page.getByRole('button',{name:/^Send message$|^Send$/}).waitFor({timeout:45000});
@@ -637,18 +638,38 @@ async function chromeTabPairingFlow(portable) {
 
     await page.evaluate(()=>{window.__chromeTabFixture.paired=true;window.__chromeTabFixture.remembered=true;});
     await dialog.waitFor({state:'hidden'});
-    // 2026-12-19, follows the redesign (840a18e8): the line "Chrome paired. Ask about your current page in chat." above
-    // the message box is gone. Chrome in the Add source menu says "Paired · idle" (app/SourceMenu.tsx:90), and the
-    // Chrome dialog, read below before another browser is paired, says the rest (app/ScreenShare.tsx:701-704).
+    // 2026-12-19, the owner's decision after the redesign (840a18e8) had dropped it: the page says by itself again that
+    // the browser is paired, in the bar of the sources and with the Add source menu closed (app/ScreenShare.tsx,
+    // lib/client/chromePairing.ts). Chrome in the menu says "Paired · idle" (app/SourceMenu.tsx:90), and the Chrome
+    // dialog, read below before another browser is paired, says the rest. Opening that dialog ends the confirmation.
+    const confirmation=page.getByText('Chrome paired. Ask about your current page in chat.',{exact:true});
+    await confirmation.waitFor();
+    assert.equal(await page.locator('.rs-source-list').isVisible(),false,'The page confirms the pairing with the Add source menu closed');
+    const pairedPng=await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64'));
+    writeFileSync(join(output,portable?'fixer-chrome-paired.png':'relay-chrome-paired.png'),Buffer.from(pairedPng,'base64'));
+    // The sentence wraps inside a bar as narrow as the one the sharing controls are measured in (narrowSharingLayout).
+    const bar=page.locator('.rs-screen-actions'),barStyle=await bar.getAttribute('style');
+    await bar.evaluate(node=>{node.style.width='320px';node.style.maxWidth='100%';});
+    try {
+      const narrowBar=await bar.evaluate(node=>{
+        const box=element=>{const {left,right}=element.getBoundingClientRect();return {left,right};};
+        return {bar:box(node),line:box(node.querySelector('.rs-screen-paired')),scroll:node.scrollWidth,client:node.clientWidth};
+      });
+      assert.ok(narrowBar.scroll<=narrowBar.client+1,'The confirmation must not make a narrow bar scroll sideways');
+      assert.ok(narrowBar.line.left>=narrowBar.bar.left-1 && narrowBar.line.right<=narrowBar.bar.right+1,'The confirmation stays inside a narrow bar');
+    } finally {await bar.evaluate((node,style)=>{if(style===null)node.removeAttribute('style');else node.setAttribute('style',style);},barStyle);}
     await sourceMenu();
     await page.getByText('Paired · idle',{exact:true}).waitFor();
+    assert.equal(await confirmation.isVisible(),true,'Opening the Add source menu leaves the confirmation in place');
     await page.evaluate(async()=>{window.__chromeTabFixture.releaseCancel();await new Promise(resolve=>setTimeout(resolve,50));});
     assert.equal(await page.evaluate(()=>window.__chromeTabFixture.unexpectedGlobalStops),0,'Late cancel must not globally stop a replacement pairing');
+    assert.equal(await confirmation.isVisible(),true,'A cancel answered late must not take away the confirmation of a later pairing');
     assert.equal(await page.evaluate(()=>window.__tracks.length),nativeTracks,'Chrome pairing must not start native screen capture');
     assert.equal(await page.evaluate(()=>window.__chromeTabFixture.control),false);
     assert.equal(await page.locator('.rs-screen-preview').count(),0,'Browser pairing must not attach a tab or show page pixels');
     assert.equal(await page.evaluate(()=>window.__chromeTabFixture.captures.length),0);
     await begin(true,['Chrome paired · no tab shared','Ask about a page in chat. Chrome connects its active tab when automatic reading is enabled in the extension.']);
+    assert.equal(await confirmation.count(),0,'A pairing is confirmed until the next source dialog is opened');
     const code=page.locator('code[aria-label="Chrome pairing code"]');
     await page.getByText(/A browser is already paired/).waitFor();
     assert.equal(await code.isVisible(),true,'Explicitly pairing another browser must show its new code');

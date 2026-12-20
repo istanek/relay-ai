@@ -47,6 +47,17 @@ export function followSaved(field: FollowedField, saved: string): FollowedField 
   return { text: !field.text || field.text === field.saved ? saved : field.text, saved };
 }
 
+/**
+ * A value in a section of Settings that reads what is saved again each time it is shown. The section stays mounted
+ * behind the others, to keep what was typed into it, and what is saved can change meanwhile. `shown` is what the
+ * section shows and `saved` what the read before found: a value nobody changed takes what this read found, and a
+ * changed one stays as it is, the section's unsaved draft against what was found. A field the user emptied is a
+ * changed one here, where followSaved fills it again: emptying a field can be the change that is about to be saved.
+ */
+export function followRead<T>(shown: T, saved: T, found: T): T {
+  return JSON.stringify(shown) === JSON.stringify(saved) ? found : shown;
+}
+
 /** Three-way merge preserves independent footer/window changes; overlapping edits require an explicit review. */
 export function mergeSettingsDraft<T>(base: T, draft: T, current: T): { value: T; conflicts: string[] } {
   const conflicts: string[] = [];

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { TeamMapMode, TeamMapNode, TeamMapSnapshot } from "@/lib/client/teamActivityPresentation";
+import { teamModelLabel, type TeamMapMode, type TeamMapNode, type TeamMapSnapshot } from "@/lib/client/teamActivityPresentation";
 import { mapHandoffs, teamCurve, teamLanes, teamLinks, teamMapLayout, type Lane, type Link } from "@/lib/client/teamMapLayout";
 import { TransferSignal, useTeamMotion } from "./TeamMotion";
 import BotAvatar from "./BotAvatar";
@@ -94,6 +94,8 @@ export default function TeamMap({ data, mode, selected, detailId, onSelect, high
         const style = { width: point.width, top: point.y, left: point.x };
         const pressed = selected === node.id;
         const subtitle = mapCaption(node, mode, node.id === data.runId);
+        // What the agent runs on, as the Session panel's line says it; a card without a known model has no such line.
+        const model = teamModelLabel(node);
         return <div key={node.id} className="sp-map-pair">
           {portraits.filter(item => item.owner === node.id).map(({ id, bot }) => {
             const prior = points.get(id)!;
@@ -104,13 +106,14 @@ export default function TeamMap({ data, mode, selected, detailId, onSelect, high
           })}
           <button type="button" className={`sp-team-node ${node.state}`} data-agent-id={node.id} data-bot-id={node.bot.id}
             style={style} aria-controls={detailId} aria-pressed={pressed} onClick={() => onSelect(node.id)}
-            aria-label={[...new Set([node.bot.name, node.role, subtitle, node.status])].join(", ")}>
+            aria-label={[...new Set([node.bot.name, node.role, subtitle, node.status]), ...(model ? [model] : [])].join(", ")}>
             <span className="sp-map-face">
               <BotAvatar bot={node.bot} />
               <svg className="sp-map-indicator" viewBox="0 0 16 16" aria-hidden="true"><path d={states[node.state]} /></svg>
             </span>
             <strong>{node.bot.name}</strong>
             <span className={`sp-team-status ${node.state}`}>{subtitle}</span>
+            {model && <span className="sp-team-model">{model}</span>}
           </button>
         </div>;
       })}

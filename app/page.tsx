@@ -43,6 +43,8 @@ import ResizableReviewLayout from "./ResizableReviewLayout";
 import TaskPanel from "./TaskPanel";
 import type { TaskPanelTab } from "@/lib/client/taskPanelState";
 import ChatStart, { ChatOptions, ResumeWork } from "./ChatStart";
+import StartSuggestions from "./StartSuggestions";
+import { suggestsStart } from "@/lib/client/startSuggestions";
 import WorkspacePicker from "./WorkspacePicker";
 import SessionPanel, { useSessionVisibility } from "./SessionPanel";
 import { useWorkingFolder, WorkingFolderDialog } from "./WorkingFolder";
@@ -1518,8 +1520,8 @@ export default function Home() {
     setWorkspaceBrowserOpen(true);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
   };
-  const panelStop = stopOffered(showStop, !!delegation) && <button type="button" className="rs-panel-stop" disabled={stopping} onClick={() => void stop()}>
-    {stopping ? "Stopping…" : "Stop"}</button>;
+  const panelStop = stopOffered(showStop, !!delegation, historicalBotView) && <button type="button" className="rs-panel-stop"
+    disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping…" : "Stop"}</button>;
   const sessionPanel = sessionVisible && !loadingChat && <SessionPanel key={runId || shownRun?.id || "no-run"} onHide={() => showSession(false)}
     stopTask={panelStop} model={pickedModel?.model ?? ""} context={contextInfo}
     connection={endpoints?.find(endpoint => endpoint.id === pickedModel?.endpoint)?.label ?? ""} folder={shownRun?.workspace || workspace?.root || ""}
@@ -1626,9 +1628,8 @@ export default function Home() {
             {!historicalBotView && running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
             {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
             {!delegation && !historicalBotView && <div className="sp-composer-wrap">
-              {visibleTurns.length === 0 && !loadingChat && <ChatStart endpoints={endpoints} selected={selectedEndpoint}
-                model={pickedModel?.model} failed={catalogFailed}
-                retry={() => { setCatalogFailed(false); setEndpoints(null); setSettingsRevision(value => value + 1); }}
+              {visibleTurns.length === 0 && !loadingChat && <ChatStart endpoints={endpoints} selected={selectedEndpoint} model={pickedModel?.model}
+                failed={catalogFailed} retry={() => { setCatalogFailed(false); setEndpoints(null); setSettingsRevision(value => value + 1); }}
                 onConnect={() => openSettings("connections")} onLocal={openLocalModels} />}
               {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId}
                 botName={activeBot.name} stopping={stopping} onStop={() => void stop()} />}
@@ -1685,6 +1686,7 @@ export default function Home() {
                 </span>}
                 {pinnedElsewhere && <p className="sp-workspace-pinned">New chats use <strong>{folderName(pinnedElsewhere)}</strong>.</p>}
               </div>
+              {suggestsStart(visibleTurns, loadingChat, draft, pending) && <StartSuggestions disabled={routingBusy} onPick={setDraft} input={inputRef} />}
               {!activeId && !loadingChat && !draft && !pending.length && !routingBusy && !!pickedModel && !catalogFailed &&
                 !selectedEndpoint?.error && <ResumeWork chats={historyChats} onOpen={id => void openConversation(id, activeBotId)} />}
             </div>}

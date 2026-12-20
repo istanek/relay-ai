@@ -246,7 +246,10 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
       closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId,
       reviewTarget: null,
     };
-    case "editorLock": return { ...state, panel: { ...state.panel, locked: action.locked } };
+    // An edit is the user's own work in the panel, also in one that opened by itself for a saved chat's document. From
+    // then on the panel counts as asked for: a window that gets too small for both shows it in the chat's place
+    // (panelShown), where a panel nobody asked for leaves the screen, and its editor would drop the unsaved text.
+    case "editorLock": return { ...state, panel: { ...state.panel, locked: action.locked, ...(action.locked ? { manual: "panel" as const } : {}) } };
     case "panelTab": return {
       ...state, closedPreviewRunId: null, reviewNotice: "",
       panel: { ...state.panel, open: true, dismissed: false, manual: "panel", tab: action.tab, runId: action.runId ?? state.panel.runId },

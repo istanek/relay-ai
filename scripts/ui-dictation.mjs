@@ -150,6 +150,37 @@ try {
   // click, not uncheck: the box is controlled by the saved setting, so it stays checked until the POST answers.
   await silence.click();
   await page.waitForFunction(() => document.querySelector('input[aria-label="Stop when I stop speaking"]')?.checked === false);
+  // The redesign keeps Voice mounted behind the other sections while Settings is open, where main mounted it anew on
+  // every return, and it read its state once for the whole time. It reads again each time it is shown
+  // (app/useReadWhenShown.ts): a language saved from outside while Connections is shown is in the select on return,
+  // after one read, and the speech model picked above, which is not installed, is still picked.
+  const voiceReads = [];
+  page.on("request", request => {
+    const asked = new URL(request.url());
+    if (request.method() === "GET" && asked.pathname === "/api/speech" && asked.searchParams.get("voices") === "1") voiceReads.push(asked.href);
+  });
+  await settings.getByRole("button", { name: "Connections", exact: true }).click();
+  await settings.getByRole("heading", { name: "Connections", exact: true }).waitFor();
+  const saveOutside = async body => {
+    const outside = await sessionFetch(env, `${url}/api/speech`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.ok(outside.ok, `${JSON.stringify(body)} must be saved from outside the page: ${outside.status}`);
+  };
+  await saveOutside({ action: "language", language: "de" });
+  // The voice provider is saved from outside too. Nobody touched the voice form, so on return its select shows the
+  // provider saved now and the section has no unsaved change: left on the provider saved before, the select was an
+  // unsaved change nobody made, which Save settings then wrote back over the one saved elsewhere.
+  await saveOutside({ action: "voice", voice: { provider: "windows" } });
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('select[aria-label="Spoken language"]')?.value === "de");
+  assert.equal(voiceReads.length, 1, "A return to the section reads its state once.");
+  assert.equal(await settings.getByLabel("Speech model", { exact: true }).inputValue(), "large-v3-turbo", "The read on return keeps the model that was picked and is not installed");
+  assert.equal(await silence.isChecked(), false);
+  assert.equal(await settings.getByLabel("Voice provider", { exact: true }).inputValue(), "windows", "A voice form nobody touched follows the provider saved now");
+  assert.equal(await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Voice", exact: true }).count(), 1,
+    "A provider saved elsewhere is not an unsaved change of this section");
+  await shot("voice-read-on-return.png");
+  // No voice again, as the steps below found it.
+  await saveOutside({ action: "voice", voice: { provider: "off" } });
   await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await settings.getByRole("button", { name: "Voice", exact: true }).click();

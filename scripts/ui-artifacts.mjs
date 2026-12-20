@@ -141,7 +141,42 @@ try {
   await settings.getByLabel("Obsidian vault folder", { exact: true }).fill(vault);
   await settings.getByRole("button", { name: "Save vault", exact: true }).click();
   await settings.getByText(/Vault saved/).waitFor(); await shot("obsidian-settings.png");
-  console.log("Obsidian vault configuration passed.");
+  // The redesign keeps this section mounted behind the others while Settings is open, where main mounted it anew on
+  // every return, and it read what is saved once for the whole time. It reads again each time it is shown
+  // (app/useReadWhenShown.ts). The switch saved from outside the page is on after the next return; a folder typed and
+  // not saved is still in its field after the read of another return, with the switch as it stood, still unsaved.
+  const folderField = settings.getByLabel("Obsidian vault folder", { exact: true });
+  const backupSwitch = settings.getByLabel("Automatically back up bot history and memory after each task", { exact: true });
+  const savedFolder = await folderField.inputValue();
+  const saveOutside = async automaticBackup => {
+    const response = await sessionFetch(env, `${url}/api/obsidian`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "save", vault: savedFolder, automaticBackup }) });
+    assert.ok(response.ok, `The vault must be saved from outside the page: ${response.status}`);
+  };
+  // Leaves for Skills, comes back and waits for the read the return makes. With an unsaved folder the section's name
+  // carries its mark, so its button is found by the start of its name.
+  const returnToObsidian = async () => {
+    await settings.getByRole("button", { name: "Skills", exact: true }).click();
+    await settings.getByRole("button", { name: "Add a skill", exact: true }).waitFor();
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === "/api/obsidian" && response.request().method() === "GET");
+    await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: /^Obsidian/ }).click();
+    await read;
+  };
+  assert.equal(await backupSwitch.isChecked(), false);
+  await saveOutside(true); await returnToObsidian();
+  for (let attempt = 0; attempt < 50 && !await backupSwitch.isChecked(); attempt++) await page.waitForTimeout(100);
+  assert.equal(await backupSwitch.isChecked(), true, "The read on return shows what is saved now");
+  assert.equal(await folderField.inputValue(), savedFolder);
+  await folderField.fill(`${savedFolder}-typed`);
+  await saveOutside(false); await returnToObsidian();
+  await page.waitForTimeout(300);
+  assert.equal(await folderField.inputValue(), `${savedFolder}-typed`, "The read on return keeps a folder that was typed and not saved");
+  assert.equal(await backupSwitch.isChecked(), true, "A form with an unsaved change stays whole");
+  await shot("obsidian-read-on-return.png");
+  // Back to what is saved, the folder as it was and the switch off, so that nothing is left unsaved for what follows.
+  await folderField.fill(savedFolder); await backupSwitch.uncheck();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Obsidian", exact: true }).waitFor();
+  console.log("Obsidian vault configuration and its read on return passed.");
   await settings.getByRole("button", { name: "Identity & memory", exact: true }).click();
   await settings.getByRole("button", { name: "Memory", exact: true }).click();
   await settings.getByLabel("Automatically learn from completed tasks", { exact: true }).uncheck();

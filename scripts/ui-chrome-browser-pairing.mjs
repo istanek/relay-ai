@@ -142,12 +142,21 @@ try {
     assert.match(code, /^\d+\.[a-f0-9]{32}$/);
     await chrome.pairFromPopup(popup, code);
     await dialog.waitFor({ state: 'hidden' });
-    // The composer used to print "Chrome paired. Ask about your current page in chat." by itself. The redesign says it
-    // in two places, both behind a click: the Chrome row of the Add source menu (app/SourceMenu.tsx) and the Chrome
-    // dialog (app/ScreenShare.tsx). The row is read here, where the old line stood: the menu only shows what the page
-    // already knows and asks Relay nothing.
+    // 2026-12-19, the owner's decision: the page says by itself again that the browser is paired, as it did until the
+    // redesign (840a18e8), which left it behind a click: in the Chrome row of the Add source menu (app/SourceMenu.tsx)
+    // and in the Chrome dialog (app/ScreenShare.tsx). The sentence stands in the bar of the sources, with the menu
+    // closed (app/ScreenShare.tsx, lib/client/chromePairing.ts).
+    const confirmation = page.getByText('Chrome paired. Ask about your current page in chat.', { exact: true });
+    await confirmation.waitFor();
+    assert.equal(await page.locator('.rs-source-list').isVisible(), false, 'The page confirms the pairing with the Add source menu closed');
+    const pairedPng = await app.evaluate(async ({ BrowserWindow }) =>
+      (await BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64'));
+    writeFileSync(join(output, `${label.toLowerCase()}-paired.png`), Buffer.from(pairedPng, 'base64'));
+    // The Chrome row says it too. The menu only shows what the page already knows and asks Relay nothing, so the
+    // confirmation stays where it is while the menu is open.
     await addSource.click();
     await chromeSource.getByText('Paired · idle', { exact: true }).waitFor();
+    assert.equal(await confirmation.isVisible(), true, 'Opening the Add source menu leaves the confirmation in place');
     await chrome.closeTarget(popup);
     await delay(500);
     assert.equal(await readScope(), null, 'Pairing a browser must not start a shared source');
@@ -169,6 +178,8 @@ try {
       paired.getByRole('button', { name: 'Cancel screen selection', exact: true }).click(),
     ]);
     await paired.waitFor({ state: 'hidden' });
+    // Opening a source dialog was the next thing done with a source: the confirmation went with it and does not return.
+    assert.equal(await confirmation.count(), 0, 'A pairing is confirmed until the next source dialog is opened');
 
     const first = await chrome.tab(chrome.url('first-user-task'));
     await task('Jaká je tady hlavní informace?', 1);

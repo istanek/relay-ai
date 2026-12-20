@@ -1,5 +1,7 @@
 "use client";
 import { useSectionDraft } from "./SettingsDrafts";
+import { useReadWhenShown } from "./useReadWhenShown";
+import { followRead } from "@/lib/client/settingsDraft";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
 import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleGrant, type GoogleService,
@@ -110,31 +112,35 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
 function useAccountConnection(active: boolean) {
   const [data, setData] = useState<AccountsData | null>(null);
   const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
-  const [clientId, setClientId] = useState(""); const [clientSecret, setClientSecret] = useState(""); const [removeSecret, setRemoveSecret] = useState(false);
+  // The client ID as its field shows it, with the saved one a read last found: a read fills a field nobody changed.
+  const [client, setClient] = useState({ text: "", saved: "" });
+  const setClientId = useCallback((text: string) => setClient(field => ({ ...field, text })), []);
+  const [clientSecret, setClientSecret] = useState(""); const [removeSecret, setRemoveSecret] = useState(false);
   const [authorizationUrl, setAuthorizationUrl] = useState("");
   const [accessSaved] = useState(() => new Set<AccessSaved>());
   const mounted = useRef(false); const actionController = useRef<AbortController | null>(null); const mutationVersion = useRef(0);
   const signingIn = pending(data?.authorization?.status);
-  const refresh = useCallback(async (signal: AbortSignal, initial = false) => {
+  // A read asked before a change was saved here answers with what was saved before it: it is dropped (mutationVersion).
+  const refresh = useCallback(async (signal: AbortSignal, keepMessage = false) => {
     const version = mutationVersion.current;
     const response = await fetch("/api/accounts", { signal, cache: "no-store" });
     const value = await response.json();
     if (!response.ok) throw new Error(value.error || "Google account settings could not be loaded.");
-    if (!signal.aborted && version === mutationVersion.current) { setData(value); setError(""); if (initial) setClientId(value.configuration.clientId); }
+    if (signal.aborted || version !== mutationVersion.current) return;
+    const saved: string = value.configuration.clientId;
+    setData(value); setClient(field => ({ text: followRead(field.text, field.saved, saved), saved }));
+    if (!keepMessage) setError("");
   }, []);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; actionController.current?.abort(); };
   }, []);
-  // Read when the section is shown, and again each time it is shown until a read has succeeded: the section stays
-  // mounted behind the others, so "Reopen this section" means coming back to it.
-  const loaded = Boolean(data);
-  useEffect(() => {
-    if (!active || loaded) return;
-    const controller = new AbortController(); setError("");
-    void refresh(controller.signal, true).catch(error => { if (!controller.signal.aborted) setError(error.message); });
-    return () => controller.abort();
-  }, [active, loaded, refresh]);
+  // Read each time the section is shown. It stays mounted behind the others, where main mounted it anew: an account's
+  // sign-in can expire in a run, and a bot can be imported, while another section is shown. The read fills what is
+  // saved and leaves what the user changed: an access selection (AccountCard), a typed client ID (followRead) and the
+  // message of a save. A read that failed is made again on return, so "Reopen this section" means coming back to it.
+  const readShown = useCallback((signal: AbortSignal) => refresh(signal, true), [refresh]);
+  useReadWhenShown(active, readShown, setError);
   useEffect(() => {
     if (!signingIn) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
@@ -174,6 +180,9 @@ function useAccountConnection(active: boolean) {
       if (body.action === "update-access" && typeof body.revision === "string") {
         for (const advance of accessSaved) advance(body.revision, result);
       }
+      // A client ID saved here is what its field was filled from: left on the one saved before, the field counted as
+      // changed, and a client ID saved elsewhere later was an unsaved change of this section on return.
+      if (body.action === "save-client") setClient({ text: result.configuration.clientId, saved: result.configuration.clientId });
       setData(result); setNotice(result.warning || (result.testResults ? result.testResults.map((item: NonNullable<ActionResult["testResults"]>[number]) => `${serviceChoices.find(service => service.id === item.service)?.label}: ${item.connected ? "Connected" : item.error || "Check failed"}`).join(" · ") : successNotice || ""));
       return result;
     } catch (error) { if (mounted.current && !controller.signal.aborted) setError((error as Error).message); return null; }
@@ -191,7 +200,7 @@ function useAccountConnection(active: boolean) {
     }
   }
   return {
-    data, error, notice, busy, clientId, setClientId, clientSecret, setClientSecret, removeSecret, setRemoveSecret,
+    data, error, notice, busy, clientId: client.text, setClientId, clientSecret, setClientSecret, removeSecret, setRemoveSecret,
     authorizationUrl, signingIn, action, connect, accessSaved
   };
 }
@@ -210,7 +219,7 @@ export default function AccountsSettings({ active = true }: { active?: boolean }
     const saved = await action({
       action: "save-client", clientId: clientId.trim(), ...(clientSecret ? { clientSecret } : {}), removeClientSecret: removeSecret
     }, "Google connection setup saved.");
-    if (saved) { setClientSecret(""); setRemoveSecret(false); setClientId(saved.configuration.clientId); }
+    if (saved) { setClientSecret(""); setRemoveSecret(false); }
     return Boolean(saved);
   }
   useSectionDraft("google", "Google connection", changedClient, saveClient);

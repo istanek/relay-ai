@@ -157,7 +157,8 @@ try {
     // opens for a new task, a live chat and a finished chat" in tests/chat-view.test.mjs). A preview does not switch
     // the tabs of an open panel, so the website the reopened chat brings back by itself waits under Files, which is
     // marked as having content, and is on screen when that tab is selected (app/TaskPanel.tsx), as in
-    // scripts/ui-conversation-reset.mjs. Before, the panel of a reopened finished chat opened on the file.
+    // scripts/ui-conversation-reset.mjs. Before, the panel of a reopened finished chat opened on the file; with the
+    // choice off it does so again, which that check looks at.
     const views=page.getByRole('tablist',{name:'Task views',exact:true}),filesTab=views.getByRole('tab',{name:/^Files\b/});
     await views.getByRole('tab',{name:'Team',exact:true,selected:true}).waitFor();
     await filesTab.locator('[aria-label="Content available"]').waitFor();

@@ -186,6 +186,17 @@ try {
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.equal(await input.inputValue(), "");
+  // 2026-12-19: the redesign had taken an empty chat's start suggestions away, and the owner had them brought back
+  // under the message box (app/StartSuggestions.tsx, lib/client/startSuggestions.ts). They belong to the empty chat
+  // alone: the chat that was left hands them nothing, a press writes the opening words into the new chat's box and
+  // sends nothing (this fixture's provider refuses every inference request), and an emptied box shows them again.
+  const starters = page.getByRole("group", { name: "Start a conversation", exact: true });
+  assert.deepEqual(await starters.getByRole("button").allTextContents(), ["Explore a topic", "Build something", "Work with a file"]);
+  await capture("empty-chat-start-suggestions.png");
+  await starters.getByRole("button", { name: "Build something", exact: true }).click();
+  assert.equal(await input.inputValue(), "Help me build ");
+  await starters.waitFor({ state: "hidden" });
+  await input.fill(""); await starters.waitFor();
   await open("partial"); assert.equal(await input.inputValue(), "Unsent draft belongs to partial", "Navigating preserves that chat's draft");
   await bot("Mia").click(); await clean();
   await bot("Elon").click(); await page.getByText("partial reply", { exact: true }).waitFor();
@@ -336,7 +347,8 @@ try {
   const finished = snapshots.get("other");
   finished.runs[0].receipt = JSON.stringify({ changes: [{ path: imagePath, operation: "generate_image", sha256: "fixture-sha" }], commands: [], sources: [], failures: [] });
   await bot("Elon").click(); await open("other");
-  // 2026-12-19: since the redesign a chat with a recorded run reopens on Team (observeTaskPanel in
+  // 2026-12-19: this check's profile turns the choice "Open Team with chats and new tasks" on (SPARK_TEAM_VIEW_ON_TASK
+  // above), and since the redesign a chat with a recorded run then reopens on Team (observeTaskPanel in
   // lib/client/taskPanelState.ts; "with the choice on, Team opens for a new task, a live chat and a finished chat" in
   // tests/chat-view.test.mjs), and a preview does not switch the tabs of an open panel. Before, the panel of a finished
   // chat opened on its image by itself. Now the image waits under Files, which is marked as having content, and is read
@@ -349,6 +361,38 @@ try {
   assert.equal(artifactReads.at(-1).runId, "other-run");
   await page.getByRole("button", { name: "Close task panel", exact: true }).click();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "User can dismiss the automatic preview");
+  await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
+
+  // As a user gets the app, that choice is off (scripts/ui-team-view-default.mjs), and there the finished chat opens on
+  // its image by itself again, as before the redesign (owner's word of 2026-12-19: "Vygenerovaný obrázek se v znovu
+  // otevřeném chatu sám neotevře - tohle oprav"; observeTaskPanel in lib/client/taskPanelState.ts, and "a reopened chat
+  // opens the picture its last run left" in tests/chat-view.test.mjs). Nothing is pressed between opening the chat and
+  // reading the image. It stands on Files in the one side pane, where Session stood; the Team view is not opened; and
+  // closing it gives the place back to Session. The choice is turned off at the foot of the Team view, as a user turns
+  // it (scripts/ui-team-view-default.mjs does the same), and on again for the steps that follow.
+  const teamChoice = page.getByRole("checkbox", { name: "Open Team with chats and new tasks", exact: true });
+  const chooseTeam = async on => {
+    await teamChoice.setChecked(on);
+    await page.waitForFunction(async on => (await (await fetch("/api/ui-preferences")).json()).preferences.teamViewOnTask === on, on);
+  };
+  const teamButton = page.getByRole("button", { name: "Team", exact: true });
+  await open("other");
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await chooseTeam(false);
+  await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
+  await open("other");
+  await page.getByRole("tab", { name: "Files", exact: true, selected: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
+  assert.equal(artifactReads.at(-1).runId, "other-run");
+  assert.equal(await teamButton.getAttribute("aria-pressed"), "false", "The Team view stays closed until the user opens it");
+  assert.equal(await session.count(), 0, "The image stands in Session's place");
+  await capture("reopened-chat-opens-image.png");
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
+  await session.waitFor();
+  assert.equal(await page.locator(".sp-task-panel,.sp-code-review").count(), 0, "Closing the image gives the place back to Session");
+  await teamButton.click();
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await chooseTeam(true);
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
 
   // Defensive client check for an older server snapshot: the first run's
@@ -380,7 +424,7 @@ try {
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.deepEqual(stops, [], "Leaving a chat only detaches its observer; background work continues");
   assert.deepEqual(errors, []);
-  console.log("PASS: stopped-image deletion recovery, explicit review with both controls, retained Delete and forget, precise server errors, partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, generated image auto-preview/reopen, Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
+  console.log("PASS: stopped-image deletion recovery, explicit review with both controls, retained Delete and forget, precise server errors, partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, generated image auto-preview/reopen (under Files with the Team choice on, by itself with it off), Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
 } catch (error) {
   console.error(log.slice(-3000));
   if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-6000)); console.error(errors); }

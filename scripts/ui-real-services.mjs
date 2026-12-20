@@ -95,8 +95,8 @@ try {
   };
   let snapshot, imageSeen = false, filesSelected = false;
   // 2026-12-19: the generated image no longer stands in the panel by itself. A task opens its panel on Team
-  // (SPARK_TEAM_VIEW_ON_TASK above; startTaskPanel, lib/client/taskPanelState.ts:26-30), and an automatic preview is
-  // kept for its own tab without switching to it (previewTaskPanel, lib/client/taskPanelState.ts:65-69;
+  // (SPARK_TEAM_VIEW_ON_TASK above; startTaskPanel, lib/client/taskPanelState.ts:32-37), and an automatic preview is
+  // kept for its own tab without switching to it (previewTaskPanel, lib/client/taskPanelState.ts:83-88;
   // docs/TEAM-ACTIVITY-PANEL.md:29; so since 7b33bb2 of 2026-10-30, before the redesign). What the app still does by
   // itself is keep the image for Files and mark that tab "Content available" (app/TaskPanel.tsx:53-54); the image is in
   // the page once Files is selected (app/TaskPanel.tsx:31 and :70-72). So the mark has to come with nothing pressed,
@@ -169,11 +169,12 @@ try {
   const row = page.locator(`[data-conversation-id="${conversationId}"]`);
   await row.locator(".sp-rail-item").click();
   // 2026-12-19: since the redesign a chat with a recorded run reopens its panel on Team (observeTaskPanel,
-  // lib/client/taskPanelState.ts:37, with SPARK_TEAM_VIEW_ON_TASK above; "with the choice on, Team opens for a new task,
-  // a live chat and a finished chat" in tests/chat-view.test.mjs), and a preview does not switch the tabs of an open
-  // panel (lib/client/taskPanelState.ts:65-69). Before, the panel of a reopened chat opened on its image by itself. The
-  // run's image (app/page.tsx:735-736) now waits under Files, which is marked as having content, and is read when
-  // that tab is selected, as scripts/ui-conversation-reset.mjs reads the image of its reopened chat.
+  // lib/client/taskPanelState.ts:44-50, with SPARK_TEAM_VIEW_ON_TASK above; "with the choice on, Team opens for a new
+  // task, a live chat and a finished chat" in tests/chat-view.test.mjs), and a preview does not switch the tabs of an
+  // open panel (lib/client/taskPanelState.ts:83-88). Before, the panel of a reopened chat opened on its image by itself.
+  // The run's image (app/page.tsx:735-736) now waits under Files, which is marked as having content, and is read when
+  // that tab is selected, as scripts/ui-conversation-reset.mjs reads the image of its reopened chat. With the choice
+  // off, as a user gets the app, the image opens by itself again (the same lines); that check looks at both.
   await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
   await filesTab.locator('[aria-label="Content available"]').waitFor();
   await filesTab.click();

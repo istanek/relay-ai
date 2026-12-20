@@ -258,9 +258,12 @@ async function checkCodingTimelineScroll(runId, workerActivity) {
   let content = paragraphs(1, 18);
   await page.route(`**${endpoint}`, route => route.fulfill({ json: { workers: [{ ...child, responses: [{ ...original, content }], liveAnswer: content }] } }));
   await workerActivity.getByText(/Worker update 18:/).waitFor();
-  // 2026-12-19: the approval card's argument details are no longer collapsed here to leave the transcript room. The
-  // card does not share the panel with the transcript any more, and this runs with the card out of the way
-  // (whileApprovalCardIsAway, at the call), so the transcript has the whole panel above the composer.
+  // Collapsing argument details changes no approval and leaves the running transcript room to be inspected.
+  // 2026-12-19: collapsed here again, as before the redesign. The redesign (840a18e) had given a waiting card the whole
+  // chat panel, and this ran for a while with the card taken out of the page. On the owner's word the card stands
+  // between the transcript and the message box again (assertCardBesideConversation below), so the transcript is
+  // scrolled above the waiting card, as when this was written.
+  await approvalCard().locator("details").evaluateAll(elements => elements.forEach(element => { element.open = false; }));
   const scrollState = () => page.locator(".sp-stream").evaluate(element => ({ top: element.scrollTop, gap: element.scrollHeight - element.clientHeight - element.scrollTop, height: element.clientHeight }));
   await page.locator(".sp-stream").evaluate(element => { element.scrollTop = element.scrollHeight; });
   await until(async () => (await scrollState()).gap <= 3, "the reader is following the current worker output");
@@ -375,12 +378,6 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   assert.equal(accepted.status(), 200, "The submitted run is accepted before its durable snapshot is inspected.");
   assert.equal(sent.codingTask === true, coding); assert.equal(sent.model, options.model ?? (coding ? "main-model" : directBot.model)); assert.equal(sent.endpoint, "test");
   if (coding) assert.equal(sent.codingMode, "automatic");
-  // 2026-12-19: the team's label is read on screen here, as soon as the run is accepted, and no longer after the run's
-  // record below. The redesign (840a18e) hides it with the composer while an approval card stands in the chat (app/relay.css,
-  // ".sp-composer-wrap:has(.sp-tool-approval) > :is(.sp-composer, …, .sp-coding-mode, …) { display: none }"), and the
-  // worker's first request for approval can arrive a second later. The label is the same, and it is still required; after
-  // the run's record it is required again, in the page (see there).
-  if (coding) await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).waitFor();
   assert.equal(await transferDialog().isVisible(), false, "The resolved routing choice must leave no dialog behind.");
   if (transfer) {
     assert.equal(intentCalls.length, before.judgments + 1, "Accepting or declining reuses the original routing judgment.");
@@ -394,12 +391,12 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   if (coding) {
     assert.equal(JSON.parse(snapshot.runs.at(-1).bot_snapshot).id, main.id, "The root execution and review retain the main bot's identity independently of chat ownership.");
     assert.equal(await activeBot(directBot).isVisible(), true, "The addressed bot keeps the visible chat while its coding team works.");
-    // 2026-12-19: here, after the run's record, is where the label was waited for before the redesign. It is still
-    // required at this point: the page keeps it for as long as the team is shown (app/page.tsx, "shownCodingTeam &&
-    // <div className="sp-coding-mode"") and an approval card only hides it (app/relay.css, as above), so it is counted in
-    // the page, where the wait above saw it on screen.
-    assert.equal(await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).count(), 1,
-      "The team's label stays with the chat after its coding run is recorded.");
+    // 2026-12-19: the team's label is waited for on screen here again, after the run's record, as before the redesign.
+    // The redesign (840a18e) had hidden it with the message box while an approval card stood in the chat, and the
+    // worker's first request for approval can be there by now, so for a while this check read the label earlier and only
+    // counted it here. On the owner's word the card stands above the message box again and hides nothing under it
+    // (app/relay.css), so the label is on screen with or without a card.
+    await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).waitFor();
   }
   return { conversationId: sent.conversationId, runId: snapshot.runs.at(-1).id };
 }
@@ -418,33 +415,35 @@ async function approve(request) {
   assert.equal(body.id, request.id); assert.equal(body.runId, request.runId); assert.equal(body.approved, true);
   assert.equal(body.stopAsking, undefined);
 }
-// 2026-12-19: a waiting approval now has the chat panel to itself. The redesign (840a18e) shows the card alone there:
-// app/relay.css hides the transcript beside it (".sp-panel:has(.sp-tool-approval) > :not(.sp-composer-wrap)
-// { display: none }") and lets the card fill the panel (".sp-panel > .sp-composer-wrap:has(.sp-tool-approval)");
-// docs/ARCHITECTURE.md, "Desktop workspace": "A pending ToolApproval takes precedence". The card used to stand under
-// the transcript, and this check read the worker's prose above it while the worker's run was paused on its approval.
-// It still reads that prose on screen during the same pause, with the card out of the way: for that long the page's
-// own question for pending approvals (app/ToolApproval.tsx asks every second) is answered with none. Nothing is
-// decided by that. The run, its approval and the child stay the paused ones, and the card is back with the page's
-// next question, before the approval is answered through it.
-const approvalsPath = url => url.pathname === "/api/tool-approvals";
-async function whileApprovalCardIsAway(read) {
-  let asked = 0;
-  const none = route => {
-    const request = route.request();
-    if (request.method() !== "GET" || !new URL(request.url()).searchParams.has("conversationId")) return route.fallback();
-    asked++; return route.fulfill({ json: { approvals: [] } });
-  };
-  await page.route(approvalsPath, none);
-  let result;
-  try {
-    // The page asks one question at a time, so once this one is answered with none no earlier answer is on its way.
-    await until(() => asked > 0, "the page asks for pending approvals again");
-    await approvalCard().waitFor({ state: "hidden" });
-    result = await read();
-  } finally { await page.unroute(approvalsPath, none); }
-  await approvalCard().waitFor({ timeout: 15000 });
-  return result;
+// 2026-12-19: a waiting approval card stands between the transcript and the message box again, as before the redesign.
+// The owner's word: "Karta schválení zakrývá konverzaci i pole zprávy … tohle bych potreboval opravit." The redesign
+// (840a18e) had given the card the whole chat panel and hidden the transcript and the message box beside it, and for a
+// while this check read the worker's prose with the card taken out of the page (whileApprovalCardIsAway, gone with
+// this). It reads the prose under a waiting card again, as it did before the redesign, and measures here what the
+// owner asked for: the transcript keeps room above the card and scrolls, the message box stays under it with its Stop,
+// and all three are in the window with the card's answers on it. In a window too narrow for two panes the chat with
+// its card still takes the place of the panel (docs/ARCHITECTURE.md, "Desktop workspace": "A pending ToolApproval takes
+// precedence"); this window is wide enough for both.
+async function assertCardBesideConversation() {
+  const boxes = await page.evaluate(() => {
+    const box = selector => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      return rect ? { top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) } : null;
+    };
+    return { transcript: box(".sp-panel > .sp-stream"), card: box(".sp-panel .sp-tool-approval"), answers: box(".sp-tool-approval > footer"),
+      messageBox: box(".sp-panel .sp-composer"), window: window.innerHeight };
+  });
+  const measured = JSON.stringify(boxes);
+  assert.ok(boxes.transcript && boxes.card && boxes.answers && boxes.messageBox, `The transcript, the card and the message box are all drawn: ${measured}`);
+  assert.ok(boxes.transcript.height >= 60, `The transcript keeps room to be read above a waiting approval card: ${measured}`);
+  assert.ok(boxes.transcript.bottom <= boxes.card.top + 1 && boxes.card.bottom <= boxes.messageBox.top + 1,
+    `The card stands under the transcript and above the message box: ${measured}`);
+  assert.ok(boxes.card.top >= 0 && boxes.answers.bottom <= boxes.card.bottom + 1 && boxes.messageBox.bottom <= boxes.window + 1,
+    `The card, its answers and the message box are in the window without scrolling: ${measured}`);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  assert.equal(await message.isVisible() && await message.isEditable(), true, "The message box stays usable while an approval card waits.");
+  assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).isVisible(), true, "The message box keeps the chat's Stop while a card waits.");
+  return boxes;
 }
 async function finishCoding(task, approved = []) {
   const deadline = Date.now() + 60000;
@@ -459,14 +458,12 @@ async function finishCoding(task, approved = []) {
         // 2026-11-12: the note names what the main bot is doing from its recorded phase since a43e354 of 2026-11-04
         // (codingWorkerPhase in lib/team/codingTranscript.ts): "is reviewing the result" while it verifies, as here,
         // "is continuing the task" otherwise. It used to say "is still reviewing the result" in every case.
-        // 2026-12-19: read with the approval card out of the way (whileApprovalCardIsAway): the main bot's verify_task
-        // is waiting for its approval here, and the card would stand in the transcript's place.
-        await whileApprovalCardIsAway(async () => {
-          await activity.getByText("The coding step has ended. Fixture reviewer is reviewing the result; the task is not finished.", { exact: true }).waitFor();
-          await assertCodingOrder(child.id, true);
-          proof.codingTimeline.reviewPendingUntilMainAccepts = true;
-          await activity.scrollIntoViewIfNeeded(); await shot("coding-timeline-review-pending.png");
-        });
+        // 2026-12-19: read with the approval card on screen again, as before the redesign: the main bot's verify_task
+        // is waiting for its approval here, and its card stands under the transcript, not in its place.
+        await activity.getByText("The coding step has ended. Fixture reviewer is reviewing the result; the task is not finished.", { exact: true }).waitFor();
+        await assertCodingOrder(child.id, true);
+        proof.codingTimeline.reviewPendingUntilMainAccepts = true;
+        await activity.scrollIntoViewIfNeeded(); await shot("coding-timeline-review-pending.png");
       }
       await approve(pending); approved.push(pending);
     }
@@ -525,9 +522,11 @@ try {
   assert.equal(existsSync(resultPath), false, "The worker must not write before approval.");
   await approvalCard().getByText("The coding worker is requesting this action.", { exact: false }).waitFor();
   const workerActivity = page.getByRole("region", { name: "Coding worker activity", exact: true });
-  // 2026-12-19: the worker's prose is read with the approval card out of the way, as the two short checks below read
-  // their transcript (whileApprovalCardIsAway says why). The card is asserted above and is back before the next line.
-  await whileApprovalCardIsAway(() => workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor());
+  // 2026-12-19: the worker's prose is read while its approval card waits, as before the redesign (see
+  // assertCardBesideConversation). The card is asserted above; the lines after the wait measure where it stands.
+  await workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor();
+  proof.approvalBesideConversation = await assertCardBesideConversation();
+  await shot("approval-beside-conversation.png");
   const codePanel = page.getByRole("complementary", { name: "Code review", exact: true });
   // 2026-12-19: the tab is named "Files" since the redesign (app/TaskPanel.tsx, tabs; it was "Code & files"), found as
   // the redesign's own checks find it (scripts/ui-artifacts.mjs). With the window wide enough for the panel beside the
@@ -536,8 +535,8 @@ try {
   await codePanel.waitFor();
   await until(async () => (await codePanel.textContent()).includes("module.exports = 42;"), "the worker's pending file content is visible in the automatic code pane");
   await shot("worker-approval.png");
-  if (codingTimelineOnly) await whileApprovalCardIsAway(() => checkCodingTimelineScroll(normal.runId, workerActivity));
-  if (workerPreviewOnly) await whileApprovalCardIsAway(() => checkWorkerPreviewContinuity(normal.runId, workerActivity));
+  if (codingTimelineOnly) await checkCodingTimelineScroll(normal.runId, workerActivity);
+  if (workerPreviewOnly) await checkWorkerPreviewContinuity(normal.runId, workerActivity);
   await approve(first);
   const approved = [first], complete = await finishCoding(normal, approved);
   assert.equal(readFileSync(resultPath, "utf8"), source);

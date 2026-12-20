@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
 import type { BrowserApprovalPreview } from "@/lib/integrations/browserTypes";
 import { STAGE_LABELS } from "@/lib/tools/toolMetadata";
@@ -28,6 +28,7 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
   const [error, setError] = useState("");
   // The commands of a schedule card that the user unticked; they belong to one card and are forgotten with it.
   const [unticked, setUnticked] = useState<{ id: string; commands: string[] }>({ id: "", commands: [] });
+  const allowId = useId();
   useEffect(() => {
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -114,14 +115,16 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}
     </div></details></>}
-    {canAllow && <details><summary>Allow this command for future runs of this task…</summary>
-      <p>{allowNote(request)}</p>
-      <button type="button" disabled={busy} onClick={() => void decide(true, false, true)}>Approve and allow for this task</button>
-    </details>}
     {canStopAsking && <AutoDecision confirm={() => void decide(true, true)} busy={busy || stopping} />}
     {offered.length > 0 && <button type="button" disabled={busy || !chosen.length} onClick={() => void decide(true, false, false, chosen)}>
       {`Create task and allow ${chosen.length} command${chosen.length === 1 ? "" : "s"}`}</button>}
     </div>
+    {/* The standing answer is on the card whenever the card has it, with what it does beside it: under the details,
+        which scroll, and apart from the footer's one-time answers. It is neither the card's main button nor focused. */}
+    {canAllow && <div className="rs-allow-task" role="group" aria-label="Allow this command for future runs of this task">
+      <p id={allowId}>{allowNote(request)}</p>
+      <button type="button" aria-describedby={allowId} disabled={busy} onClick={() => void decide(true, false, true)}>Approve and allow for this task</button>
+    </div>}
     {error && <p role="alert">{error}</p>}
     <footer><button type="button" disabled={busy || stopping} onClick={onStop}>{stopping ? "Stopping…" : "Stop task"}</button>
       <button type="button" disabled={busy || stopping} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>

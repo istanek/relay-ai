@@ -45,7 +45,8 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   onWindowSaved: (saved: WindowSaved) => void;
 }) {
   const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState(""), [factsRevision, setFactsRevision] = useState(0);
-  const [connected, setConnected] = useState<boolean | null>(null), [speed, setSpeed] = useState<LocalSpeed | null | undefined>(undefined);
+  const [connected, setConnected] = useState<boolean | null>(null);
+  const [measured, setMeasured] = useState<{ model: string; speed: LocalSpeed | null } | null>(null);
   const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
   // Shown again, the running model's card starts over, as it did while the page was mounted anew on every return: its
   // "Saved · used the next time a model loads" belongs to the visit that saved, and would stand where a later read's
@@ -56,15 +57,22 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   const startupRequest = useRef<AbortController | null>(null);
   // A decision model answers Jev and cannot chat: it has a section of its own below the chat models.
   const chat = models.filter(model => !model.decision), decision = models.filter(model => model.decision);
+  // Read when the section is shown, and again each time it is shown until a read has succeeded. Only this switch
+  // changes the preference, so what was read is not read again; a read that failed left the switch disabled, with its
+  // message, until Settings was closed, where main read again on the next return.
+  const startupUnread = autoRestore === null;
   useEffect(() => {
-    const controller = new AbortController();
+    if (!active || !startupUnread) return;
+    const controller = new AbortController(); setStartupError("");
     fetch("/api/local-models?preferences=1", { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json();
       if (!response.ok || typeof data.autoRestore !== "boolean") throw new Error(data.error || "Could not read the startup preference.");
       if (!controller.signal.aborted) setAutoRestore(data.autoRestore);
     }).catch(error => { if (!controller.signal.aborted) setStartupError((error as Error).message); });
-    return () => { controller.abort(); startupRequest.current?.abort(); };
-  }, []);
+    return () => controller.abort();
+  }, [active, startupUnread]);
+  // A save of the switch ends with the page, not with a look at another section.
+  useEffect(() => () => startupRequest.current?.abort(), []);
   const saveStartup = async (enabled: boolean) => {
     if (startupRequest.current) return;
     const controller = new AbortController(); startupRequest.current = controller;
@@ -97,16 +105,20 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
     return () => controller.abort();
   }, [serverKey, factsRevision, active]);
-  // Measured once per model that starts serving; the page opens again after the chats that change it.
+  // Measured from the model's runs, which go on while Settings is open: read when a model starts serving and again
+  // each time the section is shown, where main mounted the page anew. Hidden, the page does not read. The speed is
+  // kept with the model it was measured for: the serving model's line stays while it is read again, and another
+  // model's is not shown.
   const servingModel = server?.ours && server.running && !server.loading ? server.model : null;
   useEffect(() => {
-    setSpeed(undefined);
-    if (!servingModel) return;
+    if (!active || !servingModel) return;
     const controller = new AbortController();
     fetch(`/api/local-models/speed?${new URLSearchParams({ model: servingModel })}`, { cache: "no-store", signal: controller.signal })
-      .then(response => response.ok ? response.json() : null).then(data => { if (data && !controller.signal.aborted) setSpeed(data.speed ?? null); }).catch(() => {});
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (data && !controller.signal.aborted) setMeasured({ model: servingModel, speed: data.speed ?? null }); }).catch(() => {});
     return () => controller.abort();
-  }, [servingModel]);
+  }, [servingModel, active]);
+  const speed = measured && measured.model === servingModel ? measured.speed : undefined;
   const windowSaved = (saved: WindowSaved) => {
     // A read still under way was asked before this save: its answer is older than what the save returns.
     factsRead.current?.abort();
@@ -181,7 +193,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     {current === "get" && <p className="sp-modal-note">
       Download saves the files. Load starts the model and selects it for {botName} and as the shared default.
     </p>}
-    <ModelLibrary view={current} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
+    <ModelLibrary view={current} shown={active} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
       loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
   </div>;
 }
