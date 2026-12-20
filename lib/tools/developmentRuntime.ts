@@ -61,10 +61,33 @@ async function verify(runtime: DevelopmentRuntime, exe: string, signal: AbortSig
   await run(exe, [npm, "--version"], signal);
   return version;
 }
+const RUNTIME_NAME = { python: "Python", node: "Node.js" };
+const CHECK_ASKS = { python: "Python 3.10 or newer with the venv and ensurepip modules", node: "Node.js 22.20 or newer with npm" };
+/** What a failed check said, in one line: the last line of its output is the error's own. */
+function lastLine(error: unknown): string {
+  const lines = (error instanceof Error ? error.message : String(error)).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return lines.at(-1)?.slice(0, 300) ?? "";
+}
+/**
+ * Where no runtime can be downloaded: what was found, and why it will not do. Until 2026-12-20 the reason of a failed
+ * check was dropped, so a Linux container with a python3 that lacked a module was told what a computer with no Python
+ * is told, to configure an installation (Terminal-Bench, bn-fit-modify).
+ */
+function noRuntime(runtime: DevelopmentRuntime, found: string | null, failure: string): string {
+  const windowsOnly = "Automatic runtime download currently supports Windows only. Configure a working Python/Node installation.";
+  if (!found) return `No ${RUNTIME_NAME[runtime]} was found on PATH. ${windowsOnly}`;
+  const said = failure ? `The check said: ${failure.replace(/[.\s]+$/, "")}.` : "The check gave no reason.";
+  return `${RUNTIME_NAME[runtime]} was found at ${found} but did not pass the check, which asks for ${CHECK_ASKS[runtime]}. ${said}`
+    + " Automatic runtime download supports Windows only, so nothing was installed and no environment was prepared.";
+}
 async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promise<string> {
   const existing = findDevelopmentExecutable(runtime);
-  if (existing) { try { await verify(runtime, existing, signal); return existing; } catch (error) { if (operationEffects(error)?.localExecutionSettled === false) throw error; signal.throwIfAborted(); } }
-  if (process.platform !== "win32") throw new Error("Automatic runtime download currently supports Windows only. Configure a working Python/Node installation.");
+  let failure = "";
+  if (existing) {
+    try { await verify(runtime, existing, signal); return existing; }
+    catch (error) { if (operationEffects(error)?.localExecutionSettled === false) throw error; signal.throwIfAborted(); failure = lastLine(error); }
+  }
+  if (process.platform !== "win32") throw new Error(noRuntime(runtime, existing, failure));
   const release = developmentRelease(runtime), home = developmentHome();
   mkdirSync(home, { recursive: true });
   if (statfsSync(home).bavail * statfsSync(home).bsize < 1024 ** 3) throw new Error("Runtime setup needs at least 1 GiB free disk space.");

@@ -22,6 +22,14 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
   indentation, so a line that is commented out or moved into a nested block fails it.
+- **On Linux and macOS, "Preparing the development environment" says what it found and why that will not do.** The
+  step checks an installed Python or Node.js and downloads one only on Windows. When the installed one failed the
+  check, the reason was dropped and the step ended with "Automatic runtime download currently supports Windows only.
+  Configure a working Python/Node installation.", the same as with nothing installed: in Terminal-Bench on
+  2026-12-20 a Linux container with python3 was told so. The step now names the runtime it found, what the check
+  asks for (Python 3.10 or newer with the venv and ensurepip modules; Node.js 22.20 or newer with npm) and the last
+  line of what the check said; with none on PATH it says that first. The step still ends as an error, since no
+  environment was prepared. Tried with a stand-in runtime on Windows, not in a Linux container.
 
 ## Published releases
 
