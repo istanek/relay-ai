@@ -4,21 +4,28 @@ The resizable side panel beside the chat has three tabs: **Team**, **Browser** a
 (`app/TaskPanel.tsx`, state in `lib/client/taskPanelState.ts`). Its **Team** tab shows who is working on the task
 and how the runs relate. A task that starts does not open the panel (owner's decision, 2026-12-18; until then every
 prompt opened it on Team): the header's **Team** button does. The chat's own Stop and approval controls are separate from this
-panel; only in a narrow window, where the panel takes the chat's place, does the panel's header carry the chat's Stop,
-and a waiting approval card is shown in the panel's place. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's decision: for the
-open chat it repeated what this panel and the session panel say). An action that waits for the user's approval has
-its card in the task's chat, a teammate's action included, so it needs no second sign; while it waits, the card stands
-in place of the conversation and the message box (`app/relay.css`). Other
+panel; only in a narrow window, where the panel takes the chat's place, does the panel's header, and the session
+panel's, carry the chat's Stop, and while an approval card waits, the chat, with its conversation, the card and the
+message box, is shown in the panel's place. Two views carry no such Stop at any width (`stopOffered` in
+`lib/client/runStop.ts`): a delegated session, whose task is stopped in the parent chat, and a handoff's history,
+whose task is stopped in the recipient's chat (owner's decision, 2026-12-19: as before the redesign). The header
+has no activity overview of all chats any more (removed 2026-12-11 on the owner's
+decision: for the open chat it repeated what this panel and the session panel say). An action that waits for the
+user's approval has its card in the task's chat, a teammate's action included, so it needs no second sign; while it
+waits, the card stands between the conversation and the message box, which both stay in use (`app/relay.css`). Other
 chats show a dot in the chat list while they work and a dot of another colour while one waits for the user's approval
 or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 
 ## Interaction
 
 - A new attempt, Continue included, leaves the panel as the user left it: open, it stays open and shows Team for the
-  new attempt; closed, it stays closed. The same holds for a run the window did not start itself (a reload, a chat
-  opened while it works, a task that runs in the open chat). When the server's run ID arrives, a tab the user chose or
-  a close made in the meantime is kept (`observeTaskPanel`). In a narrow window, where the open panel takes the
-  chat's place, a new attempt shows the chat and the panel waits to be asked for (`panelShown`).
+  new attempt; closed, it stays closed. A panel that only a reopened chat's picture or document opened (below) is
+  not the user's and closes with the new attempt, unless the user picked a tab, a file or a page in it or edited the
+  document (`leftOpen` in `lib/client/taskPanelState.ts`). The same holds for a run the window did not start itself
+  (a reload, a chat opened while it works, a task that runs in the open chat). When the server's run ID arrives, a
+  tab the user chose or a close made in the meantime is kept (`observeTaskPanel`). In a narrow window, where the
+  open panel takes the chat's place, a new attempt shows the chat and the panel waits to be asked for
+  (`panelShown`).
 - **Open Team with chats and new tasks**, at the foot of the Team view, opens the panel on Team by itself where the
   window has room for it beside the chat: once for
   every new attempt, and for a chat opened with an earlier run. It is a stored preference, off unless turned on
@@ -29,6 +36,14 @@ or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 - While the panel is open, an automatic browser or file preview is stored for its tab without switching to it. While
   it is closed, by the user or because the task did not open it, previews are still stored but do not open it during
   that attempt.
+- A chat opened with its last run ended opens the panel on **Files** by itself, for what that run left: its verified
+  website, else its last picture or Markdown file, else an output it declared, else a picture it looked at
+  (`snapshotPreview` and `artifactFromRun` in `lib/client/chatTurns.ts`; `observeTaskPanel` leaves the panel closed
+  without dismissing it and `previewTaskPanel` then opens it). A run that left nothing to show leaves the panel
+  closed. A close lasts for that visit of the chat. With **Open Team with chats and new tasks** on, the chat opens
+  on Team and the file is kept for Files. In a narrow window this panel waits to be asked for, as a new attempt's
+  does, and comes when the window has room; starting an edit in it counts as asking (`editorLock` in
+  `lib/client/chatView.ts`), so an unsaved edit is not taken off the screen when the window gets small.
 - The **Team** button in the header reopens the panel. A file or browser link the user clicks selects the matching
   tab. The tabs support the arrow keys, Home and End; Escape closes the panel and returns focus to the control that
   opened it, or to the message box. On **Files**, while the folder's list stands over an open file, Escape first
@@ -40,9 +55,10 @@ or review (`app/ChatHistory.tsx`), and the bot menu gives each bot's state.
 - The Team tab asks for fresh data every two seconds while any run of the task is still working. It does not ask
   while another tab, Settings or Tasks is shown or the window is hidden, and it cancels a pending request when it is
   left. After a failed read it keeps the last data, says that updates are unavailable and offers **Retry**.
-- In a narrow window the open panel takes the chat's place instead of standing beside it, and closing it returns to
-  the chat (`app/ResizableReviewLayout.tsx`). The team map puts fewer agents in a row as the panel narrows, down to
-  one (`teamMapLayout`, `lib/client/teamMapLayout.ts`), and reduced-motion preferences are respected.
+- In a narrow window a panel the user asked for takes the chat's place instead of standing beside it, and closing it
+  returns to the chat (`app/ResizableReviewLayout.tsx`); one that opened by itself waits, as above. The team map
+  puts fewer agents in a row as the panel narrows, down to one (`teamMapLayout`, `lib/client/teamMapLayout.ts`), and
+  reduced-motion preferences are respected.
 
 ## Session panel
 
@@ -50,7 +66,9 @@ While the side panel is closed, a narrow panel beside the chat (`app/SessionPane
 with: on an empty chat, while a task works and in a chat with earlier runs (`sessionShown`,
 `lib/client/taskPanelState.ts`). It is shown only where the window has room for it beside the chat; in a smaller
 window **Chat options → Show session panel** puts it in the chat's place. Its arrow hides it for the current chat,
-through that chat's next tasks, and another chat starts with it again. Hidden, it reads nothing.
+through that chat's next tasks, and another chat starts with it again. Hidden, it reads nothing. A chat whose last
+run left a picture or document opens with the side panel on **Files** instead (Interaction, above), and Session
+stands there once that panel is closed.
 
 - **Environment**: the model and its connection for the next message, and the chat's working folder, which
   opens the folder's files in the **Files** tab.
@@ -83,8 +101,9 @@ actually started below it. It runs no tool and calls no model. A run without wor
 with workers the root card is the **Orchestrator**. No card is created for a worker that might start later.
 
 **Map and timeline.** The Team tab opens on the **Team map** (`app/TeamMap.tsx`). A card on it is a portrait with
-the bot's name and one line: its status or, once it has completed, its role, its task or the number of its
-assignments (`mapCaption`). What else is known of a card is in the details under the map, which show the selected
+the bot's name, one line (its status or, once it has completed, its role, its task or the number of its assignments,
+`mapCaption`) and, where the model of its run is known, a second line that names the model and its connection
+(`teamModelLabel`). What else is known of a card is in the details under the map, which show the selected
 card and, while none is selected, a working teammate or the first card. Under the map a legend names the kinds of
 arrows that are drawn: **Task**, **Handoff**, **Result** and **Context**. A task that was handed over has a
 **Handoff** arrow from its earlier owner, drawn as a portrait that is no run (`mapHandoffs`,
@@ -128,14 +147,19 @@ The details of a card of that lower level say whom it reads for where another ca
 can stand on both levels, and the lines alone did not say which card was whose. The role recorded for each run is
 unchanged and is what the card's details list.
 
-**The model of a card.** A card's details name the model its run was started with and that model's
-connection, for example `glm-5.3-flash · GB300`, so a card that waits for a model says which one once it is selected. The name of the
-connection is the one in Settings; the connection's ID stands in once it is no longer configured. A bot with several
-runs shows the model of the run its card shows, and an assignment whose model differs says so in the details. The
-session panel's team lines carry the same line.
+**The model of a card.** A card names the model its run was started with and that model's connection, for example
+`glm-5.3-flash · GB300`, on the map itself, under its one line (owner's decision, 2026-12-19: the model belongs on
+the card, and only the model), so a card that waits for a model says which one without being selected. A name longer
+than the card is cut with an ellipsis (`app/teamPanel.css`), and the details of the selected card give it whole, as
+**Model: …**. A retrieved source, an earlier owner's portrait and a run recorded without a model have no such line.
+Once a card of the map has it, the rows stand that line further apart, and an arrow that leaves or reaches a card
+from below passes under it (`teamMapLayout`). The name of the connection is the one in Settings; the connection's ID
+stands in once it is no longer configured. A bot with several runs shows the model of the run its card shows, and an
+assignment whose model differs says so in the details. The session panel's team lines carry the same line.
 
 **Subagents in a card's details.** The details of a card answer three questions: whether its agent has started
-others, how many, and what they are doing. The card itself shows only the portrait, the name and its one line.
+others, how many, and what they are doing. The card itself shows only the portrait, the name, its one line and its
+model.
 
 - A bot whose runs started others has a line that counts them, for example `4 subagents · 2 working · 1 waiting for
   approval · 1 done`; the parts that are zero are left out. A copy of the owner counts as one of its subagents.
@@ -184,7 +208,7 @@ At the foot of the Team view, a footer shows the stage of the whole task: Intake
 - `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot, the level below a teammate that
   delegates, the rows of delegated runs and the count of subagents.
 - `tests/team-map-layout.test.mjs` and `tests/team-transfers.test.mjs`: where the map places its cards and arrows,
-  and which transfers it plays.
+  the room it keeps for a card's model line and what that line says, and which transfers it plays.
 - `tests/delegation-commands.test.mjs`: a real delegation records what each teammate may do.
 - `tests/team-board.test.mjs`: the line for notes read from the team board.
 - `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).

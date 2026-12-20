@@ -27,6 +27,11 @@ a short excerpt. Opening a match selects that chat and scrolls to the message;
 your current draft is kept. Search runs locally and does not send history to a
 model. Internal tool records and hidden coding-worker chats are not searched.
 
+An empty chat offers three ways to begin under its message box: **Explore a topic**, **Build
+something** and **Work with a file**. Each writes the opening words of a request into the box
+and sends nothing. Below them, **Pick up where you left off** lists up to three of the bot's
+recent chats, one that waits for your approval first.
+
 Six bots come with a fresh profile. They are starting points, not fixtures — edit any of them,
 or make your own, up to 20.
 
@@ -49,12 +54,16 @@ If the deletion fails, Relay restores the chat to the list and explains why. Por
 The sidebar **Agents** button and the agent's name in the header open the roster.
 Use **Chat options → Agent settings** for the selected agent's profile, instructions, memory, teammates,
 model, permissions and versions. **Team** in the header opens the current task's map. On a desktop,
-**Session** stands beside the chat whenever **Team** is closed, also while a task works. **Team**
-stays closed until you open it; left open, it stays open for the next task. Tick **Open Team with chats and new tasks**, at the foot of
-the Team view, to have it open by itself when work starts and when you open a chat with a previous
-run. On narrow screens, open **Team** when you need it. Running chats and chats
-waiting for review have status indicators. **Tasks** opens the schedules. Open a row for its
-instructions, permissions, history and schedule controls.
+**Session** stands beside the chat whenever the side panel is closed, also while a task works.
+**Team** stays closed until you open it; left open, it stays open for the next task. A chat you
+open again shows the picture or document its last answer left, in the side panel's **Files** tab,
+in Session's place. Close the panel and Session stands there again; the panel also closes with
+your next request, unless you picked a tab or a file in it or edited the document. Tick
+**Open Team with chats and new tasks**, at the foot of the Team view, to have it open by itself
+when work starts and when you open a chat with a previous run; such a chat then opens on Team and
+the file waits under **Files**. On narrow screens, open **Team** when you need it. Running chats
+and chats waiting for review have status indicators. **Tasks** opens the schedules. Open a row for
+its instructions, permissions, history and schedule controls.
 
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
 connection, and a list of teammates it is allowed to involve.
@@ -213,7 +222,8 @@ Download the extension ZIP, extract it, then open `chrome://extensions`, enable
 **Developer mode**, and choose **Load unpacked** to select that folder. Open the
 extension on any tab, including `chrome://extensions`, paste the app's pairing code
 and choose **Pair browser**. The app shows when the code expires; request a fresh
-one if installation takes longer.
+one if installation takes longer. Once the browser is paired, the app's dialog closes
+and the app says **Chrome paired. Ask about your current page in chat.**
 
 With **Connect the active tab when I ask Relay to read a page** enabled in the
 extension (0.3.0 or newer), ask the current bot to read or summarize the current
@@ -301,17 +311,19 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   transfer, including later deliveries on the same connection. Finished tasks with recorded transfer
   times have **Replay** below the map. It plays the recorded order with shortened pauses. **Stop replay**
   ends playback. With reduced motion enabled, use **Step through** to inspect one transfer at a time.
-  Select an agent to see its connections, task, model and status, or follow a connection to its other
-  participant. Repeated assignments are grouped and each has a link to its chat. **Show timeline**
-  lists individual assignments in time order. **Show map** returns to the diagram.
+  Each agent's card on the map names the model it runs on; a long name is cut short there. Select an
+  agent to see its connections, task and status and the model's name in full, or follow a connection
+  to its other participant. Repeated assignments are grouped and each has a link to its chat.
+  **Show timeline** lists individual assignments in time order. **Show map** returns to the diagram.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision
   has 25 seconds of the model's own time, not of the queue. A model that must load first, because
-  its router put it to sleep or has not started it, is waited for as well, for up to three minutes,
-  and the composer says how long it has waited for the routing service. It compares the requested topic,
-  depth, deliverable and evidence needs, so quick news and deep technical research can reach
-  different specialists.
+  its router put it to sleep or has not started it, is waited for as well, for up to three minutes.
+  Meanwhile a card under the message box says how long it has waited for the routing service and,
+  from eight seconds, why: **Choosing who handles this task… its model is still loading or busy.**
+  The decision compares the requested topic, depth, deliverable and evidence needs, so quick news
+  and deep technical research can reach different specialists.
   Before switching to a different bot, a confirmation shows the current and suggested bots'
   models and connections (plus the reviewer for coding). **Transfer** opens the suggested bot;
   **Stay** keeps this request with the current bot and its model. Cancel or Escape preserves the
@@ -390,7 +402,9 @@ differ.
 Markdown and images have previews. PDF details include the size, download and reader actions.
 For edited files, **Changes** shows the recorded edits while **Current file** reads the live version.
 When editing, Tab and Shift+Tab move between controls. Escape focuses the toolbar. Ctrl+S or ⌘+S saves.
-In narrow windows the open panel fills the work area. Close it to return to the conversation.
+In narrow windows the panel you opened fills the work area. Close it to return to the conversation.
+A file that a chat you open again shows by itself does not take the conversation's place there: it
+appears when the window has room, and it stays once you start editing it.
 
 **Session** shows the model, folder, context use and available plan, team and files. Its arrow hides
 it for the current chat, through that chat's next tasks. **Chat options → Show session panel** brings
@@ -603,9 +617,9 @@ watching a scheduled run. Commands that always ask, and a chat with Gmail, Drive
 content, still wait for you.
 
 Between the two you can allow a task single commands. When a scheduled run waits before a command
-only because it has read outside content, and you use Auto mode, the card has a third answer under
-**Allow this command for future runs of this task…**: **Approve and allow for this task**. From then
-on that task's runs run that exact command without
+only because it has read outside content, and you use Auto mode, the card has one more answer, the
+button **Approve and allow for this task**, with a sentence beside it that says what it does. From
+then on that task's runs run that exact command without
 waiting after they read outside content. Any other command, and the same command written
 differently, still waits. So that the bot does write it the same way, each run of the task is told
 which commands it may run like this. The task's card in Tasks lists them under **More**, in
@@ -616,8 +630,9 @@ command the one you saw:
   waits again and the card names the file.
 - If a run of the task that has read outside content writes a script, or a file that decides what
   commands run (git's own files, a package manager's settings or lock file, a `.env` file), all
-  the task's allowed commands wait again until you press **Lift the hold** under the task, which
-  names the file to look at first. A report, a table or notes do not do this.
+  the task's allowed commands wait again until you press **Lift the hold** under **More** on the
+  task in Tasks, in **Allowed commands**, which names the file to look at first. A report, a table
+  or notes do not do this.
 - Commands that always ask, a chat with Gmail, Drive or Calendar content and Ask mode ask as
   before, and the card does not offer the answer for them.
 
@@ -978,12 +993,14 @@ without evidence and mark the chat **Review needed**. A request that also carrie
 run with any result in text, is still reviewed. A run that failed or stopped before its answer was
 never sent and does not say this.
 
-An answer that says a task was scheduled is not sent either. When a bot schedules work, a
+An answer that only says a task was scheduled is not sent either. When a bot schedules work, a
 follow-up in this chat, a new chat or a repeating task, and you confirm it on its card, its answer
 only tells you so: the request is not answered yet, and Jev read that as an answer that does not
-address the request and marked the chat **Review needed**. Such a run now shows **Jev: Not
-checked**; the work itself is reviewed when the task runs. A schedule you declined creates nothing
-and the answer is reviewed as any other.
+address the request and marked the chat **Review needed**. A run that did nothing but schedule now
+shows **Jev: Not checked**; the work itself is reviewed when the task runs. A run that did other
+work beside scheduling, such as a search, a file it read or wrote, a command, or an action that
+failed or was stopped, is reviewed as any other. A schedule you declined creates nothing and the
+answer is reviewed as any other.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;

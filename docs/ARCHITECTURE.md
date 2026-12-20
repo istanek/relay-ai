@@ -34,17 +34,25 @@ keyboard actions. `ResizableChatLayout` presents the history as a drawer below 9
 whole window. Its navigation retains visited sections, scroll position and in-memory drafts until the owner
 saves or discards them. Independent section saves can succeed or fail separately. A retained section is not
 mounted again when the user comes back to it, so one that reads its own data takes an `active` prop from
-`AgentSettings` and reads when it is shown: MCP servers, Skills and Identity & memory on every return, because
-their read never touches a draft; Google Workspace, Voice and Obsidian again only until a read has succeeded.
-Local models is built by `app/page.tsx`, which hands `AgentSettings` a function of `active` for it; the page reads
-the server context window facts (`/api/local-models/window`) on every return, and they fill no field being typed.
+`AgentSettings` and reads each time it is shown: MCP servers, Skills and Identity & memory, whose read never
+touches a draft, and Google Workspace, Voice and Obsidian through `app/useReadWhenShown.ts`. For those three a
+read puts what is saved on the page and leaves what the user changed and has not saved (`followRead` in
+`lib/client/settingsDraft.ts`), and the answer to a read asked before a save of the section is dropped, being
+older than the save. Local models is built by `app/page.tsx`, which hands `AgentSettings` a function of `active`
+for it; on every return the page reads the server context window facts (`/api/local-models/window`), the serving
+model's measured speed and the engine line, none of which fills a field being typed. Its startup preference is
+read again only until a read has succeeded, and the recommendations are not read on a return: they read when
+**Get models** first opens, when the server context window changes and on **Refresh recommendations**.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
 The desktop shows `SessionPanel` beside the chat whenever the task panel is closed, until the user hides it for
 that chat (`sessionShown` and `closeTaskPanel` in `lib/client/taskPanelState.ts`). `TaskPanel` opens on Team when the user asks for it, and by
 itself for new tasks and existing runs only once the profile's preference `teamViewOnTask` is on; it is off
-until chosen. Narrow screens wait for an explicit panel choice. The per-task dismissal is separate from that
+until chosen. With the preference off, a saved chat whose last run has ended opens `TaskPanel` on Files for the
+picture or document that run left (`observeTaskPanel`, `previewTaskPanel`); that panel closes with the next
+attempt unless the user made it theirs (`leftOpen`). Narrow screens wait for an explicit panel choice, and an
+edit started in such a panel counts as one. The per-task dismissal is separate from that
 preference. Earlier builds saved a default even for unrelated changes, so a stored off counts as a choice only
 with the `teamViewChosen` marker. The Team map uses the grouped
 run snapshot. TaskPanel keeps the grouping for the active run across tabs. The default groups by assignment
