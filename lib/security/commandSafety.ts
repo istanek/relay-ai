@@ -30,7 +30,12 @@ const AT = String.raw`(?:^|[|(&]\s*)(?:sudo\s+(?:-\S+\s+)*)?`;
 const REDIRECTION = /\d?[<>]{1,2}\s*\S+/g;
 // Absolute, UNC, MSYS-drive, home, environment or parent-relative targets. Windows
 // single-letter switches such as /s /q /f are not paths; /c/Users is.
-const OUTSIDE_WORKSPACE = /(?:^|[\s"'=(])(?:[a-z]:[\\/]|\\\\[^\s]|\/(?![a-z]\b(?![\\/]))[^\s"']*|~(?:[\\/]|$|\s|[;&|)])|\$env:|\$\{?home\}?\b|%(?:userprofile|appdata|localappdata|programdata|programfiles(?:\(x86\))?|systemroot|windir|homepath|homedrive|temp|tmp)%|\.\.(?:[\\/]|$|\s))/i;
+// In parts: where a target may start, and what it looks like.
+const OUTSIDE_START = String.raw`(?:^|[\s"'=(])`;
+const OUTSIDE_PLACES = String.raw`%(?:userprofile|appdata|localappdata|programdata|programfiles(?:\(x86\))?|systemroot|windir|homepath|homedrive|temp|tmp)%`;
+const OUTSIDE_ROOTS = String.raw`[a-z]:[\\/]|\\\\[^\s]|\/(?![a-z]\b(?![\\/]))[^\s"']*|~(?:[\\/]|$|\s|[;&|)])|\$env:|\$\{?home\}?\b`;
+const OUTSIDE_TARGET = String.raw`(?:${OUTSIDE_ROOTS}|${OUTSIDE_PLACES}|\.\.(?:[\\/]|$|\s))`;
+const OUTSIDE_WORKSPACE = new RegExp(OUTSIDE_START + OUTSIDE_TARGET, "i");
 const rule = (source: string) => new RegExp(source, "i");
 const HOST_REASON = "Changes operating-system scheduled tasks or services outside this run's process ownership. They can keep running after Stop, handoff or app exit, so this needs individual approval even in Auto mode. For a temporary dev server, use run_command with background:true and the actual server command; run browser checks in the same worker, then stop that exact command with background:true, stop:true. Do not register an OS task/service to keep a server alive.";
 // This is an approval heuristic, not containment: arbitrary programs can call OS APIs or assemble commands at runtime.
