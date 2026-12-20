@@ -41,8 +41,10 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     if (isWorker() || !speaker.bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
     if (round.toolCallCount !== 1) throw new Error("Handoff must be the only tool call in a round. Other calls are still handled by the current bot.");
     if (speaker.handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
-    // The stored profile decides, not the run's snapshot of it: a bot created or added to the team during this run
-    // (create_bot, update_bot) is allowed as soon as the settings say so, and one removed is refused at once.
+    // The team list is read from the stored profile, not from the run's snapshot of it: a bot created or added to the
+    // team during this run (create_bot, update_bot) is allowed as soon as the settings say so, and one removed is
+    // refused at once. The handoffs switch is still the snapshot's (above), and so is the tool catalog: a bot that
+    // started the run without teammates has no handoff_to_bot in this run.
     const stored = bots(), target = stored.find(item => item.id === id), current = stored.find(item => item.id === speaker.bot.id);
     if (!target || !current?.teammates.includes(id) || id === speaker.bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
     assertGoogleConversationAccess(ctx.conversationId, speaker.bot.id);

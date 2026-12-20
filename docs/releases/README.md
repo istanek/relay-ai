@@ -11,6 +11,16 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.3.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A handoff to a bot made during the run is no longer refused.** A bot that created a new bot and added it to its
+  teammates (a bot such as "James" made on the user's word) could not hand the chat over in the same run: the check
+  read the team as it was when the run started and answered "This bot is not an allowed teammate". `handoff_to_bot`
+  now reads the stored team, so a teammate added in the run is allowed at once and one removed is refused at once;
+  the user still confirms every handoff. A run can write its own team settings (`update_bot`, `create_bot`), also in
+  Auto mode without a card, so it can now add a teammate and ask for a handoff to it in one run; the card does not
+  say the recipient is new, and whether it should is the owner's decision. Not changed: `delegate_tasks` and
+  `schedule_task` still check the run's snapshot of the team, so a bot made in the run cannot be asked for a
+  consultation or given a scheduled task until the next run. A bot that began the run without teammates has no
+  `handoff_to_bot` in that run. Tried with a test only, not in the app.
 - **A quit no longer leaves a dead app behind unsaved text.** A page with unsaved text (the code editor, the task
   editor) refuses to close. In 3.3.0 a quit that did not begin with the window's close button (**Quit** in the macOS
   menu, Cmd+Q) ran its cleanup and closed the database before it asked the window: the window stayed, and from then

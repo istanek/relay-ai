@@ -142,8 +142,6 @@ test('changing the destination connection invalidates a pending handoff even if 
 
 test('a bot created and added to the team during the run is an allowed handoff target, and one removed is refused',async()=>{
   const root=setup(),entry=start(createConversation('Team changed in the run'),root),stale=getBot(),roster=[stale];
-  const provider=await fakeProvider((_body,response)=>reply(response,{content:'ok'}));cleanups.push(()=>provider.close());
-  Object.assign(process.env,{LLM_ENDPOINTS:'test',LLM_TEST_URL:provider.url});
   const james=saveBot({name:'James',avatar:'J',color:'#8B1E3F',description:'Series',instructions:'Recommend series.',handoffs:false,endpoint:'',model:'',teammates:['spark']},{author:'agent'}),jid=james.id;
   const added=saveBot({...getBot(),teammates:[...getBot().teammates,jid]},{author:'agent'});
   const ctx={conversationId:entry.run.conversation_id,runId:entry.run.id,root,signal:entry.controller.signal,roster,emit(){},settings:{maxTokens:1024}};
@@ -151,8 +149,9 @@ test('a bot created and added to the team during the run is an allowed handoff t
   const callback=createHandoffCallback({ctx,cfg:{},speaker,guard:{},budget:{},ledger:{},identity(){}},{messages:[],toolCallCount:1,storedId:'m'});
   assert.ok(james&&added);assert.ok(!stale.teammates.includes(jid));
   const rejected=callback(jid,'Series bot').catch(error=>error);
-  const ask=await Promise.race([rejected,new Promise(resolve=>setTimeout(()=>resolve(pendingApprovals(ctx.conversationId)[0]),200))]);
-  assert.ok(ask&&!(ask instanceof Error),String(ask));assert.equal(ask.tool,'handoff_to_bot');
+  let ask;for(let i=0;i<200&&!ask;i++){ask=pendingApprovals(ctx.conversationId)[0];if(!ask)await new Promise(resolve=>setTimeout(resolve,10));}
+  assert.ok(ask,'the handoff reached the confirmation card instead of being refused');
+  assert.equal(ask.tool,'handoff_to_bot');
   saveBot({...getBot(),teammates:getBot().teammates.filter(id=>id!==jid)},{author:'agent'});
   await assert.rejects(callback(jid,'Again'),/not an allowed teammate/);
   stopRun(entry.run.id);await rejected;
