@@ -1098,7 +1098,10 @@ Point the app at whatever you have:
   which cannot work does not take the chat model's memory. The figure is a minimum, not a
   measurement of what the model takes while it reads a long question; a start that runs out of
   memory after all says **The GPU ran out of memory**. Unload the chat model or close another
-  program that uses the GPU, then press **Run**.
+  program that uses the GPU, then press **Run**. After a start that failed, Relay does not try
+  again with every question: for five minutes a question goes to TypeSafe, or without its key
+  gets no answer, and then the next question starts the model again. **Run** starts it at any
+  time.
 - **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >

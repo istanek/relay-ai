@@ -73,6 +73,8 @@ import { registerManagedJev } from "./jevManaged";
  *   exiting, and on Windows a child does not end with its parent: it would keep the model in the GPU's memory and
  *   the next launch of the app would start a second one beside it.
  *
+ * - **After a start that failed** a question begins no new one for five minutes (launched): it is one the local service
+ *   did not answer. Run starts the model at any time.
  * - **By the GPU's memory.** The model runs beside the chat model whenever both have room. With the app's own engine
  *   for NVIDIA the GPU's free memory is asked before every start, and where it is known to be less than the model's
  *   file and the runtime's allowance beside it, nothing is spawned and the start says how much is missing (noRoom).
@@ -86,6 +88,8 @@ import { registerManagedJev } from "./jevManaged";
 const FLAGS = ["-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "32768", "-np", "1"];
 /** How long a start may take, and how long the server stays without a question. */
 const loadMs = () => Number(process.env.JEV_LOCAL_LOAD_TIMEOUT_MS ?? 180_000), idleMs = () => Number(process.env.JEV_LOCAL_IDLE_MS ?? 600_000);
+/** How long after a start that failed a question begins no new one. */
+const retryMs = () => Number(process.env.JEV_LOCAL_RETRY_MS ?? 300_000);
 const NOT_A_DECISION_MODEL = "That file is not a decision model in a configured model folder.";
 const OLD_BUILD = "This engine (llama.cpp) does not serve this decision model. "
   + "Update the engine in Local models > Advanced, then run the model again.";
@@ -118,10 +122,11 @@ type Reason = { file: string; text: string; server?: number };
  * `stop` cancels the start under way and exists from before that start's first wait; `stopping` is the stop under
  * way. `closed` is set when the app quits, and stays: nothing is started after it. `reason` is why the last start
  * failed, for as long as that holds (keepReason), and `unstopped` the process that a stop which was asked for could
- * not end, until that process has ended (stopDecisionServer).
+ * not end, until that process has ended (stopDecisionServer). `retryAt` is the time before which a question begins
+ * no start, after one that failed (launched).
  */
 type DecisionState = { pid: number | null; file: string | null; port: number | null; alias: string; starting: Promise<string> | null;
-  target?: string; named?: boolean; reason: Reason | null; unstopped?: number; used: number; stop?: AbortController;
+  target?: string; named?: boolean; reason: Reason | null; unstopped?: number; retryAt?: number; used: number; stop?: AbortController;
   stopping?: Promise<{ stopped: boolean }>; closed?: boolean; warmed?: boolean; found?: { at: number; models: LocalModel[] } };
 const shared = globalThis as typeof globalThis & { sparkDecisionServer?: DecisionState; __sparkChatStopDecisionModel?: () => Promise<unknown> };
 const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, port: null, alias: "", starting: null, reason: null, used: 0 });
@@ -349,6 +354,21 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
 }
 
 /**
+ * What a start that reached its launch came to, for the questions that follow it. A server that could not be started
+ * is not tried again with every question: one that fails for the GPU's memory takes minutes to fail and takes that
+ * memory from the chat model meanwhile (144 s on 2026-12-20), and a task asks Jev every few seconds. For five minutes
+ * after such a start a question begins none (addressFor) and is one the local service did not answer. Run starts the
+ * model at any time, and a start that works ends the wait. A start that was told to stop did not fail.
+ */
+function launched(launch: Promise<string>, stop: AbortSignal): Promise<string> {
+  const current = state();
+  return launch.then(url => { current.retryAt = undefined; return url; }, error => {
+    if (!stop.aborted) current.retryAt = Date.now() + retryMs();
+    throw error;
+  });
+}
+
+/**
  * Starts the decision model `file`, or the installed one when none is named. A start of that model that is under way
  * is joined, not doubled, unless it has been told to stop: that one is ending, and a new start waits for its end.
  * What ran or was starting before is stopped first and its end waited for; when its process does not end, nothing is
@@ -396,7 +416,7 @@ export function startDecisionServer(file?: string): Promise<string> {
       throw new NotEnded(NOT_REPLACED, current.pid!);
     }
     if (!model) throw new Error(file ? NOT_A_DECISION_MODEL : "No decision model is installed. Get one in Local models.");
-    return launch(model, stop.signal);
+    return launched(launch(model, stop.signal), stop.signal);
   };
   // Why a start failed is kept for the row of the model it was for, and says nothing about the server that was there
   // before it. A start that another one has replaced keeps no reason: what the rows show is its successor's.
@@ -489,12 +509,14 @@ async function end(): Promise<{ stopped: boolean }> {
 
 /**
  * The address for one question: the running server's at once, otherwise a start that is waited for up to `waitMs`.
- * None once the app has begun to quit: the server is being ended, or was, and a start in its place is refused.
+ * None once the app has begun to quit: the server is being ended, or was, and a start in its place is refused. None
+ * either for a while after a start that failed, unless a start is under way, which is joined.
  */
 async function addressFor(waitMs: number, signal?: AbortSignal): Promise<string> {
   const there = serverFor();
   if (there) return there;
-  if (!state().starting && !decisionModels().length) return "";
+  // Nothing to start, or a start that failed a short while ago (launched): a question begins none.
+  if (!state().starting && (!decisionModels().length || Date.now() < (state().retryAt ?? 0))) return "";
   const start = startDecisionServer();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const waited = new Promise<string>(resolve => {
