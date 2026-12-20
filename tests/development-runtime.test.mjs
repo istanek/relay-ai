@@ -87,6 +87,33 @@ test("Command environments prepend managed runtimes and only this project's venv
   assert.equal(env.PATH.split(delimiter)[0], bin); assert.equal(env.VIRTUAL_ENV, venv); assert.equal(process.env.PATH, before);
   assert.equal(developmentEnvironment(join(root, "other")).VIRTUAL_ENV, initial.VIRTUAL_ENV);
 });
+// Terminal-Bench, 2026-12-20 (bn-fit-modify, both trials, a Linux container with python3): the step "Preparing the
+// development environment" ended with "Automatic runtime download currently supports Windows only. Configure a working
+// Python/Node installation." The Python that was there had been found and had failed the check, and the reason was
+// dropped, so the message said the same as where there is no Python at all.
+test("where no runtime can be downloaded, a failed check names the runtime it found and what the check said", async () => {
+  const root = setup(), python = process.execPath;
+  // A stand-in for a Python without what the check asks for: this Node, set as the app's Python, refuses the check's "-I".
+  setSetting("development.python", python);
+  const actual = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...actual, value: "linux" }); cleanups.push(() => Object.defineProperty(process, "platform", actual));
+  process.env.PATH = join(root, "empty");
+  await assert.rejects(ensureDevelopmentRuntime("python", root), error => {
+    assert.ok(error.message.includes(`Python was found at ${python} but did not pass the check`), "the Python that was found is named");
+    assert.match(error.message, /The check said: [^\n]*bad option: -I\. Automatic/, "with what the check said, in its last line");
+    assert.doesNotMatch(error.message, /Runtime check failed/, "without the helper's own words before it");
+    assert.match(error.message, /Python 3\.10 or newer with the venv and ensurepip modules/, "and what the check asks for");
+    assert.match(error.message, /download supports Windows only/);
+    assert.ok(error.message.length < 900 && !error.message.includes("\n"), "one line, not the whole output");
+    return true;
+  });
+  assert.equal(existsSync(join(root, ".venv")), false, "no environment is made with a runtime that failed");
+  // With none set and none on PATH the message says that, and what it said before.
+  setSetting("development.python", "");
+  await assert.rejects(ensureDevelopmentRuntime("python", root), /^Error: No Python was found on PATH\. Automatic runtime download currently supports Windows only\. Configure a working Python\/Node installation\.$/);
+  await assert.rejects(ensureDevelopmentRuntime("node", root), /^Error: No Node\.js was found on PATH\. Automatic runtime download currently supports Windows only\./);
+});
+
 test("Corrupt runtime download never executes or activates, and its staging folder is cleaned", { skip: process.platform !== "win32" }, async () => {
   setup(); process.env.PATH = ""; let calls = 0;
   globalThis.fetch = async (url, options) => { calls++; assert.match(String(url), /^https:\/\/www\.python\.org\//); assert.equal(options.redirect, "error"); return new Response("corrupt", { headers: { "content-length": "7" } }); };
