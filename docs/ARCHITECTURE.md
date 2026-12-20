@@ -42,7 +42,7 @@ older than the save. Local models is built by `app/page.tsx`, which hands `Agent
 for it; on every return the page reads the server context window facts (`/api/local-models/window`), the serving
 model's measured speed and the engine line, none of which fills a field being typed. Its startup preference is
 read again only until a read has succeeded, and the recommendations are not read on a return: they read when
-**Get models** first opens, when the window changes and on **Refresh recommendations**.
+**Get models** first opens, when the server context window changes and on **Refresh recommendations**.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
