@@ -640,12 +640,13 @@ itself. After the update the Chrome extension has to be reloaded.
 
 ## Models and platforms
 
-Model quality still matters. TODO-GATE(one sentence from the final verification and the owner's trial: which
-desktop checks ran on the release build with a scripted model and how they ended, and whether the owner tried the
-redesign and its repairs in a preview; the draft read "The redesign and its repairs were checked by the desktop
-checks with a scripted model; the owner had not tried them in the installed app before this release.") The scripts
-that need a real model, a real account, Linux, a release stage or a packaged x64 program were updated by reading
-and not run. With a real model: the rules of the lesson check about quotes, known lessons and what it leaves out
+Model quality still matters. The redesign and its repairs were checked by the desktop checks with a scripted model:
+the 66 checks of the suite, the checks that take a release stage and the smoke test of the unpacked ARM64 program
+passed on this release's build. The owner saw the redesign running from its own branch before it was joined here.
+This joined build was not tried by the owner in the app before the release, and neither were the repairs made
+after the join, among them the approval card between the conversation and the message box, the model on a card of
+the Team map and the start suggestions of an empty chat. The scripts that need a real model, a real account,
+Linux, a release stage or a packaged x64 program were updated by reading and not run. With a real model: the rules of the lesson check about quotes, known lessons and what it leaves out
 come from a trial on one; the note that tells a bot to declare a command's files was tried with GLM-5.3-Flash on
 two servers, where recorded requests sent again checked completion first in 8 of 8 on each; and the request with
 thinking switched off was measured on GLM-5.3-Flash behind vLLM. Not tried with a real model or service: whether a

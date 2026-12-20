@@ -23,10 +23,9 @@ establish that it runs. Confirm:
 
 Any model that answers will do for most of the walk. The approval card and the files under an answer need a model
 that calls tools, sharing a screen needs one that reads images, and the arrows of the Team map need a bot with a
-teammate it delegates to. TODO-GATE(whether the owner tried the redesign and its repairs in a preview before this
-release; the draft read "The owner had not tried the redesign in the installed app before this release, so please
-report whatever looks wrong, also where no step asks for it.") Please report whatever looks wrong, also where no
-step asks for it.
+teammate it delegates to. This build was checked by the desktop checks with a scripted model and was not tried by
+the owner in the installed app before the release, so please report whatever looks wrong, also where no step asks
+for it.
 
 ### The start screen and the sidebar
 
