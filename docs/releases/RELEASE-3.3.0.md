@@ -30,13 +30,15 @@ itself. After the update the Chrome extension has to be reloaded.
   stays as you left it: closed until you press **Team** in the header, and open on Team for the next request when
   you had it open. A file or page the agent shows while it works is kept for its tab and does not open the panel
   either. A chat you open again, whose last run has ended, still opens by itself what that run left to show, on
-  the panel's **Files** tab: the web page the run verified, otherwise the last Markdown document or picture it
-  wrote (a generated image is one), otherwise the last output it declared, otherwise the last picture it looked
-  at. A run that left none of these opens nothing. The file takes Session's place where the window has room for
-  the chat and the panel; in a narrower window the chat stays and the file waits under **Files**. A panel that
-  only this opened closes with the next request; one in which you picked a tab or a file, or edited the document,
-  stays open, on Team. **Open Team with chats and new tasks**, at the foot of the Team view, opens the panel on
-  Team by itself with every request and with a chat that has an earlier one; the file then waits under **Files**.
+  the panel's **Files** tab: the web page the run verified; otherwise the last Markdown document or picture it
+  wrote (a generated image is one, a screenshot its browser saved is not), or the last file of any kind it wrote
+  when such a screenshot was its last change; otherwise the last output it declared; otherwise the last picture
+  it looked at. A run that left none of these opens nothing. The file takes Session's place where the window has
+  room for the chat and the panel; in a narrower window the chat stays and the file waits under **Files**. A
+  panel that only this opened closes with the next request; one in which you picked a tab or a file, or edited
+  the document, stays open, on Team. **Open Team with chats and new tasks**, at the foot of the Team view, opens
+  the panel on Team by itself with every request and with a chat that has an earlier one; the file then waits
+  under **Files**.
 - **One menu for what you attach.** **Add source** in the message box offers **Attach files**, **Chrome**,
   **Screenshot** and **Share screen**; once a browser is paired, **Chrome** there says **Paired · idle**. While a
   screen or a Chrome tab is shared, a bar under the header has **Details**, **Stop control** while control is on,
@@ -79,9 +81,9 @@ itself. After the update the Chrome extension has to be reloaded.
   results and shared context, grouped **By task** or **By agent**. A finished task can be played again with
   **Replay**, or **Step through** when the system asks for reduced motion. **Show timeline** gives the list in
   time order. A card shows an agent's portrait, name and state and, on a third line, the model it runs on with its
-  connection, as the Session panel names it; a name too long for the card is cut at its edge, and a card whose
-  model is not known has no such line. The role, the delegated runs and the whole model name are in the details
-  of the selected card. The side panel's third tab is called **Files**.
+  connection, as the Session panel names it; a name too long for the card is cut at its edge, and a card for
+  which neither is known has no such line. The role, the delegated runs and the whole model name are in the
+  details of the selected card. The side panel's third tab is called **Files**.
 - **An answer shows its files and its evidence.** A file a run delivered is a row under the answer with one button
   to look at it, named for the kind of file (**Preview**, **Changes**, **Source**, **Review** or **PDF details**),
   and **Open ↗** for a web page, an image or a PDF. Of several files the first is shown and the rest are under **N
@@ -486,8 +488,9 @@ itself. After the update the Chrome extension has to be reloaded.
   `leftOpen` in `lib/client/taskPanelState.ts`, by which a chat that is opened again opens what `artifactFromRun`
   in `lib/client/chatTurns.ts` finds for its last run, and a panel that only this opened closes with the next
   request (`tests/chat-view.test.mjs`). `artifactFromRun` takes the run's verified web page, else its last written
-  Markdown document or picture (after a browser screenshot as the last change, its own last written file), else
-  its last declared output, else the last picture it looked at.
+  Markdown document or picture, not counting what its browser saved (failing one, and with a browser screenshot
+  as the last change, its own last written file), else its last declared output, else the last picture it looked
+  at.
 - **Texts a model reads that name places.** The results and errors of the MCP, Google, search and Chrome tools,
   the two errors of a bot without Google access and the Google sentence of the prompt head
   (`lib/integrations/googleWorkspacePolicy.ts`), and two sentences about a task's allowed commands

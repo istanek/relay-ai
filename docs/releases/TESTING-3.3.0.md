@@ -109,10 +109,11 @@ step asks for it.
 
 ### A request that is being routed
 
-Needs more than one agent, and a routing answer that is late: the model that decides is still loading, or is
-answering another chat. One way that usually produces it with a local model: send a request that takes a while
-in one chat and, while it is answered, press **New chat** and send another request. Where the card goes within a
-few seconds, the answer came in time, which is no failure.
+Needs a routing answer that is late: the model that decides is still loading, or is answering another chat. One
+way that usually produces it with a local model, where Jev does not answer the question first (**Use Jev** or
+**Routing and request checks** off in Settings → Answer checks): send a request that takes a while in one chat
+and, while it is answered, press **New chat** and send another request. Where the card goes within a few
+seconds, the answer came in time, which is no failure.
 
 1. A card under the message box says "Choosing who handles this task…" over "Checking the available team. Your
    draft is saved.", with **Cancel routing**.
@@ -138,12 +139,13 @@ few seconds, the answer came in time, which is no failure.
 6. Find **Answer checks**, **Search**, **Google Workspace**, **MCP servers** and **Import & export** (with
    **Portable Fixer**) in the list.
 7. On Windows open **Voice** and, under **Read aloud**, set **Voice** to **Windows voice (offline)**: **Which
-   voice** lists the voices installed in Windows. Untick **Stop when I stop speaking** and tick it again. The
-   switch saves at once and the answer to a save carries no list of voices, so **Which voice** now offers
-   **Default** only. Open another section and come back: after a moment the installed voices are listed again,
-   because the section read its state again, and **Voice** still shows **Windows voice (offline)**, also when you
-   had not saved it. Set **Voice** back to what it was. **Google Workspace**, **Obsidian** and, in **Local
-   models**, the measured speed and the engine line read again in the same way each time you return to them.
+   voice** lists the voices installed in Windows. Under **Dictation**, untick **Stop when I stop speaking** and
+   tick it again. The switch saves at once and the answer to a save carries no list of voices, so **Which voice**
+   now offers **Default** only. Open another section and come back: after a moment the installed voices are
+   listed again, because the section read its state again, and **Voice** still shows **Windows voice (offline)**,
+   also when you had not saved it. Set **Voice** back to what it was. **Google Workspace**, **Obsidian** and, in
+   **Local models**, the measured speed and the engine line read again in the same way each time you return to
+   them.
 
 ### Tasks
 
@@ -436,8 +438,9 @@ Needs a model on an OpenAI-compatible connection; the local llama.cpp model will
   not show **Review needed**. Ask again so that the run also works first, such as "Search the web for today's
   weather, then schedule a reminder for tomorrow": that answer is reviewed like any other. Ask once more and press
   **Don't schedule**: the answer is reviewed. With a model that reads images, share a window with **Add source**
-  and **Share screen** and ask the first question again in that chat: the app takes a frame of the window by
-  itself at the start of the turn, and the answer still reads **Jev: Not checked**.
+  and **Share screen**, ask the first question again in that chat and press **Create task**: the app takes a
+  frame of the window by itself at the start of the turn, and the answer still reads **Jev: Not checked**, with
+  the same sentence about the scheduled task.
 
 ## Local models and the decision model
 
