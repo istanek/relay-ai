@@ -749,11 +749,30 @@ routing in a large team) reaches the ceiling. A review is waited for longer than
 questions over 45 kB of state, or eight over 10 kB.
 
 When the decision model does not answer within its limit and a TypeSafe key is set, TypeSafe is asked next with its
-own limit, so the longest wait is the sum: 8.5 s for a question before or during the work, 120 s for a review.
-Without a key it is 6 s and 90 s, after which the question has no answer and the review is "Jev: unavailable". A
-caller that keeps time for the run's own answer passes that time (`until`), and nothing is waited for or handed on
-past it. A decision model that is not running is started and waited for within TypeSafe's limit for the question
-(`managedJevAddress`), not within the longer one: how long a model loads does not follow from a question's size.
+own limit, so one question is waited for at most the sum: 8.5 s before or during the work, 120 s for a review; without
+a key 6 s and 90 s, after which the question has no answer and the review is "Jev: unavailable". A decision model
+that is not running is started and waited for first, within TypeSafe's limit for the question (`managedJevAddress`)
+and not within the longer one, because how long a model loads does not follow from a question's size. When it comes
+ready inside that wait the three waits add up to 11 s and 150 s. In 3.3.0 each of the three was TypeSafe's limit: 7.5 s
+and 90 s.
+
+Two things bound these waits. A caller that keeps time for the run's own answer passes that time (`until`), and
+nothing is waited for or handed on past it. And a final review is waited for no longer than its run has: its `until`
+is three seconds before the run's time limit (`reviewDeadline` in `lib/agent/runLoopState.ts`), after which it is
+"Jev: unavailable" and the run completes. Without that a review still waited for at the limit was stopped by it and
+the run ended `budget_exhausted` with its answer written, which in 3.3.0 took a review asked in the run's last 30 s.
+
+Before a run writes anything several questions follow one another: the routing question before the run begins, then
+the request brief (a short first message of a new chat), the skill shortlist and its recheck, with the checkable-
+outcome question beside them. The routing question and a shortlist over many skills can reach 6 s; the brief and the
+recheck stay under 2,400 tokens, so 2.5 s. With every one of them at its limit that is 27 s with a TypeSafe key
+(3.3.0: 15 s) and 17 s without (3.3.0: 10 s). A shortlist over sixteen skills is 22,000 to 29,000 tokens, more than the
+decision model read in 6 s at any speed measured, so it is sent, waited for and given up; whether such a question
+should be sent at all is not decided.
+
+Suggestions, content checks and the ranking of search results are charged to the task's allowance. A decision model
+that does not answer them in time now costs two requests where it cost one, the second being TypeSafe's, and with a
+key their content, a masked excerpt of at most 4,000 bytes of a page or a file, then goes to TypeSafe.
 
 **Which questions the app's own decision model takes.** The model reads a question, the state and one thing asked
 about it, as one prompt in one batch, so the context it is started with is the largest question it takes. The app
@@ -764,7 +783,11 @@ with them). A request whose largest question is estimated above the running serv
 answer, so TypeSafe is asked when its key is set, and without one a start question has no answer and a review is
 "Jev: unavailable" with the two sizes in its detail. The state of a question before or during the work is at most
 8,000 bytes, which fits the smallest context; a final review's state can reach 96,000 bytes, which fits only the
-largest. A server that the user runs at an address of their own is asked every question, as before.
+largest. A server that the user runs at an address of their own is asked every question, as before. Where there is
+no room for the smallest context, a start that a question or the app itself began spawns nothing, and Run starts
+the model with the smallest all the same. While the app's own model is not running, a review's detail and the log
+line of a fallback say so and give the start's reason. Jev's accuracy on its labelled set, 28 of 30, was measured
+with 32,768 tokens; its answers with a smaller context were not compared.
 
 **What the task's own work leaves the decision model.** A run's optional learning step (`startRunLearning` in
 `lib/memory/runLearning.ts`, up to 45 s on the bot's model) starts when the run ends, which for a teammate is in the
@@ -772,6 +795,10 @@ middle of its task. When that model is on this computer and Jev's service is thi
 run of the task is at work (`besideJev`, `afterTheTask`), so the task's content checks and its final review are not
 read beside it; the waiting steps then run one at a time, each with its own 45 s. Elsewhere it starts at once. A chat
 model that works for the task itself still shares the GPU with the decision model, which the limits above allow for.
+A step that waits has learned nothing yet, so it is lost where 3.3.0 had usually learned already: when the task is
+stopped, when a new request comes in the chat (also one that was queued when the run ended), and when the app quits
+or ends unexpectedly. Its lesson is not there for a later run of the same task, and the step of a task's owner on this
+computer's model comes after its teammates' steps.
 
 **What the final review is asked.** It receives the request, the candidate answer, up to 8 requirements, the last 4
 earlier messages, the text of attached documents, the run's tool calls and results within `EVIDENCE_BUDGET` (48,000

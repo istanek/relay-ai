@@ -37,8 +37,18 @@ const jobs = () => shared.sparkRunLearning ??= new Map<string, Job>();
  * lessons are asked when the task has ended, each with the GPU to itself and its own 45 s. A learning step asked of a
  * model elsewhere, or with Jev answered by TypeSafe, starts at once as before.
  *
- * The price is that such a lesson is not there for a later run of the same task, and that a new request in the chat,
- * which ends the learning of the turn before it as it always did, now finds it more often still waiting.
+ * The price, which an independent review of 2026-12-20 set out in full: a step that waits has learned nothing yet,
+ * so what ends the learning of a task ends it for every teammate whose run was already over. In 3.3.0 such a
+ * teammate's step had usually run by then, though on the owner's computer both of that day's steps ran out of their
+ * 45 s with nothing learned. A waiting step is lost
+ * - when the task is stopped (stopRun ends the learning of the whole family);
+ * - when a new request comes in the chat, also one that was still queued when the run ended and begins a run at
+ *   once (beginRun ends the learning of the turn before it, as it always did);
+ * - when the app quits or ends unexpectedly, since the steps wait in this process only.
+ * Such a lesson is also not there for a later run of the same task. And where the owner of the task is on this
+ * computer's model too, its own step comes after its teammates' steps, each of which may take 45 s, and a reply in
+ * that time ends it. Whether a waiting step should outlive a new request or a Stop is the owner's to decide: it
+ * would run while the next task works, or after the user said stop.
  */
 function besideJev(plans: LearningSnapshot[]): boolean {
   const settings = harnessSettings();

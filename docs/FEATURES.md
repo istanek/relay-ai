@@ -751,7 +751,8 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   run. When the bot's model and Jev's decision model are both on this computer, a teammate's
   lesson check waits until the whole task has ended and the checks then run one after another,
   so that they do not slow down Jev's checks of the task on the same GPU; a new request in the
-  chat ends lesson checks that have not finished, as it always did.
+  chat ends lesson checks that have not finished, as it always did, and so do **Stop** and
+  closing Relay: a lesson check that was still waiting for its task is then not made at all.
   A lesson about how to work is kept with the situation it applies to (the line **Applies when:**
   in the note) and is not kept without one. A way of working of several steps is kept as a
   learned procedure, which a later task reads when its situation arises, not as one more note.
@@ -964,8 +965,9 @@ you have in **Local models** itself; or give the address of a llama-server you r
 asks it the same questions with the same thresholds and sends it no key. A decision model on this
 computer reads each question on your GPU, beside whatever else runs there, so Jev waits longer for
 it than for TypeSafe when a question is large: up to 6 seconds for a check before or during the
-work, and up to 90 seconds for the final review. **With a TypeSafe key set, a review goes to
-TypeSafe whenever the local server does not answer**, and the review says so. To keep everything
+work, and up to 90 seconds for the final review, though never past the run's own time limit.
+**With a TypeSafe key set, a question goes to TypeSafe whenever the local server does not answer
+it**, and a review says so. To keep everything
 on this computer, remove the TypeSafe key: Jev is then unavailable for a task the local server
 does not answer.
 
@@ -1089,7 +1091,7 @@ Point the app at whatever you have:
   models, a question that starts one therefore ends the note on the row of another. A model's file
   cannot be deleted while its server is starting, running or still ending. Once Relay has begun to
   close, it starts no decision model. A question that comes while it is still loading waits for it
-  as long as that question may take. When it is not ready by then or cannot start (a llama.cpp
+  as long as TypeSafe would be waited for: 2.5 seconds, or 30 for the final review. When it is not ready by then or cannot start (a llama.cpp
   older than b13335, not enough memory), the review goes to TypeSafe if its key is set, and Jev is
   unavailable without one. The decision model runs beside the chat model whenever the GPU has
   room for both. With the llama.cpp that Relay installed for an NVIDIA GPU, Relay asks how much
@@ -1098,7 +1100,9 @@ Point the app at whatever you have:
   question of 32,768 tokens, 10.6 GiB with 16,384 and 7.5 GiB with 8,192 (its file is 4.8 GiB;
   measured on one computer, 20 December 2026). On a free GPU it runs with the largest, as it
   always did; beside a large chat model with a smaller one; and when there is no room for the
-  smallest, Relay starts nothing and the model's row says how much is missing. A question is
+  smallest, Relay starts nothing by itself and the model's row says how much is missing; **Run**
+  starts it all the same, with the smallest, and it then takes the computer's memory where the
+  GPU's is short. A question is
   the task's evidence and one thing asked about it. One that is larger than the room the model
   runs with is not sent to it: it goes to TypeSafe if its key is set, and has no answer
   without one. That is mostly the final review of a long task; the checks before and during
@@ -1108,7 +1112,7 @@ Point the app at whatever you have:
   with the largest room or not at all. Where the GPU's memory is short, Windows lets a model
   use the computer's memory in its place: the model then starts, but it takes memory the rest
   of the computer needs, and one such start left the computer without a response for half a
-  minute. Relay no longer starts it that way. A start that runs out of memory after all says
+  minute. Relay no longer starts it that way by itself. A start that runs out of memory after all says
   **The GPU ran out of memory**. Unload the chat model or close another program that uses the
   GPU, then press **Run**. After a start that failed, Relay does not try
   again with every question: for five minutes a question goes to TypeSafe, or without its key

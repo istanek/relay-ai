@@ -25,12 +25,15 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   content checks of a few thousand tokens at 2.5 seconds and every larger review at 30. It is now waited for by the
   size of the question, at the speed it read beside a generating chat model (1,200 tokens a second, or its own
   recent speed when that was slower): up to 6 seconds for a check and up to 90 seconds for a review. TypeSafe's
-  limits are unchanged, and with a TypeSafe key it still answers when the decision model does not, so the longest
-  wait is 8.5 seconds for a check and 2 minutes for a review. Suggestions, content checks and the ranking of search
+  limits are unchanged, and with a TypeSafe key it still answers when the decision model does not, so one question
+  is waited for at most 8.5 seconds and a review 2 minutes, and a review never past its run's time limit: a run
+  whose answer is written now completes with "Jev: unavailable" where the limit used to stop the review and the run
+  with it. Suggestions, content checks and the ranking of search
   results, which gave up by a timer of their own without asking TypeSafe, now follow the same rule. A teammate's
   lesson check on a model on this computer no longer runs in the middle of the task, where it took the GPU from
   Jev's checks and from the review of the task's answer: it waits until the task has ended, and such checks then run
-  one after another. A review that ran out of time now says who did not answer: "Jev's service on this computer
+  one after another. What that costs: a lesson check that was still waiting is not made when the task is stopped,
+  when the next request comes or when Relay is closed. A review that ran out of time now says who did not answer: "Jev's service on this computer
   timed out", where it said "TypeSafe review timed out" of both. Tried with stand-ins for both models; not yet with
   a real decision model beside a real chat model.
 - **The decision model is started by the GPU's memory, and a start that failed says why.** The decision model runs
@@ -44,7 +47,8 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   of 72 GiB it ran that way, and one such start failed after more than two minutes in which the app stopped
   responding. A question that is larger than the room the model runs with, which is mostly the final review of a
   long task, is not sent to it: it goes to TypeSafe, or has no answer without its key. When there is no room for the
-  smallest, nothing is started and the model's row says how much is missing. A model that was started with less
+  smallest, nothing is started by itself and the model's row says how much is missing; **Run** starts it all the
+  same, with the smallest. A model that was started with less
   room keeps it until it is stopped. For another decision model the file and about 1 GiB are counted, a low guess,
   and it is started with the largest room or not at all. A start that runs out of memory after all says **The GPU
   ran out of memory**, where it showed the place in llama.cpp's source at which the driver gave up. After a start
