@@ -151,7 +151,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     const result = await withReviewRecoveryScope(Boolean(currentReviewRecovery(ctx)), () => executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
       progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx), verificationIntent: deps.verificationIntent, sourcePageBytes: ctx.sourcePageBytes }));
     // What the model reads of the result: the tool's own fields, and what a call without outputs has left open.
-    const open = undeclaredOutputsNote(ctx, speaker, name, args, result.result);
+    const open = undeclaredOutputsNote(ctx, speaker, name, args, result.result, result.withdrawnOutputs);
     const told = open ? { ...result.result as object, undeclaredOutputs: open } : result.result;
     payload = JSON.stringify(told);
     detail = result.detail;
@@ -239,12 +239,15 @@ export function collectTeamResults(deps: Omit<DispatchDeps, "handoff">): Promise
  * a model follows the note in the latest result, and less once another result stands after it. A command that gave
  * its outputs is not told, and neither is verify_task, which is how the scope is declared. A command that made a
  * folder under a name it gave is told that instead (FOLDER_OUTPUTS_HINT): the name was not kept, so the scope is open
- * all the same (withdrawFolderOutputs). The call has already run: this never blocks it.
+ * all the same (withdrawFolderOutputs). The call has already run: this never blocks it. A call that failed after it
+ * made such a folder has no result to carry the note: the reminder with a later result and the check itself tell it.
  */
-function undeclaredOutputsNote(ctx: RunContext, speaker: Speaker, name: string, args: Record<string, unknown>, result: unknown): string | undefined {
+function undeclaredOutputsNote(ctx: RunContext, speaker: Speaker, name: string, args: Record<string, unknown>, result: unknown,
+  withdrawn?: string[]): string | undefined {
   if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
   const command = name === "run_command" || name === "mcp_call";
-  const folders = command && Array.isArray((result as { folderOutputs?: unknown }).folderOutputs);
+  // What the app withdrew, not a field of the result: an MCP server's answer can carry any field.
+  const folders = command && Boolean(withdrawn?.length);
   if (command ? args.outputs !== undefined && !folders : name === "verify_task") return undefined;
   if (!requiresArtifactVerification(speaker.bot) || !unresolvedArtifactScope(ctx.runId)) return undefined;
   if (!availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "verify_task")) return undefined;

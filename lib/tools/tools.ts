@@ -80,7 +80,9 @@ import { integer, str, type Schema, type ToolDefinition } from "./toolTypes";
 import type { ModelReasoning } from "../storage/uiPreferenceTypes";
 export type { Schema, ToolDefinition } from "./toolTypes";
 /** holdOperation: the action outlives the call (a background process); see runToolOperation. */
-export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[]; holdOperation?: (id: string) => void };
+/** withdrawnOutputs: the output names of this call that were not kept because the call made folders under them
+ * (withdrawFolderOutputs). Beside the result, which for an MCP call is the server's own text. */
+export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[]; holdOperation?: (id: string) => void; withdrawnOutputs?: string[] };
 /** modelReasoning: the per-model Reasoning choices as the calling run started; its delegated workers use them too.
  * progress: a new detail for this call's tool row while it still runs, such as a wait for another chat.
  * waitUntil: when a wait for another chat must give up, so the run keeps its time for the closing answer. */
@@ -443,7 +445,14 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   const performAndRecord = async () => {
     // Calls without a run have no durable operation transaction; preserve their local invalidation.
     if (!context.runId && invalidatesVerification(name)) admit();
-    let outcome = await performTool({ name, args, context, root, computerAccess, parentCoding, verificationPlan });
+    let outcome: ToolOutcome;
+    try { outcome = await performTool({ name, args, context, root, computerAccess, parentCoding, verificationPlan }); }
+    catch (error) {
+      // A call that failed after it made a folder under a name it brought leaves that name no more than one that
+      // returned does. The failure is the call's own and stands whatever happens here.
+      try { withdrawFolderOutputs(context.runId, root, brought, name); } catch { /* The name stays; the call's error is what is reported. */ }
+      throw error;
+    }
     const guidance = name === "run_command" ? testFailureGuidance(outcome.result as Parameters<typeof testFailureGuidance>[0],
       context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
     if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
@@ -458,7 +467,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const artifacts = recordRunArtifacts(context.runId, root, paths, name, purpose);
     const recorded = artifacts.length ? { ...outcome, result: { ...outcome.result as Record<string, unknown>, artifacts,
       ...(artifacts.some(file => !file.sha256) ? { artifactWarning: "Some declared outputs are missing or unreadable. Verification must pass before claiming delivery." } : {}) } } : outcome;
-    return folders.length ? { ...recorded, result: { ...recorded.result as Record<string, unknown>, folderOutputs: folders } } : recorded;
+    if (!folders.length) return recorded;
+    return { ...recorded, withdrawnOutputs: folders, result: { ...recorded.result as Record<string, unknown>, folderOutputs: folders } };
   };
   return runToolOperation(name, args, context.runId, root, performAndRecord,
     { signal: context.signal, progress: context.progress, until: context.waitUntil, admit, file: specialistTarget(name, args, root) });

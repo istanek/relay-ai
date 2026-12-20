@@ -213,11 +213,17 @@ was withdrawn, the result lists it in `folderOutputs`, and the output scope is o
 paragraph above: the `Declared output scope` check holds the answer until the model calls `verify_task` with
 `outputs`, the files it delivers (at most 32) or `[]`, and the result says so at once, with
 `FOLDER_OUTPUTS_HINT` in the field `undeclaredOutputs`; the log line is `output_scope.folder`. Files named beside
-the folder in the same call are recorded as usual. A name the task already had a record of is not withdrawn: a file
-that was delivered and is a folder now stays an output that is not there. Before this the name stayed in the
-registry without a hash. A folder of up to 32 files could be corrected only by a list of every file in it, and a
-larger one refused every `verify_task` with `outputs`, for any file, so a run could only delete the tree; records
-made then are still corrected that way (`reconcileDirectoryDeclarations`).
+the folder in the same call are recorded as usual. A call that failed after it made the folder is treated as one
+that returned; it has no result to carry the note, so the reminder with a later result and the check tell the model.
+
+A name the task already had a record of is not withdrawn, with a hash or without. It stays in the registry and is
+corrected as every folder there was before this decision (`reconcileDirectoryDeclarations`): a folder of up to 32
+files only by a list of every file in it, and a larger one refuses every `verify_task` with `outputs`, for any
+file, so the run can only delete the tree. That holds for a record made before this decision, for a file a command
+delivered that is a folder now (within one run the list of the folder's files retires it), and for a name an
+earlier call gave and did not make, when a retry makes a folder under it. The last is a known limit: counting such
+a name as new would let a later call retire an output the run still owes by making a folder under its name, which
+is the owner's to decide.
 
 **A check that is wrong.** The requirements are fixed once work has started; the checks are not. The task owner
 replaces a wrong check with `revise_checks` and a reason. The old check stays in the contract, marked superseded,

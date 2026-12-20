@@ -102,7 +102,8 @@ function boundRoot(runId: string, root: string) {
   if (resolve(getRun(runId)?.workspace ?? "") !== resolve(root)) throw new Error("Artifact registration requires its run's workspace.");
 }
 
-/** Repair an old non-file declaration (one recorded before withdrawFolderOutputs) through explicit output files, before the
+/** Repair a non-file declaration the registry holds (one recorded before withdrawFolderOutputs, or a name the task
+ * already knew when a call made a folder under it) through explicit output files, before the
  * source-review gate reads the registry. Never retire a missing/previously hashed
  * file, scan the whole workspace, or grant completion. Old records stay in the
  * task event; every current file under the named folder must be supplied. */
@@ -181,8 +182,12 @@ export function newOutputNames(runId: string | undefined, paths: string[]): stri
  * record is removed, the task's events keep what was withdrawn, and the run's output scope is open again, as after a
  * call that named no outputs. The "Declared output scope" check therefore holds a final answer until the model
  * declares files, or none, with verify_task; the check itself is unchanged. Only a name this call brought
- * (`brought`, newOutputNames): a name the task already had a record of stays an output that is not there, so a file
- * that was delivered and is a folder now is not forgotten. Records made before this decision are corrected as before.
+ * (`brought`, newOutputNames), and a call that failed after it made the folder is treated as one that returned. A
+ * name the task already had a record of, with a hash or without, is not withdrawn: it stays in the registry and goes
+ * through reconcileDirectoryDeclarations like any folder without a hash. That covers a file that was delivered and is
+ * a folder now, and also a name an earlier call gave and did not make: a retry that makes a folder under it is back
+ * in the old dead end when the folder is too large to list. Counting such a name as new would let a later call
+ * retire an output the run still owes by making a folder under its name, which is the owner's to decide.
  * Returns the names withdrawn.
  */
 export function withdrawFolderOutputs(runId: string | undefined, root: string, brought: string[], producer: string): string[] {

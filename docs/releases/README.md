@@ -30,7 +30,9 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   name is now not kept (the owner's decision of 2026-12-20): the command's result says that it is a folder, and
   the run is asked, as after a command that named no outputs, to say which files it delivers, or none, before its
   answer is accepted. Until now every file of a named folder had to be listed; a run may now name some of them or
-  none, as it always could by naming no outputs for the command. Tried with tests on Windows, not with a model.
+  none, as it always could by naming no outputs for the command. One case is left as it was: when an earlier
+  command named the folder and failed before making it, a retry that makes it under the same name is stuck as
+  before. Tried with tests on Windows, not with a model.
 
 ## Published releases
 
