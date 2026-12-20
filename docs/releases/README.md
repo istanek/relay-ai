@@ -115,6 +115,21 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   runs, all with Jev off. The step is no longer shown when Jev or its checks before the work are switched off.
   With Jev on it is shown as before, also where the reviewer is not asked (a chat with content from a connected
   account, for one), and reads "did not answer" there. It never changed a run, and does not now.
+- **A run recovers from a response spent on thinking also on a server that ignores the thinking switch.** When a
+  response goes wholly on thinking, the run asks once more with thinking switched off. On an OpenAI-compatible
+  connection to GLM-5.3-Flash behind vLLM the switch is ignored: in Terminal-Bench on 2026-12-20 three runs thought
+  through a second whole response and ended as "Limit reached", two of them without one tool call. A run's own
+  request with thinking off is now watched: when the server thinks all the same, the request is ended at its first
+  thought and asked once more with the lowest effort beside the switch, and later requests to that model go out
+  that way. Until now only a title, a summary or a lesson found such a server out (3.3.0), and a run that had
+  asked for none of them never learned it. The same server as an Ollama-type connection was not affected: there
+  the recovery lowers the effort, which that server honours. A server that honours the switch is asked as before.
+  Asking again can cost two more of the task's requests, the second when the server refuses the effort and is
+  asked a third time with the switch alone, so it is done only while the task has both beyond the request its
+  closing turn needs: otherwise the response is read to its end as before, and a later request with room finds
+  the model out. A rate limit or a refused credential on the request asked again is not taken as the server's
+  word about the effort. Tried with simulated servers that answer as that server was measured, not against the
+  server itself; the first request of a run still thinks as long as the connection's Reasoning choice lets it.
 
 ## Published releases
 
