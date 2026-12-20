@@ -17,19 +17,21 @@ let app;
 // close() waits for the process without a limit. An app that did not exit left this check silent until the runner's
 // 15 minutes ran out (the release run of 3.3.0, 20 December 2026); it is ended here, and the check says what it saw.
 // On Windows child.kill() left the app and its window running, so the whole tree is ended, as the runner ends a check.
-const exits = async (running, message) => {
+// The answer is whether the app closed by itself; a close that fails is an app that did not.
+const ends = async running => {
   const child = running.process();
   let limit, closed = false;
   try {
-    closed = await Promise.race([running.close().then(() => true), new Promise(resolve => { limit = setTimeout(resolve, 20000, false); })]);
+    closed = await Promise.race([running.close().then(() => true, () => false), new Promise(resolve => { limit = setTimeout(resolve, 20000, false); })]);
   } finally { clearTimeout(limit); }
   if (!closed && process.platform === "win32") {
     const taskkill = join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
     const ended = spawnSync(taskkill, ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
     if (ended.status !== 0) child.kill();
   } else if (!closed) child.kill("SIGKILL");
-  assert.ok(closed, message);
+  return closed;
 };
+const exits = async (running, message) => assert.ok(await ends(running), message);
 try {
   for (const stuck of [false, true]) {
     const fixture = join(temp.path, stuck ? "stuck-cleanup" : "ordinary-cleanup");
@@ -83,6 +85,9 @@ try {
         webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
     });
     const started = Date.now(), closed = app.waitForEvent("close", { timeout: 20000 });
+    // Awaited below. A step that fails before that leaves this promise to time out while the last step is ending the
+    // app; unhandled, that would end the check with the timeout instead of what the step said.
+    closed.catch(() => {});
     await app.evaluate(({ BrowserWindow }) => {
       const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith("http"));
       setTimeout(() => main.close(), 0);
@@ -109,12 +114,17 @@ try {
     app = await launch();
     assert.equal(await app.evaluate(() => Boolean(globalThis.__sparkPortableSession?.key)), false,
       "A relaunched process cannot inherit the previous unlocked session");
-    // The app is still starting here, so this is also a quit during startup: the page is still loading when the quit
-    // closes its window (and this fixture's quit hook closes the server as well), and the app has to exit all the
-    // same (electron/main.js, quitRequested).
-    await exits(app, "An app closed while it is still starting exits within 20 seconds"); app = null;
+    // The app is still starting here, so this is also a quit during startup. Where the quit meets the start is a
+    // matter of timing: before the server answered, or while the page is still loading and the quit closes its window
+    // (this fixture's quit hook closes the server as well). The app has to exit all the same (electron/main.js,
+    // quitRequested). The app is this step's own from here on: when it does not exit it has been ended already, and
+    // the last step below must not close it a second time.
+    const relaunched = app; app = null;
+    await exits(relaunched, "An app closed while it is still starting exits within 20 seconds");
     results.push({ stuck, elapsedMs, ...closing, restartHasKey: false });
   }
   writeFileSync(join(output, "proof.json"), JSON.stringify({ passed: true, realWindowClose: true, isolatedMockKey: true, results }, null, 2));
   console.log(`PASS: portable X-close locks credentials/grants, aborts runs, quits with auxiliary windows and bounds stalled cleanup; restart is locked. Proof: ${output}`);
-} finally { if (app) await app.close(); temp.cleanup(); }
+  // An app still open here belongs to a step that failed. It is ended within the same limit, and a failure to end it
+  // does not replace what that step said.
+} finally { if (app) await ends(app).catch(() => {}); temp.cleanup(); }

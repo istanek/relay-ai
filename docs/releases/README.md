@@ -18,6 +18,10 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   while a hidden window still keeps the app running. Tried with the real shell over a stand-in page on Windows, the
   Dock click driven by the `activate` event; not tried on macOS. What such a quit leaves behind is as it was: the
   cleanup has run and the database handle is closed.
+- **For developers: the desktop check `ui-portable-lifecycle` ends an app it could not close, once.** After a failed
+  step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
+  it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
+  indentation, so a line that is commented out or moved into a nested block fails it.
 
 ## Published releases
 
