@@ -321,7 +321,8 @@ tool lists.
   or `*` are not read as a step. A place outside the working folder counts also right after a comma, a semicolon, a pipe,
   `&`, an opening brace or a parameter's colon (`OUTSIDE_START`; the owner's decision of the same day): PowerShell
   reads `Remove-Item -Recurse dist,C:\Users\me\Documents` as a list of two folders, and until then only the first
-  was looked at.
+  was looked at. PowerShell's `${env:TEMP}` counts as a place outside it as `$env:TEMP` does (the owner's decision of
+  the same day).
 - **Changes to operating-system scheduled tasks and services** (`hostPersistenceRisk`), which would keep running
   after the run ends.
 - These command checks cover `run_command`, a `verify_command` attached to a file write, the command checks

@@ -110,6 +110,21 @@ test("an outside target counts right after a list or statement separator, an ope
   assert.equal(destructiveCommand("rm -rf build; sed -i 's,/usr,/opt,' f.txt")?.kind, "deletion-outside-workspace");
 });
 
+// Measured with the starts above (2026-12-20): PowerShell's `$env:TEMP` counted as a place outside the working folder,
+// its other spelling `${env:TEMP}` did not. Owner's decision of that day: asked "Mám doplnit i zápis proměnné
+// prostředí ${env:TEMP}?", the owner answered "Ano, doplnit".
+test("an environment place counts in braces as it does without them", () => {
+  for (const command of ["Remove-Item -Recurse $env:TEMP\\x", "Remove-Item -Recurse ${env:TEMP}\\x", "Remove-Item -Recurse ${Env:USERPROFILE}\\Documents",
+    "Remove-Item -Recurse \"${env:LOCALAPPDATA}\\x\"", "Remove-Item -Recurse dist,${env:TEMP}\\x", "Remove-Item -Recurse -Path:${env:TEMP}\\x",
+    "$d = ${env:TEMP}; Remove-Item -Recurse $d\\x", "rm -rf ${HOME}/old", "rm -rf $HOME/old"]) {
+    for (const workspace of ["", "C:\\work\\proj"]) assert.equal(destructiveCommand(command, workspace)?.kind, "deletion-outside-workspace", command);
+  }
+  // Another variable in braces is not an environment place: what it holds is not in the text, as before.
+  for (const command of ["rm -rf \"${BUILD_DIR}/tmp\"", "Remove-Item -Recurse ${name}", "Remove-Item -Recurse ${environment}\\x"]) {
+    assert.equal(destructiveCommand(command, "C:\\work\\proj"), null, command);
+  }
+});
+
 test("OS scheduled tasks and services require individual approval without blocking queries or ordinary servers", () => {
   for (const command of [
     "Register-ScheduledTask -TaskName stavspis-dev-server -Action $action -Force; Start-ScheduledTask -TaskName stavspis-dev-server",

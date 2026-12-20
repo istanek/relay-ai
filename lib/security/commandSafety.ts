@@ -31,6 +31,9 @@ const REDIRECTION = /\d?[<>]{1,2}\s*\S+/g;
 // Absolute, UNC, MSYS-drive, home or environment targets, and a step up (STEP_UP). Windows
 // single-letter switches such as /s /q /f are not paths; /c/Users is.
 // In parts: where a target may start, and what it looks like.
+// An environment place counts in braces too (`${env:TEMP}` as `$env:TEMP`). Owner's decision of 2026-12-20, a tightening:
+// asked "Mám doplnit i zápis proměnné prostředí ${env:TEMP}?", the owner answered "Ano, doplnit". Until then
+// `Remove-Item -Recurse ${env:TEMP}\x` ran in Auto mode without a card.
 //
 // Where a target may start. Owner's decision of 2026-12-20 under rule 3 of AGENTS.md, a tightening: asked, after
 // "je to velky bezpecnostni problem?", "Mám tu mezeru zavřít?", the owner answered "Ano, zavřít". Until then a target
@@ -43,7 +46,7 @@ const REDIRECTION = /\d?[<>]{1,2}\s*\S+/g;
 const PARAMETER = String.raw`(?<=(?:^|\s)-\w+:)`;
 const OUTSIDE_START = String.raw`(?:^|[\s"'=(,;|&{]|${PARAMETER})`;
 const OUTSIDE_PLACES = String.raw`%(?:userprofile|appdata|localappdata|programdata|programfiles(?:\(x86\))?|systemroot|windir|homepath|homedrive|temp|tmp)%`;
-const OUTSIDE_ROOTS = String.raw`[a-z]:[\\/]|\\\\[^\s]|\/(?![a-z]\b(?![\\/]))[^\s"']*|~(?:[\\/]|$|\s|[;&|)])|\$env:|\$\{?home\}?\b`;
+const OUTSIDE_ROOTS = String.raw`[a-z]:[\\/]|\\\\[^\s]|\/(?![a-z]\b(?![\\/]))[^\s"']*|~(?:[\\/]|$|\s|[;&|)])|\$\{?env:|\$\{?home\}?\b`;
 const OUTSIDE_TARGET = String.raw`(?:${OUTSIDE_ROOTS}|${OUTSIDE_PLACES})`;
 // A step up (`..`) as a whole segment of a path. Owner's decision of 2026-12-20 under rule 3 of AGENTS.md, a
 // tightening: asked "Mám zavřít i starší mezeru s „..“ uprostřed relativní cesty v commandSafety?", the owner

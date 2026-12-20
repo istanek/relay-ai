@@ -136,6 +136,10 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   more command asks than has to: a word that starts like a full path right after a comma in other text, such as
   `sed 's,/usr,/opt,'`, beside a recursive deletion. Compared on generated commands: nothing that asked before
   runs without asking now. Tried with tests, not in the running app.
+- **In Auto mode, a recursive deletion under `${env:TEMP}` asks as one under `$env:TEMP` does.** PowerShell
+  writes an environment variable either way. Only the second spelling counted as a place outside the working
+  folder, so `Remove-Item -Recurse ${env:TEMP}\x` ran without a card. Both ask now (the owner's decision of
+  2026-12-20). Another variable in braces changes nothing. Tried with tests, not in the running app.
 
 ## Published releases
 
