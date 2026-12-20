@@ -15,6 +15,7 @@ import { harnessSettings, saveHarnessSettings } from '../lib/storage/harnessSett
 import { acquireWorkspaceWriter, runToolOperation, operationsForRun, releaseReviewedOperations } from '../lib/tools/toolOperations.ts';
 import { getBot, saveBot } from '../lib/team/bots.ts';
 import { botIdentity } from '../lib/team/botTypes.ts';
+import { createHandoffCallback } from '../lib/agent/runLoopHandoff.ts';
 import { POST as postChat } from '../app/api/chat/route.ts';
 import { DELETE as deleteChat } from '../app/api/conversations/[id]/route.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
@@ -137,6 +138,23 @@ test('changing the destination connection invalidates a pending handoff even if 
   assert.throws(()=>decideApproval(request.id,entry.run.id,true),/model.*changed/);await rejected;
   assert.equal(db().prepare('SELECT state FROM task_approvals WHERE id=?').get(request.id).state,'expired');
   assert.equal(taskContext(entry.run.id).ownerBotId,'spark');
+});
+
+test('a bot created and added to the team during the run is an allowed handoff target, and one removed is refused',async()=>{
+  const root=setup(),entry=start(createConversation('Team changed in the run'),root),stale=getBot(),roster=[stale];
+  const james=saveBot({name:'James',avatar:'J',color:'#8B1E3F',description:'Series',instructions:'Recommend series.',handoffs:false,endpoint:'',model:'',teammates:['spark']},{author:'agent'}),jid=james.id;
+  const added=saveBot({...getBot(),teammates:[...getBot().teammates,jid]},{author:'agent'});
+  const ctx={conversationId:entry.run.conversation_id,runId:entry.run.id,root,signal:entry.controller.signal,roster,emit(){},settings:{maxTokens:1024}};
+  const speaker={bot:stale,handoffs:0,endpoint:{id:'test'},model:'fixture'};
+  const callback=createHandoffCallback({ctx,cfg:{},speaker,guard:{},budget:{},ledger:{},identity(){}},{messages:[],toolCallCount:1,storedId:'m'});
+  assert.ok(james&&added);assert.ok(!stale.teammates.includes(jid));
+  const rejected=callback(jid,'Series bot').catch(error=>error);
+  let ask;for(let i=0;i<200&&!ask;i++){ask=pendingApprovals(ctx.conversationId)[0];if(!ask)await new Promise(resolve=>setTimeout(resolve,10));}
+  assert.ok(ask,'the handoff reached the confirmation card instead of being refused');
+  assert.equal(ask.tool,'handoff_to_bot');
+  saveBot({...getBot(),teammates:getBot().teammates.filter(id=>id!==jid)},{author:'agent'});
+  await assert.rejects(callback(jid,'Again'),/not an allowed teammate/);
+  stopRun(entry.run.id);await rejected;
 });
 
 test('Continue keeps its task budget and new requests stay in the approved recipient chat',async()=>{
