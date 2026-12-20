@@ -1098,20 +1098,28 @@ Point the app at whatever you have:
   GPU memory is free before each start and starts the model with as much room for a question as
   that memory allows. NVIDIA Nemotron 3.5 Decision 8B takes about 17.7 GiB with room for a
   question of 32,768 tokens, 10.6 GiB with 16,384 and 7.5 GiB with 8,192 (its file is 4.8 GiB;
-  measured on one computer, 20 December 2026). On a free GPU it runs with the largest, as it
-  always did; beside a large chat model with a smaller one; and when there is no room for the
-  smallest, Relay starts nothing by itself and the model's row says how much is missing; **Run**
-  starts it all the same, with the smallest, and it then takes the computer's memory where the
-  GPU's is short. A question is
-  the task's evidence and one thing asked about it. One that is larger than the room the model
-  runs with is not sent to it: it goes to TypeSafe if its key is set, and has no answer
-  without one. That is mostly the final review of a long task; the checks before and during
-  the work fit the smallest. A model that was started with less room keeps it until it is
-  stopped, also after the chat model is unloaded: press **Stop** and **Run** to give it more.
-  For another decision model Relay counts the file and about 1 GiB, a low guess, and starts it
-  with the largest room or not at all. Where the GPU's memory is short, Windows lets a model
+  measured on one computer, 20 December 2026). With about 17.7 GiB of GPU memory free it runs with the
+  largest, as it always did. With less it runs with a smaller one: beside a large chat model,
+  and also alone on a GPU of 12 or 16 GiB, where 3.3.0 started it with the largest. When there
+  is no room for the smallest, as on a GPU of 8 GiB with a desktop on it, Relay starts nothing
+  by itself and the model's row says how much is missing; **Run** starts it all the same, with
+  the smallest, and it then takes the computer's memory where the GPU's is short. That is for
+  the one start: after ten minutes without a question, and when Relay is started again, the
+  model stays stopped there until you press **Run** again. A question
+  is the task's evidence and one thing asked about it. One that is larger than the room the
+  model runs with is not sent to it: it goes to TypeSafe if its key is set, and has no answer
+  without one. With the largest room every question is sent. With 16,384 or 8,192 tokens most
+  final reviews of real tasks are larger than the room, since a review is shown up to 48 kB of
+  what the task's tools returned, so they are not answered on this computer. The checks before
+  and during the work fit the smallest, except the routing question of a team of eleven or
+  more. A model that was started with less room keeps it until it is stopped, also after the
+  chat model is unloaded: press **Stop** and **Run** to give it more, or leave it ten minutes
+  without a question it can take.
+  For another decision model Relay counts the file and about 1 GiB, a low guess, and knows only
+  the largest room for it: where that does not fit, Relay starts nothing by itself and **Run**
+  starts it with the largest. Where the GPU's memory is short, Windows lets a model
   use the computer's memory in its place: the model then starts, but it takes memory the rest
-  of the computer needs, and one such start left the computer without a response for half a
+  of the computer needs, and one such start left Relay without a response for half a
   minute. Relay no longer starts it that way by itself. A start that runs out of memory after all says
   **The GPU ran out of memory**. Unload the chat model or close another program that uses the
   GPU, then press **Run**. After a start that failed, Relay does not try

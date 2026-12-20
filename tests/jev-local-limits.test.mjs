@@ -13,6 +13,7 @@ import { inspectExternalContent } from "../lib/review/jevAssistance.ts";
 import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLargestQuestion, localJevLimit, localJevTokens, localReadingSpeed, noteLocalReading }
   from "../lib/review/jevLocalLimit.ts";
 import { reviewDeadline } from "../lib/agent/runLoopState.ts";
+import { delegatorsRemainingMs } from "../lib/agent/runs.ts";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const LOCAL = "http://127.0.0.1:8091/v1", TYPESAFE = "https://typesafe.example/v1", KEY = "typesafe-key-of-the-fixture";
@@ -217,14 +218,35 @@ test("a review by the decision model is waited for by its size: 30 s for a small
   assert.match(review.detail, /^Jev's service on this computer timed out after 90 seconds/);
 });
 
-test("the caller's own time bounds the wait, and a question with none left is not handed on", async () => {
-  const { sent } = setup();
-  const question = { calm: noul("Is the text calm?") }, started = Date.now();
-  const answers = await judgeStart({ purpose: "external_content", request: "Check this.", state: { text: "s".repeat(3000) }, questions: question,
-    until: Date.now() + 300 });
-  assert.equal(answers, null);
-  assert.ok(Date.now() - started < 1500, "not the 2.5 s of the question, nor a second wait for TypeSafe");
-  assert.deepEqual(sent.map(request => request.to), ["local"]);
+/**
+ * The clock of the test, held still from now on and moved only by `pass`: what a caller has left is read from it
+ * (askTypeSafe), so a case says how much time went by instead of hoping the machine was quick. Made after setup:
+ * the fixture's folders are swept by the real clock.
+ */
+function heldClock(t) {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  return { pass: ms => t.mock.timers.setTime(Date.now() + ms) };
+}
+
+test("the caller's own time bounds the wait, and with less than half a second left nobody is asked", async t => {
+  const question = { calm: noul("Is the text calm?") }, ask = until => judgeStart({ purpose: "external_content", request: "Check this.",
+    state: { text: "s".repeat(3000) }, questions: question, until });
+  let clock;
+  // The decision model reads for a second of the caller's 1.2 s and then gives no answer.
+  const { sent } = setup({ local: init => { clock.pass(1000); return never(init); } });
+  clock = heldClock(t);
+  const asked = shortDeadlines(t);
+  assert.equal(await ask(Date.now() + 1200), null);
+  assert.deepEqual(asked, [1200], "the question's 2.5 s, cut to what the caller had left");
+  assert.deepEqual(sent.map(request => request.to), ["local"], "with 200 ms left TypeSafe is not asked for an answer nobody waits for");
+  // With time left after it, TypeSafe is asked, for no longer than what is left.
+  sent.length = 0; asked.length = 0;
+  assert.notEqual(await ask(Date.now() + 2000), null);
+  assert.deepEqual([sent.map(request => request.to), asked], [["local", "typesafe"], [2000, 1000]]);
+  // And a caller with less than half a second is not answered by anybody: no request, no round of the task.
+  sent.length = 0;
+  assert.equal(await ask(Date.now() + 499), null);
+  assert.deepEqual(sent, []);
 });
 
 test("a request's largest question is its state and that one question: what has to fit the server's context", () => {
@@ -237,29 +259,58 @@ test("a request's largest question is its state and that one question: what has 
 
 // ---- A review inside its run's time (reviewDeadline in lib/agent/runLoopState.ts) ----
 
-test("a review is waited for no longer than its run has: it is unavailable in time, and nobody is asked with no time left", async () => {
-  const { temp, sent } = setup();
+test("a review is waited for no longer than its run has: it is unavailable in time, and nobody is asked with no time left", async t => {
+  let clock;
+  // The decision model reads for 9.8 of the run's 10 s and gives no answer.
+  const { temp, sent } = setup({ local: init => { clock.pass(9800); return never(init); } });
   const { conv, entry } = buildReviewScenario({ db, beginRun }, { id: "until", request: "Say hello.", tools: [], answer: "Hello." }, temp.path);
   cleanups.push(() => { db.finishRun(entry.run.id, "stopped"); entry.dispose(); });
-  const started = Date.now();
-  // The decision model reads and reads, and the run has 300 ms: the wait ends with the run's time, not after 30 s.
-  const late = await reviewAnswer(conv.id, entry.run.id, "Hello.", undefined, undefined, Date.now() + 300);
+  clock = heldClock(t);
+  const asked = shortDeadlines(t);
+  const late = await reviewAnswer(conv.id, entry.run.id, "Hello.", undefined, undefined, Date.now() + 10_000);
   assert.equal(late.status, "unavailable");
-  assert.match(late.detail, /^Jev's service on this computer timed out after 0\.\d+ seconds \(1 attempt\)/);
-  assert.ok(Date.now() - started < 1500, `${Date.now() - started} ms`);
-  assert.deepEqual(sent.map(request => request.to), ["local"], "TypeSafe was not asked either: there was no time left for its answer");
-  // With no time at all nothing is sent, to either.
-  sent.length = 0;
-  const none = await reviewAnswer(conv.id, entry.run.id, "Hello again.", undefined, undefined, Date.now() - 1);
-  assert.equal(none.status, "unavailable");
-  assert.equal(none.detail, "Jev's service on this computer was not asked: the run had no time left for its answer.");
-  assert.deepEqual(sent, []);
+  assert.match(late.detail, /^Jev's service on this computer timed out after 10 seconds \(1 attempt\)/);
+  assert.deepEqual(asked, [10_000], "the review's 30 s, cut to what the run had left");
+  assert.deepEqual(sent.map(request => request.to), ["local"], "TypeSafe was not asked either: 200 ms were left for its answer");
+  // With less than half a second, or none, nothing is sent to either.
+  for (const left of [499, -1]) {
+    sent.length = 0;
+    const none = await reviewAnswer(conv.id, entry.run.id, `Hello again, ${left}.`, undefined, undefined, Date.now() + left);
+    assert.equal(none.status, "unavailable");
+    assert.equal(none.detail, "Jev's service on this computer was not asked: the run had no time left for its answer.");
+    assert.deepEqual(sent, [], String(left));
+  }
 });
 
-test("the review's time ends three seconds before the run's, and a run without a limit names none", () => {
-  const now = Date.now(), at = remaining => reviewDeadline({ remainingMs: () => remaining });
-  assert.ok(Math.abs(at(20_000) - (now + 17_000)) < 200);
-  assert.ok(Math.abs(at(1000) - now) < 200, "a run in its last three seconds has no time for a review");
+test("the review's time ends three seconds before the run's, and a run without a limit names none", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const now = Date.now(), at = (remaining, above) => reviewDeadline({ remainingMs: () => remaining }, above);
+  assert.equal(at(20_000), now + 17_000);
+  assert.equal(at(1000), now, "a run in its last three seconds has no time for a review");
   assert.equal(at(Infinity), undefined);
   assert.equal(reviewDeadline({}), undefined);
+  // A teammate's run ends with the run that delegated it: the earlier of the two limits counts.
+  assert.equal(at(600_000, 50_000), now + 47_000);
+  assert.equal(at(Infinity, 50_000), now + 47_000);
+  assert.equal(at(20_000, Infinity), now + 17_000);
+});
+
+test("a teammate's run is told the time of the runs above it, the least of them", () => {
+  const { temp } = setup();
+  const begin = (seconds, parentRunId) => {
+    const entry = beginRun(db.createConversation("Above and below").id, temp.path, "test", "test-model", seconds, parentRunId ? { parentRunId } : {});
+    cleanups.push(() => { db.finishRun(entry.run.id, "stopped"); entry.dispose(); });
+    if (parentRunId) db.db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parentRunId, "A part of the task");
+    return entry;
+  };
+  const owner = begin(40), teammate = begin(60, owner.run.id), reader = begin(60, teammate.run.id);
+  assert.equal(delegatorsRemainingMs(owner.run.id), Infinity, "nobody delegated the owner's run");
+  for (const below of [teammate, reader]) {
+    const above = delegatorsRemainingMs(below.run.id);
+    assert.ok(above > 38_000 && above <= 40_000, `${above}: the owner's 40 s, not the run's own 60`);
+  }
+  // A run above that has ended, or is not of this process, bounds nothing.
+  db.finishRun(owner.run.id, "completed"); owner.dispose();
+  const left = delegatorsRemainingMs(reader.run.id);
+  assert.ok(left > 58_000 && left <= 60_000, String(left));
 });

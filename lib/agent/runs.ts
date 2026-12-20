@@ -72,6 +72,19 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   return entry;
 }
 
+/**
+ * The time left to the runs that delegated `id`, the least of them; Infinity when none of them has a limit or is of
+ * this process. A teammate's run has a limit of its own, counted from its own beginning, and is ended before that
+ * by the limit of the run above it (lib/team/delegation.ts).
+ */
+export function delegatorsRemainingMs(id: string): number {
+  let least = Infinity;
+  for (let above = delegatedParentRun(id), depth = 0; above && depth < 8; above = delegatedParentRun(above), depth++) {
+    least = Math.min(least, active().get(above)?.remainingMs() ?? Infinity);
+  }
+  return least;
+}
+
 /** A session grant still requires a live attempt in this process and chat. */
 export function activeRunSignal(id: string | undefined, conversationId: string): AbortSignal {
   const entry = id ? active().get(id) : undefined;

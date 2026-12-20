@@ -29,6 +29,11 @@
  * This module imports nothing, like lib/review/jevService.ts, and keeps the readings in this process only.
  */
 const BYTES_A_TOKEN = 3.2, STATED_READING = 1200, MARGIN = 1.25, READINGS_KEPT = 4, SMALLEST_READING = 500;
+/**
+ * The context and batch the app's own decision model is started with where the GPU has room: the largest question it
+ * takes, the state and one question. A server that runs with it is sent every request, as it always was.
+ */
+export const LOCAL_WHOLE_CONTEXT = 32768;
 /** The longest wait for the decision model on this computer: for a question before or during the work, and for a review. */
 export const LOCAL_START_CEILING_MS = 6000, LOCAL_REVIEW_CEILING_MS = 90_000;
 

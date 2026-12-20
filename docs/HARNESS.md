@@ -757,10 +757,15 @@ ready inside that wait the three waits add up to 11 s and 150 s. In 3.3.0 each o
 and 90 s.
 
 Two things bound these waits. A caller that keeps time for the run's own answer passes that time (`until`), and
-nothing is waited for or handed on past it. And a final review is waited for no longer than its run has: its `until`
-is three seconds before the run's time limit (`reviewDeadline` in `lib/agent/runLoopState.ts`), after which it is
-"Jev: unavailable" and the run completes. Without that a review still waited for at the limit was stopped by it and
-the run ended `budget_exhausted` with its answer written, which in 3.3.0 took a review asked in the run's last 30 s.
+nothing is waited for or handed on past it; with less than half a second of it left nobody is asked, the service or
+TypeSafe after it, because such a request spends a round of the task for an answer nobody waits for. And a final
+review is waited for no longer than its run has: its `until` is three seconds before the run's time limit
+(`reviewDeadline` in `lib/agent/runLoopState.ts`), after which it is "Jev: unavailable" and the run completes. For
+a teammate's run it is the earliest limit among its own and those of the runs that delegated it
+(`delegatorsRemainingMs`), since the run above ends it. Without that a review still waited for at the limit was
+stopped by it and the run ended `budget_exhausted` with its answer written, which in 3.3.0 took a review asked in
+the run's last 30 s. The price is those three seconds: a review whose answer would have come in them is given up,
+and one that would be asked in them is not asked, where 3.3.0 asked and TypeSafe usually answered.
 
 Before a run writes anything several questions follow one another: the routing question before the run begins, then
 the request brief (a short first message of a new chat), the skill shortlist and its recheck, with the checkable-
@@ -778,15 +783,25 @@ key their content, a masked excerpt of at most 4,000 bytes of a page or a file, 
 about it, as one prompt in one batch, so the context it is started with is the largest question it takes. The app
 starts it with the largest context the GPU's free memory has room for: 32,768 tokens, else 16,384, else 8,192
 (`roomFor` in `lib/review/jevLocalServer.ts`; Nemotron 3.5 Decision 8B was measured to take 17.7, 10.6 and 7.5 GiB
-with them). A request whose largest question is estimated above the running server's context
-(`localJevLargestQuestion`, at 3.2 bytes a token) is not sent to it: it is a question the local service did not
-answer, so TypeSafe is asked when its key is set, and without one a start question has no answer and a review is
-"Jev: unavailable" with the two sizes in its detail. The state of a question before or during the work is at most
-8,000 bytes, which fits the smallest context; a final review's state can reach 96,000 bytes, which fits only the
-largest. A server that the user runs at an address of their own is asked every question, as before. Where there is
+with them). A server that runs with 32,768 tokens is sent every request, as it always was. To one that runs with
+less, a request whose largest question is estimated above its context (`localJevLargestQuestion`, at 3.2 bytes a
+token) is not sent: it is a question the local service did not answer, so TypeSafe is asked when its key is set, and
+without one a start question has no answer and a review is "Jev: unavailable" with the two sizes in its detail. Such
+a request is no use of the server either, so it does not keep it from its idle stop, after which the next question
+starts the model by the memory that is free then. What has to fit is the state and the question together: 26,214
+bytes with 8,192 tokens and 52,428 with 16,384. The state of a question before or during the work is at most 8,000
+bytes and its question is small, with one exception: the routing question carries a criterion or two for every
+teammate and is above the smallest context from eleven candidates. A final review's state is the evidence, up to
+48,000 bytes of what the run's tools returned, with the request, the answer and the context; for a real run that is
+above 16,384 tokens more often than not, and it can reach 96,000 bytes, which fits only the largest. So with a
+smaller context the decision model answers the checks and few reviews. The review's evidence is not cut to the
+context: that would change what the review is shown. A server that the user runs at an address of their own is asked every question, as before. Where there is
 no room for the smallest context, a start that a question or the app itself began spawns nothing, and Run starts
-the model with the smallest all the same. While the app's own model is not running, a review's detail and the log
-line of a fallback say so and give the start's reason. Jev's accuracy on its labelled set, 28 of 30, was measured
+the model all the same, with the smallest context its type is known to run with. That is for the one start: after
+the idle stop or the app's next start the model stays stopped there until Run is pressed again. While the app's own
+model is installed and not running, a review's detail and the log line of a fallback say so and give the start's
+reason, with the paths of this computer taken out of it; with no decision model installed they say that the local
+service is not set. Jev's accuracy on its labelled set, 28 of 30, was measured
 with 32,768 tokens; its answers with a smaller context were not compared.
 
 **What the task's own work leaves the decision model.** A run's optional learning step (`startRunLearning` in

@@ -15,7 +15,8 @@ import { closeDb, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { decisionServerState, startDecisionServer, stopDecisionServer } from "../lib/review/jevLocalServer.ts";
 import { managedJevAddress, managedJevContext } from "../lib/review/jevManaged.ts";
-import { reviewAnswer } from "../lib/review/typesafe.ts";
+import { judgeStart, reviewAnswer } from "../lib/review/typesafe.ts";
+import { localJevLargestQuestion } from "../lib/review/jevLocalLimit.ts";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { ggufModel } from "./ggufFixture.mjs";
 import { llamaOnly } from "./llamaRuntime.mjs";
@@ -40,12 +41,12 @@ afterEach(async () => {
 /**
  * One decision model of a few hundred bytes and of the decision type `type`, and an engine with the record `backend`
  * (none: an engine the user placed). A type whose memory was not measured needs the file and the runtime's allowance,
- * 1.0 GiB here; Nemotron needs what it was measured to take beside its file with each context: 12.9, 5.8 and 2.7 GiB.
+ * 1.0 GiB here; Nemotron needs what it was measured to take beside its file with each context: 12.9, 5.9 and 2.7 GiB.
  * `h.gpu` is what nvidia-smi answers, one line for each GPU as "name, total MiB, free MiB", or null when it cannot
  * be run; `h.smi` counts how often it was asked. A child keeps the `context` it was spawned with. `h.asked` lists
  * the questions that reached the server or, when `h.typeSafe` answers, TypeSafe.
  */
-function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type = "fixture-decision" } = {}) {
+function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type = "fixture-decision", installed = true } = {}) {
   temp = tempWorkspace();
   for (const key of Object.keys(process.env)) if (/^(LLM_|LLAMA_|SPARK_|JEV_)/.test(key)) delete process.env[key];
   useProvider("https://cloud.example/v1");
@@ -58,8 +59,9 @@ function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type 
   delete process.env.TYPESAFE_API_KEY;
   setSetting("harness.settings", JSON.stringify({ typeSafeEnabled: true, jevService: "local", jevLocalUrl: "" }));
   const folder = join(process.env.SPARK_AGENT_HOME, "models"); mkdirSync(folder, { recursive: true });
-  const file = join(folder, "decision-1.gguf"); writeFileSync(file, ggufModel(decision(type)));
-  const h = { file, gpu, smi: 0, children: [], asked: [] };
+  const file = join(folder, "decision-1.gguf");
+  if (installed) writeFileSync(file, ggufModel(decision(type)));
+  const h = { file, gpu, smi: 0, children: [], asked: [], bodies: [] };
   mock.method(process, "kill", (pid, signal) => {
     const child = h.children.find(item => item.pid === pid);
     assert.ok(child, `Refusing to address a real process (${pid}).`);
@@ -74,6 +76,7 @@ function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type 
     assert.deepEqual([flag("-b"), flag("-ub")], [flag("-c"), flag("-c")], "the batch is the context: the model reads a question in one batch");
     Object.assign(child, { pid: 920000 + h.children.length, alive: true, model: flag("--alias"), port: Number(flag("--port")), context: Number(flag("-c")) });
     h.children.push(child);
+    h.onSpawn?.(child);
     return child;
   });
   mock.method(childProcess, "execFile", (program, args, _options, done) => {
@@ -85,9 +88,11 @@ function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type 
   syncBuiltinESMExports();
   mock.method(globalThis, "fetch", async (url, init) => {
     const child = h.children.findLast(item => item.alive);
-    if (child && String(url) === `http://127.0.0.1:${child.port}/health`) return Response.json({ status: "ok" });
+    if (child && String(url) === `http://127.0.0.1:${child.port}/health`) {
+      return h.loading ? Response.json({ error: { message: "Loading model" } }, { status: 503 }) : Response.json({ status: "ok" });
+    }
     if (child && String(url) === `http://127.0.0.1:${child.port}/v1/systemone`) {
-      const body = JSON.parse(init.body); h.asked.push("decision model");
+      const body = JSON.parse(init.body); h.asked.push("decision model"); h.bodies.push(body);
       return Response.json({ ...jevAnswers(body, {}, child.model), usage: { input_tokens: 400, output_tokens: 0 } });
     }
     if (h.typeSafe && String(url).startsWith("https://typesafe.example/")) { h.asked.push("TypeSafe"); return Response.json(jevAnswers(JSON.parse(init.body), {}, "jev-1.13.0")); }
@@ -98,7 +103,7 @@ function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type 
 }
 const SERVES = /^http:\/\/127\.0\.0\.1:\d+\/v1$/;
 /** What a start that found no room says after the two sizes. */
-const OR_RUN = "Unload the chat model or close another program that uses the GPU. Run starts it all the same, with the smallest room for a question, "
+const OR_RUN = "Unload the chat model or close another program that uses the GPU. Run starts it all the same, "
   + "and it then takes the computer's memory where the GPU's is short.";
 
 test("the model is started by the GPU's memory: a start nobody pressed Run for spawns nothing where it is short, and with room it runs", llamaOnly, async () => {
@@ -174,7 +179,8 @@ test("only the app's own engine for NVIDIA is asked about: another engine's memo
 });
 
 test("Nemotron 3.5 Decision is started with the largest context the GPU's free memory has room for: 32,768, 16,384 or 8,192 tokens", llamaOnly, async () => {
-  // The owner's GPU on 2026-12-20: 72 GiB, of which the desktop took 3.7 and a 95B chat model's files 53.8.
+  // The fixture's file is a few hundred bytes, so these readings stand for the memory beside the file alone. With the
+  // real file of 4.84 GiB the owner's 14.5 GiB beside a 95B chat model give 16,384 tokens, not the 32,768 of this case.
   const h = setup({ type: NEMOTRON, gpu: "NVIDIA RTX Spark N1X, 73728, 14848" });
   const startedWith = async (gpu, context) => {
     h.gpu = gpu;
@@ -184,12 +190,25 @@ test("Nemotron 3.5 Decision is started with the largest context the GPU's free m
     assert.deepEqual([decisionServerState().context, managedJevContext()], [null, null], "no server, no context");
   };
   await startedWith("NVIDIA RTX Spark N1X, 73728, 14848", 32768);
-  // Until this commit the model was refused here: the whole context takes 12.9 GiB beside the file, and 11 are free.
+  // Until 1a31315a the model was refused here: the whole context takes 12.9 GiB beside the file, and 11 are free.
   await startedWith("NVIDIA RTX Spark N1X, 73728, 11264", 16384);
   await startedWith("NVIDIA RTX Spark N1X, 73728, 4096", 8192);
   h.gpu = "NVIDIA RTX Spark N1X, 73728, 2048";
   await assert.rejects(startDecisionServer(), /was not started: it needs at least 2\.7 GiB of GPU memory and 2\.0 GiB is free\. Unload the chat model/);
   assert.equal(h.children.length, 3, "nothing was spawned for a start nobody pressed Run for, with no room for the smallest context");
+});
+
+test("the three figures are held to a MiB: 12.9, 5.9 and 2.7 GiB beside the file, each just under and just over", llamaOnly, async () => {
+  const h = setup({ type: NEMOTRON });
+  // In MiB: 12.9 GiB are 13,209.6, 5.9 GiB are 6,041.6 and 2.7 GiB are 2,764.8.
+  for (const [free, context] of [[13_210, 32768], [13_209, 16384], [6042, 16384], [6041, 8192], [2765, 8192]]) {
+    h.gpu = `Fixture RTX, 73728, ${free}`;
+    assert.match(await startDecisionServer(h.file), SERVES);
+    assert.equal(h.children.at(-1).context, context, `${free} MiB free`);
+    await stopDecisionServer();
+  }
+  h.gpu = "Fixture RTX, 73728, 2764";
+  await assert.rejects(startDecisionServer(), /needs at least 2\.7 GiB of GPU memory and 2\.7 GiB is free/, "2,764 MiB is under 2.7 GiB by a MiB");
 });
 
 /** A finished answer whose run has `results` command results of 1 kB each, ready for its review. */
@@ -211,8 +230,11 @@ test("a request with a question larger than the context the server runs with is 
   assert.equal(h.children[0].context, 8192); assert.deepEqual(h.asked, ["decision model"]);
   // Forty results make a state of some 45 kB, about 15,000 tokens with one question: more than the server takes.
   h.asked.length = 0;
+  const used = globalThis.sparkDecisionServer.used;
+  await new Promise(resolve => setTimeout(resolve, 15));
   const large = await answerToReview(h, "does-not-fit", 40);
   assert.deepEqual(h.asked, ["TypeSafe"], "the question was not sent to a server that would have refused it");
+  assert.equal(globalThis.sparkDecisionServer.used, used, "and it was no use of the server: it does not keep it from its idle stop");
   assert.equal(large.model, "jev-1.13.0", large.detail);
   assert.match(large.advisory, /service on this computer did not answer, so TypeSafe reviewed this answer/);
   // Without a TypeSafe key nobody is asked, and the review says why.
@@ -222,4 +244,53 @@ test("a request with a question larger than the context the server runs with is 
   assert.equal(unanswered.status, "unavailable");
   assert.match(unanswered.detail, /^Jev's service on this computer runs with room for 8,192 tokens in one question, and this request has one of about 1\d,\d{3}\. It was not sent\.$/);
   assert.equal(h.children.length, 1, "the server went on serving: it was neither restarted nor asked");
+});
+
+/** One question of Jev's before the work, whose own text is padded by `padding` bytes. */
+const padded = padding => judgeStart({ purpose: "start_task_route", request: "Which team should take this?",
+  questions: { route: { type: "noul", instructions: `Is this a billing question? ${"x".repeat(padding)}`, criteria: { true: "Yes.", false: "No." } } } });
+
+test("the room is held to a token, and a question before the work that is larger is refused like a review", llamaOnly, async () => {
+  const h = setup({ type: NEMOTRON, gpu: "NVIDIA RTX Spark N1X, 73728, 4096" });
+  assert.notEqual(await padded(0), null);
+  assert.equal(h.children[0].context, 8192);
+  // What the server was sent says how large the request is without padding: every byte of padding is one byte more.
+  const sent = h.bodies[0], bytes = Buffer.byteLength(JSON.stringify(sent.state)) + Buffer.byteLength(JSON.stringify(sent.questions.route));
+  const exactly = 8192 * 3.2 - bytes;
+  h.asked.length = 0; h.bodies.length = 0;
+  assert.notEqual(await padded(Math.floor(exactly)), null, "a question of exactly 8,192 tokens is sent");
+  assert.equal(localJevLargestQuestion(h.bodies[0]), 8192);
+  assert.equal(await padded(Math.floor(exactly) + 1), null, "one byte more is 8,193 tokens by the estimate, and is not");
+  assert.deepEqual(h.asked, ["decision model"], "the second was never sent");
+});
+
+test("a server that runs with the whole context is sent everything, as it always was: it answers for itself what is too large", llamaOnly, async () => {
+  const h = setup({ type: NEMOTRON });
+  // 110 kB in one question: more than 32,768 tokens by the estimate of 3.2 bytes a token.
+  assert.notEqual(await padded(110_000), null);
+  assert.equal(h.children[0].context, 32768);
+  assert.ok(localJevLargestQuestion(h.bodies[0]) > 32768);
+  assert.deepEqual(h.asked, ["decision model"]);
+});
+
+test("no decision model is installed: the service is not set, and a review says that, not that a model is not running", llamaOnly, async () => {
+  const h = setup({ installed: false });
+  const review = await answerToReview(h, "nothing-installed", 2);
+  assert.equal(review.status, "unavailable");
+  assert.equal(review.detail, "Jev's local service is not set.");
+  assert.equal(h.children.length, 0);
+});
+
+test("a start's reason reaches a review's detail without the paths of this computer; the model's row keeps them", llamaOnly, async () => {
+  const h = setup();
+  // The server is still loading its model when it ends.
+  h.loading = true;
+  const place = "C:\\Users\\somebody\\AppData\\Roaming\\spark-chat\\agent\\models\\decision-1.gguf";
+  h.onSpawn = child => setTimeout(() => { child.stderr.emit("data", `llama_model_load: failed to open ${place}: unsupported file\n`); child.alive = false; child.emit("exit", 1, null); }, 5);
+  await assert.rejects(startDecisionServer(h.file), /could not start the decision model/);
+  assert.ok(decisionServerState().error.includes(place), "the row, on this computer, says which file");
+  const review = await answerToReview(h, "path-in-reason", 2);
+  assert.equal(review.status, "unavailable");
+  assert.match(review.detail, /^Jev's service on this computer is not running\. llama-server could not start the decision model \(llama_model_load: failed to open a file of this computer: unsupported file\)/);
+  assert.ok(!review.detail.includes("somebody"), review.detail);
 });

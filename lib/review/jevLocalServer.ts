@@ -9,6 +9,7 @@ import { runtimeOverhead } from "../models/modelFit";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { log } from "../platform/log";
 import { registerManagedJev } from "./jevManaged";
+import { LOCAL_WHOLE_CONTEXT } from "./jevLocalLimit";
 
 /**
  * The decision model the app runs itself for Jev (the owner's word of 2026-12-18: "Myslel jsem ze v local models nam
@@ -83,12 +84,14 @@ import { registerManagedJev } from "./jevManaged";
  *   room for the smallest, a start that a question or the app began spawns nothing and says how much is missing, and
  *   Run starts the model with the smallest all the same. The context is the largest
  *   question the server takes, the state and one question: a request with a larger one is not sent to it
- *   (lib/review/typesafe.ts) and is one the local service did not answer. A type that was not measured is started
- *   with the whole context or not at all, on a low guess. A start that passes may still end for memory; a server that
+ *   (lib/review/typesafe.ts) and is one the local service did not answer. A type that was not measured has one
+ *   context, the whole one, and a low guess of what it takes. A start that passes may still end for memory; a server that
  *   ended that way says so, in the words of the driver's error and not of the place where ggml gave up (lastWords).
  *
  * Not done here: a server that was started with a smaller context keeps it when memory comes free, until it is
- * stopped; the chat model's Load keeps no memory free for the decision model; nothing remembers across restarts which
+ * stopped, by Stop or by ten minutes without a question it takes; a start that ran out of memory is not tried with
+ * the next smaller context, so the start after it makes the same choice from the same free memory; the model's row
+ * does not show the context; the chat model's Load keeps no memory free for the decision model; nothing remembers across restarts which
  * of several decision models was last run; and a server that does not end when told to is told again by the next
  * Stop or Run, never ended by other means.
  */
@@ -96,7 +99,7 @@ import { registerManagedJev } from "./jevManaged";
  * The contexts a decision model is started with, largest first. The context is also the batch, and with it the
  * largest question the server takes: the model reads a question's whole prompt in one batch.
  */
-const CONTEXTS = [32768, 16384, 8192];
+const CONTEXTS = [LOCAL_WHOLE_CONTEXT, 16384, 8192];
 const flags = (context: number) => ["-ngl", "99", "-fa", "on", "-c", String(context), "-b", String(context), "-ub", String(context), "-np", "1"];
 /** How long a start may take, and how long the server stays without a question. */
 const loadMs = () => Number(process.env.JEV_LOCAL_LOAD_TIMEOUT_MS ?? 180_000), idleMs = () => Number(process.env.JEV_LOCAL_IDLE_MS ?? 600_000);
@@ -116,7 +119,7 @@ const CLOSING = "The decision model was not started, because the app is closing.
 const OUT_OF_MEMORY = "The GPU ran out of memory while the decision model was starting";
 const FREE_THE_GPU = "Unload the chat model or close another program that uses the GPU, then run the decision model again.";
 /** What a start that found no room says: Run is the user's own word and starts the model all the same (launch). */
-const OR_RUN = "Unload the chat model or close another program that uses the GPU. Run starts it all the same, with the smallest room for a question, "
+const OR_RUN = "Unload the chat model or close another program that uses the GPU. Run starts it all the same, "
   + "and it then takes the computer's memory where the GPU's is short.";
 /**
  * The first official llama.cpp build that knows a decision type, where that is known. The owner's own engine, b12987,
@@ -130,15 +133,22 @@ const NEEDS_BUILD: Record<string, number> = { "nvidia-nemotron-decision": 13335 
  * with 32,768 tokens it took 17.72 GiB, with 16,384 tokens 10.64 and with 8,192 tokens 7.53, which is 12.88, 5.80 and
  * 2.69 GiB beside the file. That part is asked for by the context and the batch and by the model's width, not by how
  * its weights are quantized. The server's own account of the smaller two: 4,662 MiB of weights each, a key/value
- * cache of 2,176 and 1,088 MiB, and a compute buffer of 3,968 and 1,856 MiB. The figures are rounded up to a tenth
- * of a GiB, so that a context which is chosen has room.
+ * cache of 2,176 and 1,088 MiB, and a compute buffer of 3,968 and 1,856 MiB. Each figure is one start on one
+ * computer. They are rounded up to the next tenth of a GiB, 5.80 to 5.9, so that a context which is chosen has a
+ * little room beyond what was measured: 20, 100 and 10 MiB.
  *
  * Why the app asks nvidia-smi and leaves it to no check of the engine's: at each of those starts llama.cpp's own
  * fit counted 100,815 MiB on this GPU, of which nvidia-smi reports 73,728, and 100,613 of them free, also while
  * another server held 18 GiB.
  */
 const BESIDE_THE_FILE: Record<string, Record<number, number>> = {
-  "nvidia-nemotron-decision": { 32768: 12.9 * 1024 ** 3, 16384: 5.8 * 1024 ** 3, 8192: 2.7 * 1024 ** 3 } };
+  "nvidia-nemotron-decision": { 32768: 12.9 * 1024 ** 3, 16384: 5.9 * 1024 ** 3, 8192: 2.7 * 1024 ** 3 } };
+/**
+ * A path of this computer in a start's reason: the engine that is missing, or a file llama-server named in its last
+ * words. The reason goes into a review's detail (managedJevWhy), which the chat's later requests carry to its model,
+ * and that model may be elsewhere. The model's row, on this computer, shows the reason whole.
+ */
+const LOCAL_PATH = /(?:[A-Za-z]:[\\/]|\/)(?:[^\s():"'<>|]+[\\/])+[^\s():"'<>|]*/g;
 /** The colour codes llama-server writes into its log lines. */
 const COLOUR = /\u001b\[[0-9;]*m/g;
 
@@ -324,9 +334,11 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * where the GPU's own memory is short, Windows lets a model take the computer's memory in its place. That is how the
  * model ran with the whole context beside a 95B chat model on 2026-12-20, whose files alone left it 14 GiB of the 18
  * it takes, and how one start there failed after 144 s with the app not responding for 37 s of them. Run is the
- * user's own word: it starts the model there with the smallest context (`least`), as 3.3.0 started it with the
- * whole one, so that a GPU which never has the room, one of 8 GiB with a desktop on it, still runs the model. Several
- * GPUs count together, because llama.cpp splits a model's layers across them.
+ * user's own word: it starts the model there with the smallest context its type is known to run with (`least`: the
+ * whole one for a type that was not measured), as 3.3.0 started it with the whole one, so that a GPU which never has
+ * the room, one of 8 GiB with a desktop on it, can run the model. That word is for the one start: after the idle stop
+ * or the app's next start nothing starts the model there until Run is pressed again. Several GPUs count together,
+ * because llama.cpp splits a model's layers across them.
  */
 function roomFor(model: LocalModel, gpus: Awaited<ReturnType<typeof gpuMemoryNow>>): { context: number } | { short: string; least: number } {
   const whole = CONTEXTS[0], measured = BESIDE_THE_FILE[model.decision ?? ""];
@@ -609,4 +621,4 @@ shared.__sparkChatStopDecisionModel = () => {
   return stopDecisionServer().catch(() => {});
 };
 registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor, context: () => running() ? state().context ?? null : null,
-  why: () => state().reason?.text ?? null });
+  why: () => state().reason?.text.replace(LOCAL_PATH, path => `a file of this computer${path.endsWith(".") ? "." : ""}`) ?? null });

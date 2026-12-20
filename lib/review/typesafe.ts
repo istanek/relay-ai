@@ -22,7 +22,8 @@ import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
 import { LOCAL_JEV, jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
 import { managedJevAddress, managedJevAvailable, managedJevContext, managedJevWhy } from "./jevManaged";
-import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLargestQuestion, localJevLimit, noteLocalReading } from "./jevLocalLimit";
+import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, LOCAL_WHOLE_CONTEXT, localJevLargestQuestion, localJevLimit, noteLocalReading }
+  from "./jevLocalLimit";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 type ChoiceQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> };
@@ -145,6 +146,12 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
  */
 const TYPESAFE_ASKED = "TypeSafe review";
 /**
+ * The least time for which anybody is asked. With less left to the caller neither the service nor TypeSafe after it
+ * is sent a request: it would spend a round of the task and send the masked request for an answer nobody waits for.
+ * TypeSafe's reviews of 2026-12-20 took 230 to 690 ms.
+ */
+const LEAST_WAIT_MS = 500;
+/**
  * `timeoutMs` is how long TypeSafe is waited for. A decision model on this computer is waited for by the size of the
  * question, from that long up to `localCeilingMs` (lib/review/jevLocalLimit.ts). `until` is when the caller stops
  * waiting whoever answers: the time a run keeps for its own answer.
@@ -172,28 +179,44 @@ async function askTypeSafe(request: Record<string, unknown>, options: AskOptions
   // A wait of `ms`, cut to what the caller has left.
   const left = (ms: number) => options.until === undefined ? ms : Math.min(ms, options.until - Date.now());
   const managed = saved.jevService === "local" && !saved.jevLocalUrl.trim();
-  const settings = managed ? { ...saved, jevLocalUrl: await managedJevAddress(Math.max(0, left(options.timeoutMs)), options.signal) } : saved;
+  // The room a request has to keep to: the context of the app's own server while that runs with less than the whole
+  // one, when the request's largest question is above it. A server with the whole context is sent everything, as it
+  // always was, and answers for itself what is too large for its model.
+  const largest = managed ? localJevLargestQuestion(request) : 0;
+  const tooSmall = () => { const room = managedJevContext(); return room !== null && room < LOCAL_WHOLE_CONTEXT && largest > room ? room : null; };
+  // A request the running server does not take does not ask for its address either. That counts as a use of the
+  // server (lib/review/jevLocalServer.ts), and one with a small context was kept from its idle stop by the very
+  // reviews it did not answer. After that stop the next question starts the model by the memory that is free then.
+  const refused = managed ? tooSmall() : null;
+  // Nor does a question whose caller has no time left: asking for the address may begin a start of the model.
+  const inTime = left(LEAST_WAIT_MS) >= LEAST_WAIT_MS;
+  const settings = managed && refused === null && inTime
+    ? { ...saved, jevLocalUrl: await managedJevAddress(Math.max(0, left(options.timeoutMs)), options.signal) } : saved;
   const local = settings.jevService === "local", started = performance.now();
   try {
-    // The app's own decision model that gave no address is set and is not running: the start's own reason says why.
-    // Until 2026-12-20 this read "Jev's local service is not set.", for minutes at a time while the model had no room.
-    if (managed && !settings.jevLocalUrl) {
-      throw new Error(`${LOCAL_JEV} is not running. ${managedJevWhy() ?? "The decision model was not ready in time for this question."}`);
-    }
-    // A caller whose time is over gets no request that would be given up as it is sent.
-    if (left(1) < 1) throw new Error(`${local ? LOCAL_JEV : TYPESAFE_ASKED} was not asked: the run had no time left for its answer.`);
-    const room = managed && settings.jevLocalUrl ? managedJevContext() : null, largest = room ? localJevLargestQuestion(request) : 0;
-    if (room && largest > room) {
+    // Looked at once more behind the address: this question may have started the server, with less room than it needs.
+    const room = refused ?? (managed && settings.jevLocalUrl ? tooSmall() : null);
+    if (room !== null) {
       const tokens = (count: number) => count.toLocaleString("en-US");
       throw new Error(`${LOCAL_JEV} runs with room for ${tokens(room)} tokens in one question, and this request has one of about `
         + `${tokens(largest)}. It was not sent.`);
+    }
+    // A caller whose time is over, or all but over, gets no request that would be given up as it is sent.
+    if (left(LEAST_WAIT_MS) < LEAST_WAIT_MS) {
+      throw new Error(`${local ? LOCAL_JEV : TYPESAFE_ASKED} was not asked: the run had no time left for its answer.`);
+    }
+    // The app's own decision model that gave no address is installed and is not running: the start's own reason says
+    // why. Until 2026-12-20 this read "Jev's local service is not set.", for minutes at a time while the model had no
+    // room. With no decision model installed the service is indeed not set, and jevRequestTarget says so below.
+    if (managed && !settings.jevLocalUrl && managedJevAvailable()) {
+      throw new Error(`${LOCAL_JEV} is not running. ${managedJevWhy() ?? "The decision model was not ready in time for this question."}`);
     }
     const limit = local ? localJevLimit(request, options.timeoutMs, options.localCeilingMs) : options.timeoutMs;
     const data = await sendJev(jevRequestTarget(settings), request, { ...options, timeoutMs: Math.max(1, left(limit)) }, local ? LOCAL_JEV : TYPESAFE_ASKED);
     if (local) noteLocalReading(data?.usage?.input_tokens, performance.now() - started);
     return data;
   } catch (error) {
-    const typeSafe = options.signal?.aborted || isTaskBudgetError(error) || left(1) < 1 ? null : typeSafeFallback(settings);
+    const typeSafe = options.signal?.aborted || isTaskBudgetError(error) || left(LEAST_WAIT_MS) < LEAST_WAIT_MS ? null : typeSafeFallback(settings);
     if (!typeSafe) throw error;
     const reason = scrub(options.redactText(error instanceof Error ? error.message : String(error)));
     log("warn", "jev.local_fallback", { runId: options.runId, purpose: options.purpose, reason });

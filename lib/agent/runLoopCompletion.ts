@@ -9,6 +9,7 @@ import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
 import { isPendingHandoffReply } from "../team/handoffContinuation";
 import { jevEnabled } from "../storage/harnessSettings";
 import { reviewAnswer } from "../review/typesafe";
+import { delegatorsRemainingMs } from "./runs";
 import { reviewAnswers, reviewReason, reviewRoute } from "../review/reviewPresentation";
 import { codingReviewApplicability, scheduledTaskApplicability, screenReviewApplicability } from "../review/reviewApplicability";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -371,7 +372,8 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
     try {
       const reviewStarted = performance.now();
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal,
-        previous ? { previousCandidate: previous.candidate, previousCandidateId: previous.candidateId } : undefined, reviewDeadline(ctx));
+        previous ? { previousCandidate: previous.candidate, previousCandidateId: previous.candidateId } : undefined,
+        reviewDeadline(ctx, ctx.runId ? delegatorsRemainingMs(ctx.runId) : Infinity));
       ctx.signal?.throwIfAborted();
       if (getRun(ctx.runId)?.cancel_requested) throw new DOMException("The run was stopped during review.", "AbortError");
       addTime(ledger.speed, "reviewMs", reviewStarted);

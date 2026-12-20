@@ -32,15 +32,17 @@ test("a run whose answer is written completes when Jev's review does not come be
   cleanups.push(() => jev.close());
   Object.assign(process.env, { SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
   const conversation = createConversation("Review at the limit", "spark");
-  // Five seconds for the whole run. TypeSafe's own limit for a review is thirty.
-  const entry = beginRun(conversation.id, temp.path, "test", "test-model", 5), started = Date.now();
+  // Six seconds for the whole run. TypeSafe's own limit for a review is thirty.
+  const entry = beginRun(conversation.id, temp.path, "test", "test-model", 6);
   addMessage(conversation.id, "user", "What do the notes say about the launch?", { runId: entry.run.id });
   const { run } = await executeRun(entry);
+  // That the run completed is the whole point: at its limit it would be budget_exhausted. How long this machine took
+  // is not asserted, and neither is which of the two happened: a review given up three seconds before the limit, or,
+  // on a machine so busy that the answer came inside those three seconds, a review that was not asked.
   assert.equal(run.status, "completed", run.error);
-  assert.ok(Date.now() - started < 4800, `the run ended inside its limit, after ${Date.now() - started} ms`);
   const review = JSON.parse(getJudgment(run.id).response);
   assert.equal(review.status, "unavailable");
-  assert.match(review.detail, /^TypeSafe review timed out after [\d.]+ seconds/);
+  assert.match(review.detail, /^TypeSafe review (?:timed out after [\d.]+ seconds|was not asked: the run had no time left)/);
   const row = listMessages(conversation.id).find(message => message.name === "review_answer");
   assert.notEqual(row.state, "stopped", "the review's row is a review that did not run, not one the limit stopped");
 });

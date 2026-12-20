@@ -86,10 +86,18 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
  * a decision model on this computer may be waited for 90 s and TypeSafe 30 s after it (lib/review/jevLocalLimit.ts),
  * while a run keeps at most 60 s for its end. A review that is not there by this time is "unavailable" and the run
  * completes.
+ *
+ * `above`: the time left to the runs that delegated this one (delegatorsRemainingMs in lib/agent/runs.ts). A
+ * teammate's run is ended by the limit of the run above it, whose clock began earlier, so the least of them counts.
+ *
+ * What the three seconds cost: a review whose answer would have come in the run's last three seconds is not waited
+ * for, and one that would be asked in them is not asked, where 3.3.0 asked and TypeSafe usually answered in under a
+ * second. That is the price of the run completing whatever the review does; what follows the review is a few
+ * writes, and the three seconds are for a process that is busy at that moment.
  */
-export function reviewDeadline(ctx: Pick<RunContext, "remainingMs">): number | undefined {
-  const remaining = ctx.remainingMs?.();
-  return remaining !== undefined && Number.isFinite(remaining) ? Date.now() + Math.max(0, remaining - 3000) : undefined;
+export function reviewDeadline(ctx: Pick<RunContext, "remainingMs">, above = Infinity): number | undefined {
+  const remaining = Math.min(ctx.remainingMs?.() ?? Infinity, above);
+  return Number.isFinite(remaining) ? Date.now() + Math.max(0, remaining - 3000) : undefined;
 }
 
 /** When a tool's wait for another chat's workspace gives up (lib/tools/toolOperations.ts): the run keeps its closing reserve. */
