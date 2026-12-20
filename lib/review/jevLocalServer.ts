@@ -88,6 +88,9 @@ const NOT_STOPPED = "The decision model did not stop in time. Press Stop again."
 const NOT_REPLACED = "The previous decision model server did not stop in time. A second one was not started; run the model again to retry.";
 /** What a start says after the app has begun to quit. */
 const CLOSING = "The decision model was not started, because the app is closing.";
+/** What a start says whose server ended because the GPU had no memory for it, and what to do about it. */
+const OUT_OF_MEMORY = "The GPU ran out of memory while the decision model was starting";
+const FREE_THE_GPU = "Unload the chat model or close another program that uses the GPU, then run the decision model again.";
 /**
  * The first official llama.cpp build that knows a decision type, where that is known. The owner's own engine, b12987,
  * answered "unsupported decision model type: nvidia-nemotron-decision" on 2026-12-18; b13335 serves it.
@@ -242,6 +245,20 @@ async function listed(port: number, signal: AbortSignal): Promise<{ id: string; 
   } catch { return null; }
 }
 
+/**
+ * What a server that ended said last. On an error of the GPU ggml ends with a line that says only where it gave up
+ * (ggml_abort: "…\ggml-cuda.cu:115: CUDA error"), and the error itself stands three lines above it (ggml_cuda_error:
+ * "CUDA error: out of memory", then the device and the statement). For such an end the line that names the error is
+ * passed on, without the log's own prefix. On 2026-12-20 the owner's log kept the last line alone, which could not
+ * tell a GPU without memory from any other failure of the driver.
+ */
+function lastWords(said: string): string | undefined {
+  const lines = said.split(/\r?\n/).map(line => line.trim()).filter(Boolean), last = lines.at(-1);
+  const gaveUp = last?.match(/:\d+: (\w+ error)$/)?.[1];
+  const named = gaveUp ? [...lines].reverse().find(line => line.includes(`${gaveUp}: `)) : undefined;
+  return (named ? named.slice(named.indexOf(`${gaveUp}: `)) : last)?.slice(0, 300);
+}
+
 /** Spawns the server for `model` and waits until it serves. `signal` is the start's means of stopping (startDecisionServer). */
 async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
   const current = state();
@@ -280,7 +297,8 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
     if (signal.aborted) fail(STOPPED);
     if (exited) {
       if (/unsupported decision model type/i.test(said)) fail(OLD_BUILD);
-      const last = said.trim().split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 300);
+      const last = lastWords(said);
+      if (last && /out of memory/i.test(last)) fail(`${OUT_OF_MEMORY} (${last}). ${FREE_THE_GPU}`);
       fail(`llama-server could not start the decision model${last ? ` (${last})` : ""}. It needs llama.cpp b13335 or newer and enough free memory.`);
     }
     const answer = await listed(port, signal);
