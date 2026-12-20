@@ -21,6 +21,7 @@ import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from
 import { recallTaskMemory } from "../memory/memoryRecall";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runIdentity, runTime, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
+import { jevEnabled } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { workspaceRoot } from "../tools/workspace";
 import type { Emit, RunStats, RunStatus } from "../types";
@@ -413,10 +414,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
    * The objective, the scope and the acceptance criteria are written by the model that will then carry them out and
    * say itself whether it succeeded; until now the only outside voice arrived at the end, with the work already done.
    * This is a step in the run's activity and nothing else: it never blocks a round, never changes the verdict and
-   * never re-routes anything, so a slow or silent reviewer costs the run nothing at all.
+   * never re-routes anything, so a slow or silent reviewer costs the run nothing. With Jev off there is no step.
    */
   const reportPlanJudgment = async () => {
-    if (codingReviewApplicability(options.runId)) return;
+    if (!jevEnabled("start") || codingReviewApplicability(options.runId)) return;
     const contract = getAgentState(conversationId).contract;
     if (!contract) return;
     const id = `plan_review_${options.runId ?? conversationId}`;

@@ -243,6 +243,39 @@ test("a plan aimed somewhere else is reported, and the run carries on regardless
   assert.match(getRun(entry.run.id).error, /Not yet proven: r1 \(needs a check/);
 });
 
+// Terminal-Bench, 2026-12-20: "Checking the plan with Jev: The reviewer did not answer" stood in the activity of 9 of
+// 11 trials, all run with TYPESAFE_ENABLED=false. Nobody had been asked: the step was shown before the switch was read.
+test("with Jev off, or its checks before the work off, a contract shows no plan check in the activity", async () => {
+  const contract = { objective: "Raise the Send button's contrast.", scope: [], constraints: [],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [] }],
+    acceptance: ["The button's contrast is at least 4.5:1"], checks: [], decisions: [], risks: [] };
+  const model = (body, response) => body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
+    ? reply(response, { content: "Raised it." }) : reply(response, { calls: [{ name: "set_task_contract", args: contractInput(contract) }] });
+  const planSteps = async () => {
+    const stages = [], conversation = createConversation("Start", "spark");
+    const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
+    addMessage(conversation.id, "user", REQUEST, { runId: entry.run.id });
+    await executeRun(entry, event => { if (event.type === "stage") stages.push(event); });
+    assert.ok(listMessages(conversation.id).some(row => row.name === "set_task_contract"), "the contract was written");
+    return stages.filter(event => event.label === "Checking the plan with Jev");
+  };
+  const { jev } = await setup(model);
+  const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
+  // Jev's own switch, as the benchmark had it.
+  process.env.TYPESAFE_ENABLED = "false";
+  assert.deepEqual(await planSteps(), []);
+  // Jev on, its checks before the work off.
+  process.env.TYPESAFE_ENABLED = "true";
+  saveHarnessSettings({ ...harnessSettings(), typeSafeEnabled: true, jevStartChecks: false });
+  assert.deepEqual(await planSteps(), []);
+  assert.equal(jev.requests.some(item => "acceptance_checkable" in item.questions), false, "and nobody was asked");
+  // Both on: the step is there, with the reviewer's reading.
+  saveHarnessSettings({ ...harnessSettings(), jevStartChecks: true });
+  const shown = await planSteps();
+  assert.deepEqual(shown.map(event => event.state), ["active", "done"]);
+  assert.equal(jev.requests.filter(item => "acceptance_checkable" in item.questions).length, 1);
+});
+
 test("the specialist judgment fills the keyword router's silence, and only where it is silent", async () => {
   const { judge, jev } = await setup(ANSWER);
   saveBot({ name: "Picaso", description: "Draws and paints illustrations", instructions: "You illustrate.", handoffs: true,

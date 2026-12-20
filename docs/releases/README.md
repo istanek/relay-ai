@@ -22,6 +22,10 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
   indentation, so a line that is commented out or moved into a nested block fails it.
+- **With Jev off, a run shows no "Checking the plan with Jev".** When a run recorded its plan, the activity showed
+  that step with "The reviewer did not answer; the run is unchanged." also with Jev switched off, or with its
+  checks before the work switched off: nobody had been asked. In Terminal-Bench on 2026-12-20 it stood in 9 of 11
+  runs, all with Jev off. The step is now shown only when Jev is asked. It never changed a run, and does not now.
 
 ## Published releases
 
