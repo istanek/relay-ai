@@ -18,6 +18,21 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   while a hidden window still keeps the app running. Tried with the real shell over a stand-in page on Windows, the
   Dock click driven by the `activate` event; not tried on macOS. What such a quit leaves behind is as it was: the
   cleanup has run and the database handle is closed.
+- **Jev's decision model on this computer gets the time its questions need, beside a chat model on the same GPU.**
+  In 3.3.0 it was waited for as long as TypeSafe: 2.5 seconds for a check before or during the work and 30 seconds
+  for the final review. TypeSafe answers in under a second whatever the size; a decision model reads every token on
+  your GPU, and reads the task's evidence once for each question of a review. Beside a large chat model it lost
+  content checks of a few thousand tokens at 2.5 seconds and every larger review at 30. It is now waited for by the
+  size of the question, at the speed it read beside a generating chat model (1,200 tokens a second, or its own
+  recent speed when that was slower): up to 6 seconds for a check and up to 90 seconds for a review. TypeSafe's
+  limits are unchanged, and with a TypeSafe key it still answers when the decision model does not, so the longest
+  wait is 8.5 seconds for a check and 2 minutes for a review. Suggestions, content checks and the ranking of search
+  results, which gave up by a timer of their own without asking TypeSafe, now follow the same rule. A teammate's
+  lesson check on a model on this computer no longer runs in the middle of the task, where it took the GPU from
+  Jev's checks and from the review of the task's answer: it waits until the task has ended, and such checks then run
+  one after another. A review that ran out of time now says who did not answer: "Jev's service on this computer
+  timed out", where it said "TypeSafe review timed out" of both. Tried with stand-ins for both models; not yet with
+  a real decision model beside a real chat model.
 - **For developers: the desktop check `ui-portable-lifecycle` ends an app it could not close, once.** After a failed
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
