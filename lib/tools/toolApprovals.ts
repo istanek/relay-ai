@@ -135,7 +135,7 @@ function allowForTask(request: ToolApprovalRequest) {
   if (taskCommandHold(task.id)) throw refuse("The task's allowed commands were put on hold while this command waited.");
   const rows = allowedTaskCommands(task.id);
   if (rows.length >= ALLOWED_TASK_COMMANDS && !rows.some(row => row.command === command)) {
-    throw refuse(`This task already has ${ALLOWED_TASK_COMMANDS} allowed commands; remove one under the task in Tasks.`);
+    throw refuse(`This task already has ${ALLOWED_TASK_COMMANDS} allowed commands; remove one under More on the task in Tasks.`);
   }
   const changed = changedFile(offer.files, request.workspace, resolveInside, "when this card was raised");
   if (changed) throw refuse(`While this command waited, a file it names changed: ${changed}.`);
@@ -202,8 +202,8 @@ function assertOffersUnchanged(request: ToolApprovalRequest, commands: readonly 
 }
 
 /**
- * What the user's answer to a card carries beyond yes or no. stopAsking: "Approve and stop asking" (Auto mode from
- * here on). forTask: "Approve and allow for this task". commands: those of a schedule card that "Create task and
+ * What the user's answer to a card carries beyond yes or no. stopAsking: "Approve and enable Auto for all" (Auto mode
+ * from here on). forTask: "Approve and allow for this task". commands: those of a schedule card that "Create task and
  * allow N commands" allows. Each is refused below unless the card is one that may be answered so.
  */
 export type ApprovalAnswer = { stopAsking?: boolean; forTask?: boolean; commands?: readonly string[] };

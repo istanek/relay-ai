@@ -53,10 +53,11 @@ test("both apps delete through the Undo toast, never straight from ×", () => {
   assert.match(relay, /if \(!learned\.memories\) \{ scheduleRemove\(\{ id, title, forget: false, backups: false \}\); return; \}/);
   assert.match(relay, /setChatToDelete\(null\); scheduleRemove\(\{ id: target\.id, title: target\.title, forget: forgetToo, backups: backupsToo \}\);/);
   assert.doesNotMatch(relay, /if \(!learned\.memories\) \{ void removeConversation\(id\); return; \}/);
-  assert.match(relay, /conversation\.id !== pendingDelete\?\.id/, "the chat leaves the list at once");
-  assert.match(relay, /className="sp-undo-toast" role="status"[\s\S]*?onClick=\{undoRemove\}>Undo<\/button>.*onClick=\{deletes\.flush\}>Delete now<\/button>/);
+  // The new history component filters pending rows before rendering. Delete now lives in the toast options.
+  assert.match(relay, /historyChats = conversations\.filter\(chat => chat\.id !== pendingDelete\?\.id/, "the chat leaves the list at once");
+  assert.match(relay, /className="sp-undo-toast" role="status"[\s\S]*?onClick=\{undoRemove\}>Undo<\/button>[\s\S]*?<details><summary>Options[\s\S]*?onClick=\{deletes\.flush\}>Delete now<\/button>/);
   const fixer = readFileSync(new URL("../app/portable/page.tsx", import.meta.url), "utf8");
-  assert.match(fixer, /onClick=\{\(\) => scheduleRemove\(chat\)\}>/);
+  assert.match(fixer, /onClick=\{\(\) => \{ historyDialog\.current\?\.close\(\); scheduleRemove\(chat\); \}\}>/);
   assert.doesNotMatch(fixer, /onClick=\{\(\) => void removeConversation\(chat\)\}/);
   assert.match(fixer, /const listed = conversations\.filter\(chat => chat\.id !== pendingDelete\?\.chat\.id\);/);
   assert.match(fixer, /className="pf-undo-toast" role="status">.*onClick=\{undoRemove\}>Undo<\/button>/);
@@ -154,7 +155,8 @@ test("the DELETE and its hold spell the choice the same way, and backups=1 only 
 test("a backup that could not be rewritten is said, and all of them rewritten says nothing", () => {
   assert.equal(backupRemovalNotice("Key", undefined), null);
   assert.equal(backupRemovalNotice("Key", { removed: 3, failed: 0 }), null);
-  assert.match(backupRemovalNotice("Key", { removed: 2, failed: 1 }), /^“Key” was deleted, but one backup could not be rewritten and may still hold it\. Settings › Diagnostics shows which and why\.$/);
+  // The redesign separates backup removal details from the support report.
+  assert.match(backupRemovalNotice("Key", { removed: 2, failed: 1 }), /^“Key” was deleted, but one backup could not be rewritten and may still hold it\. Settings › Backup & restore shows which and why\.$/);
   assert.match(backupRemovalNotice("Key", { removed: 0, failed: 2 }), /but 2 backups could not/);
 });
 
@@ -164,11 +166,16 @@ test("Relay offers to remove the chat from backups in its dialog and its Undo to
   assert.match(relay, /const \[backupsToo, setBackupsToo\] = useState\(false\);/);
   assert.match(relay, /setForgetToo\(false\); setBackupsToo\(false\);\s*setChatToDelete\(/, "a dialog opened again starts unticked");
   const dialog = relay.slice(relay.indexOf("<h2>Delete this chat?</h2>"), relay.indexOf("</footer>", relay.indexOf("<h2>Delete this chat?</h2>")));
-  assert.match(dialog, /<span>Also remove it from backups<\/span>\s*<input type="checkbox" aria-label="Also remove it from backups" checked=\{backupsToo\} onChange=\{event => setBackupsToo\(event\.target\.checked\)\} \/>/);
-  assert.match(dialog.replace(/\s+/g, " "), /Copies remain in the last 7 daily backups .* unless you also remove it from them below/);
-  assert.match(dialog.replace(/\s+/g, " "), /Off unless you tick it, because the backups are how a chat deleted by mistake comes back\./);
-  // Most chats go without the dialog: the toast offers the same choice for every deletion, and the server hears of it.
-  assert.match(relay, /className="sp-undo-toast" role="status"[\s\S]*?<label className="sp-undo-backups"><input type="checkbox" checked=\{pendingDelete\.backups\} onChange=\{event => chooseBackups\(event\.target\.checked\)\} \/>Also remove it from backups<\/label>.*>Undo<\/button>/);
+  // In the redesigned dialog only the scope summary is shown initially. Destructive additions are opt-in.
+  for (const scope of ["Chat", "Notes", "Backups", "Files"]) assert.ok(dialog.includes(`<dt>${scope}</dt>`));
+  assert.match(dialog, /<details className="rs-delete-options">[\s\S]*?<span>Also remove it from backups<\/span>\s*<input type="checkbox" aria-label="Also remove it from backups" checked=\{backupsToo\} onChange=\{event => setBackupsToo\(event\.target\.checked\)\} \/>/);
+  assert.match(dialog, /Keep existing copies/);
+  assert.match(dialog, /last 7 daily backups.* Restoring one in Settings .* can bring this chat back\./);
+  assert.match(dialog, /Any database an earlier restore set aside stays intact/);
+  // Most chats go without the dialog. Undo is always visible, even before the backup options are disclosed.
+  const toast = relay.slice(relay.indexOf('className="sp-undo-toast" role="status"')).replace(/\s+/g, " ");
+  assert.match(toast, /onClick=\{undoRemove\}>Undo<\/button> <details><summary>Options/);
+  assert.match(toast, /<label className="sp-undo-backups"><input type="checkbox" checked=\{pendingDelete\.backups\} onChange=\{event => chooseBackups\(event\.target\.checked\)\} \/>Also remove the chat from daily backups<\/label>/);
   assert.match(relay, /const chooseBackups = \(backups: boolean\) => \{ const item = deletes\.amend\(current => \(\{ \.\.\.current, backups \}\)\); if \(item\) holdOnServer\(item\.id, \{ forget: item\.forget, backups: item\.backups \}\); \};/);
   assert.match(relay, /fetch\(`\/api\/conversations\/\$\{encodeURIComponent\(id\)\}\$\{chatDeleteQuery\(choice\)\}`, \{ method: "DELETE" \}\)/);
   assert.match(relay, /fetch\(`\/api\/conversations\/\$\{encodeURIComponent\(item\.id\)\}\$\{chatDeleteQuery\(item\)\}`, \{ method: "DELETE", keepalive: true \}\)/, "a closing window keeps the choice");
@@ -245,7 +252,7 @@ test("the page follows a removal from the backups until its request is done, and
   assert.equal(await followBackupRemoval(4, async () => status(2, null), () => {}, async () => {}), null);
 });
 
-test("Settings > Diagnostics shows a removal from the backups as it goes, and holds copying and restoring back meanwhile", () => {
+test("Settings > Backup & restore shows a removal from the backups as it goes, and holds copying and restoring back meanwhile", () => {
   const diagnostics = readFileSync(new URL("../app/DiagnosticsSettings.tsx", import.meta.url), "utf8");
   assert.match(diagnostics, /setBackups\(data\.backups\); setRemoval\(data\.removal \?\? null\);/);
   assert.match(diagnostics, /\{working && <p role="status">A deleted chat is being removed from the backups: \{working\.checked\} of \{working\.total\} checked\.<\/p>\}/);

@@ -13,7 +13,7 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
   return <>
     <p className="sp-modal-note">A brake on work nobody is watching: scheduled tasks and the teammates they call. When they have made this
       many model requests within an hour, the run that asks for one more stops, you are notified, and scheduled tasks wait until the hour has
-      room. Chats you start are not counted or limited. Pause and Stop everything are in the Tasks panel.</p>
+      room. Chats you start are not counted or limited. Pause all schedules and Stop everything are in the Tasks panel.</p>
     <label className="sp-check-field">
       <input type="checkbox" checked={settings.continueUnattendedRuns === true}
         onChange={event => onChange({ ...settings, continueUnattendedRuns: event.target.checked })} />
@@ -27,7 +27,7 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
         onChange={event => onChange({ ...settings, adjustFromExperience: event.target.checked })} />
       <span>Let Relay adjust itself from experience<small>When a model keeps spending whole responses on thinking, new runs of it think one
         step lower: Medium, then Low, never Off. You are told each time, your own setting is not rewritten, and Relay takes the change back
-        when the runs after it end worse. The changes, with Undo, are in Settings &gt; Diagnostics. Nothing new is changed while work
+        when the runs after it end worse. The changes, with Undo, are in Settings &gt; Backup &amp; restore. Nothing new is changed while work
         without you is paused. While it is on, Relay also keeps the request to which a model&apos;s response was lost, cut off or held
         back as unfinished, in its own folder on this computer: the newest 40, none longer than 30 days, and a deleted chat takes its own with it. On unless you
         turn it off; off, no such change applies, no request sent meanwhile is kept, and the requests kept until then are removed within a

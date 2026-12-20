@@ -147,19 +147,28 @@ try {
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     writeFileSync(join(output, name), Buffer.from(png, "base64"));
   };
-  const rail = id => page.locator(`[data-conversation-id="${id}"] > button`);
+  // The new history row also has a separate options button.
+  const rail = id => page.locator(`[data-conversation-id="${id}"] > button[data-navigate]`);
   const bot = name => ({ click: async () => {
     await page.getByRole("button", { name: /^Choose bot:/ }).click();
     await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true }).click();
   } });
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   const open = async id => { await rail(id).click(); await page.getByText(`${id} reply`, { exact: true }).waitFor(); };
+  // 2026-12-19: the redesign took "Context ≈ N%" out of the line under the message box; how full the model's window is
+  // now has the Context section of the Session panel, which is there only once a request measured it
+  // (app/SessionPanel.tsx). Session stands beside an empty chat (sessionShown in lib/client/taskPanelState.ts), so a
+  // reading kept from the chat that was left would show there: clean() looks there as well.
+  const session = page.getByRole("complementary", { name: "Session", exact: true });
   const clean = async () => {
-    await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
+    // The empty chat's heading has new words (app/ChatStart.tsx), as scripts/ui-real-services.mjs reads it.
+    await page.locator(".sp-chat-empty").getByRole("heading", { name: "What would you like to prepare?", exact: true }).waitFor();
     assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-task-panel,.sp-code-review,.sp-turn").count(), 0, "Empty chat must not retain a plan, task, activity, review, or response");
     assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
     assert.equal(await page.getByRole("region", { name: "Approval required", exact: true }).count(), 0);
     assert.doesNotMatch(await page.locator(".sp-composer-meta").innerText(), /Context ≈/, "Context usage belongs only to the previous run");
+    await session.waitFor();
+    assert.equal(await session.getByRole("region", { name: "Context", exact: true }).count(), 0, "Context usage belongs only to the previous run");
     assert.equal(await input.isEnabled(), true);
   };
   const waitFor = async (condition, message) => {
@@ -171,19 +180,42 @@ try {
   // The user's report: delete a finished chat with one of four plan steps done.
   await open("partial");
   assert.match(await page.locator(".sp-agent-plan").innerText(), /1\/4 complete/);
-  await page.getByRole("button", { name: "Team", exact: true }).waitFor();
+  // A chat with a recorded run now reopens with Team selected.
+  await page.getByRole("button", { name: "Team", exact: true, pressed: true }).waitFor();
   await capture("partial-plan-before-delete.png");
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.equal(await input.inputValue(), "");
+  // 2026-12-19: the redesign had taken an empty chat's start suggestions away, and the owner had them brought back
+  // under the message box (app/StartSuggestions.tsx, lib/client/startSuggestions.ts). They belong to the empty chat
+  // alone: the chat that was left hands them nothing, a press writes the opening words into the new chat's box and
+  // sends nothing (this fixture's provider refuses every inference request), and an emptied box shows them again.
+  const starters = page.getByRole("group", { name: "Start a conversation", exact: true });
+  assert.deepEqual(await starters.getByRole("button").allTextContents(), ["Explore a topic", "Build something", "Work with a file"]);
+  await capture("empty-chat-start-suggestions.png");
+  await starters.getByRole("button", { name: "Build something", exact: true }).click();
+  assert.equal(await input.inputValue(), "Help me build ");
+  await starters.waitFor({ state: "hidden" });
+  await input.fill(""); await starters.waitFor();
   await open("partial"); assert.equal(await input.inputValue(), "Unsent draft belongs to partial", "Navigating preserves that chat's draft");
   await bot("Mia").click(); await clean();
   await bot("Elon").click(); await page.getByText("partial reply", { exact: true }).waitFor();
   holdList = true;
   await waitFor(() => pendingList, "A pre-delete sidebar response must be held");
+  // 2026-12-19: Rename and Delete of a chat are in its row's menu, which "Actions for <title>" opens
+  // (app/ChatHistory.tsx); scripts/ui-run-activity.mjs deletes a chat the same way.
+  const remove = async id => {
+    const row = page.locator(`[data-conversation-id="${id}"]`);
+    await row.getByRole("button", { name: `Actions for ${id} task`, exact: true }).click();
+    await row.getByRole("button", { name: `Delete ${id} task`, exact: true }).click();
+  };
   // A deleted chat waits ten seconds for Undo (lib/storage/undoableDelete.ts); Delete now in its toast sends it at once.
-  const deleteNow = () => page.getByRole("button", { name: "Delete now", exact: true }).click();
-  await page.getByRole("button", { name: "Delete partial task", exact: true }).click(); await deleteNow(); await clean();
+  // The toast keeps Delete now under its Options since the redesign (app/page.tsx).
+  const deleteNow = async () => {
+    await page.locator(".sp-undo-toast summary").click();
+    await page.getByRole("button", { name: "Delete now", exact: true }).click();
+  };
+  await remove("partial"); await deleteNow(); await clean();
   await waitFor(() => deleted.includes("partial"), "Delete now must send the DELETE"); assert.equal(await input.inputValue(), "");
   await capture("deleted-chat-clean.png");
   await pendingList(); pendingList = null;
@@ -201,14 +233,14 @@ try {
 
   // A stopped image action with an unknown outcome keeps its evidence until the user explicitly reviews it.
   await open("stopped-image");
-  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await deleteNow();
+  await remove("stopped-image"); await deleteNow();
   const recovery =page.getByRole("dialog", { name: "Review before deleting chat", exact: true });
   await recovery.waitFor(); assert.ok((await recovery.innerText()).includes(unknownReason));
   assert.ok((await recovery.innerText()).includes("generate_image"));
   assert.deepEqual(reviewedRuns, [], "Attempting deletion must not automatically release an unknown action");
   await recovery.getByRole("button", { name: "Cancel deletion", exact: true }).last().click();
   assert.ok(snapshots.has("stopped-image")); assert.deepEqual(reviewedRuns, []);
-  await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await deleteNow(); await recovery.waitFor();
+  await remove("stopped-image"); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
   await recovery.waitFor({ state: "hidden" }); await page.getByText("stopped-image reply", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Review and finish deleting", exact: true }).click(); await recovery.waitFor();
@@ -220,8 +252,11 @@ try {
   assert.equal(await rail("stopped-image").count(), 0); assert.ok(snapshots.has("other"));
 
   // The existing Run details release control works too, and Delete and forget survives the recovery round trip.
-  await open("forget-image"); await page.getByRole("button", { name: "Delete forget-image task", exact: true }).click();
+  await open("forget-image"); await remove("forget-image");
   const confirmation = page.getByRole("dialog", { name: "Delete chat", exact: true }); await confirmation.waitFor();
+  // 2026-12-19: what else a deletion takes with it is under "Also remove notes or backup copies…" in the dialog
+  // (app/page.tsx), opened as in scripts/ui-run-activity.mjs.
+  await confirmation.locator(".rs-delete-options > summary").click();
   await confirmation.getByRole("checkbox", { name: "Also forget what was learned here", exact: true }).check();
   await confirmation.getByRole("button", { name: "Delete and forget", exact: true }).click(); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
@@ -236,13 +271,13 @@ try {
   assert.ok(deleteAttempts.filter(attempt => attempt.id === "forget-image").every(attempt => attempt.forget), "Recovery must preserve the selected memory deletion scope");
 
   // Other server conflicts retain their actionable reason instead of the old generic retry message.
-  await open("delete-denied"); await page.getByRole("button", { name: "Delete delete-denied task", exact: true }).click(); await deleteNow();
+  await open("delete-denied"); await remove("delete-denied"); await deleteNow();
   await page.getByText(/“delete-denied task” was not deleted\. Stop the running agent and its workers before deleting this conversation\./).waitFor();
   assert.ok(snapshots.has("delete-denied")); assert.equal(await recovery.count(), 0);
 
   // DELETE can finish after the user has already selected a different chat.
   await open("delete-race"); holdDelete = "delete-race";
-  await page.getByRole("button", { name: "Delete delete-race task", exact: true }).click(); await deleteNow();
+  await remove("delete-race"); await deleteNow();
   await waitFor(() => pendingDelete, "DELETE must be waiting");
   await open("other"); await pendingDelete(); pendingDelete = null;
   await rail("delete-race").waitFor({ state: "hidden" });
@@ -275,7 +310,7 @@ try {
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await page.waitForFunction(count => window.__resetStreams.length === count, index + 1);
     await emit(index, events);
-    await page.getByRole("tab", { name: "Code & files" }).click();
+    await page.getByRole("tab", { name: "Files" }).click();
     await page.getByRole("complementary", { name: "Code review", exact: true }).waitFor();
     await page.getByText("Task: Live task objective", { exact: true }).waitFor();
     // 2026-11-12: the step is read from the run's record. It was first read from the activity strip above the
@@ -312,10 +347,52 @@ try {
   const finished = snapshots.get("other");
   finished.runs[0].receipt = JSON.stringify({ changes: [{ path: imagePath, operation: "generate_image", sha256: "fixture-sha" }], commands: [], sources: [], failures: [] });
   await bot("Elon").click(); await open("other");
+  // 2026-12-19: this check's profile turns the choice "Open Team with chats and new tasks" on (SPARK_TEAM_VIEW_ON_TASK
+  // above), and since the redesign a chat with a recorded run then reopens on Team (observeTaskPanel in
+  // lib/client/taskPanelState.ts; "with the choice on, Team opens for a new task, a live chat and a finished chat" in
+  // tests/chat-view.test.mjs), and a preview does not switch the tabs of an open panel. Before, the panel of a finished
+  // chat opened on its image by itself. Now the image waits under Files, which is marked as having content, and is read
+  // when that tab is selected, as scripts/ui-artifacts.mjs and scripts/ui-agent-browser.mjs read theirs.
+  const codeTab = page.getByRole("tab", { name: "Files" });
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await codeTab.locator('[aria-label="Content available"]').waitFor();
+  await codeTab.click();
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
   assert.equal(artifactReads.at(-1).runId, "other-run");
   await page.getByRole("button", { name: "Close task panel", exact: true }).click();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "User can dismiss the automatic preview");
+  await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
+
+  // As a user gets the app, that choice is off (scripts/ui-team-view-default.mjs), and there the finished chat opens on
+  // its image by itself again, as before the redesign (owner's word of 2026-12-19: "Vygenerovaný obrázek se v znovu
+  // otevřeném chatu sám neotevře - tohle oprav"; observeTaskPanel in lib/client/taskPanelState.ts, and "a reopened chat
+  // opens the picture its last run left" in tests/chat-view.test.mjs). Nothing is pressed between opening the chat and
+  // reading the image. It stands on Files in the one side pane, where Session stood; the Team view is not opened; and
+  // closing it gives the place back to Session. The choice is turned off at the foot of the Team view, as a user turns
+  // it (scripts/ui-team-view-default.mjs does the same), and on again for the steps that follow.
+  const teamChoice = page.getByRole("checkbox", { name: "Open Team with chats and new tasks", exact: true });
+  const chooseTeam = async on => {
+    await teamChoice.setChecked(on);
+    await page.waitForFunction(async on => (await (await fetch("/api/ui-preferences")).json()).preferences.teamViewOnTask === on, on);
+  };
+  const teamButton = page.getByRole("button", { name: "Team", exact: true });
+  await open("other");
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await chooseTeam(false);
+  await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
+  await open("other");
+  await page.getByRole("tab", { name: "Files", exact: true, selected: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
+  assert.equal(artifactReads.at(-1).runId, "other-run");
+  assert.equal(await teamButton.getAttribute("aria-pressed"), "false", "The Team view stays closed until the user opens it");
+  assert.equal(await session.count(), 0, "The image stands in Session's place");
+  await capture("reopened-chat-opens-image.png");
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
+  await session.waitFor();
+  assert.equal(await page.locator(".sp-task-panel,.sp-code-review").count(), 0, "Closing the image gives the place back to Session");
+  await teamButton.click();
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await chooseTeam(true);
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
 
   // Defensive client check for an older server snapshot: the first run's
@@ -324,12 +401,11 @@ try {
   finished.runs.push(later); finished.codePreview = { ...imageEvent.preview, runId: "other-run" };
   await open("other"); await page.getByRole("button", { name: "Stop agent", exact: true }).waitFor();
   // 2026-11-12: a chat with a working run opens the task panel on Team, and an automatic preview is kept under
-  // "Code & files" without selecting that tab (7b33bb2, 2026-10-30; docs/TEAM-ACTIVITY-PANEL.md; observeTaskPanel and
+  // "Files" without selecting that tab (7b33bb2, 2026-10-30; docs/TEAM-ACTIVITY-PANEL.md; observeTaskPanel and
   // previewTaskPanel in lib/client/taskPanelState.ts). Counting the review while Team is shown would pass with the
   // stale image kept behind the tab, and the current run's image is not in the page until its tab is selected: the
   // tab is selected in both cases, as the stream steps above already do.
-  const codeTab = page.getByRole("tab", { name: "Code & files" });
-  await codeTab.click(); await page.locator(".sp-task-panel-empty").getByRole("heading", { name: "Code & files", exact: true }).waitFor();
+  await codeTab.click(); await page.getByRole("region", { name: "Workspace", exact: true }).waitFor();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "Stale preview run IDs must be ignored");
   const beforeLatest = artifactReads.length;
   finished.codePreview = { ...imageEvent.preview, runId: later.id };
@@ -341,11 +417,14 @@ try {
   later.status = "completed"; later.ended = Date.now();
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   await open("other");
+  // 2026-12-19: this finished chat reopens on Team as well, where an image reopened by mistake would wait behind Files
+  // and out of the page. The tab is selected before the review is counted, as for the working run above.
+  await codeTab.click(); await page.getByRole("region", { name: "Workspace", exact: true }).waitFor();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "A newer completed run without artifacts must not reopen the first run's image");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.deepEqual(stops, [], "Leaving a chat only detaches its observer; background work continues");
   assert.deepEqual(errors, []);
-  console.log("PASS: stopped-image deletion recovery, explicit review with both controls, retained Delete and forget, precise server errors, partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, generated image auto-preview/reopen, Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
+  console.log("PASS: stopped-image deletion recovery, explicit review with both controls, retained Delete and forget, precise server errors, partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, generated image auto-preview/reopen (under Files with the Team choice on, by itself with it off), Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
 } catch (error) {
   console.error(log.slice(-3000));
   if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-6000)); console.error(errors); }

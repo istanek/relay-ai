@@ -4,7 +4,8 @@ Before a local model is downloaded, the app checks the computer it runs on and s
 fit in memory. This document describes the automatic shortlist, the manual check, image components for GGUF models
 and how the estimates are made. The code is in `lib/models/`: `modelRecommendations.ts` (the shortlist),
 `modelFit.ts` (the assessment), `modelHardware.ts` (the hardware probes) and `modelMemoryMetadata.ts` (the GGUF
-header). Measurements, arithmetic and policy are in code; no model and no additional service is consulted.
+header); which model the shortlist marks, and with which words, is in `lib/client/starterPick.ts`. Measurements,
+arithmetic and policy are in code; no model and no additional service is consulted.
 
 The test counts, builds and the one measured model and runtime pairing recorded while this was built are in
 [MODEL-COMPATIBILITY-VALIDATION-2026-09-22.md](reports/MODEL-COMPATIBILITY-VALIDATION-2026-09-22.md).
@@ -22,7 +23,7 @@ exact build as a review step in place and performs a fresh fit check. It does
 not start a transfer, install a runtime, change the active model or change context.
 An installed recommendation shows **Installed**, one being downloaded its progress.
 
-The hardware overview shows RAM, available RAM, GPU identity/VRAM where measured,
+The hardware overview, folded under its **Hardware** line, shows RAM, available RAM, GPU identity/VRAM where measured,
 disk space and unified memory. NVIDIA's N1X is recognized by its full device name
 (`nvidiaUnified` in `lib/models/modelHardware.ts`) in both the NVIDIA and the Windows
 fallback probe; its RAM and GPU memory are counted once, as for GB10. On Windows, N1X
@@ -43,7 +44,14 @@ The two models use hybrid architectures: only every fourth layer keeps a
 key/value cache. When the GGUF header names `full_attention_interval`, the cache
 is estimated for those layers plus a 512 MiB recurrent-state allowance (below).
 Without a readable header they show **Context memory unverified**, even when
-their weights fit. **Starter pick · verify fit** is provisional: it requires a
+their weights fit. The list marks one model at most and puts it first, with
+**Review download** as its main button (`starterPick` in
+`lib/client/starterPick.ts`, shown by `app/ModelRecommendations.tsx`). A model
+whose check is a complete fit is marked **Recommended**. While neither check is,
+the list says **No confirmed fit** and marks the provisional starter the server
+names (`suggestedStarter` in `lib/models/modelRecommendations.ts`) as
+**Starter pick · verify fit**, as it did up to 3.2.0; where the server names
+none, no model is marked. That provisional pick requires a
 known budget, sufficient current free memory, disk space and at least 4 GiB beyond
 weights plus the normal runtime reserve. Unknown/custom/CPU-only configurations,
 host-RAM shortfalls and occupied memory suppress that provisional pick. The extra
@@ -222,7 +230,9 @@ sources or measurements of model speed.
 ## Tests
 
 `tests/model-fit.test.mjs` and `tests/model-recommendations.test.mjs` cover known and unknown GPUs, shared memory,
-busy VRAM, context length, shard accounting, malformed headers, disk capacity and the explicit download override.
-`scripts/ui-model-fit.mjs` drives the Settings page with mocked hardware and model endpoints. All of them use
+busy VRAM, context length, shard accounting, malformed headers, disk capacity and the explicit download override;
+the second also covers which model the shortlist marks and its two wordings.
+`scripts/ui-model-fit.mjs` drives the Settings page with mocked hardware and model endpoints, and reads both marks
+in the app. All of them use
 fixtures: no model is downloaded and no inference runs, and the Apple Silicon and GB10 cases are fixtures too, not
 measurements on those machines.

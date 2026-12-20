@@ -1,40 +1,12 @@
-/*
- * Retail Kiosk v5.0.2 (8c0009c), focus-home.css / focus-conversation.css:
- * system-font headings, static beveled controls, clear edges, and quiet panel depth.
- * The desktop harness keeps its compact navigation, reading column, and theme colors.
- */
+/* Shared controls and typography. */
 :root {
-  --sp-font-ui: "Segoe UI", Arial, Helvetica, sans-serif;
-  --sp-font-heading: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-  --sp-control-radius: 10px;
-  --sp-card-radius: 14px;
-  --sp-edge-highlight: #ffffffd9;
-  --sp-control-depth: #25203916;
-  --sp-panel-depth: #2520390c;
-  --sp-control-fill: linear-gradient(180deg,
-    var(--sp-surface) 0%,
-    color-mix(in srgb, var(--sp-surface) 55%, var(--sp-inset)) 46%,
-    color-mix(in srgb, var(--sp-inset) 85%, var(--sp-line-strong)) 54%,
-    var(--sp-surface) 100%);
-  --sp-control-lift: inset 0 1px 0 var(--sp-edge-highlight), 0 2px 3px var(--sp-control-depth);
-  --sp-card-lift: inset 0 1px 0 var(--sp-edge-highlight), 0 4px 14px var(--sp-panel-depth);
-}
-:root[data-theme="dark"] {
-  --sp-edge-highlight: #ffffff0e;
-  --sp-control-depth: #00000038;
-  --sp-panel-depth: #00000025;
-}
-:root[data-theme="black"] {
-  --sp-edge-highlight: #ffffff0c;
-  --sp-control-depth: #00000060;
-  --sp-panel-depth: #00000040;
-}
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="system"] {
-    --sp-edge-highlight: #ffffff0e;
-    --sp-control-depth: #00000038;
-    --sp-panel-depth: #00000025;
-  }
+  --sp-font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --sp-font-heading: Georgia, "Times New Roman", serif;
+  --sp-control-radius: 6px;
+  --sp-card-radius: 10px;
+  --sp-control-fill: var(--sp-surface);
+  --sp-control-lift: none;
+  --sp-card-lift: none;
 }
 
 body { font-family: var(--sp-font-ui); }

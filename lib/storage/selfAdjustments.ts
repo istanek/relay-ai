@@ -79,7 +79,7 @@ export function serializeAdjustments(list: readonly SelfAdjustment[]): string {
 const LEVEL_WORDS: Record<string, string> = { auto: "Auto", on: "On", off: "Off", low: "Low", medium: "Medium", high: "High", max: "Max" };
 /** A Reasoning level as the model menu names it. */
 export const levelWords = (level: string): string => LEVEL_WORDS[level] ?? level;
-/** What a change is, in a line: for the notice and the list in Settings > Diagnostics. */
+/** What a change is, in a line: for the notice and the list in Settings > Backup & restore. */
 const ROLE_WORDS: Record<AdjustmentRole, string> = { own: " on its own tasks", delegated: " as a teammate" };
 export const adjustmentTitle = (item: Pick<SelfAdjustment, "model" | "from" | "to" | "role">): string =>
   `Thinking of ${item.model}${item.role ? ROLE_WORDS[item.role] : ""}: ${levelWords(item.to)} instead of ${levelWords(item.from)}`;

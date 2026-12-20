@@ -18,7 +18,7 @@ function standing(item: SelfAdjustment, enabled: boolean): string {
 
 /**
  * The changes Relay made by itself from the experience book (lib/review/selfAdjust.ts), newest first, in Settings >
- * Diagnostics. A change that applies has Undo; one that no longer does has Forget, which removes the record and lets
+ * Backup & restore. A change that applies has Undo; one that no longer does has Forget, which removes the record and lets
  * Relay decide about that model again. The user's own setting is never rewritten, so there is nothing else to restore.
  */
 export default function SelfAdjustments({ adjustments, onChanged }: { adjustments: { enabled: boolean; items: SelfAdjustment[] } | undefined;

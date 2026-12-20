@@ -5,7 +5,7 @@ choose **Load unpacked**, and select this `relay-tab` folder. Chrome explains th
 debugger and tab permissions during installation. For an update, replace these
 files and choose **Reload** for the extension.
 
-Pair once: in Relay choose **Chrome > Pair Chrome browser**, copy its
+Pair once: in Relay choose **Add source > Chrome > Pair Chrome browser**, copy its
 short-lived code and choose **Pair browser** in this extension. Pairing works on
 any tab, including `chrome://extensions`, without reading or controlling it.
 The code is valid once for two minutes. Browser pairing is confirmed after the
@@ -53,6 +53,13 @@ its window is covered or minimized (focus emulation through the debugger), so th
 page sees itself as visible and focused until sharing ends. Without rendering, a
 scroll moves the content directly instead of sending a wheel, and a screenshot that
 stalls is requested once more.
+
+Version 0.3.9 has the redesigned popup. While a tab is shared the popup names it
+and offers **Stop sharing**, which ends that tab's access from Chrome and keeps
+the pairing. The popup follows a share that Relay starts or ends while it is
+open. Stop sharing needs this version's background code: after replacing the
+files choose **Reload** in `chrome://extensions`, otherwise the popup answers
+that the extension could not respond and the tab stays shared.
 
 Version 0.3.8 recovers once from a closed proof-request connection when Forget
 overlaps a new pairing invitation. It keeps the original deadline and server

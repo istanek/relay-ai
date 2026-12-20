@@ -98,14 +98,18 @@ test("per-model choices are validated, one per connection and model, capped at 2
   // Stored by an older build, edited by hand or damaged: the app opens, keeps what is valid and the other preferences.
   setSetting("ui.preferences", JSON.stringify({ theme: "dark", sidebarWidth: 300, pinnedModels: "broken",
     modelReasoning: [{ endpoint: "local", model: "qwen", reasoning: "off" }, { endpoint: "local", model: "bad", reasoning: "fastest" }, "junk", null, { endpoint: "local", model: "qwen", reasoning: "on" }] }));
-  assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: [], sidebarWidth: 300, modelReasoning: [{ endpoint: "local", model: "qwen", reasoning: "on" }] });
+  // A profile with no choice of its own has the Team view closed.
+  assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: [], sidebarWidth: 300, teamViewOnTask: false,
+    modelReasoning: [{ endpoint: "local", model: "qwen", reasoning: "on" }] });
   setSetting("ui.preferences", JSON.stringify({ theme: "black", pinnedModels: [{ endpoint: "a", model: "b" }], modelReasoning: { local: "off" } }));
-  assert.deepEqual(uiPreferences(), { theme: "black", pinnedModels: [{ endpoint: "a", model: "b" }], sidebarWidth: 224, modelReasoning: [] }, "damaged choices do not cost the pins");
+  // A missing width takes the redesigned history default, also when a reasoning choice is damaged.
+  assert.deepEqual(uiPreferences(), { theme: "black", pinnedModels: [{ endpoint: "a", model: "b" }],
+    sidebarWidth: 222, modelReasoning: [], teamViewOnTask: false }, "damaged choices do not cost the pins");
   setSetting("ui.preferences", JSON.stringify({ modelReasoning: many(250) }));
   assert.deepEqual(uiPreferences().modelReasoning.map(item => item.model), many(250).slice(50).map(item => item.model), "the newest 200 are kept");
   for (const damaged of ["{not json", "[1,2]", "7", "null"]) {
     setSetting("ui.preferences", damaged);
-    assert.deepEqual(uiPreferences(), { theme: "light", pinnedModels: [], sidebarWidth: 224, modelReasoning: [] });
+    assert.deepEqual(uiPreferences(), { theme: "light", pinnedModels: [], sidebarWidth: 222, modelReasoning: [], teamViewOnTask: false });
   }
   saveUiPreferences({ theme: "dark" }); assert.equal(uiPreferences().theme, "dark", "a later save replaces a damaged value");
 

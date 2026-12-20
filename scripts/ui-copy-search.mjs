@@ -73,7 +73,10 @@ try {
   // Search is always open in Get models; a result opens the review step in place, and its breadcrumb comes back.
   await settings.getByRole("tab", { name: /^Get models/ }).click();
   const input = settings.getByRole("textbox", { name: "Search Hugging Face", exact: true }), results = settings.locator(".sp-hub-search-results");
-  const search = async query => { await input.fill(query); await settings.getByRole("button", { name: "Search", exact: true }).click(); };
+  // The redesigned Settings navigation has a section named "Search" (app/SettingsNavigation.tsx), so the button beside
+  // the field is asked for inside the Local models page, as scripts/ui-local-models-page.mjs does; it is still the only one there.
+  const searchButton = settings.locator(".sp-lm").getByRole("button", { name: "Search", exact: true });
+  const search = async query => { await input.fill(query); await searchButton.click(); };
   await search("first"); await results.getByRole("button", { name: /example\/first-GGUF/ }).waitFor();
   await results.getByText("Search results (1)", { exact: true }).waitFor();
   await shot("search-results.png");
@@ -86,7 +89,7 @@ try {
   await search("again"); await results.getByRole("button", { name: /example\/again-GGUF/ }).waitFor(); await input.fill(""); assert.equal(await results.count(), 0);
   await search("slow"); await slowStarted; await input.fill(""); releaseSlow(); await page.waitForTimeout(150);
   assert.equal(await results.count(), 0, "A cancelled late response cannot repopulate a cleared search");
-  assert.equal(await settings.getByRole("button", { name: "Search", exact: true }).isDisabled(), true);
+  assert.equal(await searchButton.isDisabled(), true);
   await search("fresh"); await results.getByRole("button", { name: /example\/fresh-GGUF/ }).waitFor();
   // The format filter chooses the runtimes on offer; changing it starts a new search.
   await settings.getByRole("button", { name: "Other servers · Safetensors", exact: true }).click();

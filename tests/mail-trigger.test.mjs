@@ -142,7 +142,7 @@ test("a check that fails starts nothing, keeps what was last seen, and the task'
   connect(account("google_one", { grants: [{ botId: "spark", services: ["calendar"] }] }));
   due(task); await twoTicks();
   assert.deepEqual([runsOf(task), calls.length], [0, 5]);
-  assert.equal(stateOf(task).error, "No Google account whose mail this task's bot may read. Allow it in Accounts and MCP, then save the task again.");
+  assert.equal(stateOf(task).error, "No Google account whose mail this task's bot may read. Allow it in Settings > Google Workspace, then save the task again.");
 });
 
 test("a failed first check leaves no baseline: the next answer is the baseline and starts nothing", async () => {

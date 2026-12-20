@@ -1,5 +1,6 @@
 "use client";
-import { reportSettingsStep } from "@/lib/client/settingsDraft";
+import { useSectionDraft } from "./SettingsDrafts";
+import { followSaved, reportSettingsStep } from "@/lib/client/settingsDraft";
 import { useEffect, useRef, useState } from "react";
 import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/models/modelLibrary";
 import type { RuntimeInstall } from "@/lib/models/nativeRuntime";
@@ -54,22 +55,28 @@ type RuntimeUpdate = { installed: { release: string; backend: string; arch: stri
  *
  * Updating is a button, never automatic: a new llama.cpp build can change how a model answers.
  */
-function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string; onUpdate: () => void }) {
+function EngineBuild({ busy, phase, shown, onUpdate }: { busy: boolean; phase?: string; shown: boolean; onUpdate: () => void }) {
   const [state, setState] = useState<RuntimeUpdate | null>(null), [asked, setAsked] = useState(0), [checking, setChecking] = useState(false);
+  // The last Check again whose read has answered: only the read that button asked for goes to GitHub at once.
+  const answered = useRef(0);
   // Read again when a setup ends: this line said b10360 and "not installed by this app" while the strip above it
   // already said Ready, because it only ever read once. Reported after a successful install, with the old path
   // still in the field below - which is worse than stale text, because saving that field would switch back.
+  // Read again each time Local models is shown, too: Settings keeps the section mounted behind the others, where
+  // main mounted it anew, and a hand-placed engine reports its build only once the local model has started. Hidden,
+  // the line does not read; what changed meanwhile is read on return.
   useEffect(() => {
+    if (!shown) return;
     const controller = new AbortController();
     // Check again asks GitHub at once; otherwise a read that just failed stands for a minute.
-    fetch(`/api/model-library?runtime=1${asked ? "&fresh=1" : ""}`, { signal: controller.signal })
+    fetch(`/api/model-library?runtime=1${asked > answered.current ? "&fresh=1" : ""}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(data => { if (data) setState(data); })
       .catch(() => { /* Offline, or a hand-picked server with no record: the line simply does not appear. */ })
       // The same answer twice looks like a button that does nothing: the button says that it is asking.
-      .finally(() => { if (!controller.signal.aborted) setChecking(false); });
+      .finally(() => { if (!controller.signal.aborted) { answered.current = asked; setChecking(false); } });
     return () => controller.abort();
-  }, [phase, asked]);
+  }, [phase, asked, shown]);
   if (!state?.installed) return null;
   const { installed, latest, updatable, unknown } = state;
   const build = installed.release || "build unknown";
@@ -92,8 +99,11 @@ function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string;
           {checking ? "Checking…" : "Check again"}</button></>}</p>;
 }
 
-export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null, managedVllm = false }: {
+export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary,
+  windowTokens = null, managedVllm = false, shown = true }: {
   onDownloaded: () => void; disabled?: boolean;
+  /** Whether Local models is the section shown: Settings keeps it mounted behind the others, and the engine line reads again each time it is shown. */
+  shown?: boolean;
   /** The Local models view shown; standalone the library shows Get models. "panel" moves focus into a view the clicked control leaves. */
   view?: View; onView?: (view: View, focus?: "panel") => void;
   installed?: OfflineModel[]; onLoad?: (model: OfflineModel) => void;
@@ -121,8 +131,13 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const [hasSearched, setHasSearched] = useState(false), [searching, setSearching] = useState(false), [searchError, setSearchError] = useState("");
   const [outcomes, setOutcomes] = useState<Outcome[]>([]), [getOpened, setGetOpened] = useState(view === "get");
   const queryInput = useRef<HTMLInputElement>(null), panel = useRef<HTMLElement>(null), reviewHeading = useRef<HTMLHeadingElement>(null), opener = useRef<HTMLElement | null>(null);
-  const lastExe = useRef(""), kick = useRef<() => void>(() => {});
-  const [mutating, setMutating] = useState(false), [error, setError] = useState<{ text: string; at: Place | "all" } | null>(null), [exe, setExe] = useState(""), [token, setToken] = useState(""), [saved, setSaved] = useState("");
+  const kick = useRef<() => void>(() => {}), posting = useRef(false);
+  const [mutating, setMutating] = useState(false), [error, setError] = useState<{ text: string; at: Place | "all" } | null>(null);
+  const [token, setToken] = useState(""), [saved, setSaved] = useState("");
+  // The llama-server path as its field shows it, with the path the server last reported: the field follows that one
+  // (followSaved) until the user types a path of their own, and only a typed path is the unsaved draft.
+  const [runtimePath, setRuntimePath] = useState({ text: "", saved: "" }), exe = runtimePath.text;
+  const setExe = (text: string) => setRuntimePath(field => ({ ...field, text }));
   const searchController = useRef<AbortController | null>(null), repoController = useRef<AbortController | null>(null), callback = useRef(onDownloaded), finished = useRef(new Set<string>());
   const selected = runtimes.find(item => item.id === runtime)!;
   const busy = mutating || searching;
@@ -178,7 +193,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       let delay = 10000;
       try {
         const response = await fetch("/api/model-library", { signal: controller.signal, cache: "no-store" }); const data = await response.json(); if (!response.ok) throw new Error(data.error);
-        setSettings(data.settings); setExe(value => !value || value === lastExe.current ? data.settings.llamaExecutable : value); lastExe.current = data.settings.llamaExecutable; setJobs(data.downloads); setExternal(data.externalModels);
+        setSettings(data.settings); setRuntimePath(field => followSaved(field, data.settings.llamaExecutable));
+        setJobs(data.downloads); setExternal(data.externalModels);
         setError(current => current?.at === "all" ? null : current);
         const ended: Outcome[] = [];
         for (const job of data.downloads as DownloadJob[]) {
@@ -205,21 +221,33 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
     return () => { controller.abort(); searchController.current?.abort(); repoController.current?.abort(); clearTimeout(timer); };
   }, []);
   const post = async (body: Record<string, unknown>, at: Place) => {
-    setMutating(true); setError(null); setSaved("");
+    posting.current = true; setMutating(true); setError(null); setSaved("");
     try {
       const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json();
       if (!response.ok) { if (data.assessment) { setFit({ key: fitKey, assessment: data.assessment }); setRiskAccepted(""); } throw new Error(data.error); }
       if (data.job) setJobs(values => [data.job, ...values]);
-      if (data.settings) { reportSettingsStep(data); setSettings(data.settings); setToken(""); setSaved("Saved"); }
+      if (data.settings) {
+        reportSettingsStep(data); setSettings(data.settings);
+        if (body.token || body.removeToken) { setToken(""); setSaved(body.removeToken ? "Token removed." : "Token saved."); }
+        if (body.llamaExecutable) setRuntimePath({ text: data.settings.llamaExecutable, saved: data.settings.llamaExecutable });
+      }
       if (data.native) setSettings(value => value ? { ...value, native: data.native } : value);
       return data;
     } catch (caught) { setError({ text: (caught as Error).message, at }); return null; }
     finally {
       // Only these change what Installed lists; a transfer reports its own completion.
       if (body.action === "import" || body.action === "show-model") callback.current();
-      setMutating(false); kick.current();
+      posting.current = false; setMutating(false); kick.current();
     }
   };
+  // Save all saves one draft after the other, and the second one's save runs before React has rendered the end of the
+  // first: asked from mutating, it refused itself. The ref says at once whether a request is under way.
+  const free = () => !posting.current && !searching;
+  useSectionDraft("local", "Hugging Face token", Boolean(token),
+    async () => free() && Boolean(await post({ action: "settings", token }, "advanced")), () => onView?.("advanced"));
+  useSectionDraft("local", "Local runtime path", Boolean(!managedVllm && settings && exe !== runtimePath.saved),
+    async () => !disabled && free() && Boolean(exe) && Boolean(await post({ action: "settings", llamaExecutable: exe }, "advanced")),
+    () => onView?.("advanced"));
   const search = async () => {
     if (mutating || !query.trim()) return;
     searchController.current?.abort(); const controller = new AbortController(); searchController.current = controller;
@@ -375,7 +403,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         {!managedVllm && <section className="sp-lm-card" aria-labelledby="sp-lm-runtime-title">
           <h3 id="sp-lm-runtime-title">Runtime</h3>
           <p>{host} · {settings?.runtimeInstalled ? "llama.cpp executable found" : "Native llama.cpp installs when needed"}</p>
-          <EngineBuild busy={disabled || busy || active} phase={install?.phase} onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
+          <EngineBuild busy={disabled || busy || active} phase={install?.phase} shown={shown}
+            onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
           {settings?.native?.automatic && !settings.runtimeInstalled && !installing && <button type="button" disabled={disabled || busy || active} onClick={() => void post({ action: "install-runtime" }, "advanced")}>Set up native runtime</button>}
           {installStatus("advanced")}
           <label className="sp-agent-field"><span>llama-server executable</span><input aria-label="llama-server executable" value={exe} onChange={event => setExe(event.target.value)} /></label>

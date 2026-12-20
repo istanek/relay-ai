@@ -76,6 +76,11 @@ try {
       assert.equal(await field.inputValue(), settings.python);
       await field.scrollIntoViewIfNeeded();
       proof[`${theme}FieldStyle`] = await field.evaluate(el => ({ color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor, radius: getComputedStyle(el).borderRadius }));
+      // 2026-12-19: NOT FOLLOWED, left as written for the owner to decide. The redesign of 3.3.0 gives every text field
+      // of Settings a 6px radius (app/settingsDesign.css:129-134, specificity 0,3,1), which outweighs this form's own
+      // 8px (app/VllmLocalModels.module.css:9, specificity 0,2,1; on main nothing outweighed it). Read from the source,
+      // not run: the field now measures '6px' and this assertion fails. Either the vLLM form keeps its 8px (a change of
+      // the styles) or this line expects 6px.
       assert.equal(proof[`${theme}FieldStyle`].radius, '8px');
       await page.screenshot({ path: join(output, `advanced-${theme}.png`) });
     }
@@ -103,7 +108,13 @@ try {
     await page.getByText('Saved. These settings apply to the next Load.', { exact: true }).waitFor();
     await page.screenshot({ path: join(output, 'advanced.png') });
     const model = settings.models[0];
-    await page.getByRole('tab', { name: 'Add model', exact: true }).click();
+    // 2026-12-19, found while following the redesign of 3.3.0 but older than it: no view is named "Add model". Since
+    // 628fdbf0 (2026-11-08) the views are Installed, Get models and Advanced (app/VllmLocalModels.tsx:11), and the form
+    // for a checkpoint stands on Get models in a disclosure that starts closed, "Add a checkpoint manually or configure
+    // parsers" (details#vllm-manual, app/VllmLocalModels.tsx:148-159): it is opened before its fields are filled.
+    await page.getByRole('tab', { name: 'Get models', exact: true }).click();
+    const manual = page.locator('#vllm-manual');
+    if (!await manual.evaluate(element => element.open)) await manual.locator('summary').click();
     await page.getByLabel('Model name', { exact: true }).fill(model.name);
     await page.getByLabel('Checkpoint folder or Hugging Face repository', { exact: true }).fill(model.source);
     await page.getByLabel('Tool parser', { exact: true }).fill(model.toolParser);
@@ -129,7 +140,11 @@ try {
     const bot = (await api('/api/bots')).data.bots.find(b => b.id === 'spark'); assert.equal(bot.model, model.name); assert.equal(bot.endpoint, 'local_vllm');
     const c = (await api('/api/conversations', { title: 'Managed vLLM real response', bot_id: 'spark' })).data.conversation;
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await page.reload(); await page.locator(`[data-conversation-id="${c.id}"] > button`).click();
+    // 2026-12-19: the redesign of 3.3.0 gave a history row two buttons of its own, the chat itself (.sp-rail-item,
+    // app/ChatHistory.tsx:75) and "Actions for <title>" (.rs-more, app/ChatHistory.tsx:83), where the chat was its only
+    // one (0e29acb:app/page.tsx:1577; Rename and Delete stood in a span). "> button" names both now, and a click on two
+    // elements is refused: the chat's button is named, as it was meant.
+    await page.reload(); await page.locator(`[data-conversation-id="${c.id}"] > button.sp-rail-item`).click();
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Reply with exactly VLLM_READY. Do not use tools or delegate.');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     const run = await until(async () => { const r = (await api(`/api/conversations/${c.id}`)).data.runs.at(-1); return r && r.status !== 'running' && r; }, 120000);

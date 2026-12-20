@@ -40,13 +40,16 @@ try {
     await until(async()=>{const rows=await active();return rows.length===index+1&&rows.every(r=>r.status==='completed');});
     chats.push((await active())[index].conversation_id);
   }
-  await page.locator(`[data-conversation-id="${chats[0]}"] > button`).click();
+  // 2026-12-19: the redesigned history row has two direct buttons, the chat itself (data-navigate) and "Actions for
+  // <title>" (app/ChatHistory.tsx:75-87), where it had one. The chat is the one opened, as before; the redesign's own
+  // checks name it the same way (ui-diagnostics-tools.mjs, ui-run-activity.mjs, ui-conversation-reset.mjs).
+  await page.locator(`[data-conversation-id="${chats[0]}"] > button[data-navigate]`).click();
   await input.fill('Write a fictional 1800-word travel story about a quiet city on Mars. Use ordinary paragraphs. Do not create files, call tools or ask questions.');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
   await until(async()=>{const rows=await active();return rows.length===3&&rows[2].status==='running';});
   const first=(await active())[2];
   await until(async()=>await app.evaluate((_electron,id)=>globalThis.sparkChatDb.prepare("SELECT COUNT(*) n FROM task_usage WHERE run_id=? AND purpose='chat'").get(id).n>0,first.id));
-  await page.locator(`[data-conversation-id="${chats[1]}"] > button`).click();
+  await page.locator(`[data-conversation-id="${chats[1]}"] > button[data-navigate]`).click();
   await input.fill('Reply with exactly QUEUED_REQUEST_SHOULD_BE_CANCELLED.');await page.getByRole('button',{name:'Send message',exact:true}).click();
   await until(async()=> (await active()).length===4);
   const second=(await active())[3];

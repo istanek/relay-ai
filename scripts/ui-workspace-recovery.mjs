@@ -16,7 +16,7 @@ const scope = process.platform === 'win32' ? realpathSync(workspace).toLowerCase
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:SPARK_|LLM_|LLAMA_|OLLAMA_|AGENT_|OBSIDIAN_|TYPESAFE_|SEARCH_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_|GOOGLE_|MCP_|HF_|HUGGING|NEXT_|NODE_OPTIONS$|NODE_PATH$|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete env[key];
 Object.assign(env, { NODE_ENV: 'production', SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, 'test.db'), SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'), SPARK_AGENT_HOME: join(profile, 'agent'), AGENT_WORKSPACE: workspace,
-  SPARK_BUILD_DIR: buildDirectory(root, '.next-check'), AGENT_AUTO_LEARN: 'false', OLLAMA_LAN_DISCOVERY: 'false', LLAMA_MODEL_DIRS: join(output, 'no-models'), LLM_ENDPOINTS: 'unconfigured', LLM_UNCONFIGURED_URL: 'http://127.0.0.1:9/v1', LLM_UNCONFIGURED_TYPE: 'openai', IMAGE_GENERATOR_ENDPOINT: '' });
+  SPARK_BUILD_DIR: buildDirectory(root, '.next-check'), SPARK_TEAM_VIEW_ON_TASK: 'open', AGENT_AUTO_LEARN: 'false', OLLAMA_LAN_DISCOVERY: 'false', LLAMA_MODEL_DIRS: join(output, 'no-models'), LLM_ENDPOINTS: 'unconfigured', LLM_UNCONFIGURED_URL: 'http://127.0.0.1:9/v1', LLM_UNCONFIGURED_TYPE: 'openai', IMAGE_GENERATOR_ENDPOINT: '' });
 const launcher = join(output, 'launch.cjs');
 writeFileSync(launcher, `const {app}=require('electron'); app.on('browser-window-created',(_event,window)=>{window.show=()=>{};window.showInactive=()=>{};window.webContents.setBackgroundThrottling(false);}); import(${JSON.stringify(pathToFileURL(join(root, 'electron/main.js')).href)});`);
 const { _electron } = process.env.SPARK_PLAYWRIGHT_MODULE ? await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href) : await import('playwright');
@@ -57,7 +57,7 @@ try {
   }, { ids, owner, scope });
   const open = async conversation => {
     await page.reload(); await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
-    await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
+    await page.locator(`[data-conversation-id="${conversation.id}"] > button[data-navigate]`).click();
   };
   await open(blocked);
   const panel = page.getByLabel('Workspace reservation', { exact: true });
@@ -75,6 +75,33 @@ try {
   assert.equal((await edit('<p>Saved after exact preflight recovery</p>')).status, 200);
   assert.equal(readFileSync(join(workspace, 'index.html'), 'utf8'), '<p>Saved after exact preflight recovery</p>');
   proof.checks.actualFileWriteAfterSafeRecovery = true;
+  // The folder menu now opens the file tree inside the workspace. Check the same bytes there without committing another edit.
+  await page.getByRole('button', { name: /^Working folder:/ }).click();
+  await page.getByRole('menuitem', { name: 'Show files', exact: true }).click();
+  const taskPanel = page.getByRole('region', { name: 'Task workspace', exact: true });
+  await taskPanel.getByRole('tab', { name: 'Files', selected: true, exact: true }).waitFor();
+  const tree = taskPanel.getByRole('region', { name: 'Workspace', exact: true });
+  await tree.getByRole('button', { name: /^index\.html\b/ }).click();
+  await taskPanel.getByRole('heading', { name: 'index.html', exact: true }).waitFor();
+  await taskPanel.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const textarea = taskPanel.getByRole('textbox', { name: 'Edit index.html', exact: true });
+  assert.equal(await textarea.inputValue(), '<p>Saved after exact preflight recovery</p>');
+  await textarea.fill('Unsaved recovery draft');
+  await textarea.press('Escape');
+  const cancelEdit = taskPanel.getByRole('button', { name: 'Cancel edit', exact: true });
+  assert.equal(await cancelEdit.evaluate(button => button === document.activeElement), true);
+  await cancelEdit.click();
+  await taskPanel.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  assert.equal(await textarea.inputValue(), 'Unsaved recovery draft');
+  await cancelEdit.click();
+  await taskPanel.getByRole('button', { name: 'Discard edits', exact: true }).click();
+  await taskPanel.getByRole('button', { name: 'Show files', exact: true }).click();
+  await tree.getByRole('button', { name: /^index\.html\b/ }).waitFor();
+  await taskPanel.getByRole('button', { name: 'Return to file', exact: true }).click();
+  await taskPanel.getByRole('heading', { name: 'index.html', exact: true }).waitFor();
+  await taskPanel.getByRole('button', { name: 'Close task panel', exact: true }).click();
+  assert.equal(readFileSync(join(workspace, 'index.html'), 'utf8'), '<p>Saved after exact preflight recovery</p>');
+  proof.checks.recoveredFileOpenedAndDraftDiscarded = true;
   await app.evaluate((_electron, { ids, scope }) => {
     const db = globalThis.sparkChatDb, at = Date.now();
     db.prepare('INSERT INTO workspace_write_owners VALUES(?,?,?)').run(scope, ids.uncertain, at);

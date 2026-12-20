@@ -89,7 +89,16 @@ try {
   await panel.getByLabel('Tool rounds per attempt (0 = Auto)',{exact:true}).fill('7');
   let current=await api('/api/agent-settings');
   await api('/api/agent-settings',{...current.settings,revision:current.revision,maxTaskRequests:137});
-  await panel.getByRole('button',{name:'Save settings',exact:true}).click();await panel.waitFor({state:'hidden'});
+  // 2026-12-19: a save used to close Settings. Since the redesign Save settings keeps Settings open and the footer
+  // says "Settings saved."; Done, which stands in Save's place while nothing is unsaved, closes it (save() and the
+  // footer in app/AgentSettings.tsx; the same step in scripts/ui-artifacts.mjs and scripts/ui-output-budget.mjs).
+  // The old close also told that the save had brought no new key notice: with one, Settings stayed open
+  // (0e29acb:app/AgentSettings.tsx). This profile holds no key and starts without a notice; one that a save brings
+  // now stands above the form (savedNotice in app/AgentSettings.tsx), so its absence is read there.
+  const doneButton=()=>panel.getByRole('button',{name:'Done',exact:true});
+  const settingsSaved=async()=>{await panel.getByText('Settings saved.',{exact:true}).waitFor();assert.equal(await panel.locator('.sp-settings-content > .sp-modal-warn[role="status"]').count(),0,'The save brought no key notice');};
+  await panel.getByRole('button',{name:'Save settings',exact:true}).click();await settingsSaved();
+  await doneButton().click();await panel.waitFor({state:'hidden'});
   current=await api('/api/agent-settings');assert.equal(current.settings.maxRounds,7);assert.equal(current.settings.maxTaskRequests,137);
   proof.checks.independentSettingsMerged=true;
   panel=await openSettings();await panel.getByLabel('Tool rounds per attempt (0 = Auto)',{exact:true}).fill('8');
@@ -101,33 +110,72 @@ try {
   await reload.click();await until(async()=>await panel.getByLabel('Tool rounds per attempt (0 = Auto)',{exact:true}).inputValue()==='9','explicit settings reload');
   proof.checks.overlapPreservesDraftAndSavedValue=true;
   await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().startsWith('http'));w.setMinimumSize(0,0);w.setContentSize(800,480);});
+  // 2026-12-19: the footer has Save settings only while something is unsaved and Done otherwise (app/AgentSettings.tsx);
+  // before, this section's footer always had Save settings. The reload above left nothing unsaved, so a field is edited
+  // to bring Save settings into the short window, as scripts/ui-settings-footer.mjs does. Save settings then has to
+  // store the edit, and Done, which takes its place in the same footer, has to be in view too and closes Settings.
+  await panel.getByLabel('Tool rounds per attempt (0 = Auto)',{exact:true}).fill('6');
   const footer=panel.getByRole('button',{name:'Save settings',exact:true});
   const inView=async locator=>{const box=await locator.boundingBox(),height=await page.evaluate(()=>innerHeight);assert.ok(box&&box.y>=0&&box.y+box.height<=height);assert.equal(await locator.evaluate(node=>{const r=node.getBoundingClientRect();return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true);};
-  await inView(footer);await screenshot(page,'settings-800x480.png');await footer.click();await panel.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'Bot settings',exact:true}).click();
-  const bot=page.getByRole('dialog',{name:'Bot settings',exact:true});await bot.getByRole('tab',{name:'Instructions',exact:true}).click();
-  await bot.locator('summary').filter({hasText:/Memory & history/}).click();
+  await inView(footer);await screenshot(page,'settings-800x480.png');await footer.click();await settingsSaved();
+  assert.equal((await api('/api/agent-settings')).settings.maxRounds,6);
+  await inView(doneButton());await doneButton().click();await panel.waitFor({state:'hidden'});
+  // 2026-12-19: the header has no "Bot settings" button any more. The active bot's editor opens from Chat options >
+  // Agent settings (app/ChatStart.tsx, app/page.tsx), as in scripts/ui-fixer.mjs and scripts/ui-desktop-feedback.mjs.
+  await page.getByLabel('Chat options',{exact:true}).click();await page.getByRole('button',{name:'Agent settings',exact:true}).click();
+  const bot=page.getByRole('dialog',{name:'Bot settings',exact:true});
+  // Save bot stores a bot only when it was edited: over an untouched one it closes the editor and sends nothing
+  // (onSubmit in app/BotSettings.tsx), where it used to post the same profile again and close on its answer. The
+  // specialty is edited first, as scripts/ui-desktop-feedback.mjs does, so Save bot in the short window still has to
+  // store the bot before the editor closes.
+  const specialty='Coordinates the architecture integration fixture.';
+  await bot.getByLabel('Specialty',{exact:true}).fill(specialty);
+  await bot.getByRole('tab',{name:'Instructions',exact:true}).click();
+  // The bot's memory and history are a tab of their own, "Memory" (app/BotSettings.tsx), holding the same sections
+  // (app/AgentProfile.tsx). They were a fold on Instructions, "Memory & history for <bot>" (0e29acb:app/BotSettings.tsx).
+  await bot.getByRole('tab',{name:'Memory',exact:true}).click();await bot.getByRole('navigation',{name:'Agent memory sections',exact:true}).waitFor();
   const saveBot=bot.getByRole('button',{name:'Save bot',exact:true});await inView(saveBot);await screenshot(page,'bot-save-800x480.png');await saveBot.click();await bot.waitFor({state:'hidden'});
+  assert.ok((await api('/api/bots')).bots.some(profile=>profile.description===specialty),'Save bot stored the edited bot');
   proof.checks.actualSaveFooters800x480=true;
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().startsWith('http')).setContentSize(1280,850));
   phase('actual verified website delivery from shell and MCP');
   for(const item of evidence){
     await page.locator(`[data-conversation-id="${item.conversationId}"]`).getByRole('button').first().click();
-    const site=page.getByRole('group',{name:'Website',exact:true});await site.getByRole('button',{name:`Open ${item.path} in default app`,exact:true}).waitFor();
+    // 2026-12-19: the files under an answer are rows since the redesign (fileRow and RunFiles in app/RunReceiptView.tsx).
+    // A verified website's row carries the caption "Website" and the same two buttons; it was a group named "Website".
+    const site=page.locator('.sp-result-files .sp-result-file').filter({has:page.locator('small',{hasText:/^Website$/})});
+    await site.getByRole('button',{name:`Open ${item.path} in default app`,exact:true}).waitFor();
     await page.getByRole('button',{name:'Team',exact:true}).waitFor();
     await site.getByRole('button',{name:`Review ${item.path}`,exact:true}).click();
     await page.locator('.sp-code-review').waitFor();
     const snapshot=await api(`/api/conversations/${item.conversationId}`),run=snapshot.runs.find(run=>run.id===item.runId),receipt=typeof run.receipt==='string'?JSON.parse(run.receipt):run.receipt;
     const file=receipt.artifacts.find(file=>file.path===item.path);assert.equal(file.sha256,createHash('sha256').update(readFileSync(join(workspace,item.path))).digest('hex'));
     await screenshot(page,`${item.producer}-website.png`);await page.reload();
-    await page.locator(`[data-conversation-id="${item.conversationId}"]`).getByRole('button').first().click();await page.locator('.sp-code-review').waitFor();
+    await page.locator(`[data-conversation-id="${item.conversationId}"]`).getByRole('button').first().click();
+    // 2026-12-19: this check turns the Team view on (SPARK_TEAM_VIEW_ON_TASK above), and since the redesign a chat with
+    // a recorded run then reopens on Team (observeTaskPanel in lib/client/taskPanelState.ts; "with the choice on, Team
+    // opens for a new task, a live chat and a finished chat" in tests/chat-view.test.mjs). A preview does not switch
+    // the tabs of an open panel, so the website the reopened chat brings back by itself waits under Files, which is
+    // marked as having content, and is on screen when that tab is selected (app/TaskPanel.tsx), as in
+    // scripts/ui-conversation-reset.mjs. Before, the panel of a reopened finished chat opened on the file; with the
+    // choice off it does so again, which that check looks at.
+    const views=page.getByRole('tablist',{name:'Task views',exact:true}),filesTab=views.getByRole('tab',{name:/^Files\b/});
+    await views.getByRole('tab',{name:'Team',exact:true,selected:true}).waitFor();
+    await filesTab.locator('[aria-label="Content available"]').waitFor();
+    await filesTab.click();await page.locator('.sp-code-review').waitFor();
   }
   proof.checks.actualShellMcpWebsiteReviewAndReopen=true;proof.checks.completedTaskCanOpenTeam=true;
   phase('actual chat deletion and asynchronous cleanup completion');
   const removed=evidence.find(item=>item.producer==='mcp_call'), beforeHash=createHash('sha256').update(readFileSync(join(workspace,removed.path))).digest('hex');
   let cleanupPolls=0;page.on('request',request=>{if(new URL(request.url()).pathname==='/api/backups'&&request.url().includes('cleanupId='))cleanupPolls++;});
-  await page.getByRole('button',{name:'Delete Actual mcp_call website',exact:true}).click();
+  // 2026-12-19: Rename and Delete of a chat are in its row's menu, which "Actions for <title>" opens
+  // (app/ChatHistory.tsx), and the Undo toast keeps Delete now under its Options (app/page.tsx), as in
+  // scripts/ui-conversation-reset.mjs. Before, the row had its own Delete button and the toast its own Delete now.
+  const removedRow=page.locator(`[data-conversation-id="${removed.conversationId}"]`);
+  await removedRow.getByRole('button',{name:'Actions for Actual mcp_call website',exact:true}).click();
+  await removedRow.getByRole('button',{name:'Delete Actual mcp_call website',exact:true}).click();
   const deletion=page.waitForResponse(response=>new URL(response.url()).pathname===`/api/conversations/${removed.conversationId}`&&response.request().method()==='DELETE');
+  await page.locator('.sp-undo-toast summary').click();
   await page.getByRole('button',{name:'Delete now',exact:true}).click();
   const deleted=await deletion;assert.equal(deleted.status(),200);const result=await deleted.json();assert.ok(result.cleanup?.id);
   await until(async()=>!(await api(`/api/backups?cleanupId=${encodeURIComponent(result.cleanup.id)}`)).cleanup.pending,'durable outbox cleanup completed');
@@ -159,7 +207,11 @@ try {
   await screenshot(session.page,'fixer-recovered.png');
   phase('portable Fixer deletion cleanup parity');
   let fixerCleanupPolls=0;session.page.on('request',request=>{if(new URL(request.url()).pathname==='/api/backups'&&request.url().includes('cleanupId='))fixerCleanupPolls++;});
-  await session.page.getByRole('button',{name:`Delete chat: ${created.conversation.title}`,exact:true}).click();
+  // 2026-12-19: at the width Fixer opens with (620 px, electron/main.js) its chats are in the dialog that History
+  // opens (compact in app/portable/page.tsx, app/portable/portable.css), as in scripts/ui-portable-fixer.mjs. Before,
+  // the rows stood in the page.
+  await session.page.getByRole('button',{name:'History',exact:true}).click();
+  await session.page.getByRole('dialog',{name:'Chat history',exact:true}).getByRole('button',{name:`Delete chat: ${created.conversation.title}`,exact:true}).click();
   const fixerDeletion=session.page.waitForResponse(response=>new URL(response.url()).pathname===`/api/conversations/${created.conversation.id}`&&response.request().method()==='DELETE');
   await session.page.getByRole('button',{name:'Delete now',exact:true}).click();
   const fixerDeleted=await fixerDeletion;assert.equal(fixerDeleted.status(),200);const fixerResult=await fixerDeleted.json();assert.ok(fixerResult.cleanup?.id);

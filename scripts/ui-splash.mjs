@@ -100,7 +100,8 @@ try {
     } else {
       assert.equal(proof.shows, 1, "The actual splash shows once");
       assert.equal(proof.mainAlreadyVisible, false, "Splash never appears over an already visible main window");
-      assert.match(proof.background, /^#(?:ff)?5a86f8$/i);
+      // The Relay redesign starts on the same opaque paper surface as the workspace.
+      assert.match(proof.background, /^#(?:ff)?fcfbf7$/i);
       const { geometry, ...rendered } = proof.rendered;
       assert.ok(geometry.subtitleLeft > geometry.markRight, "Subtitle must not overlap the icon");
       assert.equal(geometry.subtitle, portable ? "Your portable computer assistant" : "Your personal agent workspace");

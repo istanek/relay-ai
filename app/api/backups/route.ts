@@ -10,11 +10,11 @@ export const dynamic = "force-dynamic";
  * The daily copies of the conversations, and the way back to one.
  *
  * Restoring replaces the live database, so it is a POST the user makes deliberately from
- * Settings > Diagnostics, never something that happens on its own. A run in progress blocks it: that run is
+ * Settings > Backup & restore, never something that happens on its own. A run in progress blocks it: that run is
  * writing into the file being replaced, and it would keep writing into the handle afterwards.
  *
  * `removal` is how far taking a deleted chat out of the backups is, which happens in the background
- * (lib/storage/dbBackup.ts requestBackupRemoval): the page that asked follows it here, and Diagnostics shows it.
+ * (lib/storage/dbBackup.ts requestBackupRemoval): the page that asked follows it here, and Backup & restore shows it.
  */
 export async function GET(request?: Request) {
   const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/storage/deletionOutbox");

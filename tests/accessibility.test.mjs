@@ -34,6 +34,36 @@ test("the page's own dialogs take focus, keep it, close on Escape and give it ba
   assert.equal([...read("WorkingFolder.tsx").matchAll(/useDialogFocus\(/g)].length, 1, "Working folder, which has its own module");
 });
 
+test("the task editor answers Escape itself, and the browser may not close its dialog under it", () => {
+  // The redesign made the editor a native <dialog> and refused its cancel. A browser lets a page refuse a cancel only
+  // once, so a second Escape closed the dialog while the editor stayed mounted: the draft was out of reach and New task
+  // did nothing (review of the 3.3.0 merge, 2026-12-19). Escape is taken at the key, wherever the focus is, and
+  // closedby="none" leaves the closing to the editor.
+  const editor = read("TaskEditor.tsx");
+  assert.match(editor, /<dialog ref=\{modal\.dialog\}[^>]* closedby="none"/);
+  assert.match(editor, /event\.key !== "Escape" [^;]*return;\s*event\.preventDefault\(\);\s*if \(!event\.repeat\) cancel\(\);/);
+  assert.match(editor, /window\.addEventListener\("keydown", escape\);/);
+  // An Escape that only cancels an input method's composition is not a wish to leave. Windows and Linux report it with
+  // the key "Process"; macOS keeps the key "Escape" and says so with isComposing or keyCode 229, and each such press
+  // raised "Discard unsaved changes?". The listener leaves it alone: it returns before it prevents the default.
+  assert.match(editor, /event\.key !== "Escape" \|\| event\.isComposing \|\| event\.keyCode === 229 \|\|[^;]*return;\s*event\.preventDefault\(\);/);
+});
+
+test("Fixer's settings answer Escape themselves, and the browser may not close their dialog under them", () => {
+  // The same wiring and the same fault as the task editor's. The redesign gave these settings a "Discard changes?"
+  // question behind a cancel that is always refused, so the second Escape closed the dialog while the settings stayed
+  // mounted: the draft was out of reach and the Settings button opened nothing until Fixer was started again. Two
+  // presses during a save or a folder choice did the same. Escape is taken at the key, an input method keeps its own,
+  // and closedby="none" leaves the closing to the settings.
+  const settings = read("portable/PortableSettings.tsx");
+  assert.match(settings, /<dialog ref=\{dialog\}[^>]* closedby="none"/);
+  const skipped = /event\.key !== "Escape" \|\| event\.isComposing \|\| event\.keyCode === 229 \|\|[^;]*return;/.source;
+  assert.match(settings, new RegExp(skipped + /\s*event\.preventDefault\(\);\s*if \(!event\.repeat\) answer\(\);/.source));
+  assert.match(settings, /window\.addEventListener\("keydown", escape\);/);
+  // What the key does is what the dialog's cancel did: Keep editing while the question shows, else Cancel.
+  assert.match(settings, /const escape = \(\) => \{ if \(discard\) setDiscard\(null\); else close\(\); \};\s*useDialogEscape\(dialog, escape\);/);
+});
+
 test("an approval card announces itself, and replies carry their own language", () => {
   assert.match(read("ToolApproval.tsx"), /<header role="alert"><strong>\{title\}<\/strong>/);
   assert.match(read("portable/PortableApproval.tsx"), /className="pf-approval-heading" role="alert"/);

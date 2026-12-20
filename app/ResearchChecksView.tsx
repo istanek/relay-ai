@@ -39,7 +39,7 @@ export function sourceCheckIds(review: SemanticReview): Set<string> {
 }
 
 /** Source links are untrusted evidence. Keep credentials and non-web schemes out of rendered links. */
-function sourceUrl(value: string): string | null {
+export function sourceUrl(value: string): string | null {
   try {
     if (/[\u0000-\u0020\u007f]/.test(value)) return null;
     const url = new URL(value);
@@ -53,6 +53,15 @@ function decision(review: SemanticReview, check: Check) {
   const labels: Record<string, string> = { supported: "Supported by supplied text", contradicted: "Contradicted by supplied text", not_shown: "Not shown in supplied text", unclear: "No clear judgment" };
   const state = string(answer.decision);
   return Object.hasOwn(labels, state) ? { state, label: labels[state] } : { state: "unchecked", label: "Not checked" };
+}
+
+export function claimSummary(review: SemanticReview) {
+  const data = researchData(review);
+  if (!data) return null;
+  const outcomes = data.checks.map(check => decision(review, check).state);
+  const conflicts = outcomes.filter(state => state === "contradicted").length;
+  const unresolved = outcomes.filter(state => state !== "supported" && state !== "contradicted").length + data.omitted + data.unlinked;
+  return { claims: data.checks.length, conflicts, unresolved };
 }
 
 function Sources({ sources }: { sources: (Source | ContextualSource)[] }) {
@@ -75,13 +84,13 @@ function Sources({ sources }: { sources: (Source | ContextualSource)[] }) {
 export default function ResearchChecksView({ review }: { review: SemanticReview }) {
   const data = researchData(review);
   if (!data || (!data.checks.length && !data.omitted && !data.unlinked)) return null;
-  return <details className={styles.checks} aria-label="Source checks">
-    <summary>Source checks <span>· {data.checks.length} {data.checks.length === 1 ? "claim" : "claims"}</span></summary>
+  return <details className={styles.checks} aria-label="Source checks" data-proof="claims">
+    <summary>Source checks {!!data.checks.length && <span>· {data.checks.length} {data.checks.length === 1 ? "claim" : "claims"}</span>}</summary>
     <p className={styles.note}>These checks compare individual claims with the text supplied to Jev. They do not establish that the sources or the whole answer are true.</p>
     {!data.checks.length && <p>No linked claim could be checked.</p>}
     <ol className={styles.claims}>{data.checks.map((check, index) => {
       const result = decision(review, check);
-      return <li key={`${check.id}-${index}`} data-source-check={check.id} data-decision={result.state}>
+      return <li key={`${check.id}-${index}`} data-source-check={check.id} data-decision={result.state} tabIndex={-1}>
         <p className={styles.claim}>{check.claim}</p>
         <strong className={styles.decision}>{result.label}</strong>
         {check.reason && <p className={styles.note}>{check.reason}</p>}

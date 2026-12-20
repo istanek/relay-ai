@@ -9,12 +9,12 @@ import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns
 import { keepIfEqual } from "@/lib/platform/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type ContextInfo } from "@/lib/client/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, ROUTING_WAIT_MS, type RoutingDecision } from "@/lib/client/routingConfirmation";
-import RoutingStatus from "./RoutingStatus";
+import { useWindowCaption } from "./DesktopTitleBar";
 import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 import { ModelChoicePanel, useModelChoice } from "./ModelChoicePanel";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
-import { createRunStopIntents, requestRunStop } from "@/lib/client/runStop";
+import { createRunStopIntents, requestRunStop, stopOffered } from "@/lib/client/runStop";
 import { consumeSentDraft, retainQueuedMessages } from "@/lib/client/composerDraft";
 import { useComposerDrafts } from "./useComposerDrafts";
 import { stepSummary } from "@/lib/client/responsePresentation";
@@ -22,7 +22,7 @@ import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/agent/continuePrompt";
 import { stopSpeaking } from "./speakPlayer";
 import { useStreamingReadAloud } from "./useStreamingReadAloud";
 import TasksPanel from "./TasksPanel";
-import BotAvatar from "./BotAvatar";
+import ChatHistory, { LineIcon } from "./ChatHistory";
 import BotSettings from "./BotSettings";
 import BotMenu from "./BotMenu";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/team/botTypes";
@@ -35,7 +35,6 @@ import { chatDeleteQuery, deferredDeletes, serverHolds, UNDO_HOLD_RENEW_MS, type
 import { createDeletionCleanupWatcher } from "@/lib/client/deletionCleanupClient";
 import { ATTACHMENT_ACCEPT } from "@/lib/prompt/attachmentTypes";
 import AgentProfile from "./AgentProfile";
-import { ExportObsidianButton } from "./ObsidianSettings";
 import { botActivity } from "@/lib/client/botActivity";
 import ModelPicker from "./ModelPicker";
 import ScreenShare, { type ScreenShareHandle } from "./ScreenShare";
@@ -43,9 +42,11 @@ import ResizableChatLayout from "./ResizableChatLayout";
 import ResizableReviewLayout from "./ResizableReviewLayout";
 import TaskPanel from "./TaskPanel";
 import type { TaskPanelTab } from "@/lib/client/taskPanelState";
-import WorkspaceBrowser from "./WorkspaceBrowser";
+import ChatStart, { ChatOptions, ResumeWork } from "./ChatStart";
+import StartSuggestions from "./StartSuggestions";
+import { suggestsStart } from "@/lib/client/startSuggestions";
 import WorkspacePicker from "./WorkspacePicker";
-import SessionPanel from "./SessionPanel";
+import SessionPanel, { useSessionVisibility } from "./SessionPanel";
 import { useWorkingFolder, WorkingFolderDialog } from "./WorkingFolder";
 import RunReceiptView from "./RunReceiptView";
 import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
@@ -214,6 +215,8 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, co
   const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
   const coding = turn.run?.coding ?? liveCoding;
+  const regenerate = onRegenerate && <button type="button" className="rs-regenerate" onClick={() => onRegenerate(turn)}>
+    <svg className="rs-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" /></svg>Regenerate</button>;
   return <article className="sp-turn">
     {turn.question && <div className="sp-prompt" data-message-id={turn.questionMessageId} data-search-match={Boolean(searchMessageId && turn.questionMessageId === searchMessageId) || undefined}
       tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}>{isContinuePrompt(turn.question) ? <ContinuedMarker text={turn.question} />
@@ -221,9 +224,9 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, co
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     {coding && turn.run && !historical
       ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} searchMessageId={searchMessageId} />
-      : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} promptCost={promptCost} />}
+      : <TurnResponses regenerate={regenerate} parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} promptCost={promptCost} />}
     {(turn.done || historical) && <StepHistory stages={turn.stages} />}
-    {onRegenerate && <div className="sp-message-actions sp-regenerate"><button type="button" onClick={() => onRegenerate(turn)}><span aria-hidden="true">↻ </span>Regenerate</button></div>}
+    {coding && regenerate && <div className="sp-message-actions sp-regenerate">{regenerate}</div>}
 
     {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
       onContinue={canContinue ? onContinue : undefined} />}
@@ -265,8 +268,11 @@ export default function Home() {
   const conversationListRevision = useRef(0);
   const [activeId, setActiveIdState] = useState<string | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const [sourceTarget, setSourceTarget] = useState<HTMLSpanElement | null>(null);
+  const [catalogFailed, setCatalogFailed] = useState(false);
   const screenShare = useRef<ScreenShareHandle>(null);
   const setActiveId = useCallback((id: string | null) => {
+    if (activeIdRef.current !== id) setWorkspaceBrowserOpen(false);
     activeIdRef.current = id; setActiveIdState(id);
   }, []);
   // Everything that must vanish together when the user leaves a conversation
@@ -274,6 +280,7 @@ export default function Home() {
   // The race guards below stay refs checked at the call sites.
   const [view, dispatch] = useReducer(chatViewReducer, EMPTY_CHAT_VIEW);
   const { openedConversation, conversationLoading, turns, running, stopping, runId, plan, contract, contextInfo, panel, reviewNotice, routingChecking } = view;
+  const { sessionVisible, showSession, panelOpen, setCanSplit } = useSessionVisibility(panel, dispatch);
   const currentConversation = openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId);
   const conversationOwner = currentConversation?.bot_id || activeBotId;
   const historicalBotView = Boolean(activeId && conversationOwner !== activeBotId);
@@ -326,9 +333,6 @@ export default function Home() {
   const [endpoints, setEndpoints] = useState<EndpointModels[] | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const modelSaveRef = useRef<Promise<void>>(Promise.resolve());
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [renameSaving, setRenameSaving] = useState(false);
   const [localModels, setLocalModels] = useState<LocalModel[]>([]);
   const [localServer, setLocalServer] = useState<LocalServer | null>(null);
   const localServerRef = useRef<LocalServer | null>(null);
@@ -408,6 +412,7 @@ export default function Home() {
   const openReview = useCallback((target: ReviewTarget) => {
     if (!canLeaveEditor() || !canLeaveSettings()) return;
     reviewOpener.current = document.activeElement as HTMLElement | null;
+    setWorkspaceBrowserOpen(false);
     dispatch({ type: "reviewOpened", target }); setAgentSettingsOpen(false);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
   }, [canLeaveEditor, canLeaveSettings]);
@@ -417,6 +422,7 @@ export default function Home() {
   }, [canLeaveEditor]);
   const closeReview = useCallback(() => {
     if (!canLeaveEditor()) return;
+    setWorkspaceBrowserOpen(false);
     dispatch({ type: "previewClosed" });
     requestAnimationFrame(() => {
       const opener = reviewOpener.current;
@@ -498,6 +504,7 @@ export default function Home() {
         if (!response.ok) throw new Error("Could not refresh models.");
         const data: ModelCatalog = await response.json();
         if (controller.signal.aborted) return null;
+        setCatalogFailed(false);
         setEndpoints(current => keepIfEqual(current, data.endpoints));
 
         const available = data.endpoints.flatMap((endpoint) =>
@@ -509,7 +516,10 @@ export default function Home() {
         setChoice(current => current || restored);
         if (!data.savedChoice && remembered) rememberChoice(remembered);
         return data;
-    } catch { return null; } // Keep the last catalog during temporary transport failures.
+    } catch {
+      if (!controller.signal.aborted) setCatalogFailed(true);
+      return null;
+    }
   }, [rememberChoice]);
 
   useEffect(() => {
@@ -834,25 +844,6 @@ export default function Home() {
       }
     },
     [canLeaveEditor, detachView, followCleanup, forgetQueues, loadConversations, running, setActiveId],
-  );
-
-  const commitRename = useCallback(
-    async (id: string) => {
-      const title = renameDraft.trim();
-      if (!title || renameSaving) return;
-      setRenameSaving(true);
-      try {
-      const response = await fetch(`/api/conversations/${id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title }),
-      });
-      if (!response.ok) throw new Error("Could not rename this chat. Try again.");
-      setRenaming(null); await loadConversations();
-      } catch (error) { setUploadError((error as Error).message); }
-      finally { setRenameSaving(false); }
-    },
-    [loadConversations, renameDraft, renameSaving],
   );
 
   const attachFiles = useCallback(async (files: FileList | File[] | null, source?: "clipboard") => {
@@ -1502,9 +1493,9 @@ export default function Home() {
   // Focus into the page's own dialogs, kept there, Escape to close and back where it was (app/useDialogFocus.ts).
   const deleteModelDialog = useDialogFocus(Boolean(deleteCandidate), localBusy === "delete" ? undefined : () => setDeleteCandidate(null));
   const deleteChatDialog = useDialogFocus(Boolean(chatToDelete), () => setChatToDelete(null));
-  const localModelsPanel = <LocalModelsPage view={localView} onView={setLocalView} models={localModels} scanned={localScanned} server={localServer}
-    busy={localBusy} failure={localServer?.error || localError} scanError={localScanError} refreshing={localRefreshing}
-    running={running || conversations.some(chat => chat.running)} botName={activeBot.name} selected={localSelected}
+  const localModelsPanel = (active: boolean) => <LocalModelsPage active={active} view={localView} onView={setLocalView} models={localModels}
+    scanned={localScanned} server={localServer} busy={localBusy} failure={localServer?.error || localError} scanError={localScanError}
+    refreshing={localRefreshing} running={running || conversations.some(chat => chat.running)} botName={activeBot.name} selected={localSelected}
     onLoad={model => void loadLocal(model)} onStop={() => void stopLocal()} onRefresh={() => void refreshLocal()}
     onDelete={model => { setDeleteError(""); setDeleteCandidate(model); }} onWindowSaved={saved => setLocalConnection(saved.connection)} />;
   const openTeam = () => {
@@ -1513,111 +1504,101 @@ export default function Home() {
     dispatch({ type: "panelTab", tab: "team", runId: runId || shownRun?.id });
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
   };
-  const sessionPanel = <SessionPanel key={runId || shownRun?.id || "no-run"} bot={activeBot} model={pickedModel?.model ?? ""} context={contextInfo}
+  const historyChats = conversations.filter(chat => chat.id !== pendingDelete?.id &&
+    ((chat.bot_id || "spark") === activeBotId || chat.handoffBotIds?.includes(activeBotId)));
+  const chatTitle = (conversations.find(item => item.id === activeId) ?? currentConversation)?.title || "New chat";
+  useWindowCaption(agentSettingsOpen ? "Settings" : tasksOpen ? "Tasks" : chatTitle);
+  const busy = botSaving || routingBusy || (running && !runId);
+  const openSettings = (id?: string) => {
+    if (!canLeaveEditor()) return;
+    if (id) setSettingsSection({ id });
+    setTasksOpen(false); setAgentSettingsOpen(true);
+  };
+  const browse = () => {
+    if (!selectPanelTab("code")) return;
+    reviewOpener.current = document.activeElement as HTMLElement | null;
+    setWorkspaceBrowserOpen(true);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
+  };
+  const panelStop = stopOffered(showStop, !!delegation, historicalBotView) && <button type="button" className="rs-panel-stop"
+    disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping…" : "Stop"}</button>;
+  const sessionPanel = sessionVisible && !loadingChat && <SessionPanel key={runId || shownRun?.id || "no-run"} onHide={() => showSession(false)}
+    stopTask={panelStop} model={pickedModel?.model ?? ""} context={contextInfo}
     connection={endpoints?.find(endpoint => endpoint.id === pickedModel?.endpoint)?.label ?? ""} folder={shownRun?.workspace || workspace?.root || ""}
     pinned={pinnedElsewhere ? folderName(pinnedElsewhere) : ""} plan={historicalBotView ? [] : plan} runId={runId || shownRun?.id || null} running={running}
-    active={!agentSettingsOpen && !tasksOpen && !panel.open} onBrowse={() => setWorkspaceBrowserOpen(true)} onOpenTeam={openTeam} onReviewFile={openReview} />;
+    active={!agentSettingsOpen && !tasksOpen} onBrowse={browse} onOpenTeam={openTeam} onReviewFile={openReview} />;
 
   return (
     <CodeReviewContext.Provider value={openReview}>
-    <ResizableChatLayout>
+    <ResizableChatLayout settings={agentSettingsOpen}>
       <header className="sp-topbar">
-        <BotMenu bots={bots} active={activeBot} open={teamOpen} onOpen={setTeamOpen} disabled={botSaving || routingBusy || (running && !runId)} onSelect={selectBot} onConfigure={setBotEditor} onCreate={() => setBotEditor("new")} status={botStatus} />
         <div className="sp-header-context">
-        <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : (conversations.find(item => item.id === activeId) ?? currentConversation)?.title || "New chat"}</h1>
+          {tasksOpen ? <span>Tasks</span> : <>
+            <WorkspacePicker folder={folder} path={shownRun?.workspace || workspace?.root || ""} pinned={pinnedElsewhere}
+              onBrowseFiles={browse} onNotes={() => openSettings("project")} />
+            {activeId && <><span className="rs-slash" aria-hidden="true">/</span>
+              <span className="sp-page-title">{chatTitle}</span></>}
+          </>}
         </div>
         <div className="sp-header-actions">
-        {!agentSettingsOpen && !tasksOpen && (running || shownRun) && <button className="sp-team-open" type="button"
-          aria-pressed={panel.open && panel.tab === "team"} onClick={openTeam}><span aria-hidden="true">◇</span>Team{running && <i aria-hidden="true" />}</button>}
-        {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panel.open && panel.tab === "browser")
-          && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
-        {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} compact />}
-
-        <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving || routingBusy} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />
+          {!tasksOpen && (running || shownRun) && <button className="sp-team-open" type="button" aria-label="Team"
+            aria-pressed={panelOpen && panel.tab === "team"} onClick={openTeam}>
+            <LineIcon name="team" /><span>Team</span>{running && <i aria-hidden="true" />}</button>}
+          {!tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panelOpen && panel.tab === "browser")
+            && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
+          <BotMenu bots={bots} active={activeBot} open={teamOpen} onOpen={setTeamOpen} disabled={busy}
+            onSelect={selectBot} onConfigure={setBotEditor} onCreate={() => setBotEditor("new")} status={botStatus} />
+          {!tasksOpen && <>
+            <ModelPicker endpoints={endpoints} localServer={localServer} choice={pickedModel} botName={activeBot.name}
+              disabled={botSaving || routingBusy} running={running} runActive={running || conversations.some(chat => chat.running)}
+              onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)}
+              onManage={() => openSettings("connections")} onManageLocal={openLocalModels} />
+            <ChatOptions current={activeId} running={running} visible={sessionVisible} busy={busy}
+              onConfigure={() => setBotEditor(activeBot)}
+              onSession={() => {
+                if (!canLeaveEditor()) return;
+                setWorkspaceBrowserOpen(false); showSession(!sessionVisible);
+              }} />
+          </>}
         </div>
       </header>
-
       <div className="sp-body">
-        <nav id="conversation-sidebar" className="sp-sidebar" aria-label="Chats">
-          <div className="sp-brand"><span><Glyph name="spark" /></span><strong>Relay AI</strong></div>
-          <div className="sp-rail">
-            <div className="sp-chat-actions">
-            <button type="button" className="sp-rail-item sp-new-chat" onClick={() => { setTasksOpen(false); newConversation(); }} disabled={running && !runId}>
-              <span className="sp-plus" aria-hidden="true">+</span><span>New chat</span>
-            </button>
-            <button type="button" className="sp-search-chats" aria-label="Search chats" disabled={routingBusy || botSaving || (running && !runId)} onClick={openChatSearch}><Glyph name="search" /><span>Search chats</span><kbd>Ctrl+K</kbd></button>
-            </div>
-
-            <button type="button" className="sp-rail-item" aria-current={tasksOpen ? "page" : undefined} onClick={() => openBotTasks()}><Glyph name="list" /><span>Tasks</span></button>
-            <button type="button" className="sp-rail-item" aria-expanded={teamOpen} onClick={() => setTeamOpen(true)} disabled={botSaving || routingBusy || (running && !runId)}><Glyph name="spark" /><span>Your team</span></button>
-            <div className="sp-rail-label sp-bot-chat-label"><BotAvatar bot={activeBot} />{activeBot.name} chats</div>
-            {conversations.filter(conversation => conversation.id !== pendingDelete?.id && ((conversation.bot_id || "spark") === activeBotId || conversation.handoffBotIds?.includes(activeBotId))).map((conversation) =>
-              renaming === conversation.id ? (
-                <form key={conversation.id} className="sp-rename-form" onSubmit={event => { event.preventDefault(); void commitRename(conversation.id); }}>
-                <input
-                  className="sp-rail-rename"
-                  aria-label="Chat name"
-                  value={renameDraft}
-                  maxLength={120}
-                  disabled={renameSaving}
-                  autoFocus
-                  onChange={(event) => setRenameDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") { event.preventDefault(); setRenaming(null); }
-                  }}
-                />
-                <span><button type="submit" disabled={renameSaving || !renameDraft.trim()} aria-label="Save chat name">Save</button><button type="button" disabled={renameSaving} onClick={() => setRenaming(null)}>Cancel</button></span>
-                </form>
-              ) : (
-                <div
-                  key={conversation.id}
-                  data-conversation-id={conversation.id}
-                  className={cx("sp-rail-row", !agentSettingsOpen && activeId === conversation.id && "active")}
-                >
-                  <button
-                    type="button"
-                    className="sp-rail-item"
-                    onClick={() => { setTasksOpen(false); void openConversation(conversation.id, activeBotId); }}
-                    disabled={running && !runId}
-                  >
-                    <BotAvatar bot={activeBot} />
-                    <span>{conversation.title}</span>{conversation.delegation && <small className="sp-worker-badge" aria-label="Delegated session">↳</small>}{conversation.running && <small className="sp-background-dot" aria-label="Agent is running">●</small>}
-                  </button>
-                  {!conversation.delegation && <span className="sp-rail-tools">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRenameDraft(conversation.title);
-                        setRenaming(conversation.id);
-                      }}
-                      aria-label={`Rename ${conversation.title}`}
-                    >
-                      <Glyph name="pencil" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void askToRemove(conversation.id, conversation.title)}
-                      disabled={running}
-                      aria-label={`Delete ${conversation.title}`}
-                    >
-                      &times;
-                    </button>
-                  </span>}
-                </div>
-              ),
-            )}
-          </div>
-          <div className="sp-rail-bottom">
-            <button className="sp-agent-settings-button" aria-current={agentSettingsOpen ? "page" : undefined} type="button" onClick={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg>Settings</button>
-          </div>
-        </nav>
+        <ChatHistory chats={historyChats}
+          current={tasksOpen ? null : activeId} tasks={tasksOpen} team={teamOpen} running={running} locked={running && !runId} busy={busy}
+          onNew={() => { setTasksOpen(false); newConversation(); }} onSearch={openChatSearch} onTasks={() => openBotTasks()}
+          onTeam={() => setTeamOpen(true)} onSettings={() => openSettings()} onDelete={askToRemove}
+          onOpen={id => { setTasksOpen(false); void openConversation(id, activeBotId); }}
+          refresh={loadConversations} />
 
         <main className="sp-main">
+          {!delegation && !historicalBotView && <ScreenShare ref={screenShare} sourceTarget={sourceTarget} onAttach={() => fileRef.current?.click()} botName={activeBot.name}
+                botId={activeBotId} conversationId={activeId ?? undefined} disabled={conversationLoading || routingBusy || uploading || botSaving}
+                snapshotDisabled={running} onError={setUploadError} onSnapshot={file => attachFiles([file])}
+                model={pickedModel}
+                onChooseModel={() => { document.querySelector<HTMLButtonElement>('.sp-model-trigger')?.click(); }}
+                ensureConversation={async () => {
+                  if (activeIdRef.current) return activeIdRef.current;
+                  const ticket = navigationRef.current;
+                  const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: activeBotId }) });
+                  const data: { conversation?: Conversation; error?: string } = await response.json();
+                  if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create a chat for sharing.");
+                  if (ticket !== navigationRef.current) throw new Error("Chat changed. Start sharing again in the selected chat.");
+                  setActiveId(data.conversation.id); dispatch({ type: "conversationCreated", conversation: data.conversation });
+                  conversationListRevision.current++;
+                  setConversations(current => [data.conversation!, ...current]);
+                  return data.conversation.id;
+                }} />}
       {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} bots={bots} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
-      {agentSettingsOpen && <AgentSettings selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { void openConversation(id); }} leaveAsked={settingsLeaveAsked} onDirtyChange={onSettingsDirty} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
+      {agentSettingsOpen && <AgentSettings selectedModel={pickedModel?.model} selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { void openConversation(id); }} leaveAsked={settingsLeaveAsked} onDirtyChange={onSettingsDirty} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
             onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, { forget: deleteRecovery.forget, backups: deleteRecovery.backups })} />}
-          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} aside={sessionPanel} panel={panel.open && <TaskPanel panel={panel} runId={panel.pending ? null : panel.runId || shownRun?.id || null} running={running} bot={activeBot} notice={reviewNotice} active={!agentSettingsOpen && !tasksOpen} onTab={selectPanelTab} onClose={closeReview} onEditLockChange={onEditLockChange} onOpenConversation={openConversationById} onBrowseWorkspace={() => setWorkspaceBrowserOpen(true)} />}>
+          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} aside={sessionPanel} onSplitChange={setCanSplit}
+            panel={panelOpen && <TaskPanel panel={panel} runId={panel.pending ? null : panel.runId || shownRun?.id || null}
+            running={running} bot={activeBot} notice={reviewNotice} active={!agentSettingsOpen && !tasksOpen}
+            stopTask={panelStop} routingNote={codingRoutingNotice}
+            onTab={selectPanelTab} onClose={closeReview} onEditLockChange={onEditLockChange} onOpenConversation={openConversationById}
+            browseWorkspace={workspaceBrowserOpen} onBrowseWorkspace={setWorkspaceBrowserOpen}
+            onChangeFolder={() => folder.setOpen(true)} onReviewFile={openReview} />}>
           <div className={cx("sp-panel", visibleTurns.length === 0 && !loadingChat && !delegation && !historicalBotView && "sp-chat-empty")}>
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
@@ -1647,29 +1628,11 @@ export default function Home() {
             {!historicalBotView && running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
             {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
             {!delegation && !historicalBotView && <div className="sp-composer-wrap">
-              {visibleTurns.length === 0 && !loadingChat && (                <div className="sp-intro">
-                  <span className="sp-intro-spark"><BotAvatar bot={activeBot} /></span><h1>What shall we work on?</h1>
-                  <p>
-                    {activeBot.name} · {activeBot.description}
-                  </p>
-                </div>)}
-              {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId} />}
-              <ScreenShare ref={screenShare} botId={activeBotId} conversationId={activeId ?? undefined} disabled={conversationLoading || routingBusy || uploading || botSaving}
-                snapshotDisabled={running} onError={setUploadError} onSnapshot={file => attachFiles([file])}
-                model={pickedModel}
-                onChooseModel={() => { document.querySelector<HTMLButtonElement>('.sp-model-trigger')?.click(); }}
-                ensureConversation={async () => {
-                  if (activeIdRef.current) return activeIdRef.current;
-                  const ticket = navigationRef.current;
-                  const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bot_id: activeBotId }) });
-                  const data: { conversation?: Conversation; error?: string } = await response.json();
-                  if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create a chat for sharing.");
-                  if (ticket !== navigationRef.current) throw new Error("Chat changed. Start sharing again in the selected chat.");
-                  setActiveId(data.conversation.id); dispatch({ type: "conversationCreated", conversation: data.conversation });
-                  conversationListRevision.current++;
-                  setConversations(current => [data.conversation!, ...current]);
-                  return data.conversation.id;
-                }} />
+              {visibleTurns.length === 0 && !loadingChat && <ChatStart endpoints={endpoints} selected={selectedEndpoint} model={pickedModel?.model}
+                failed={catalogFailed} retry={() => { setCatalogFailed(false); setEndpoints(null); setSettingsRevision(value => value + 1); }}
+                onConnect={() => openSettings("connections")} onLocal={openLocalModels} />}
+              {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId}
+                botName={activeBot.name} stopping={stopping} onStop={() => void stop()} />}
               <div className="sp-composer">
                 {(pending.length > 0 || uploading || uploadError || draftWarning || backupNote || view.transport === "reconnecting") && <div className="sp-staged">
                   {view.transport === "reconnecting" && <p className="sp-staged-note" role="status">Reconnecting to the saved task…</p>}
@@ -1681,7 +1644,7 @@ export default function Home() {
                   {queued.map(item => <div key={item.id} className="sp-queued-item" role="listitem"><span className="sp-queued-label">Queued</span><span className="sp-queued-text">{item.content}</span><button type="button" aria-label="Remove queued message" onClick={() => void removeQueued(item.id)}>×</button></div>)}
                   <div className="sp-queued-footer"><small>{shownCodingTeam ? "The coding team" : activeBot.name} reads {queued.length === 1 ? "this" : "these"} at the next step.</small><button type="button" className="sp-queued-now" onClick={() => void sendNow()}>Send now</button></div>
                 </div>}
-                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? "Add to the task for the next step…" : "Ask anything, or work on a file…"} disabled={conversationLoading || routingBusy}
+                <textarea ref={inputRef} className="sp-input" rows={1} value={draft} aria-label="Message" placeholder={running ? "Add to the task for the next step…" : visibleTurns.length ? "Follow up on the result…" : "Describe the task or attach a file…"} disabled={conversationLoading || routingBusy}
                   onChange={event => setDraft(event.target.value)}
                   onPaste={event => {
                     const images = Array.from(event.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/"))
@@ -1691,29 +1654,41 @@ export default function Home() {
                     if (!event.clipboardData.getData("text/plain")) event.preventDefault();
                     void attachFiles(images, "clipboard");
                   }}
-                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : editingHere ? sendEdited() : send()); } }} />
+                  onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void (running ? queueDraft(event.ctrlKey || event.metaKey) : editingHere ? sendEdited() : send()); } }} />
                 <div className="sp-composer-actions">
                   <input ref={fileRef} type="file" multiple hidden accept={ATTACHMENT_ACCEPT} onChange={event => void attachFiles(event.target.files)} />
-                  <button type="button" className="sp-attach" onClick={() => fileRef.current?.click()} disabled={running || uploading || routingBusy} aria-label="Attach files"><span aria-hidden="true">+</span></button>
+                  <span ref={setSourceTarget} className="rs-source-slot" />
                   {/* Dictation adds to the draft rather than replacing it, and stays available while the agent runs:
                       what gets queued for the next step is as worth speaking as what starts a task. */}
                   <Dictation disabled={conversationLoading || routingBusy}
                     onText={text => { setDraft(draft.trim() ? `${draft.trim()} ${text}` : text); inputRef.current?.focus(); }}
                     onNeedsSetup={() => { setTasksOpen(false); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
+                  <ApprovalMode />
+                  <span className="rs-fill" />
+                  {running && draft.trim() && <button type="button" className="rs-now" onClick={() => void queueDraft(true)}
+                    disabled={!runId} aria-description="Send immediately (Ctrl+Enter)">Send now</button>}
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
-                    aria-label="Queue message"><span aria-hidden="true">↑</span></button>}
+                    aria-label="Queue message">Queue</button>}
                   <button type="button" className="sp-send" onClick={() => showStop ? void stop() : void (editingHere ? sendEdited() : send())}
                     disabled={showStop ? stopping || (!runId && !pendingStopCommand && !pendingRunStop) : view.transport === "reconnecting" || Boolean(activeId && (commandInbox.get(activeId) || queueInbox.get(activeId))) || botSaving || conversationLoading || uploading || routingBusy || (!draft.trim() && !pending.length) || (!activeBot.model && !choice && !bots.some(bot => bot.model))}
-                    aria-label={showStop ? "Stop agent" : "Send message"}><span aria-hidden="true">{showStop ? stopping || (!runId && !pendingStopCommand && !pendingRunStop) ? "…" : "■" : "↑"}</span></button>
+                    aria-label={showStop ? "Stop agent" : "Send message"} data-stop={showStop}>
+                    {showStop ? stopping ? "Stopping…" : "Stop" : <>
+                      <span>Send</span><svg className="rs-line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+                    </>}</button>
                 </div>
               </div>
-              {visibleTurns.length === 0 && !loadingChat && !draft.trim() && pending.length === 0 && <div className="sp-start-suggestions" aria-label="Start a conversation">
-                {[["Explore a topic", "Help me research "], ["Build something", "Help me build "], ["Work with a file", "Help me work with this file: "]].map(([label, text]) => <button type="button" key={label} disabled={routingBusy || conversationLoading} onClick={() => { setDraft(text); inputRef.current?.focus(); }}>{label}</button>)}
-              </div>}
               {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}
               {routingChecking && <RoutingProgress onCancel={cancelRouting} />}
               {codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
-              <div className="sp-composer-meta"><WorkspacePicker folder={folder} path={shownRun?.workspace || workspace?.root || ""} pinned={pinnedElsewhere} onBrowseFiles={() => setWorkspaceBrowserOpen(true)} /><span className="sp-composer-hint">{routingChecking ? <RoutingStatus /> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span>{pinnedElsewhere && <p className="sp-workspace-pinned">This chat stays where it started. New chats use <strong>{folderName(pinnedElsewhere)}</strong>.</p>}</div>
+              <div className="sp-composer-meta">
+                {!routingBusy && <span className="sp-composer-hint">
+                  {running ? "Enter to queue · Ctrl+Enter to send now" : "Enter to send · Shift+Enter for a new line · Esc then C to dictate"}
+                </span>}
+                {pinnedElsewhere && <p className="sp-workspace-pinned">New chats use <strong>{folderName(pinnedElsewhere)}</strong>.</p>}
+              </div>
+              {suggestsStart(visibleTurns, loadingChat, draft, pending) && <StartSuggestions disabled={routingBusy} onPick={setDraft} input={inputRef} />}
+              {!activeId && !loadingChat && !draft && !pending.length && !routingBusy && !!pickedModel && !catalogFailed &&
+                !selectedEndpoint?.error && <ResumeWork chats={historyChats} onOpen={id => void openConversation(id, activeBotId)} />}
             </div>}
           </div>
           </ResizableReviewLayout>
@@ -1721,7 +1696,6 @@ export default function Home() {
       </div>
 
       {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
-      {workspaceBrowserOpen && <WorkspaceBrowser onReviewFile={target => { setWorkspaceBrowserOpen(false); openReview(target); }} runId={shownRun?.id} onClose={() => setWorkspaceBrowserOpen(false)} onChangeFolder={() => { setWorkspaceBrowserOpen(false); folder.setOpen(true); }} />}
       {routingProposal && <RoutingConfirmation proposal={routingProposal} onDecide={decideRouting} />}
       {deleteCandidate && <div ref={deleteModelDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>
         <div className="sp-modal-card">
@@ -1737,31 +1711,23 @@ export default function Home() {
         <div className="sp-modal-card">
           <header><h2>Delete this chat?</h2><button type="button" aria-label="Close delete confirmation" onClick={() => setChatToDelete(null)}>×</button></header>
           <p><strong>{chatToDelete.title}</strong></p>
-          <p className="sp-modal-note">
-            The messages and the run records are erased from the chat database. Copies remain in the last 7 daily
-            backups — one is taken on each day the app starts, so they can reach back weeks — unless you also remove
-            it from them below, and in any database an earlier restore set aside; restoring a backup in
-            Settings › Diagnostics brings them back. Files in the workspace stay where they are, and so does what the
-            bot learned here — a memory outlives the chat it came from, which is what makes it a memory.
-          </p>
-          <label className="sp-agent-field"><span>Also forget what was learned here</span>
-            <input type="checkbox" aria-label="Also forget what was learned here" checked={forgetToo} onChange={event => setForgetToo(event.target.checked)} />
-          </label>
-          <p className="sp-modal-note">
-            {chatToDelete.memories} {chatToDelete.memories === 1 ? "note" : "notes"} came from this chat
-            {chatToDelete.keys.length > 0 && <>: {chatToDelete.keys.join(", ")}{chatToDelete.memories > chatToDelete.keys.length ? ", …" : ""}</>}.
-            They can also be removed one at a time in Settings › Identity &amp; memory — but only from here can they be
-            found by the chat they came from, because deleting it clears that link.
-          </p>
-          <label className="sp-agent-field"><span>Also remove it from backups</span>
-            <input type="checkbox" aria-label="Also remove it from backups" checked={backupsToo} onChange={event => setBackupsToo(event.target.checked)} />
-          </label>
-          <p className="sp-modal-note">
-            Off unless you tick it, because the backups are how a chat deleted by mistake comes back. Ticked, each backup
-            that holds this chat is rewritten without it{forgetToo ? " and without what it taught" : ""} once the chat is
-            deleted. That runs in the background, with a note above the message box until it is done; if the app is
-            closed first, it is finished the next time the app starts.
-          </p>
+          <dl className="rs-scope">
+            <dt>Chat</dt><dd>Messages and run records will be deleted.</dd>
+            <dt>Notes</dt><dd>{chatToDelete.memories} {forgetToo ? "will be forgotten" : "will stay without their chat link"}.</dd>
+            <dt>Backups</dt><dd>{backupsToo ? "Remove from daily backups" : "Keep existing copies"}</dd>
+            <dt>Files</dt><dd>Stay in the working folder.</dd>
+          </dl>
+          <details className="rs-delete-options">
+            <summary>Also remove notes or backup copies…</summary>
+            <label><input type="checkbox" checked={forgetToo} onChange={event => setForgetToo(event.target.checked)} />
+              Also forget what was learned here</label>
+            {!!chatToDelete.keys.length && <small>{chatToDelete.keys.join(", ")}{chatToDelete.memories > chatToDelete.keys.length && ", …"}</small>}
+            <label><span>Also remove it from backups</span>
+              <input type="checkbox" aria-label="Also remove it from backups" checked={backupsToo} onChange={event => setBackupsToo(event.target.checked)} />
+            </label>
+            <p>Copies remain in the last 7 daily backups, made once each day the app starts. Restoring one in Settings › Backup &amp; restore can bring this chat back.
+              Removal runs in the background and resumes on startup. Any database an earlier restore set aside stays intact.</p>
+          </details>
           <footer>
             <button type="button" data-autofocus onClick={() => setChatToDelete(null)}>Cancel</button>
             <button type="button" className="sp-delete-model-confirm" onClick={() => { const target = chatToDelete; setChatToDelete(null); scheduleRemove({ id: target.id, title: target.title, forget: forgetToo, backups: backupsToo }); }}>
@@ -1773,7 +1739,15 @@ export default function Home() {
       <WorkingFolderDialog folder={folder} />
 
       {pendingDelete && <div className="sp-undo-toast" role="status" onPointerEnter={() => holdToast("pointer", true)} onPointerLeave={() => holdToast("pointer", false)}
-        onFocus={() => holdToast("focus", true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) holdToast("focus", false); }}><span>Deleted “{pendingDelete.title}”{pendingDelete.forget ? " and what it taught" : ""}.</span><label className="sp-undo-backups"><input type="checkbox" checked={pendingDelete.backups} onChange={event => chooseBackups(event.target.checked)} />Also remove it from backups</label><button type="button" onClick={undoRemove}>Undo</button><button type="button" className="sp-undo-now" onClick={deletes.flush}>Delete now</button></div>}
+        onFocus={() => holdToast("focus", true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) holdToast("focus", false); }}>
+        <span>Deleted “{pendingDelete.title}”{pendingDelete.forget ? " and its notes" : ""}. Workspace files kept.</span>
+        <button type="button" onClick={undoRemove}>Undo</button>
+        <details><summary>Options{pendingDelete.backups && " · removing backups"}</summary>
+          <label className="sp-undo-backups"><input type="checkbox" checked={pendingDelete.backups}
+            onChange={event => chooseBackups(event.target.checked)} />Also remove the chat from daily backups</label>
+          <button type="button" className="sp-undo-now" onClick={deletes.flush}>Delete now</button>
+        </details>
+      </div>}
       {chatSearchOpen && <ChatSearch onSelect={openSearchResult} onClose={() => setChatSearchOpen(false)} />}
     </ResizableChatLayout>
     </CodeReviewContext.Provider>

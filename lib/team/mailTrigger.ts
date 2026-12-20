@@ -88,7 +88,7 @@ async function matching(account: string, search: string, signal: AbortSignal): P
 async function newMail(task: Pick<ScheduledTask, "id" | "bot_id">, query: string, before: MailState | null, now: number) {
   const accounts = googleTaskMailAccounts(task.id, task.bot_id);
   if (!accounts.length) {
-    throw new Error("No Google account whose mail this task's bot may read. Allow it in Accounts and MCP, then save the task again.");
+    throw new Error("No Google account whose mail this task's bot may read. Allow it in Settings > Google Workspace, then save the task again.");
   }
   // The first answer is the baseline: there is nothing to compare it with.
   const baseline = !before?.since, from = Math.floor(((baseline ? now : before.since) - MAIL_MARGIN_MS) / 1000);

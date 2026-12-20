@@ -10,11 +10,11 @@ pass on the current files.
 
 ## Status and platforms
 
-The current version is **3.2.0**: see the [release notes](docs/releases/RELEASE-3.2.0.md) and the
-[tester guide](docs/releases/TESTING-3.2.0.md). The [release index](docs/releases/README.md) lists every earlier
+The current version is **3.3.0**: see the [release notes](docs/releases/RELEASE-3.3.0.md) and the
+[tester guide](docs/releases/TESTING-3.3.0.md). The [release index](docs/releases/README.md) lists every earlier
 release.
 
-| Platform | 3.2.0 package | Notes |
+| Platform | 3.3.0 package | Notes |
 | --- | --- | --- |
 | Windows ARM64 | Installer | Unsigned. Built on Windows ARM64; desktop checks ran on this platform. |
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Cross-built on Windows ARM64 and checked for its target architecture; native validation of this package is outstanding. |
@@ -23,7 +23,7 @@ release.
 | Linux x64 | None | Not built or tested. |
 
 Packages, checksums and package manifests are published on the project's GitLab releases and on the
-[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.2.0) of tag `v3.2.0`.
+[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.3.0) of tag `v3.3.0`.
 
 ## Install and first start
 
@@ -33,9 +33,9 @@ Packages, checksums and package manifests are published on the project's GitLab 
    chats and workspace files are kept.
 2. Open **Settings → Connections** and add a model service with your own key, or load a local model in
    **Settings → Local models**. Choose a model that supports tool calls.
-3. Choose a working folder with the folder control under the message box. A new installation uses `Spark Workspace`
+3. Choose a working folder with the folder control in the chat header. A new installation uses `Spark Workspace`
    in the home directory.
-4. Set the approval mode under the message box (**Approvals: ask** or **auto**) and send a message.
+4. Set the approval mode in the message box (**Approvals: ask** or **auto**) and send a message.
 
 No credentials, chat history, memory, model weights or external skills are distributed with the app; model
 providers and optional integrations need their own access. The [feature guide](docs/FEATURES.md) describes the
@@ -93,8 +93,8 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 
 ![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation on two levels with the team board, the coding loop, the limits on work without the user, scheduled tasks and reasoning control), tools, persisted state and the experience the app counts and acts on, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2026-12.svg)
 
-*Component overview of release 3.2.0, 17 December 2026
-([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark what was added since release 3.1.0.*
+*Component overview of release 3.3.0, 19 December 2026
+([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark what was added since release 3.2.0.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on
   127.0.0.1 and opens the window on that address.

@@ -399,21 +399,23 @@ try {
   assert.match(browserStages[6].detail, /1 console error · 1 failed request/);
   await history.getByText("Image evidence · 1", { exact: true }).waitFor();
   // At the run's end the review panel holds the run's own document, not the screenshot it took last.
-  // 2026-11-12: since the tabbed task panel (7b33bb2 of 2026-10-30, docs/TEAM-ACTIVITY-PANEL.md) a run opens the panel on
-  // Team, and an automatic preview is stored for its tab without switching to it: Team is still selected at the run's
-  // end, Code & files is marked as having content, and it shows the notes when it is chosen.
+  // The owner's Team map remains in view. Automatic previews stay in Files until selected.
+  const teamTab = page.getByRole("tab", { name: "Team", exact: true });
   assert.equal(observed.notes.verified, true, JSON.stringify(observed.notes));
-  assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true", "the run's panel stays on Team");
-  const filesTab = page.getByRole("tab", { name: "Code & files" });
+  assert.equal(await teamTab.getAttribute("aria-selected"), "true", "the run's panel stays on Team");
+  const filesTab = page.getByRole("tab", { name: /^Files\b/ });
   await filesTab.locator('[aria-label="Content available"]').waitFor();
   await filesTab.click();
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
   await panel.locator("h2", { hasText: "notes.md" }).waitFor();
   assert.equal(await panel.locator(".sp-image-preview img").count(), 0, "not the screenshot");
-  // The receipt counts the notes and the screenshot among the run's file changes; the screenshot's chip opens it.
+  // The receipt counts both changes and groups browser screenshots under Reference material.
   const receiptText = await page.locator(".sp-receipt").last().innerText();
   assert.match(receiptText, /\b2 file changes ·/, receiptText.slice(0, 400));
-  const shotChip = page.locator('[aria-label="Changed files"]').last().getByRole("button", { name: `Review ${shot.path}`, exact: true });
+  const files = page.locator(".sp-result-files").last();
+  await files.getByRole("button", { name: "Review notes.md", exact: true }).waitFor();
+  await files.locator("summary").filter({ hasText: /^Reference material · / }).click();
+  const shotChip = files.getByRole("button", { name: `Preview ${shot.path}`, exact: true });
   assert.equal(await shotChip.count(), 1);
   await shotChip.click();
   await panel.locator(".sp-image-preview img").waitFor();
@@ -455,7 +457,7 @@ try {
   await box.waitFor();
   const liveRequestsFrom = requests.length;
   await send("Watch the live view of the local app.");
-  // The run opens Team; Browser shows the cached live view on request.
+  // The run opens Team. Browser shows the cached live view on request.
   await page.getByRole("tab", { name: "Browser" }).click();
   await view.locator("img").waitFor({ timeout: 60000 });
   await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/index\.html in \d+\.\d s · 0 console errors · 0 failed requests/);
@@ -465,7 +467,8 @@ try {
   assert.equal(await address.inputValue(), `${LOCAL}/app/index.html`); assert.equal(await address.isEditable(), false, "the address bar is read-only");
   await view.getByText("Localhost", { exact: true }).waitFor();
   await view.getByText("No console errors", { exact: true }).waitFor();
-  assert.equal(await view.getByText("Frames are not saved", { exact: true }).count(), 1);
+  await view.getByText("Closing the view keeps the session open", { exact: true }).waitFor();
+  await view.getByRole("img", { name: /^Live view of / }).waitFor();
   const firstFrame = await shownFrame();
   assert.equal(firstFrame.src, "blob:"); assert.equal(firstFrame.width, 960);
   assert.ok(Math.abs(firstFrame.height - 600) <= 2, "fractional native window scaling preserves the live frame's aspect ratio");
@@ -515,7 +518,9 @@ try {
   assert.equal(await address.inputValue(), "http://shop.spark-test.example/shop/item.html");
   assert.equal(await view.getByRole("button", { name: /console error/ }).count(), 0, "a new page's errors start again");
   await view.getByRole("button", { name: "End browser session", exact: true }).click();
-  await lineIs(/^You ended the browser session\.$/);
+  await lineIs(/^Last frame · You ended the browser session\.$/);
+  await view.getByText("Frames are not saved", { exact: true }).waitFor();
+  await view.getByRole("img", { name: "Last frame of Spark test shop", exact: true }).waitFor();
   assert.deepEqual(await windows(), ["app"], "the session's window is gone at once, while the run goes on");
   assert.equal(await view.getByRole("button", { name: "End browser session", exact: true }).isDisabled(), true);
   assert.equal(await view.locator("[data-ended] img").count(), 1, "the last frame stays, marked as ended");
@@ -551,15 +556,13 @@ try {
   await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/broken\.html in /);
   assert.equal(await reopen.count(), 0, "the button goes while the view shows");
   // Another chat and back while the run browses: the chat observes the run (no stream) and gets its view once by itself.
-  // 2026-11-12: with the tabbed task panel (7b33bb2 of 2026-10-30, docs/TEAM-ACTIVITY-PANEL.md) an observed run opens the
-  // panel on Team and its live view is stored for the Browser tab without switching to it: unasked, the tab is marked as
-  // having content, and it shows the page the agent left when it is chosen.
+  // The observed run reopens Team and marks Browser as having content. Choosing Browser restores the agent's page.
   await page.locator(`[data-conversation-id]:not([data-conversation-id="${liveChat.id}"]) .sp-rail-item`).first().click();
   await view.waitFor({ state: "detached" });
   await page.locator(`[data-conversation-id="${liveChat.id}"] .sp-rail-item`).click();
   const browserTab = page.getByRole("tab", { name: "Browser" });
   await browserTab.locator('[aria-label="Content available"]').waitFor({ timeout: 15000 });
-  assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true", "the observed run's panel opens on Team");
+  assert.equal(await teamTab.getAttribute("aria-selected"), "true", "the observed run opens Team");
   assert.equal(await view.count(), 0, "the view waits in its tab");
   await browserTab.click();
   await view.locator("img").waitFor({ timeout: 15000 });
@@ -594,7 +597,7 @@ try {
   await box.press("Enter");
   await page.getByRole("list", { name: "Queued messages", exact: true }).getByText(steer, { exact: true }).waitFor();
   assert.deepEqual((await windows()).sort(), ["app", "browser"], "the session is live during the wait");
-  await page.getByRole("button", { name: "Send now", exact: true }).click();
+  await page.getByRole("list", { name: "Queued messages", exact: true }).getByRole("button", { name: "Send now", exact: true }).click();
   const steered = page.getByText(/^Steered\./);
   await steered.waitFor({ timeout: 60000 });
   await idle();
@@ -689,7 +692,7 @@ try {
     [/Spark pressed Enter on 'Widget quantity'\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/, "Don't allow"],
     [/Spark typed into 'Quantity' and pressed Enter\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example/, "Don't allow"],
     [/Spark clicked 'Like'\. The page now wants to send a POST request to http:\/\/shop\.spark-test\.example/, "Allow once"],
-    [/Spark clicked 'Double'\. The page now wants to send 2 POST requests to http:\/\/shop\.spark-test\.example \(external site\)\.[\s\S]*Why this pauses: The page sends 2 POST requests from its script[\s\S]*Request: POST http:\/\/shop\.spark-test\.example\/shop\/rpc · 2 requests with different contents[\s\S]*One answer covers all of them/, "Don't allow"],
+    [/Spark clicked 'Double'\. The page now wants to send 2 POST requests to http:\/\/shop\.spark-test\.example \(external site\)\.[\s\S]*Why this pauses\s+The page sends 2 POST requests from its script[\s\S]*Request: POST http:\/\/shop\.spark-test\.example\/shop\/rpc · 2 requests with different contents[\s\S]*One answer covers all of them/, "Don't allow"],
   ];
   const bypassTexts = [];
   for (const [index, [pattern, button]] of bypassCards.entries()) {
@@ -735,7 +738,7 @@ try {
   const first = await card.innerText();
   assert.match(first, /Allow this browser request\?/);
   assert.match(first, /Spark clicked 'Place order'\. The page now wants to send a form \(POST\) to http:\/\/shop\.spark-test\.example \(external site\)\./);
-  assert.match(first, /Why this pauses: The page submits a form \(POST\) to shop\.spark-test\.example, an external site\. 'Place order' suggests a purchase/);
+  assert.match(first, /Why this pauses\s+The page submits a form \(POST\) to shop\.spark-test\.example, an external site\. 'Place order' suggests a purchase/);
   assert.match(first, /Request: POST http:\/\/shop\.spark-test\.example\/order/);
   assert.ok(!first.includes("item=lamp"), "no query string on the card");
   await card.getByRole("button", { name: "Don't allow", exact: true }).waitFor();

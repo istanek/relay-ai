@@ -131,7 +131,10 @@ try {
   const artifact = receipt.verification.artifacts.find(item => item.path === 'architecture-proof.html'); assert.ok(artifact);
   assert.equal(artifact.sha256, hash(join(workspace, artifact.path)));
   await openChat(conversationId);
-  const website = page.getByRole('group', { name: 'Website', exact: true }).first(); await website.waitFor();
+  // 2026-12-19: the redesign of 3.3.0 lists the files under an answer as rows (fileRow and RunFiles in
+  // app/RunReceiptView.tsx:26 and :42). A verified website's row carries the caption "Website" and the same Review
+  // button; it was a group named "Website" (0e29acb:app/RunReceiptView.tsx:53). As in scripts/ui-architecture-integration.mjs.
+  const website = page.locator('.sp-result-files .sp-result-file').filter({ has: page.locator('small', { hasText: /^Website$/ }) }).first(); await website.waitFor();
   await website.getByRole('button', { name: 'Review architecture-proof.html', exact: true }).click();
   await page.getByRole('complementary', { name: 'Code review', exact: true }).getByRole('heading', { name: 'architecture-proof.html', exact: true }).waitFor();
   await page.screenshot({ path: join(output, 'verified-website.png'), timeout: 10000 });

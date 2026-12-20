@@ -289,7 +289,7 @@ export async function agentSearch(query: string, count = 6, signal?: AbortSignal
   }
   try {
     return { results: boundSnippets(await searchDuckDuckGo(query, count, signal)), provider: "duckduckgo",
-      note: `${rejected} These results come from DuckDuckGo instead. Tell the user once that the key needs replacing in Settings > Jev, X & search; do not retry ${provider}.` };
+      note: `${rejected} These results come from DuckDuckGo instead. Tell the user once that the key needs replacing in Settings > Search; do not retry ${provider}.` };
   } catch (error) {
     signal?.throwIfAborted();
     throw new Error(`${rejected} The DuckDuckGo fallback failed as well: ${error instanceof Error ? error.message : String(error)}`);

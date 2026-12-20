@@ -10,8 +10,9 @@ accounts. While a user turn works on a Chrome tab, the built-in browser is withh
 
 This document covers installing and pairing the extension, what happens on a page request, viewing, control, what
 ends sharing, updating and forgetting, and where the parts are in the code. The user's view of the same feature is in
-[FEATURES.md](FEATURES.md). The history of the extension's versions is in
-[reports/CHROME-EXTENSION-CHANGES-2026-10-21.md](reports/CHROME-EXTENSION-CHANGES-2026-10-21.md).
+[FEATURES.md](FEATURES.md). The history of the extension's versions up to 0.3.8 is in
+[reports/CHROME-EXTENSION-CHANGES-2026-10-21.md](reports/CHROME-EXTENSION-CHANGES-2026-10-21.md); what 0.3.9 changed
+is under "Updating the extension" below.
 
 ## The parts
 
@@ -24,16 +25,17 @@ ends sharing, updating and forgetting, and where the parts are in the code. The 
 | Page requests | `lib/integrations/chromeAuto.ts`, `lib/integrations/chromeTab.ts`, `lib/integrations/chromeReadEnd.ts` | The `read_chrome_tab` tool, pairing state, and the wording of every way a read can end |
 | Frames, control and approvals | `lib/integrations/sharedScreen.ts`, `lib/integrations/screenRoute.ts` | Shared with native window sharing: the tools `view_shared_screen` and `control_shared_window` |
 | The pin | `lib/integrations/browserTarget.ts` | Keeps other browsers out of a turn that works on the user's tab |
-| The controls | `app/ScreenShare.tsx` | The **Chrome** button, the pairing dialog, and the sharing and control buttons |
+| The controls | `app/ScreenShare.tsx`, `app/SourceMenu.tsx`, `lib/client/chromePairing.ts` | **Chrome** in the **Add source** menu, the pairing dialog, the sentence the app says after a pairing and when it stands, and the sharing and control buttons |
 
 ## Install and pair
 
 Chrome 120 or newer, and the desktop app. Pairing needs no model. Asking about a page needs a model that takes
 images.
 
-1. In the app choose **Chrome**. It sits beside **Screenshot** and the **Share screen** icon. **Chrome** only opens
+1. In the app choose **Add source** (the **+** in the message box), then **Chrome**. It sits beside **Screenshot**
+   and **Share screen** in that menu. **Chrome** only opens
    the browser connection: it lists no windows and captures nothing. Other applications and the desktop are shared
-   through the **Share screen** icon, and a single **Screenshot** is an attachment of its own.
+   through **Share screen**, and a single **Screenshot** is an attachment of its own.
 2. In the dialog choose **Pair Chrome browser**. It shows a pairing code with a copy button, and the time the code
    expires. A code is valid once, for two minutes.
 3. In the same dialog choose **Download extension** and unzip `Relay-Chrome-Tab.zip` into a folder that will stay
@@ -41,13 +43,16 @@ images.
 4. In Chrome open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the unzipped
    folder. The extension asks for the permissions `debugger`, `activeTab`, `storage`, `tabs` and `alarms`, and for
    the host `http://127.0.0.1/*`.
-5. Open the extension's popup (**Chrome for Relay**), paste the code into **Pairing code from Relay** and choose
-   **Pair browser**. Any tab will do, `chrome://extensions` included: pairing reads no page. Leave **Connect the
-   active tab when I ask Relay to read a page** ticked, as it is by default. Without it the browser is paired, but no
-   page request connects a tab.
-6. The app's dialog closes and the app says "Chrome paired. Ask about your current page in chat." The popup now
-   offers **Forget pairing** instead of the code field. Close it. No later page request needs the extension to be
-   opened.
+5. Open the extension's popup (**Relay AI**, with "Chrome" beside it), paste the code into **Pairing code from
+   Relay** and choose **Pair browser**. Any tab will do, `chrome://extensions` included: pairing reads no page. Leave
+   **Connect the active tab when I ask Relay to read a page** ticked, as it is by default. Without it the browser is
+   paired, but no page request connects a tab.
+6. The app's dialog closes and the app says by itself "Chrome paired. Ask about your current page in chat." in the
+   sharing bar above the chat (in Fixer, above the message box). The sentence has no timer. It stays until the next
+   thing is done with a source or the chat: a source dialog is opened, a tab connects, the model is changed, the
+   task is stopped, or the chat or the bot is left. **Chrome** in the **Add source** menu now says "Paired · idle".
+   The popup now offers **Forget pairing** instead of the code field. Close it. No later page request needs the
+   extension to be opened.
 
 A browser that is already paired does not pair again: **Forget pairing** first. In the app, **Pair another browser**
 gives a code for one more browser. Another Chrome profile, and another Relay or Fixer installation, pair
@@ -143,8 +148,9 @@ model may try it once more; after a real attempt it may not. No native input is 
 
 Viewing and control are separate. A new connection is always read-only.
 
-- **Allow tab control** permits scrolling. Clicks, typing and keys then ask for approval one by one, unless **Allow
-  clicks, typing and keys without asking** is ticked; that covers this tab until control is stopped.
+- **Allow tab control**, under **Details** in the sharing bar above the chat, permits scrolling. Clicks, typing and
+  keys then ask for approval one by one, unless **Allow
+  clicks, typing and keys without asking** is ticked there; that covers this tab until control is stopped.
 - **The actions** (`control_shared_window`) are `scroll`, `click`, `fill`, `type` and `key`. Coordinates are 0 to
   1000 across the frame; a scroll is 1 to 10 steps either way; text is at most 2,000 characters without control
   characters; the keys are Enter, Tab, Escape, Backspace, Delete, the four arrows, PageUp, PageDown, Home and End.
@@ -178,9 +184,9 @@ Viewing and control are separate. A new connection is always read-only.
 - **Nothing is retried.** An action that fails after input may have begun ends control, and the model is told that
   some input may have occurred. Stopping cannot undo input that was already delivered.
 
-**Stop control** ends input. **Stop sharing** ends access to the tab. Neither forgets the pairing. Restarting Chrome
-or the app restores neither a shared tab nor a control grant; the next page request connects the active tab again,
-read-only.
+**Stop control** ends input. **Stop sharing** ends access to the tab, in the app and, from extension 0.3.9, in the
+extension's popup while a tab is shared. Neither forgets the pairing. Restarting Chrome or the app restores neither a
+shared tab nor a control grant; the next page request connects the active tab again, read-only.
 
 ## What ends sharing
 
@@ -190,7 +196,7 @@ the pairing is still saved and a new request connects the active tab again.
 
 | Code | What happened |
 |---|---|
-| `extension_disconnected`, `client_stopped` | The extension closed its connection, for example because it was reloaded or automatic reading was turned off |
+| `extension_disconnected`, `client_stopped` | The extension closed its connection, for example because it was reloaded, automatic reading was turned off or **Stop sharing** was chosen in its popup |
 | `legacy_extension_disconnected` | An older extension disconnected; it has to be reloaded in `chrome://extensions` |
 | `debugger_detached` | Chrome detached the extension from the tab, for example because its debugging notice was dismissed |
 | `tab_closed` | The shared tab was closed |
@@ -214,8 +220,16 @@ reading was turned off before, it stays off until it is turned on again in the p
 Replacing the files is not enough. Chrome keeps running the old code until **Reload**. The app therefore compares the
 version every new session reports with the version in the `manifest.json` it ships. When the running one is older,
 or reports no version at all, the app logs `chrome.extension.outdated` and shows "Reload Relay Tab in
-chrome://extensions (expected X, running Y)" beside the Chrome controls, with the download link. Reading and input
+chrome://extensions (expected X, running Y)" in the sharing bar above the chat, with the download link. Reading and input
 are not refused; the notice names the cause before old extension code can be taken for a fault in the app.
+
+The version is the only thing the app compares, so a change of the extension's code raises it in `manifest.json`
+(`tests/chrome-tab-extension.test.mjs` names the current one). The current version is 0.3.9: the popup has the
+redesigned look and, while a tab is shared, a **Stop sharing** button, for which the popup sends the service worker
+a `disconnect` message; in a paired browser it also asks the worker for its state once a second while it is open,
+to follow a share the app starts or ends. With the new files and no **Reload**, the worker of 0.3.8 does not know
+that message: the popup answers "The extension could not respond. Open it again to check browser pairing." and the
+tab stays shared. The notice above names that state when the tab connects, because the two versions differ.
 
 ## Forgetting a pairing
 

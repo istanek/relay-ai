@@ -18,11 +18,11 @@ export async function checkSidebarResize({ page, app, preferences, saveAction, s
     await page.mouse.move(width, 250, { steps: 8 });
   }
 
-  await waitWidth(224);
+  await waitWidth(222);
   await input.fill("Keep this draft while resizing conversations.");
   await dragTo(320);
   await waitWidth(320);
-  assert.equal((await preferences()).sidebarWidth, 224, "moving the divider does not write on every pointer event");
+  assert.equal((await preferences()).sidebarWidth, 222, "moving the divider does not write on every pointer event");
   await saveAction(() => page.mouse.up());
   assert.equal((await preferences()).sidebarWidth, 320);
   assert.equal(await input.inputValue(), "Keep this draft while resizing conversations.");
@@ -40,11 +40,14 @@ export async function checkSidebarResize({ page, app, preferences, saveAction, s
   await saveAction(() => divider.press("ArrowRight"));
   await waitWidth(330);
   await saveAction(() => divider.press("Home"));
-  await waitWidth(224);
+  await waitWidth(222);
   await saveAction(() => divider.press("End"));
   await waitWidth(360);
+  // The new 222px history becomes a drawer below 900. Check the width clamp just above that breakpoint.
+  await resizeWindow(930);
+  await waitWidth(310);
   await resizeWindow(760);
-  await waitWidth(253);
+  assert.equal(await sidebar.isVisible(), false);
   assert.equal((await preferences()).sidebarWidth, 360, "a small window must not overwrite the preferred width");
   await shot("sidebar-narrow.png");
   await resizeWindow(520);
@@ -57,7 +60,7 @@ export async function checkSidebarResize({ page, app, preferences, saveAction, s
   await resizeWindow(1100);
   await waitWidth(360);
   await saveAction(() => divider.dblclick());
-  await waitWidth(224);
+  await waitWidth(222);
 
   await dragTo(352);
   await saveAction(() => page.mouse.up());
@@ -69,6 +72,6 @@ export async function checkSidebarResize({ page, app, preferences, saveAction, s
   assert.equal(await renderedWidth(), 352);
   // Leave the regular design checks at their default width.
   await saveAction(() => divider.dblclick());
-  await waitWidth(224);
+  await waitWidth(222);
   console.log("Sidebar: mouse resize, draft preservation, save on release, Escape, keyboard bounds, double-click reset, reload persistence and responsive width passed.");
 }

@@ -116,7 +116,10 @@ try {
     return page.getByRole("navigation", { name: "Bots", exact: true });
   };
   await page.reload(); await (await showBotMenu()).getByRole("button", { name: coder.name, exact: true }).click();
-  await page.locator(`[data-conversation-id="${conversationId}"] > button`).click();
+  // 2026-12-19, the redesign: a history row has two buttons of its own, the chat itself (.sp-rail-item,
+  // app/ChatHistory.tsx:75) and "Actions for <title>" (.rs-more, app/ChatHistory.tsx:83), where the chat was its only
+  // one (0e29acb:app/page.tsx:1577; Rename and Delete stood in a span). The chat's button is named, as it was meant.
+  await page.locator(`[data-conversation-id="${conversationId}"] > button.sp-rail-item`).click();
   // The immutable fixtures are identical to live-small-code.mjs. Unlike that
   // direct harness probe, the packaged test asks the real model to record the
   // command contract through its actual tool rather than injecting agent_state.

@@ -14,10 +14,12 @@
     "electron/chrome-extension-package.js",
     "electron/chrome-tab-bridge.js",
     "electron/desktop-platform.js",
+    "electron/launch-environment.js",
     "electron/monitor-capture.js",
     "electron/portable-mode.js",
     "electron/screen-sharing.js",
     "electron/screen-transports.js",
+    "electron/start-failure.js",
     "electron/window-catalog.js",
     "extensions/relay-tab/client.js"
   ]

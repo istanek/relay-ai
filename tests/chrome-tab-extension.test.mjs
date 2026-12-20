@@ -527,7 +527,10 @@ test('unsupported commands, internal pages and malformed pair codes never become
   const manifest = JSON.parse(readFileSync(new URL('../extensions/relay-tab/manifest.json', import.meta.url)));
   assert.equal(manifest.minimum_chrome_version, '120');
   assert.deepEqual(manifest.permissions, ['debugger', 'activeTab', 'storage', 'tabs', 'alarms']);
-  assert.equal(manifest.version, '0.3.8');
+  // 0.3.9, not 0.3.8: the redesign changed the popup and gave the worker a `disconnect` message for its Stop sharing.
+  // The version is the only thing Relay's "Reload Relay Tab" notice compares (electron/chrome-tab-bridge.js), so
+  // code that changes under an unchanged number leaves a browser still running the old worker unnamed.
+  assert.equal(manifest.version, '0.3.9');
   assert.equal(manifest.externally_connectable, undefined); assert.equal(manifest.content_scripts, undefined);
 });
 

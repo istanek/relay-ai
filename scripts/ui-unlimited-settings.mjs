@@ -68,6 +68,8 @@ try {
   assert.deepEqual(limits(submitted), zeroLimits); assert.equal(submitted.applyTaskLimitToExisting, true);
   assert.equal(typeof submitted.revision, 'string'); assert.ok(submitted.revision.length > 0);
   proof.checks.submitted = { ...limits(submitted), applyTaskLimitToExisting: submitted.applyTaskLimitToExisting, actualRevision: true };
+  // The saved panel stays open until Done, so confirm the new footer state before testing persistence.
+  await panel.getByRole('button', { name: 'Done', exact: true }).click();
   await panel.waitFor({ state: 'hidden' });
   assert.deepEqual(await readSettings(), zeroLimits);
   await page.reload(); await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();

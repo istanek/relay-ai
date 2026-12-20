@@ -5,19 +5,112 @@ import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
 import ReleaseWorkspace from "./ReleaseWorkspace";
 import WorkspaceBlockers from "./WorkspaceBlockers";
-import ResearchChecksView, { sourceCheckIds } from "./ResearchChecksView";
-import { memo, useMemo, useState } from "react";
+import ResearchChecksView, { claimSummary, sourceCheckIds, sourceUrl } from "./ResearchChecksView";
+import { memo, useMemo, useRef, useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
-import { isMarkdown, isImage, OpenFileButton } from "./ArtifactPreview";
-import { declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/client/chatTurns";
+import { isMarkdown, isImage, isPdf, isHtml, OpenFileButton } from "./ArtifactPreview";
+import { artifactFromRun, declaredArtifactsFromRun, recordedOpenPaths, websiteArtifactsFromRun } from "@/lib/client/chatTurns";
 import { verificationScope } from "@/lib/review/verificationScope";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/review/reviewPresentation";
 
+import { ICONS } from "@/lib/client/icons";
 import MemoryActivity from "./MemoryActivity";
 const NO_STAGES: Stage[] = [];
+
+type ReviewAction = (target: ReviewFile) => void;
+
+/** `recorded`: Open is held to the bytes the run recorded (recordedOpenPaths); every other row opens the file as it is now. */
+function fileRow(target: ReviewFile, open: ReviewAction | undefined, type: string, website = false, recorded = false) {
+  const action = isPdf(target.path) ? "PDF details" : isMarkdown(target.path) || isImage(target.path) ? "Preview"
+    : isHtml(target.path) ? "Source" : target.view === "changes" ? "Changes" : "Review";
+  const icon = isImage(target.path) ? ICONS.photo : website ? ICONS.globe : ICONS.docs;
+  return <div key={target.path} className="sp-result-file">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d={icon} /></svg>
+    <div><small>{type}</small><strong>{target.path}</strong></div>
+    {open && <button type="button" aria-label={`${type === "Reference" ? "Preview" : "Review"} ${target.path}`}
+      onClick={() => open(target)}>{action}</button>}
+    <OpenFileButton target={recorded ? target : { ...target, sha256: undefined }} label={website ? "Open website ↗" : "Open ↗"} />
+  </div>;
+}
+
+const pathKey = (path: string) => path.replaceAll("\\", "/");
+
+/** Keep evidence captured or looked at during the run distinct from the outputs it delivered. */
+function RunFiles({ run, receipt, open }: { run: AgentRun; receipt: RunReceipt; open?: ReviewAction }) {
+  const sites = websiteArtifactsFromRun(run, receipt);
+  const references = new Map<string, ReviewFile>();
+  const outputs = new Map<string, ReturnType<typeof fileRow>>();
+  const changes = new Map(receipt.changes.map(change => [pathKey(change.path), change]));
+  const browser = new Set(receipt.artifacts?.filter(item => item.producer === "browser").map(item => pathKey(item.path)));
+  const recorded = recordedOpenPaths(run, receipt);
+  for (const file of [...sites, ...declaredArtifactsFromRun(run, receipt)]) {
+    const path = pathKey(file.path);
+    if (outputs.has(path)) continue;
+    const website = sites.includes(file), change = changes.get(path);
+    // Keep a diff only for the same version. A later command may have replaced the file.
+    const changeId = change?.sha256 === file.sha256 ? change?.changeId : undefined;
+    const preview = website || isMarkdown(path) || isImage(path) || isPdf(path);
+    const target: ReviewFile = { ...file, changeId, view: preview || !changeId ? "current" : "changes" };
+    if (!website && (browser.has(path) || change?.operation === "browser")) references.set(path, target);
+    else outputs.set(path, fileRow(target, open, website ? "Website" : "Output", website, recorded.has(path)));
+  }
+  for (const [path, change] of changes) {
+    if (outputs.has(path) || references.has(path)) continue;
+    const preview = isMarkdown(path) || isImage(path) || isPdf(path);
+    const target: ReviewFile = { kind: "file", path: change.path, root: run.workspace, runId: run.id,
+      sha256: change.sha256, changeId: change.changeId, view: preview || !change.changeId ? "current" : "changes" };
+    if (change.operation === "browser") references.set(path, target);
+    else outputs.set(path, fileRow(target, open, "Changed file"));
+  }
+  for (const item of receipt.viewed ?? []) {
+    const path = pathKey(item.path);
+    if (isImage(path) && !outputs.has(path) && !references.has(path)) {
+      references.set(path, { kind: "file", path, root: run.workspace, runId: run.id, sha256: item.sha256 });
+    }
+  }
+  const primary = sites[0] ?? (outputs.size > 1 ? artifactFromRun(run) : null);
+  const path = primary?.kind === "file" ? pathKey(primary.path) : "";
+  const lead = outputs.get(path) ?? outputs.values().next().value;
+  const remaining = [...outputs.values()].filter(row => row !== lead);
+  if (!lead && !references.size) return null;
+  return <div className="sp-result-files">
+    {lead}
+    {!!remaining.length && <details>
+      <summary>{remaining.length} more {remaining.length === 1 ? "file" : "files"}</summary>
+      {remaining}
+    </details>}
+    {!!references.size && <details>
+      <summary>Reference material · {references.size}</summary>
+      {Array.from(references, ([path, file]) => fileRow(file, open, "Reference", false, recorded.has(path)))}
+    </details>}
+  </div>;
+}
+
+type Evidence = "checks" | "claims" | "conflicts" | "sources" | "unresolved";
+function EvidenceLinks({ receipt, sources, show }: {
+  receipt: RunReceipt; sources: number; show: (topic: Evidence) => void;
+}) {
+  const results = receipt.verification?.results ?? [];
+  const claims = receipt.semanticReview && claimSummary(receipt.semanticReview);
+  const passed = results.filter(result => result.passed).length;
+  if (!results.length && !sources && !claims?.claims && !claims?.unresolved) return null;
+  return <div className="sp-evidence-links" role="group" aria-label="Evidence for this answer">
+    {!!results.length && <button type="button" data-concern={passed < results.length} onClick={() => show("checks")}>
+      {passed}/{results.length} checks passed
+    </button>}
+    {!!sources && <button type="button" onClick={() => show("sources")}>{sources} {sources === 1 ? "source" : "sources"}</button>}
+    {!!claims?.claims && <button type="button" onClick={() => show("claims")}>Source checks</button>}
+    {!!claims?.conflicts && <button type="button" data-concern onClick={() => show("conflicts")}>
+      {claims.conflicts} {claims.conflicts === 1 ? "contradiction" : "contradictions"}
+    </button>}
+    {!!claims?.unresolved && <button type="button" data-concern onClick={() => show("unresolved")}>
+      {claims.unresolved} {claims.unresolved === 1 ? "claim" : "claims"} unresolved
+    </button>}
+  </div>;
+}
 
 /** Memoised with ChatTurn: a long chat renders its receipts again only when that turn changes. */
 export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: (brief?: string) => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
@@ -25,10 +118,22 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const receipt = useMemo(() => {
     try { return JSON.parse(run?.receipt || "null") as RunReceipt | null; } catch { return null; /* Retain the outcome even without a valid receipt. */ }
   }, [run?.receipt]);
-  const websites = useMemo(() => run ? websiteArtifactsFromRun(run, receipt) : [], [run, receipt]);
-  const websitePaths = new Set(websites.map(file => file.path));
-  const outputs = useMemo(() => run ? declaredArtifactsFromRun(run, receipt).filter(file => !websites.some(site => site.path === file.path)
-    && !receipt?.changes.some(change => change.path.replaceAll("\\", "/") === file.path)) : [], [run, receipt, websites]);
+  const record = useRef<HTMLDetailsElement>(null);
+  const show = (topic: Evidence) => {
+    setOpen(true);
+    requestAnimationFrame(() => {
+      const area = topic === "conflicts" || topic === "unresolved" ? "claims" : topic;
+      const section = record.current?.querySelector<HTMLElement>(`[data-proof="${area}"]`);
+      if (!section) return;
+      if (section?.matches("details")) section.setAttribute("open", "");
+      const focus = topic === "conflicts" ? '[data-decision="contradicted"]'
+        : topic === "unresolved" ? '[data-decision]:not([data-decision="supported"], [data-decision="contradicted"])'
+        : topic === "checks" ? '[data-failed="true"]' : "summary";
+      const destination = section.querySelector<HTMLElement>(focus) ?? section.querySelector<HTMLElement>("summary") ?? section;
+      destination.focus({ preventScroll: true });
+      destination.scrollIntoView({ block: "nearest", behavior: "instant" });
+    });
+  };
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = receiptReviewSummary(receipt);
@@ -50,32 +155,24 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const continueButton = (notice ? notice.canContinue !== false : run?.status === "needs_review") && onContinue
     ? <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button> : null;
   return <div className="sp-run-result">
-    {!!websites.length && <div className="sp-changed-files" role="group" aria-label="Website"><strong>{websites.length === 1 ? "Website" : "Websites"}</strong>{websites.map(target =>
-      <div className="sp-artifact-chip" key={target.path}>{onReviewFile ? <button type="button" className="sp-review-file" aria-label={`Review ${target.path}`} onClick={() => onReviewFile(target)}><span>{target.path}</span><small>Source</small></button> : <span>{target.path}</span>}<OpenFileButton target={target} label="Open website ↗" /></div>
-    )}</div>}
-    {!!outputs.length && <div className="sp-changed-files" role="group" aria-label="Outputs"><strong>Outputs</strong>{outputs.map(target =>
-      <div className="sp-artifact-chip" key={target.path}>{onReviewFile ? <button type="button" className="sp-review-file" aria-label={`Review ${target.path}`} onClick={() => onReviewFile(target)}><span>{target.path}</span><small>Review</small></button> : <span>{target.path}</span>}<OpenFileButton target={target} /></div>
-    )}</div>}
-    {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).filter(change => !websitePaths.has(change.path.replaceAll("\\", "/"))).map(change =>
-      <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256, changeId: change.changeId, view: isMarkdown(change.path) || isImage(change.path) || !change.changeId ? "current" : "changes" })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : change.changeId ? "Changes" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
-    )}</div>}
-    {/* Pictures the run only looked at. They are not changes, so they get their own row rather than a wrong label, and
-        the same two buttons: open the panel, or hand the file to the image viewer. */}
-    {run && onReviewFile && (() => {
-      const written = new Set((receipt?.changes ?? []).map(change => change.path));
-      const seen = (receipt?.viewed ?? []).filter(picture => isImage(picture.path) && !written.has(picture.path));
-      if (!seen.length) return null;
-      return <div className="sp-changed-files" aria-label="Pictures">{Array.from(new Map(seen.map(picture => [picture.path, picture])).values()).map(picture =>
-        <div className="sp-artifact-chip" key={picture.path}><button type="button" className="sp-review-file" aria-label={`Preview ${picture.path}`} onClick={() => onReviewFile({ kind: "file", path: picture.path, root: run.workspace, runId: run.id, sha256: picture.sha256 })}><span aria-hidden="true">▣</span><span>{picture.path}</span><small>Preview</small></button><OpenFileButton target={{ kind: "file", path: picture.path, root: run.workspace, runId: run.id }} /></div>
-      )}</div>;
-    })()}
-    {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button>{continueButton}</div>}
+    {run && receipt && <RunFiles run={run} receipt={receipt} open={onReviewFile} />}
+    {receipt && <EvidenceLinks receipt={receipt} sources={sources.length} show={show} />}
+    {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status">
+      <div>
+        <strong>{notice.title}</strong>
+        <p>{notice.message}</p>
+        {continueButton && <small>{brief ? "Continue asks the agent to address the review using the saved task."
+          : "Continue asks the agent to resume from the saved work."}</small>}
+      </div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button>
+      {continueButton}
+    </div>}
     {!notice && continueButton}
     {run && (/Workspace busy:/.test(run.error || error || "") || receipt?.failures?.some(failure => failure.class === "workspace_busy"))
       && <WorkspaceBlockers runId={run.id} onOpenConversation={onOpenConversation} />}
     {run && run.status !== "running" && <MemoryActivity key={run.id} runId={run.id} />}
-    <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
+    <details ref={record} className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>Run details{run?.status === "running" && steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
       {/* A closed native details hides its children but still mounts them. Long
           runs can contain thousands of tool/verification rows; build those only
           while expanded and release them again on collapse. The run record stays
@@ -111,7 +208,12 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {/* Receipts written before lib/storage/receipts.ts skipped a failed call's error row hold entries without a command. */}
     {commands.length > 0 && <ul>{commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · {command.background ? "ran in the background" : `exit ${command.exitCode ?? "unknown"}`}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
     {evidenceScope && <p className="sp-modal-note" aria-label="Verification scope">{evidenceScope.detail}</p>}
-    {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
+    {!!verification?.results.length && <section data-proof="checks" aria-label="Recorded checks" tabIndex={-1}>
+      <strong>Verification · {new Date(verification.checkedAt).toLocaleString()}</strong>
+      <ul>{verification.results.map((result, index) => <li key={index} data-failed={!result.passed} tabIndex={-1}>
+        {result.passed ? "Passed" : "Failed"} · {result.check.description} — {result.detail}
+      </li>)}</ul>
+    </section>}
     {coverage && <details className="sp-verification-notes" open={!coverage.complete}>
       <summary>Requirement checks · {coveredRequirements}/{coverage.requirements.length}</summary>
       <ul>{coverage.requirements.map(requirement => <li key={requirement.id}>
@@ -130,7 +232,14 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {receipt.semanticReview.evidenceBytes && <p>General review tool text: {receipt.semanticReview.evidenceBytes.supplied.toLocaleString()} / {receipt.semanticReview.evidenceBytes.original.toLocaleString()} bytes{receipt.semanticReview.evidenceBytes.omittedTools > 0 ? ` · ${receipt.semanticReview.evidenceBytes.omittedTools} earlier tools omitted` : ""}.{receipt.semanticReview.researchChecks && " The paired source passages are listed separately above."}</p>}
       <small>{receipt.semanticReview.model} · {receipt.semanticReview.ms} ms · inputs {receipt.semanticReview.coverage}</small>
     </div>}
-    {sources.length > 0 && <ul>{sources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer">{source.title && !/^\d+$/.test(source.title.trim()) ? source.title : source.url.replace(/^https?:\/\//, "")}</a></li>)}</ul>}
+    {sources.length > 0 && <section data-proof="sources" aria-label="Sources" tabIndex={-1}>
+      <strong>Sources</strong>
+      <ul>{sources.map((source, index) => {
+        const url = sourceUrl(source.url);
+        const label = source.title && !/^\d+$/.test(source.title.trim()) ? source.title : url?.replace(/^https?:\/\//, "");
+        return <li key={index}>{url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : "Source link unavailable"}</li>;
+      })}</ul>
+    </section>}
     {receipt.failures.length > 0 && <p>{receipt.failures.length} failed or interrupted actions are retained in the record.</p>}
     <a href={`/api/runs/${encodeURIComponent(run!.id)}/receipt`} download>Download diagnostic run record</a>
       </>}

@@ -6,7 +6,7 @@ type Outcome = DeletionCleanupProgress & { state: "done" | "pending" };
 type Options = { cleanupId?: string; backupJob?: number; progress: (state: DeletionCleanupProgress) => void;
   read?: (signal: AbortSignal) => Promise<DeletionCleanupSnapshot>; wait?: (ms: number) => Promise<void>;
   maxPolls?: number; intervalMs?: number; requestTimeoutMs?: number };
-const pendingReason = "Cleanup is not yet confirmed. The app will retry; check Settings › Diagnostics.";
+const pendingReason = "Cleanup is not yet confirmed. The app will retry; check Settings › Backup & restore.";
 
 /** Each deletion owns its notice. A late response or completion timer from an
  * older deletion cannot replace the newer deletion's progress or failure. */
@@ -42,7 +42,7 @@ export function createDeletionCleanupWatcher() {
             const completed = [...removal.passes].reverse().find(item => item.upTo >= job && item.upTo <= removal.done);
             if (removal.done >= job && completed && !completed.failed.length) return { state: "done", phase: "backups", isCurrent };
             const pass = [...removal.passes].reverse().find(item => item.upTo >= job);
-            latest = { phase: "backups", ...(removal.running ?? {}), ...(pass?.failed.length ? { error: `${pass.failed.length} backup${pass.failed.length === 1 ? "" : "s"} could not be rewritten and may still hold this chat. The app will retry; check Settings › Diagnostics.` } : {}) };
+            latest = { phase: "backups", ...(removal.running ?? {}), ...(pass?.failed.length ? { error: `${pass.failed.length} backup${pass.failed.length === 1 ? "" : "s"} could not be rewritten and may still hold this chat. The app will retry; check Settings › Backup & restore.` } : {}) };
           } else return { state: "done", phase: "cleanup", isCurrent };
         } catch { if (isCurrent()) latest = { ...latest, error: latest.error || pendingReason }; }
         finally { clearTimeout(timer); }

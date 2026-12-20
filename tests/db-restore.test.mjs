@@ -82,7 +82,8 @@ test("a database that cannot be opened says how many backups are beside it", () 
   assert.throws(() => db(), error => {
     assert.match(error.message, /conversation database could not be opened/);
     assert.match(error.message, /1 backup is available, the newest from \d{4}-\d{2}-\d{2}/);
-    assert.match(error.message, /Settings > Diagnostics/);
+    // The recovery section owns Restore now. Diagnostics only reports status.
+    assert.match(error.message, /Settings > Backup & restore/);
     return true;
   });
 });

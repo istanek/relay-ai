@@ -1,4 +1,6 @@
-import { app, BrowserWindow, Menu, Tray, Notification, dialog, session, shell, safeStorage, powerMonitor, desktopCapturer, systemPreferences } from "electron";
+import {
+  app, BrowserWindow, Menu, Tray, Notification, dialog, session, shell, clipboard, safeStorage, powerMonitor, desktopCapturer, systemPreferences,
+} from "electron";
 import { windowControls } from "./window-controls.js";
 import { desktopMenu, screenSources } from "./desktop-platform.js";
 import { createWindowCatalog } from "./window-catalog.js";
@@ -22,6 +24,8 @@ import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
 import { createPortableAppExport } from "./portable-export.js";
 import { startSpectreSupervisor } from "./spectre-supervisor.js";
 import { beginSession, endSession, uncaughtRecord } from "./session-record.js";
+import { withEnvironment } from "./launch-environment.js";
+import { failureAction, failureLinks } from "./start-failure.js";
 
 /**
  * The window, and the server under it.
@@ -386,7 +390,7 @@ async function startServer() {
   return url;
 }
 
-function createWindow(url) {
+function createWindow(url, splash = null) {
   const http = globalThis.__sparkChatHttpSession;
   let screenPicker;
   const trusted = http ? trustedAppSession(http, { screenCapture: true, hasScreenSelection: contents => screenPicker?.pendingFor(contents) === true }) : null;
@@ -395,7 +399,7 @@ function createWindow(url) {
     height: portable ? 780 : 820,
     minWidth: portable ? 420 : 720,
     minHeight: 520,
-    backgroundColor: "#eceef0",
+    backgroundColor: "#fcfbf7",
     title: displayName,
     icon: appIcon(process.platform === "win32" ? "ico" : "png"),
     show: false,
@@ -505,7 +509,8 @@ function createWindow(url) {
       // window-all-closed from firing.
       lockPortableSession();
       try { globalThis.__sparkChatStopRuns?.(); } catch { /* Shutdown retries the run cleanup. */ }
-      app.quit();
+      // When the page could not load, the separate recovery window still needs to accept Retry.
+      if (!mainWindow) app.quit();
       return;
     }
     // Offscreen agent browser windows count as windows: without this, window-all-closed never fires.
@@ -518,19 +523,28 @@ function createWindow(url) {
 
   trusted?.register(window.webContents);
   protectAppNavigation(window.webContents, new URL(url).origin, target => shell.openExternal(target), portable ? "/portable" : "/");
-  let painted = false, loaded = false;
-  const confirmStartup = () => {
-    if (painted && loaded && !window.isDestroyed()) reportPreviewStartup("ready", { visible: window.isVisible(), windowId: window.id });
-  };
-  window.once("ready-to-show", () => { window.show(); painted = true; confirmStartup(); });
-  void window.loadURL(portable ? new URL("/portable", url).href : url).then(() => {
-    loaded = true; confirmStartup();
+  loadMainPage(window, portable ? new URL("/portable", url).href : url, splash);
+  return window;
+}
+
+function loadMainPage(window, url, splash) {
+  // A failed navigation can also paint an error document. Wait for both signals before revealing the app.
+  const painted = new Promise(resolve => window.once("ready-to-show", resolve));
+  window.once("closed", () => closeSplash(splash));
+  void Promise.all([window.loadURL(url), painted]).then(() => {
+    if (window.isDestroyed()) return;
+    window.show();
+    tellSplash(splash, 100, "Ready");
+    closeSplash(splash);
+    reportPreviewStartup("ready", { visible: window.isVisible(), windowId: window.id });
   }).catch(error => {
+    if (window.isDestroyed() || mainWindow !== window) return;
     reportPreviewStartup("failed", { message: `The preview window could not load: ${String(error?.message ?? error).slice(0, 300)}` });
     desktopLog("error", "app.window_load_failed", { error: String(error?.message ?? error).slice(0, 300) });
+    closeSplash(splash);
+    showFailure(error);
+    window.destroy();
   });
-
-  return window;
 }
 
 /**
@@ -543,7 +557,7 @@ function createSplash() {
     const splash = new BrowserWindow({
       width: 460, height: 260, frame: false, transparent: false, resizable: false, movable: true,
       alwaysOnTop: true, skipTaskbar: false, show: false, title: displayName,
-      backgroundColor: "#5a86f8",
+      backgroundColor: "#fcfbf7",
       icon: appIcon(process.platform === "win32" ? "ico" : "png"),
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },
     });
@@ -584,20 +598,49 @@ function closeSplash(splash) {
 }
 
 function showFailure(error) {
-  const window = new BrowserWindow({ width: 640, height: 320, title: displayName, icon: appIcon(process.platform === "win32" ? "ico" : "png") });
+  const window = new BrowserWindow({
+    width: 580, height: 360, minWidth: 360, minHeight: 270, title: displayName,
+    icon: appIcon(process.platform === "win32" ? "ico" : "png"),
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+  });
   mainWindow = window;
   window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
   Menu.setApplicationMenu(null);
-  const message = String(error?.message ?? error).replace(/[<>&]/g, "");
-  void window.loadURL(
-    "data:text/html;charset=utf-8," +
-      encodeURIComponent(
-        `<title>${displayName}</title><body style="font:14px Inter,'Segoe UI',sans-serif;background:#eceef0;color:#15191c;padding:28px">
-           <h1 style="font-size:19px;margin:0 0 10px">The app could not start</h1>
-           <p style="color:#5c666e;line-height:1.6">${message}</p>
-         </body>`,
-      ),
-  );
+  const message = String(error?.message ?? error);
+  const details = message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  let restarting = false;
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", event => {
+    event.preventDefault();
+    if (restarting) return;
+    // The page runs no script: a click on one of its two links arrives here as the address it would go to (start-failure.js).
+    const action = failureAction(event.url);
+    if (action === "retry") {
+      restarting = true;
+      // The next process takes what it inherits for the environment the user launched the app with (launch-environment.js).
+      withEnvironment(process.env, globalThis.__sparkChatLaunchEnvironment, () => app.relaunch());
+      app.quit();
+    } else if (action === "copy") {
+      void clipboard.writeText(`${displayName} ${app.getVersion()}\n${message}`)
+        .then(() => "Details copied", () => "Select the details and copy manually")
+        .then(result => window.webContents.executeJavaScript(`document.querySelector('[role=status]').textContent = ${JSON.stringify(result)}`))
+        .catch(() => { /* The window may have closed while copying. */ });
+    }
+  });
+  void window.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html>
+    <html lang="en"><meta charset="utf-8"><title>${displayName}</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <style>
+      body { margin: 28px; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; background: #fcfbf7; color: #212522; --accent: #af3e20; }
+      @media (prefers-color-scheme: dark) { body { background: #191b19; color: #f5f3ed; --accent: #ff9d79; } }
+      h1 { margin: 0 0 14px; font-size: 22px; font-weight: 600; }
+      pre { max-height: 36vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; font: inherit; margin: 0 0 22px; }
+      a { display: inline-block; padding: 8px 14px; margin-right: 6px; border-radius: 7px; color: var(--accent); text-decoration: none; }
+      a:first-of-type { background: #af3e20; color: white; }
+      a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    </style>
+    <h1>${displayName} could not start</h1><pre tabindex="0">${details}</pre>
+    <a href="${failureLinks.retry}">Try again</a><a href="${failureLinks.copy}">Copy details</a><p role="status"></p></html>`));
 }
 
 // Startup reports its own failures (showFailure below); nothing else waits for it.
@@ -631,7 +674,7 @@ void app.whenReady().then(async () => {
     tellSplash(splash, 70, "Opening the workspace…");
     desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next", buildId: runtimeBuildId() });
     recordSessionStart();
-    const window = createWindow(url);
+    createWindow(url, splash);
     if (!portable && !devUrl) spectreSupervisor = startSpectreSupervisor({
       logPath: join(app.getPath("userData"), "logs", "spectre-supervisor.log"),
       databasePath: process.env.SPARK_CHAT_DB,
@@ -644,10 +687,6 @@ void app.whenReady().then(async () => {
         } catch { /* Notifications are optional. */ }
       },
     });
-    // The splash goes when there is something to replace it with, not a moment before: closing it on the
-    // server's first answer would leave an empty desktop while the first page renders.
-    window.once("ready-to-show", () => { tellSplash(splash, 100, "Ready"); closeSplash(splash); });
-    window.once("closed", () => closeSplash(splash));
   } catch (error) {
     closeSplash(splash);
     reportPreviewStartup("failed", { message: `Relay preview startup failed: ${String(error?.message ?? error).slice(0, 300)}` });

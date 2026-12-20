@@ -43,6 +43,10 @@ const openLocalModels = async () => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  // Since the redesign the startup preference stands on Installed and Advanced, not on Get models
+  // (app/LocalModelsPage.tsx), and this empty library opens Get models again each time Settings
+  // opens (app/page.tsx resets the picked view): pick Installed, where the preference is.
+  await settings.getByRole("tab", { name: /^Installed/ }).click();
   const checkbox = settings.getByRole("checkbox", { name: "Load the last local model when Relay AI starts", exact: true });
   await checkbox.waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('input[type="checkbox"]')].some(input => input.closest("label")?.textContent?.includes("Load the last local model when Relay AI starts") && !input.disabled));
@@ -84,6 +88,28 @@ try {
   await start(); checkbox = await openLocalModels();
   assert.equal(await checkbox.isChecked(), false, "Off survives full Electron/server restart");
   assert.equal(await savedValue(), false);
+  // A read of the preference that fails leaves the switch disabled, with the reason. Settings keeps the section mounted
+  // behind the others, where main mounted the page anew on every return, and the failed read stood until Settings was
+  // closed. It is made again when the section is shown again (app/LocalModelsPage.tsx).
+  await closeSettings();
+  const preferenceRead = url => url.pathname === "/api/local-models" && url.searchParams.get("preferences") === "1";
+  const refuse = route => route.fulfill({ status: 500, json: { error: "Fixture: the startup preference cannot be read now." } });
+  await page.route(preferenceRead, refuse);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  await settings.getByRole("tab", { name: /^Installed/ }).click();
+  const unread = settings.getByRole("alert").filter({ hasText: "Fixture: the startup preference cannot be read now." });
+  await unread.waitFor();
+  checkbox = settings.getByRole("checkbox", { name: "Load the last local model when Relay AI starts", exact: true });
+  assert.equal(await checkbox.isDisabled(), true, "The switch waits for a preference that could not be read");
+  const unreadShot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith("http")).webContents.capturePage()).toPNG().toString("base64"));
+  writeFileSync(join(output, "startup-preference-unread.png"), Buffer.from(unreadShot, "base64"));
+  await page.unroute(preferenceRead, refuse);
+  await settings.getByRole("button", { name: "Connections", exact: true }).click(); await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  await unread.waitFor({ state: "detached" });
+  await page.waitForFunction(() => [...document.querySelectorAll('input[type="checkbox"]')].some(input => input.closest("label")?.textContent?.includes("Load the last local model when Relay AI starts") && !input.disabled));
+  assert.equal(await checkbox.isChecked(), false, "The read made on return shows the saved preference");
   await checkbox.scrollIntoViewIfNeeded();
   const screenshot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith("http")).webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, "startup-setting-off.png"), Buffer.from(screenshot, "base64"));
@@ -95,5 +121,5 @@ try {
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ created: new Date().toISOString(), build, buildId: readFileSync(join(root, build, "BUILD_ID"), "utf8").trim(),
     isolated: true, architecture: process.arch, launches: launches.length, saved, providerCalls, modelStarted: false, errors }, null, 2));
-  console.log(`PASS local startup preference: default, toggle, Settings reopen, both values after full restart; ${output}`);
+  console.log(`PASS local startup preference: default, toggle, Settings reopen, both values after full restart, a failed read made again on return to the section; ${output}`);
 } finally { await app?.close().catch(() => {}); await provider.close(); temp.cleanup(); }

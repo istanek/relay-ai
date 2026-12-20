@@ -101,7 +101,15 @@ try {
   // evidence. DELETE must work even when it is the first relevant user action.
   assert.equal(snapshot().operations[0].state, "outcome_unknown", "Legacy state survives startup until deletion");
   const deleted = page.waitForResponse(response => new URL(response.url()).pathname === `/api/conversations/${conversation.id}` && response.request().method() === "DELETE");
+  // 2026-12-19, the redesign: a history row holds the chat's own button and "Actions for <title>", and Rename and Delete
+  // are in the menu that button opens (app/ChatHistory.tsx:83-94), where Delete stood in the row itself
+  // (0e29acb:app/page.tsx:1597-1604). Opening the menu opens no chat and sends no request, so the chat stays unopened.
+  await row.getByRole("button", { name: `Actions for ${conversation.title}`, exact: true }).click();
   await row.getByRole("button", { name: `Delete ${conversation.title}`, exact: true }).click();
+  // A deleted chat waits ten seconds for Undo (lib/storage/undoableDelete.ts); Delete now in its toast sends it at once.
+  // Delete now is inside the toast's closed "Options" since the redesign (app/page.tsx:1743-1747), where it stood in the
+  // toast itself (0e29acb:app/page.tsx:1776). Opened first, as scripts/ui-run-activity.mjs:213 does.
+  await page.locator(".sp-undo-toast summary").click();
   await page.getByRole("button", { name: "Delete now", exact: true }).click();
   const response = await deleted; proof.deleteResponse = { status: response.status(), body: await response.json() };
   proof.requestsBeforeDelete = requests.slice(0, requests.findIndex(request => request.method === "DELETE"));

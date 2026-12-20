@@ -27,6 +27,49 @@ Electron main (electron/main.js)
   `config.env` (connections), `config.secrets.json` (keys, encrypted by `lib/security/secretStore.ts`), `logs/`, and
   `agent/` with local models and runtimes.
 
+### Desktop workspace
+
+`app/page.tsx` retains the conversation state and editor guards. `ChatHistory` owns the history rows and their
+keyboard actions. `ResizableChatLayout` presents the history as a drawer below 900px. Settings occupies the
+whole window. Its navigation retains visited sections, scroll position and in-memory drafts until the owner
+saves or discards them. Independent section saves can succeed or fail separately. A retained section is not
+mounted again when the user comes back to it, so one that reads its own data takes an `active` prop from
+`AgentSettings` and reads each time it is shown: MCP servers, Skills and Identity & memory, whose read never
+touches a draft, and Google Workspace, Voice and Obsidian through `app/useReadWhenShown.ts`. For those three a
+read puts what is saved on the page and leaves what the user changed and has not saved (`followRead` in
+`lib/client/settingsDraft.ts`), and the answer to a read asked before a save of the section is dropped, being
+older than the save. Local models is built by `app/page.tsx`, which hands `AgentSettings` a function of `active`
+for it; on every return the page reads the server context window facts (`/api/local-models/window`), the serving
+model's measured speed and the engine line, none of which fills a field being typed. Its startup preference is
+read again only until a read has succeeded, and the recommendations are not read on a return: they read when
+**Get models** first opens, when the server context window changes and on **Refresh recommendations**.
+
+`ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
+room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
+The desktop shows `SessionPanel` beside the chat whenever the task panel is closed, until the user hides it for
+that chat (`sessionShown` and `closeTaskPanel` in `lib/client/taskPanelState.ts`). `TaskPanel` opens on Team when the user asks for it, and by
+itself for new tasks and existing runs only once the profile's preference `teamViewOnTask` is on; it is off
+until chosen. With the preference off, a saved chat whose last run has ended opens `TaskPanel` on Files for the
+picture or document that run left (`observeTaskPanel`, `previewTaskPanel`); that panel closes with the next
+attempt unless the user made it theirs (`leftOpen`). Narrow screens wait for an explicit panel choice, and an
+edit started in such a panel counts as one. The per-task dismissal is separate from that
+preference. Earlier builds saved a default even for unrelated changes, so a stored off counts as a choice only
+with the `teamViewChosen` marker. The Team map uses the grouped
+run snapshot. TaskPanel keeps the grouping for the active run across tabs. The default groups by assignment
+level. By agent groups across levels by bot id and retains individual assignments and source chats.
+Changing the grouping resets the motion baseline. `teamMapLayout` places agents by assignment depth.
+For ownership changes, the snapshot follows the parent run's `task_owner_transferred` events in order.
+The map reuses previous owners' portraits and keys each handoff by run and event sequence, even when
+the task returns to its first owner. Older speaker changes without an event have no replay timestamp.
+The map measures its available width and height after reserving the legend and detail.
+Only recorded deliveries draw result arrows. Grouped edges retain the ids and timestamps of their child
+runs and delivered messages. TeamMotion tracks these per connection across polls, including the final
+snapshot. Recorded playback is local and opt-in. The timeline uses ungrouped runs.
+Folder browsing and links in replies share the Files viewer. The schedule editor uses a native modal dialog with a dirty guard.
+
+The frame uses the theme values in `app/interface.css`. `relay.css` styles navigation and the conversation,
+`workDesign.css` covers activity and files, and `settingsDesign.css` covers the settings workspace.
+
 ## 2. Request lifecycle
 
 ```mermaid

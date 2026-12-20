@@ -156,7 +156,7 @@ test("a script written by a run of the task that had read outside content puts i
   assert.equal(run.risk(ok), null);
   await run.run("write_file", { path: "scripts/helper.mjs", content: "export const helper = 1;\n" });
   assert.deepEqual({ path: taskCommandHold(state.task.id).path, run_id: taskCommandHold(state.task.id).run_id }, { path: "scripts/helper.mjs", run_id: run.entry.run.id });
-  assert.match(run.risk(ok).reason, /You allowed this command for the task, but the task's allowed commands are on hold: a run of it that had read outside content wrote scripts\/helper\.mjs\. Look at that file, then lift the hold under the task in Tasks\.$/);
+  assert.match(run.risk(ok).reason, /You allowed this command for the task, but the task's allowed commands are on hold: a run of it that had read outside content wrote scripts\/helper\.mjs\. Look at that file, then lift the hold under More on the task in Tasks\.$/);
   assert.deepEqual(taskCommands(state.task.id).commands_hold?.path, "scripts/helper.mjs", "Tasks shows which file");
 
   const action = run.run("run_command", ok), rejection = assert.rejects(action, /Stopped|rejected/), card = await pending(run.conv.id);

@@ -1,5 +1,5 @@
 import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "../types";
-import { EMPTY_TASK_PANEL, observeTaskPanel, previewTaskPanel, startTaskPanel, type TaskPanelState, type TaskPanelTab } from "./taskPanelState";
+import { EMPTY_TASK_PANEL, closeTaskPanel, observeTaskPanel, previewTaskPanel, startTaskPanel, type TaskPanelState, type TaskPanelTab } from "./taskPanelState";
 import type { BotIdentity } from "../team/botTypes";
 import { isBrowserScreenshot } from "../integrations/browserTypes";
 import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Stage, type Turn } from "./chatTurns";
@@ -89,7 +89,7 @@ export type ChatViewAction =
   | { type: "stopping"; stopping: boolean }
   | { type: "previewShown"; target: ReviewTarget }
   | { type: "reviewOpened"; target: ReviewTarget }
-  | { type: "previewClosed" }
+  | { type: "previewClosed"; showSession?: boolean }
   | { type: "editorLock"; locked: boolean }
   | { type: "panelTab"; tab: TaskPanelTab; runId?: string }
   | { type: "notice"; notice: string };
@@ -241,9 +241,19 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
       }
       return samePreview(state.reviewTarget, action.target) || shownLive(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target, panel: previewTaskPanel(state.panel, action.target, false) };
     case "reviewOpened": return { ...state, panel: previewTaskPanel(state.panel, action.target, true), reviewTarget: action.target, closedPreviewRunId: null, reviewNotice: "" };
-    case "previewClosed": return { ...state, panel: { ...state.panel, open: false, dismissed: true }, closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId, reviewTarget: null };
-    case "editorLock": return { ...state, panel: { ...state.panel, locked: action.locked } };
-    case "panelTab": return { ...state, closedPreviewRunId: null, panel: { ...state.panel, open: true, dismissed: false, tab: action.tab, runId: action.runId ?? state.panel.runId }, reviewNotice: "" };
+    case "previewClosed": return {
+      ...state, panel: closeTaskPanel(state.panel, action.showSession),
+      closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId,
+      reviewTarget: null,
+    };
+    // An edit is the user's own work in the panel, also in one that opened by itself for a saved chat's document. From
+    // then on the panel counts as asked for: a window that gets too small for both shows it in the chat's place
+    // (panelShown), where a panel nobody asked for leaves the screen, and its editor would drop the unsaved text.
+    case "editorLock": return { ...state, panel: { ...state.panel, locked: action.locked, ...(action.locked ? { manual: "panel" as const } : {}) } };
+    case "panelTab": return {
+      ...state, closedPreviewRunId: null, reviewNotice: "",
+      panel: { ...state.panel, open: true, dismissed: false, manual: "panel", tab: action.tab, runId: action.runId ?? state.panel.runId },
+    };
     case "notice": return { ...state, reviewNotice: action.notice };
     default: { const never: never = action; return never; }
   }

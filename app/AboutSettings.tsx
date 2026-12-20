@@ -3,6 +3,7 @@ import { useState } from "react";
 import { version } from "../package.json";
 import { FEATURE_GUIDE, RELEASE_NOTES } from "@/lib/client/featureGuide";
 import { renderMarkdown } from "@/lib/client/markdownRender";
+import RelayMark from "./RelayMark";
 import styles from "./settingsExtras.module.css";
 
 /**
@@ -14,8 +15,7 @@ export default function AboutSettings() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   return <section className={styles.about} aria-label="About Relay AI">
-    <span className={styles.aboutMark} aria-hidden="true">✦</span>
-    <h3 className={styles.aboutName}>Relay AI</h3>
+    <h3 className={styles.aboutName}><RelayMark />Relay AI</h3>
     <p className={styles.aboutDescription}>Your personal agent workspace.</p>
     <dl className={styles.version}><dt>Software version</dt><dd>{version}</dd></dl>
     <details className={styles.guide} open={guideOpen} onToggle={event => setGuideOpen(event.currentTarget.open)}>

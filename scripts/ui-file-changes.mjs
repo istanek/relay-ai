@@ -89,6 +89,14 @@ async function expectPanelWidth(width) {
     return panel && Math.abs(panel.getBoundingClientRect().width - expected) <= 1;
   }, width);
 }
+// Since the redesign an answer leads with one file, the run's last (generated/created.ts here), and keeps the others
+// under "N more files" (RunFiles in app/RunReceiptView.tsx), so main.ts is reached through that disclosure. It is
+// closed again in a page that was loaded anew.
+async function reviewMain() {
+  const more = page.locator(".sp-result-files > details > summary").filter({ hasText: /^1 more file$/ });
+  if (!await more.evaluate(summary => summary.parentElement.open)) await more.click();
+  await page.getByRole("button", { name: "Review main.ts", exact: true }).click();
+}
 const diff = () => panel().getByRole("region", { name: "File changes", exact: true });
 const undoButton = () => panel().getByRole("button", { name: "Undo this change", exact: true });
 async function expectDiff(removed, added) {
@@ -108,7 +116,11 @@ async function saveCurrent(text) {
   await panel().getByRole("button", { name: "Current file", exact: true }).click();
   await panel().getByRole("button", { name: "Edit file", exact: true }).click();
   const editor = panel().getByRole("textbox", { name: "Edit main.ts", exact: true }); await editor.waitFor();
-  assert.equal(await panel().getByRole("button", { name: "Changes", exact: true }).isDisabled(), true, "Changing tabs cannot discard the editor draft.");
+  // Since the redesign the editor takes the reader's place, its row of views included (CurrentFileReview in
+  // app/CodeReview.tsx), so Changes is not offered beside a draft where it used to be shown disabled; the switch the
+  // panel still shows, Show files, is locked with the editor (app/TaskPanel.tsx).
+  assert.equal(await panel().getByRole("button", { name: "Changes", exact: true }).count(), 0, "Changing tabs cannot discard the editor draft.");
+  assert.equal(await page.getByRole("button", { name: "Show files", exact: true }).isDisabled(), true, "Changing views cannot discard the editor draft.");
   await editor.fill(text);
   const response = page.waitForResponse(response => response.url().endsWith("/api/workspace") && response.request().method() === "PATCH");
   await panel().getByRole("button", { name: "Save file", exact: true }).click(); assert.equal((await response).status(), 200);
@@ -144,7 +156,7 @@ try {
   proof.runId = run.id; proof.changes = changes.map(({ id, path, kind }) => ({ id, path, kind }));
 
   if (await panel().count()) await page.getByRole("button", { name: "Close task panel" }).click();
-  await page.getByRole("button", { name: "Review main.ts", exact: true }).click();
+  await reviewMain();
   assert.equal(await panel().getByRole("button", { name: "Changes", exact: true }).getAttribute("aria-pressed"), "true", "Receipt opens its recorded change.");
   await expectDiff("version = 2", "version = 3");
   assert.equal(await panel().getByRole("combobox", { name: "Recorded change", exact: true }).inputValue(), latest.id);
@@ -163,16 +175,17 @@ try {
   await page.keyboard.press("Escape"); await page.mouse.up(); await expectPanelWidth(initialWidth + 70);
   await splitter().press("End");
   await expectPanelWidth(Number(await splitter().getAttribute("aria-valuemax")));
-  assert.ok(await page.locator(".sp-chat-layout > .sp-panel").evaluate(node => node.getBoundingClientRect().width >= 359));
+  // The chat keeps 480 px beside the panel since the redesign (MIN_CHAT in app/ResizableReviewLayout.tsx; it was 360).
+  assert.ok(await page.locator(".sp-chat-layout > .sp-panel").evaluate(node => node.getBoundingClientRect().width >= 479));
   await splitter().press("Home"); await expectPanelWidth(320);
   for (let step = 0; step < 5; step++) await splitter().press("Shift+ArrowLeft");
   await expectPanelWidth(520);
   assert.equal(await page.evaluate(() => localStorage.getItem("spark-chat.review-width")), "520");
   await page.getByRole("button", { name: "Close task panel" }).click();
-  await page.getByRole("button", { name: "Review main.ts", exact: true }).click(); await expectPanelWidth(520);
+  await reviewMain(); await expectPanelWidth(520);
   await page.reload();
   await page.locator(`[data-conversation-id="${conversation.id}"] .sp-rail-item`).click();
-  await page.getByRole("button", { name: "Review main.ts", exact: true }).click();
+  await reviewMain();
   await expectDiff("version = 2", "version = 3"); await expectPanelWidth(520);
   proof.reviewSplitter = { drag: true, keyboard: true, cancel: true, limits: true, reopened: true, reload: true, savedWidth: 520 };
 
@@ -211,8 +224,10 @@ try {
   await expectDiff(null, "imageMarkup");
   assert.equal(await diff().locator('.sp-change-line[data-kind="removed"]').count(), 0, "A creation compares an absent file with the saved text.");
   assert.equal(await diff().locator("img,script").count(), 0); assert.equal(await page.evaluate(() => window.diffExecuted), undefined);
-  // A smaller horizontal layout clamps the displayed width without overwriting the user's preference.
-  const clampWindowWidth = await page.evaluate(() => Math.round(window.innerWidth - document.querySelector(".sp-chat-layout").getBoundingClientRect().width + 800));
+  // A smaller horizontal layout clamps the displayed width without overwriting the user's preference. The chat keeps
+  // 480 px since the redesign, so a layout of 920 px leaves the panel 920 - 480 - 8 = 432 (800 px left it 432 beside a
+  // chat of 360); under 808 px the redesigned layout gives the panel the chat's place instead of clamping it.
+  const clampWindowWidth = await page.evaluate(() => Math.round(window.innerWidth - document.querySelector(".sp-chat-layout").getBoundingClientRect().width + 920));
   await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 850), clampWindowWidth);
   await expectPanelWidth(432);
   assert.equal(await page.evaluate(() => localStorage.getItem("spark-chat.review-width")), "520");

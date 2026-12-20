@@ -56,6 +56,9 @@ try {
   // blamed the machine's model folder.
   const options = dialog.locator(".sp-model-options");
   await dialog.getByText("Offline", { exact: true }).waitFor();
+  const firstGroup = dialog.getByRole("group", { name: "Ollama · 192.168.1.94", exact: true });
+  assert.equal(await firstGroup.getByRole("option").count(), 9, "The first online connection opens automatically");
+  await firstGroup.getByRole("button", { name: "Collapse Ollama · 192.168.1.94", exact: true }).click();
   assert.equal(await options.getByRole("option").count(), 0);
   await dialog.getByRole("button", { name: "Expand Ollama · 192.168.1.94", exact: true }).click();
   await dialog.getByRole("button", { name: "Expand Ollama · 192.168.1.235", exact: true }).click();
@@ -63,6 +66,7 @@ try {
   const cloud = dialog.getByRole("group", { name: "NVIDIA Inference", exact: true });
   await cloud.getByRole("button", { name: "Expand NVIDIA Inference", exact: true }).click();
   assert.equal(await cloud.getByRole("option").count(), 246);
+  assert.equal(await options.getByRole("option").count(), 264);
   await cloud.getByRole("button", { name: "Collapse NVIDIA Inference", exact: true }).click();
   assert.equal(await cloud.getByRole("option").count(), 0);
   const local = dialog.getByRole("group", { name: "Ollama · 192.168.1.94", exact: true });

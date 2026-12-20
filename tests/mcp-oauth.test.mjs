@@ -118,7 +118,7 @@ test("OAuth sign-in discovers, registers, uses PKCE on a loopback callback, keep
   setup(); const mock = await mockServer();
   await saveMcpServer(remote(mock.url), true);
   assert.equal(status().status, "needs_oauth"); assert.equal(status().oauth, true); assert.equal(status().oauthSignedIn, false);
-  await assert.rejects(listMcpTools("remote"), /Remote needs you to sign in: Settings → Accounts and MCP → MCP servers → Remote → Sign in/);
+  await assert.rejects(listMcpTools("remote"), /Remote needs you to sign in: Settings → MCP servers → Remote → Sign in/);
   assert.equal(mock.state.mcp.length, 0, "no connection is attempted before sign-in");
 
   const started = await startMcpSignIn("remote"), authorize = new URL(started.authorizationUrl);
@@ -165,7 +165,7 @@ test("A connection refreshes on 401 once, even for concurrent requests, and a re
   // The authorization server revokes everything: no browser opens, no client registers, and Settings asks for a sign-in.
   await disconnectMcp(); mock.state.access.clear(); mock.state.refresh.clear();
   const registrations = mock.state.registrations.length;
-  await assert.rejects(listMcpTools("remote"), /Remote did not accept the saved sign-in\. Sign in again: Settings → Accounts and MCP → MCP servers → Remote → Sign in/);
+  await assert.rejects(listMcpTools("remote"), /Remote did not accept the saved sign-in\. Sign in again: Settings → MCP servers → Remote → Sign in/);
   assert.equal(opened.length, 1); assert.equal(mock.state.registrations.length, registrations);
   assert.equal(status().status, "needs_oauth"); assert.equal(status().oauthSignedIn, false); assert.equal(status().authorization, null);
 });
@@ -182,7 +182,7 @@ test("A sign-in the server turns away even after a refresh asks for Sign in; a r
   // The server turns away even the tokens a refresh just issued, here on a session already open: the message says Sign
   // in again, and Settings offers Sign in (not only Sign out) because the sign-in no longer counts.
   mock.state.refuse = true;
-  await assert.rejects(listMcpTools("remote"), /Remote did not accept the saved sign-in\. Sign in again: Settings → Accounts and MCP → MCP servers → Remote → Sign in/);
+  await assert.rejects(listMcpTools("remote"), /Remote did not accept the saved sign-in\. Sign in again: Settings → MCP servers → Remote → Sign in/);
   assert.equal(status().status, "needs_oauth"); assert.equal(status().oauthSignedIn, false); assert.equal(status().oauth, true);
   const requests = mock.state.mcp.length;
   await assert.rejects(listMcpTools("remote"), /Remote needs you to sign in/); assert.equal(mock.state.mcp.length, requests, "a refused sign-in is not sent again");
@@ -309,6 +309,6 @@ test("An agent registering an OAuth server is told the user signs in from Settin
   setup(); const mock = await mockServer();
   const result = await registerMcpFromAgent({ id: "remote", name: "Remote", transport: "http", url: mock.url, authentication: "oauth" }, process.cwd());
   assert.equal(result.connected, false); assert.equal(result.server.status, "needs_oauth");
-  assert.match(result.next, /choose Sign in at Settings → Accounts and MCP → MCP servers → Remote/); assert.match(result.next, /Do not ask for tokens/);
+  assert.match(result.next, /choose Sign in at Settings → MCP servers → Remote/); assert.match(result.next, /Do not ask for tokens/);
   assert.equal(mock.state.mcp.length, 0); assert.equal(opened.length, 0);
 });

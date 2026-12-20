@@ -45,6 +45,8 @@ const contract = {
 };
 const errors = [], providerErrors = [], calls = [], intentCalls = [], fallbackCalls = [], chatRequests = [], conversationRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
 const heldIntent = { started: false, released: false, release: null };
+// The colleague's answer to the request that carries this marker waits until the check lets it go (see the routing notices).
+const heldAnswer = { marker: "", waiting: [] };
 const descriptions = { main: "Coordinates specialists and independently reviews software.", worker: "Builds and debugs software applications.",
   colleague: "Explains mathematics and physics.", specialist: "Writes reports and edits prose." };
 const parentDispatchText = "I am handing the implementation to Fixture worker. I will review the result afterward.";
@@ -99,7 +101,9 @@ const provider = await fakeProvider((body, response, _count, request) => {
     }
     if (body.model === "test-model") {
       call.action = "ordinary_answer";
-      return reply(response, { content: "The selected colleague answers this request directly." });
+      const answer = () => reply(response, { content: "The selected colleague answers this request directly." });
+      if (heldAnswer.marker && JSON.stringify(body.messages).includes(heldAnswer.marker)) { heldAnswer.waiting.push(answer); return; }
+      return answer();
     }
     const currentRequest = body.messages.findLast(message => message.role === "user")?.content;
     // 2026-11-12: in a chat with a coding team, a request to explain is an ordinary request to the coordinator
@@ -255,6 +259,10 @@ async function checkCodingTimelineScroll(runId, workerActivity) {
   await page.route(`**${endpoint}`, route => route.fulfill({ json: { workers: [{ ...child, responses: [{ ...original, content }], liveAnswer: content }] } }));
   await workerActivity.getByText(/Worker update 18:/).waitFor();
   // Collapsing argument details changes no approval and leaves the running transcript room to be inspected.
+  // 2026-12-19: collapsed here again, as before the redesign. The redesign (840a18e) had given a waiting card the whole
+  // chat panel, and this ran for a while with the card taken out of the page. On the owner's word the card stands
+  // between the transcript and the message box again (assertCardBesideConversation below), so the transcript is
+  // scrolled above the waiting card, as when this was written.
   await approvalCard().locator("details").evaluateAll(elements => elements.forEach(element => { element.open = false; }));
   const scrollState = () => page.locator(".sp-stream").evaluate(element => ({ top: element.scrollTop, gap: element.scrollHeight - element.clientHeight - element.scrollTop, height: element.clientHeight }));
   await page.locator(".sp-stream").evaluate(element => { element.scrollTop = element.scrollHeight; });
@@ -331,7 +339,11 @@ async function selectBot(bot) {
 }
 async function newChat() {
   await page.getByRole("button", { name: "New chat", exact: true }).click();
-  await page.getByRole("heading", { name: "New chat", exact: true }).waitFor();
+  // 2026-12-19: the redesigned header (840a18e) names a chat only once it exists, and not in a heading
+  // (app/page.tsx: "activeId && … <span className="sp-page-title">"), so a new chat has no "New chat" heading to wait
+  // for. What says that the chat is new and empty is the heading of its start, as scripts/ui-real-services.mjs waits
+  // for it (app/ChatStart.tsx, shown while the chat has no turn; ".sp-chat-empty" in app/page.tsx).
+  await page.locator(".sp-chat-empty").getByRole("heading", { name: "What would you like to prepare?", exact: true }).waitFor();
   await until(() => page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), "new chat has rendered an editable composer");
 }
 const transferDialog = () => page.getByRole("dialog", { name: /^(?:Confirm task transfer|Choose who writes the code)$/ });
@@ -379,6 +391,11 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   if (coding) {
     assert.equal(JSON.parse(snapshot.runs.at(-1).bot_snapshot).id, main.id, "The root execution and review retain the main bot's identity independently of chat ownership.");
     assert.equal(await activeBot(directBot).isVisible(), true, "The addressed bot keeps the visible chat while its coding team works.");
+    // 2026-12-19: the team's label is waited for on screen here again, after the run's record, as before the redesign.
+    // The redesign (840a18e) had hidden it with the message box while an approval card stood in the chat, and the
+    // worker's first request for approval can be there by now, so for a while this check read the label earlier and only
+    // counted it here. On the owner's word the card stands above the message box again and hides nothing under it
+    // (app/relay.css), so the label is on screen with or without a card.
     await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).waitFor();
   }
   return { conversationId: sent.conversationId, runId: snapshot.runs.at(-1).id };
@@ -398,6 +415,36 @@ async function approve(request) {
   assert.equal(body.id, request.id); assert.equal(body.runId, request.runId); assert.equal(body.approved, true);
   assert.equal(body.stopAsking, undefined);
 }
+// 2026-12-19: a waiting approval card stands between the transcript and the message box again, as before the redesign.
+// The owner's word: "Karta schválení zakrývá konverzaci i pole zprávy … tohle bych potreboval opravit." The redesign
+// (840a18e) had given the card the whole chat panel and hidden the transcript and the message box beside it, and for a
+// while this check read the worker's prose with the card taken out of the page (whileApprovalCardIsAway, gone with
+// this). It reads the prose under a waiting card again, as it did before the redesign, and measures here what the
+// owner asked for: the transcript keeps room above the card and scrolls, the message box stays under it with its Stop,
+// and all three are in the window with the card's answers on it. In a window too narrow for two panes the chat with
+// its card still takes the place of the panel (docs/ARCHITECTURE.md, "Desktop workspace": "A pending ToolApproval takes
+// precedence"); this window is wide enough for both.
+async function assertCardBesideConversation() {
+  const boxes = await page.evaluate(() => {
+    const box = selector => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      return rect ? { top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) } : null;
+    };
+    return { transcript: box(".sp-panel > .sp-stream"), card: box(".sp-panel .sp-tool-approval"), answers: box(".sp-tool-approval > footer"),
+      messageBox: box(".sp-panel .sp-composer"), window: window.innerHeight };
+  });
+  const measured = JSON.stringify(boxes);
+  assert.ok(boxes.transcript && boxes.card && boxes.answers && boxes.messageBox, `The transcript, the card and the message box are all drawn: ${measured}`);
+  assert.ok(boxes.transcript.height >= 60, `The transcript keeps room to be read above a waiting approval card: ${measured}`);
+  assert.ok(boxes.transcript.bottom <= boxes.card.top + 1 && boxes.card.bottom <= boxes.messageBox.top + 1,
+    `The card stands under the transcript and above the message box: ${measured}`);
+  assert.ok(boxes.card.top >= 0 && boxes.answers.bottom <= boxes.card.bottom + 1 && boxes.messageBox.bottom <= boxes.window + 1,
+    `The card, its answers and the message box are in the window without scrolling: ${measured}`);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  assert.equal(await message.isVisible() && await message.isEditable(), true, "The message box stays usable while an approval card waits.");
+  assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).isVisible(), true, "The message box keeps the chat's Stop while a card waits.");
+  return boxes;
+}
 async function finishCoding(task, approved = []) {
   const deadline = Date.now() + 60000;
   for (;;) {
@@ -411,6 +458,8 @@ async function finishCoding(task, approved = []) {
         // 2026-11-12: the note names what the main bot is doing from its recorded phase since a43e354 of 2026-11-04
         // (codingWorkerPhase in lib/team/codingTranscript.ts): "is reviewing the result" while it verifies, as here,
         // "is continuing the task" otherwise. It used to say "is still reviewing the result" in every case.
+        // 2026-12-19: read with the approval card on screen again, as before the redesign: the main bot's verify_task
+        // is waiting for its approval here, and its card stands under the transcript, not in its place.
         await activity.getByText("The coding step has ended. Fixture reviewer is reviewing the result; the task is not finished.", { exact: true }).waitFor();
         await assertCodingOrder(child.id, true);
         proof.codingTimeline.reviewPendingUntilMainAccepts = true;
@@ -473,9 +522,16 @@ try {
   assert.equal(existsSync(resultPath), false, "The worker must not write before approval.");
   await approvalCard().getByText("The coding worker is requesting this action.", { exact: false }).waitFor();
   const workerActivity = page.getByRole("region", { name: "Coding worker activity", exact: true });
+  // 2026-12-19: the worker's prose is read while its approval card waits, as before the redesign (see
+  // assertCardBesideConversation). The card is asserted above; the lines after the wait measure where it stands.
   await workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor();
+  proof.approvalBesideConversation = await assertCardBesideConversation();
+  await shot("approval-beside-conversation.png");
   const codePanel = page.getByRole("complementary", { name: "Code review", exact: true });
-  await page.getByRole("tab", { name: /^Code & files/ }).click();
+  // 2026-12-19: the tab is named "Files" since the redesign (app/TaskPanel.tsx, tabs; it was "Code & files"), found as
+  // the redesign's own checks find it (scripts/ui-artifacts.mjs). With the window wide enough for the panel beside the
+  // chat, as here, it stays beside the approval card.
+  await page.getByRole("tab", { name: /^Files\b/ }).click();
   await codePanel.waitFor();
   await until(async () => (await codePanel.textContent()).includes("module.exports = 42;"), "the worker's pending file content is visible in the automatic code pane");
   await shot("worker-approval.png");
@@ -665,16 +721,33 @@ try {
   for (const [marker, text] of [["ROUTING_UNCERTAIN", "Automatic task routing was uncertain"], ["ROUTING_OUTAGE", "Task routing with the selected model was unavailable"]]) {
     await newChat();
     const fallbackBefore = fallbackCalls.length;
+    // 2026-12-19: the notice stands under the message box, announced as a status, for as long as there is one, in a
+    // chat that already has a run too, as before the redesign (app/page.tsx: "{codingRoutingNotice &&
+    // <p className="sp-coding-routing-notice" role="status">"). The redesign (840a18e) had shown it there only while the
+    // task worked or the chat had no run yet; f9c0630 took that condition away again. So it is read there twice with
+    // the same three assertions: while the task works, for which the colleague's answer waits, and after the answer,
+    // where this check read it before the redesign. The redesign's own addition stays as well: the Team view carries
+    // the same text as a footnote (routingNote in app/TaskPanel.tsx, ".sp-team-footnote" in app/TeamActivityView.tsx),
+    // required after the answer in the Team view that this check's profile opens with every task
+    // (SPARK_TEAM_VIEW_ON_TASK above).
+    heldAnswer.marker = marker;
     const ordinary = await send(`${marker}: help with this unspecified task.`, false);
-    await ordinaryFinished(ordinary);
-    assert.equal(await activeBot(colleague).isVisible(), true);
     const notice = page.locator(".sp-coding-routing-notice");
     await notice.waitFor(); assert.ok((await notice.textContent()).includes(text));
     assert.equal(await notice.getAttribute("role"), "status");
+    const neutralNotice = await notice.textContent();
+    await until(() => heldAnswer.waiting.length > 0, "the colleague's answer waits while the routing notice is read");
+    heldAnswer.marker = ""; for (const answer of heldAnswer.waiting.splice(0)) answer();
+    await ordinaryFinished(ordinary);
+    assert.equal(await activeBot(colleague).isVisible(), true);
+    await notice.waitFor(); assert.ok((await notice.textContent()).includes(text));
+    assert.equal(await notice.getAttribute("role"), "status");
+    assert.equal(await notice.textContent(), neutralNotice, "The routing notice under the message box says after the answer what it said while the task worked.");
+    await page.locator(".sp-team-footnote").filter({ hasText: text }).waitFor();
     assert.equal(fallbackCalls.length - fallbackBefore, marker === "ROUTING_OUTAGE" ? 1 : 0,
       "Only unavailable Jev may try one bounded current-model decision; uncertainty is not overridden.");
     if (marker === "ROUTING_OUTAGE") assert.equal(fallbackCalls.at(-1).model, colleague.model);
-    proof[marker] = { ...ordinary, stayedWithBotId: colleague.id, neutralNotice: await notice.textContent(), fallbackRequests: fallbackCalls.length - fallbackBefore };
+    proof[marker] = { ...ordinary, stayedWithBotId: colleague.id, neutralNotice, fallbackRequests: fallbackCalls.length - fallbackBefore };
   }
   await newChat();
   assert.equal(await page.locator(".sp-coding-routing-notice").count(), 0, "The prior routing notice does not leak into a new chat.");
@@ -787,7 +860,8 @@ try {
   proof.artifactLinks.nativeGuardKeepsComposerEditable = true;
   // Programmatic loadURL simulates an unexpected route reached before the guard or through client routing.
   await app.evaluate(async ({ BrowserWindow }, href) => { await BrowserWindow.getAllWindows()[0].loadURL(href); }, url + "/missing-spark-page");
-  await page.getByRole("heading", { name: "This page is not part of Spark", exact: true }).waitFor();
+  // 2026-12-19: the page's heading is "Page not found" since the redesign (app/not-found.tsx; it named Spark before).
+  await page.getByRole("heading", { name: "Page not found", exact: true }).waitFor();
   await shot("missing-page-return.png");
   await page.getByRole("link", { name: "Return to chat", exact: true }).click();
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();

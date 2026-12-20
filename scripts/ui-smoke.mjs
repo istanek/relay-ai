@@ -69,12 +69,20 @@ smoke: try {
   const modelBounds = await page.getByLabel("Model", { exact: true }).boundingBox();
   assert.ok(settingsBounds.x < modelBounds.x && settingsBounds.y > modelBounds.y + 200);
   const header = page.locator(".sp-topbar");
-  for (const control of [header.getByRole("button", { name: /^Choose bot:/ }), header.getByRole("button", { name: "Bot settings", exact: true }), header.getByRole("button", { name: "Model", exact: true }), page.getByRole("button", { name: "New chat", exact: true })]) {
+  // The redesigned header puts configuration in Chat options and keeps the model and folder directly accessible.
+  const options = header.getByLabel("Chat options", { exact: true });
+  for (const control of [
+    header.getByRole("button", { name: /^Choose bot:/ }), options, header.getByRole("button", { name: "Model", exact: true }),
+    page.getByRole("button", { name: "New chat", exact: true })
+  ]) {
     assert.equal(await control.isVisible(), true, "the primary bot, configuration, model and new-chat controls stay visible");
   }
+  await options.click();
+  const agentSettings = header.getByRole("button", { name: "Agent settings", exact: true });
+  await agentSettings.waitFor();
+  await page.keyboard.press("Escape"); await agentSettings.waitFor({ state: "hidden" });
   assert.equal(await page.locator(".sp-workspace-location").count(), 0);
-  // The working folder is one button under the message box; its menu says the whole path (app/WorkspacePicker.tsx).
-  const chip = page.getByRole("button", { name: /^Working folder: / });
+  const chip = header.getByRole("button", { name: /^Working folder: / });
   await chip.waitFor(); await chip.click();
   const folderMenu = page.getByRole("menu", { name: "Working folder", exact: true });
   await folderMenu.filter({ hasText: temp.path }).waitFor();
@@ -89,6 +97,14 @@ smoke: try {
   await picker.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("region", { name: "Settings", exact: true });
+  // Saving keeps the selected section open. Confirm success before leaving via Done.
+  const saveSettings = async () => {
+    await dialog.getByRole("button", { name: "Save settings", exact: true }).click();
+    await dialog.getByRole("status").filter({ hasText: "Settings saved." }).waitFor();
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  const profileSaved = dialog.locator(".sp-agent-profile").getByRole("status").filter({ hasText: "Saved." });
   const settingsSection = name => dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: new RegExp(`^${name}\\b`) });
   const headingBox = await dialog.getByRole("heading", { name: "Connections", exact: true }).boundingBox();
   const tabsBox = await dialog.getByRole("navigation", { name: "Settings sections" }).boundingBox();
@@ -154,7 +170,8 @@ smoke: try {
   await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
   await dialog.getByText("Connected · 1 models available", { exact: true }).waitFor();
   console.log("UI: NVIDIA preset and connection test passed");
-  await settingsSection("Jev, X & search").click();
+  // Web and X Search now share Search. Jev and its key have their own Answer checks section.
+  await settingsSection("Search").click();
   await dialog.getByRole("button", { name: "Use NVIDIA Inference", exact: true }).click();
   assert.equal(await dialog.getByLabel("X Search connection", { exact: true }).inputValue(), "nvidia");
   assert.equal(await dialog.getByLabel("X Search model", { exact: true }).inputValue(), "xai/xai/grok-4.6");
@@ -164,7 +181,7 @@ smoke: try {
   await settingsSection("Connections").click();
   assert.equal(await dialog.getByRole("region", { name: "NVIDIA Inference", exact: true }).getByLabel("API key", { exact: true }).inputValue(), "ui-nvidia-placeholder");
   await dialog.getByRole("region", { name: "NVIDIA Inference", exact: true }).getByRole("button", { name: "Remove connection" }).click();
-  await settingsSection("Jev, X & search").click();
+  await settingsSection("Search").click();
   assert.equal(await dialog.getByLabel("X Search connection", { exact: true }).inputValue(), "");
   // Use the local mock connection for persistence checks, never contact NVIDIA.
   await dialog.getByLabel("X Search connection", { exact: true }).selectOption("test");
@@ -176,6 +193,7 @@ smoke: try {
   await dialog.getByLabel("Search provider", { exact: true }).selectOption("google");
   await dialog.getByLabel("Serper API key", { exact: true }).fill("ui-serper-placeholder");
   await dialog.getByLabel("Search provider", { exact: true }).selectOption("duckduckgo");
+  await settingsSection("Answer checks").click();
   await dialog.getByLabel("TypeSafe API key", { exact: true }).fill("ui-placeholder-secret");
   await dialog.getByLabel("Use Jev", { exact: true }).check();
   const output = join(root, "tests/.tmp/ui-artifacts"); mkdirSync(output, { recursive: true });
@@ -183,8 +201,7 @@ smoke: try {
   const screenshot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, "settings.png"), Buffer.from(screenshot, "base64"));
   console.log("UI: settings surface captured");
-  await dialog.getByRole("button", { name: "Save settings", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
+  await saveSettings();
   console.log("UI: settings saved");
   const saved = await (await sessionFetch(env, `${url}/api/agent-settings`)).json();
   assert.equal(saved.connections.endpoints.find(endpoint => endpoint.id === "test").keyConfigured, true);
@@ -194,25 +211,25 @@ smoke: try {
   assert.equal(saved.typeSafeKeyConfigured, true); assert.ok(!JSON.stringify(saved).includes("ui-placeholder-secret"));
   assert.ok(readFileSync(join(temp.path, "config.env"), "utf8").includes("TYPESAFE_API_KEY=ui-placeholder-secret"));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await settingsSection("Jev, X & search").click();
+  await settingsSection("Answer checks").click();
   assert.equal(await dialog.getByLabel("TypeSafe API key", { exact: true }).inputValue(), "");
   await dialog.getByRole("button", { name: "Remove saved key", exact: true }).click();
-  await dialog.getByRole("button", { name: "Save settings", exact: true }).click(); await dialog.waitFor({ state: "hidden" });
+  await saveSettings();
   assert.equal((await (await sessionFetch(env, `${url}/api/agent-settings`)).json()).typeSafeKeyConfigured, false);
   console.log("UI: key replacement and removal passed");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await dialog.getByRole("button", { name: "Identity & memory", exact: true }).click();
   await dialog.getByLabel("SOUL.md", { exact: true }).fill("# Spark\nSpeak Czech and finish your work.");
   await dialog.getByRole("button", { name: "Save SOUL.md", exact: true }).click();
-  await dialog.getByRole("status").waitFor();
+  await profileSaved.waitFor();
   await dialog.getByRole("button", { name: "About you", exact: true }).click();
   await dialog.getByLabel("USER.md", { exact: true }).fill("# About the user\n\nPreferred language: Czech.\n");
-  await dialog.getByRole("button", { name: "Soul", exact: true }).click();
+  await dialog.getByRole("button", { name: "Shared instructions", exact: true }).click();
   assert.equal(await dialog.getByLabel("SOUL.md", { exact: true }).inputValue(), "# Spark\nSpeak Czech and finish your work.");
   await dialog.getByRole("button", { name: "About you", exact: true }).click();
   assert.match(await dialog.getByLabel("USER.md", { exact: true }).inputValue(), /Preferred language: Czech/);
   await dialog.getByRole("button", { name: "Save USER.md", exact: true }).click();
-  await dialog.getByRole("status").waitFor();
+  await profileSaved.waitFor();
   await dialog.getByRole("button", { name: "Memory", exact: true }).click();
   await dialog.getByLabel("Memory topic").fill("Preferred stack"); await dialog.getByLabel("Memory note").fill("Use TypeScript in this project.");
   await dialog.getByRole("button", { name: "Add note", exact: true }).click();
@@ -228,7 +245,8 @@ smoke: try {
   await page.getByText("Created ui-result.txt and verified its contents.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   assert.equal(readFileSync(join(temp.path, "ui-result.txt"), "utf8"), "UI smoke verified");
-  await page.getByRole("heading", { name: "Team activity", exact: true }).waitFor();
+  // The owner chose the Team map as the first view of each chat with a run.
+  await page.getByRole("heading", { name: "Team map", exact: true }).waitFor();
   assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true");
   assert.equal(await page.locator(".sp-tool-activity").count(), 0, "The old activity strip is replaced by the team panel.");
   await page.locator(".sp-receipt > summary").click();
@@ -250,7 +268,7 @@ smoke: try {
   await dialog.getByRole("button", { name: "About you", exact: true }).click();
   assert.match(await dialog.getByLabel("USER.md", { exact: true }).inputValue(), /Keep explanations brief/);
   await dialog.getByRole("button", { name: "Save USER.md", exact: true }).click();
-  await dialog.getByRole("status").waitFor();
+  await profileSaved.waitFor();
   await dialog.getByRole("button", { name: "Memory", exact: true }).click();
   const source = interests.getByRole("button", { name: "Source chat", exact: true });
   const sourceBox = await source.boundingBox(), dateBox = await interests.locator("time").boundingBox();
@@ -268,7 +286,7 @@ smoke: try {
   assert.match(copiedProfile, /Preferred language: Czech/); assert.match(copiedProfile, /Enjoys basketball/);
   assert.match(copiedProfile, /Keep explanations brief/);
   assert.equal(copiedProfile.split("Enjoys basketball").length, 2);
-  await dialog.getByRole("button", { name: "History", exact: true }).click();
+  await dialog.getByRole("button", { name: "Task history", exact: true }).click();
   await dialog.locator(".sp-journal-entry").waitFor();
   await dialog.getByLabel("Search chat history").fill("verified"); await dialog.getByRole("button", { name: "Search history", exact: true }).click();
   await dialog.locator(".sp-history-hit").first().waitFor();
@@ -280,11 +298,14 @@ smoke: try {
   console.log("UI: file action and receipt passed");
   const firstId = (await (await sessionFetch(env, `${url}/api/conversations`)).json()).conversations[0].id;
   const firstRow = page.locator(`[data-conversation-id="${firstId}"]`);
+  // History now groups rename and delete behind a per-chat menu and uses the 13px small text size.
+  await firstRow.getByRole("button", { name: /^Actions for / }).click();
   await firstRow.getByRole("button", { name: /^Rename / }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Research notes and personal agent setup");
   await page.getByRole("button", { name: "Save chat name", exact: true }).click();
   await firstRow.getByText("Research notes and personal agent setup", { exact: true }).waitFor();
-  assert.ok(await firstRow.locator(".sp-rail-item").evaluate(node => parseFloat(getComputedStyle(node).fontSize) <= 12));
+  assert.equal(await firstRow.locator(".sp-rail-item").evaluate(node => getComputedStyle(node).fontSize), "13px");
+  await firstRow.getByRole("button", { name: "Actions for Research notes and personal agent setup", exact: true }).click();
   await firstRow.getByRole("button", { name: /^Rename / }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Do not save this"); await page.getByLabel("Chat name", { exact: true }).press("Escape");
   assert.equal((await (await sessionFetch(env, `${url}/api/conversations/${firstId}`)).json()).conversation.title, "Research notes and personal agent setup");
@@ -296,8 +317,13 @@ smoke: try {
   const partialTip = "Favorable judgments on excerpts; the complete evidence was not checked.";
   const leanReason = "Jev could not decide, but leans toward a problem: Addresses your request (leaning Flagged).";
   let fixture = "partial";
+  // 2026-12-19: maxRetries, for the reason scripts/ui-design.mjs gives where it routes the same request (2026-11-12):
+  // this fetch is the check's own, from Node, over a connection Playwright keeps open between the openings of the chat,
+  // and the server closes an idle one 6 s after its last answer. "route.fetch: read ECONNRESET" at this line ended the
+  // check in two of its four runs of 2026-12-19, both of them whole runs of the suite. One retry, of that error only,
+  // as a browser repeats a GET whose idle connection the server had just closed. No connection of the app's is involved.
   await page.route(`**/api/conversations/${firstId}`, async route => {
-    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), value = await response.json();
+    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN }, maxRetries: 1 }), value = await response.json();
     const run = value.runs[0], receipt = JSON.parse(run.receipt);
     receipt.semanticReview = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: fixture === "leaning" ? .35 : .98, unsupported_completion: .02 }, model: "jev-fixture", ms: 1, detail: "Jev saw excerpted evidence.", inputHash: "fixture", usage: null };
     // As the server stores each run: no error when completed, the review's reason when it needs review.
@@ -335,16 +361,20 @@ smoke: try {
   await page.unroute(`**/api/conversations/${firstId}`); await firstRow.locator(".sp-rail-item").click();
   await page.getByRole("button", { name: /^Working folder: / }).click();
   await page.getByRole("menuitem", { name: "Show files", exact: true }).click();
-  const workspaceDialog = page.getByRole("dialog", { name: "Workspace", exact: true });
+  // Files and the reader now share the task panel. Check the full path before the reader takes its place.
+  const explorer = page.getByRole("tabpanel").getByRole("region", { name: "Workspace", exact: true });
+  await explorer.locator("footer details summary").click();
+  assert.ok((await explorer.locator("footer details p").first().innerText()).includes(temp.path));
   // Each row carries its size now, so its text is the file name and its size, and an exact name
   // matches nothing. Filtering on the name keeps it off another file without pinning a size that changes.
-  await workspaceDialog.getByRole("button").filter({ hasText: "ui-result.txt" }).click();
-  await workspaceDialog.locator("pre code").filter({ hasText: "UI smoke verified" }).waitFor();
-  assert.ok((await workspaceDialog.locator(".sp-workspace-root").innerText()).includes(temp.path));
+  await explorer.getByRole("button").filter({ hasText: "ui-result.txt" }).click();
+  const review = page.getByRole("complementary", { name: "Code review", exact: true });
+  await review.getByRole("region", { name: "Code content", exact: true }).locator("pre code").filter({ hasText: "UI smoke verified" }).waitFor();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const workspaceShot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, "workspace.png"), Buffer.from(workspaceShot, "base64"));
-  await workspaceDialog.getByRole("button", { name: "Close workspace" }).click();
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
+  await review.waitFor({ state: "hidden" });
   await page.locator("textarea").fill("Slow task"); await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("Partial progress preserved", { exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
@@ -358,12 +388,12 @@ smoke: try {
   console.log("UI: background run survives New chat while another agent completes; reopening restores it");
   await page.getByRole("button", { name: "Stop agent", exact: true }).click();
   await page.locator(".sp-run-outcome").last().waitFor();
-  await page.locator(".sp-receipt").last().locator("summary").click();
+  await page.locator(".sp-receipt").last().locator(":scope > summary").click();
   await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
   console.log("UI: Stop passed");
   await page.reload(); await page.locator(`[data-conversation-id="${firstId}"] .sp-rail-item`).click();
   await page.getByText("Partial progress preserved", { exact: true }).waitFor();
-  await page.locator(".sp-receipt").last().locator("summary").click();
+  await page.locator(".sp-receipt").last().locator(":scope > summary").click();
   await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.locator("textarea").fill("Save profile: Call me Jana and save that in About you.");

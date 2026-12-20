@@ -33,9 +33,11 @@ export default function LocalModelsPage(props: LocalModelsPageProps) {
   if (!props.server) return <p role="status">Checking the local model runtime…</p>;
   return props.server.runtime === "vllm" ? <VllmLocalModels {...props} /> : <LlamaLocalModelsPage {...props} />;
 }
-function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved }: {
+function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved, active = true }: {
   /** null until the user picks a view: Installed when anything is installed or running, else Get models. */
   view: LocalView | null; onView: (view: LocalView) => void;
+  /** Whether Local models is the section shown. Settings keeps it mounted behind the others, and it reads the window facts again each time it is shown. */
+  active?: boolean;
   models: OfflineModel[]; scanned: boolean; server: LocalServerView | null; busy: string | null; failure: string | null; scanError: string | null; refreshing: boolean;
   /** A chat runs: the server refuses loads, stops and window changes until it finishes. */
   running: boolean; botName: string; selected: boolean;
@@ -43,21 +45,34 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   onWindowSaved: (saved: WindowSaved) => void;
 }) {
   const [facts, setFacts] = useState<LocalWindowFacts | null>(null), [factsError, setFactsError] = useState(""), [factsRevision, setFactsRevision] = useState(0);
-  const [connected, setConnected] = useState<boolean | null>(null), [speed, setSpeed] = useState<LocalSpeed | null | undefined>(undefined);
+  const [connected, setConnected] = useState<boolean | null>(null);
+  const [measured, setMeasured] = useState<{ model: string; speed: LocalSpeed | null } | null>(null);
   const [summary, setSummary] = useState<LibrarySummary>({ active: false, progress: null, external: 0 }), [help, setHelp] = useState(false);
+  // Shown again, the running model's card starts over, as it did while the page was mounted anew on every return: its
+  // "Saved · used the next time a model loads" belongs to the visit that saved, and would stand where a later read's
+  // note belongs (the connection was removed meanwhile).
+  const [visit, setVisit] = useState({ count: 0, active });
+  if (visit.active !== active) setVisit({ count: visit.count + (active ? 1 : 0), active });
   const [autoRestore, setAutoRestore] = useState<boolean | null>(null), [startupSaving, setStartupSaving] = useState(false), [startupError, setStartupError] = useState("");
   const startupRequest = useRef<AbortController | null>(null);
   // A decision model answers Jev and cannot chat: it has a section of its own below the chat models.
   const chat = models.filter(model => !model.decision), decision = models.filter(model => model.decision);
+  // Read when the section is shown, and again each time it is shown until a read has succeeded. Only this switch
+  // changes the preference, so what was read is not read again; a read that failed left the switch disabled, with its
+  // message, until Settings was closed, where main read again on the next return.
+  const startupUnread = autoRestore === null;
   useEffect(() => {
-    const controller = new AbortController();
+    if (!active || !startupUnread) return;
+    const controller = new AbortController(); setStartupError("");
     fetch("/api/local-models?preferences=1", { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json();
       if (!response.ok || typeof data.autoRestore !== "boolean") throw new Error(data.error || "Could not read the startup preference.");
       if (!controller.signal.aborted) setAutoRestore(data.autoRestore);
     }).catch(error => { if (!controller.signal.aborted) setStartupError((error as Error).message); });
-    return () => { controller.abort(); startupRequest.current?.abort(); };
-  }, []);
+    return () => controller.abort();
+  }, [active, startupUnread]);
+  // A save of the switch ends with the page, not with a look at another section.
+  useEffect(() => () => startupRequest.current?.abort(), []);
   const saveStartup = async (enabled: boolean) => {
     if (startupRequest.current) return;
     const controller = new AbortController(); startupRequest.current = controller;
@@ -74,28 +89,39 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
   const changing = Boolean(busy || server?.loading);
   const blocked = running ? "Available when the running chat finishes." : "";
-  // What the window rows depend on: read again when the server starts, stops or changes its window.
+  // What the window rows depend on: read again when the server starts, stops or changes its window, and each time the
+  // section is shown again, because the Local · llama.cpp card under Connections changes the window and the connection
+  // can be removed there. Hidden, the page does not read; the read fills only these facts, never a field being typed.
   const serverKey = JSON.stringify([server?.ours, server?.running, server?.model, server?.loading, server?.launchedContext, server?.contextTokens]);
+  const factsRead = useRef<AbortController | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
+    if (!active) return;
+    const controller = factsRead.current = new AbortController();
     fetch("/api/local-models/window", { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json();
+      if (controller.signal.aborted) return;
       if (!response.ok || !data.window) throw new Error(data.error || "Could not read the server context window.");
       setFacts(data.window); setFactsError(""); setConnected(typeof data.connection === "boolean" ? data.connection : null);
     }).catch(caught => { if (!controller.signal.aborted) setFactsError((caught as Error).message); });
     return () => controller.abort();
-  }, [serverKey, factsRevision]);
-  // Measured once per model that starts serving; the page opens again after the chats that change it.
+  }, [serverKey, factsRevision, active]);
+  // Measured from the model's runs, which go on while Settings is open: read when a model starts serving and again
+  // each time the section is shown, where main mounted the page anew. Hidden, the page does not read. The speed is
+  // kept with the model it was measured for: the serving model's line stays while it is read again, and another
+  // model's is not shown.
   const servingModel = server?.ours && server.running && !server.loading ? server.model : null;
   useEffect(() => {
-    setSpeed(undefined);
-    if (!servingModel) return;
+    if (!active || !servingModel) return;
     const controller = new AbortController();
     fetch(`/api/local-models/speed?${new URLSearchParams({ model: servingModel })}`, { cache: "no-store", signal: controller.signal })
-      .then(response => response.ok ? response.json() : null).then(data => { if (data && !controller.signal.aborted) setSpeed(data.speed ?? null); }).catch(() => {});
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (data && !controller.signal.aborted) setMeasured({ model: servingModel, speed: data.speed ?? null }); }).catch(() => {});
     return () => controller.abort();
-  }, [servingModel]);
+  }, [servingModel, active]);
+  const speed = measured && measured.model === servingModel ? measured.speed : undefined;
   const windowSaved = (saved: WindowSaved) => {
+    // A read still under way was asked before this save: its answer is older than what the save returns.
+    factsRead.current?.abort();
     // A save that could not read the facts back still saved: read them again rather than show the old window.
     if (saved.window) setFacts(saved.window); else setFactsRevision(value => value + 1);
     setConnected(true); onWindowSaved(saved);
@@ -135,10 +161,10 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
       <li>The server context window is how much text the model reads at once. A change applies at the next Load or Reload.</li>
       <li>GGUF models run in this app. Safetensors need a separate server, such as vLLM.</li>
     </ul></div>
-    <label className="sp-check-field"><input type="checkbox" checked={autoRestore === true} disabled={autoRestore === null || startupSaving} onChange={event => void saveStartup(event.target.checked)} /><span>Load the last local model when Relay AI starts</span></label>
+    {current !== "get" && <label className="sp-check-field"><input type="checkbox" checked={autoRestore === true} disabled={autoRestore === null || startupSaving} onChange={event => void saveStartup(event.target.checked)} /><span>Load the last local model when Relay AI starts</span></label>}
     {startupError && <p className="sp-modal-warn" role="alert">{startupError}</p>}
     <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
-      <RunningModelCard server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
+      <RunningModelCard key={visit.count} server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
         onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} onWindowFailed={() => setFactsRevision(value => value + 1)} />
       <div className="sp-lm-section-head">
         <h3>Installed {scanned && <span className="sp-lm-count">{chat.length}</span>}</h3>
@@ -164,7 +190,10 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
           libraryDisabled={changing || running} facts={facts} onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
       </>}
     </section>
-    <ModelLibrary view={current} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
+    {current === "get" && <p className="sp-modal-note">
+      Download saves the files. Load starts the model and selects it for {botName} and as the shared default.
+    </p>}
+    <ModelLibrary view={current} shown={active} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
       loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
   </div>;
 }

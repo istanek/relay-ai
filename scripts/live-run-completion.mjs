@@ -155,13 +155,19 @@ try {
   phase = "actual-ui-website-reload";
   await page.reload();
   await page.locator(`[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
-  const website = page.getByRole("group", { name: "Website", exact: true }).first();
+  // 2026-12-19: the redesign of 3.3.0 lists the files under an answer as rows (fileRow and RunFiles in
+  // app/RunReceiptView.tsx:26-37, 79-80). A verified website's row carries the caption "Website" and the same two
+  // buttons; it was a group named "Website" (0e29acb:app/RunReceiptView.tsx). As scripts/ui-architecture-integration.mjs.
+  const website = page.locator(".sp-result-files .sp-result-file").filter({ has: page.locator("small", { hasText: /^Website$/ }) }).first();
   await website.waitFor();
   assert.equal(await website.getByRole("button", { name: "Open index.html in default app", exact: true }).isVisible(), true);
   await website.getByRole("button", { name: "Review index.html", exact: true }).click();
   const review = page.getByRole("complementary", { name: "Code review", exact: true });
   await review.getByRole("heading", { name: "index.html", exact: true }).waitFor();
-  await review.locator(".sp-review-toolbar").getByText("Current file", { exact: true }).waitFor();
+  // 2026-12-19: the reader of a current file has no toolbar captioned "Current file" since the redesign of 3.3.0
+  // (0e29acb:app/CodeReview.tsx had one). What says that the current file is shown, and not the run's changes, is the
+  // pressed "Current file" of the "File review view" switch above it (app/CodeReview.tsx:65-68, 132-133).
+  await review.getByRole("group", { name: "File review view", exact: true }).getByRole("button", { name: "Current file", exact: true, pressed: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('[aria-label="Code review"]')?.textContent.includes("Completion proof"));
   assert.match(await review.innerText(), /Completion proof/);
   // A changed file must not be handed to the desktop as the previously verified bytes.

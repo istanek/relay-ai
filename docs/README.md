@@ -22,8 +22,8 @@ reports open with an English abstract.
 - [../tests/README.md](../tests/README.md) and [../scripts/README.md](../scripts/README.md): how the test suite is
   organized and what each development script is for.
 
-The current release is **3.2.0**: [release notes](releases/RELEASE-3.2.0.md) and
-[tester guide](releases/TESTING-3.2.0.md). [releases/README.md](releases/README.md) lists every release.
+The current release is **3.3.0**: [release notes](releases/RELEASE-3.3.0.md) and
+[tester guide](releases/TESTING-3.3.0.md). [releases/README.md](releases/README.md) lists every release.
 
 ## Living documents
 
@@ -45,7 +45,7 @@ The current release is **3.2.0**: [release notes](releases/RELEASE-3.2.0.md) and
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
 | [THINKING-BUDGET.md](THINKING-BUDGET.md) | Reasoning levels as per-request thinking budgets on local llama.cpp. |
 | [SHARED-PROJECT-KNOWLEDGE.md](SHARED-PROJECT-KNOWLEDGE.md) | User-managed knowledge shared by all bots. |
-| [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md) | The Team, Browser and Code & files side panel. |
+| [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md) | The Team, Browser and Files side panel. |
 | [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md) | Google account setup, grants and read tools. |
 | [TAILSCALE.md](TAILSCALE.md) | Remote models over Tailscale. |
 | [PORTABLE-FIXER.md](PORTABLE-FIXER.md) | The portable Fixer app on a USB drive. |
@@ -54,7 +54,7 @@ The current release is **3.2.0**: [release notes](releases/RELEASE-3.2.0.md) and
 | [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark: task, reliability (`npm run test:harness`) and team suites. |
 
 [images/](images/) holds the pictures the documents use: the component diagram shown in the root README, as of
-release 3.2.0 (17 December 2026) with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
+release 3.3.0 (19 December 2026) with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
 the [architecture overview of 1.0.6](images/architecture-overview-1.0.6.svg), kept as history.
 
 ## Dated documents

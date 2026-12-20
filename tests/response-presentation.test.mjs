@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { presentResponses, presentLiveSteps, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/client/responsePresentation.ts";
+import { answerPart, presentResponses, presentLiveSteps, turnActionsPartId, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/client/responsePresentation.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#888" };
 const mia = { id: "mia", name: "Mia", avatar: "M", color: "#999" };
@@ -147,6 +147,32 @@ test("a long answer followed by a tool call and a closing line stays on screen w
   assert.equal(done.history[1].thinking, "reasoning behind it");
 });
 
+test("Regenerate stands with the answer's actions, and in a row of its own when the turn has no answer to carry it", () => {
+  // A finished turn as app/TurnResponses.tsx presents it. The row of actions under an ordinary reply is the only one
+  // the button was given to, so a turn without such a reply offered no Regenerate at all (review of the redesign, 3.3.0).
+  const carrier = parts => turnActionsPartId(presentResponses(parts, false, false).visible);
+  assert.equal(carrier([part("preamble", "Let me check the files."), part("answer", "Final result")]), "answer");
+  // A run that failed, or was stopped, before its first words: the page gives the turn one part with no text.
+  assert.equal(carrier([part("turn-1")]), undefined);
+  assert.equal(carrier([part("first", "", "Fixture reasoning"), part("second", "  ", "Fixture reasoning")]), undefined, "reasoning alone is no answer");
+  assert.equal(carrier([{ ...part("only", "Half an answer"), withdrawn: "Replaced: the provider interrupted this response." }]), undefined,
+    "a withdrawn round is shown folded, without a row of actions");
+  // A review asked for a revision and the run ended before one came: the answer stands as an earlier version, in a
+  // card of its own that has no place for the turn's actions.
+  const correction = { source: "jev", action: "repair" };
+  const held = { ...part("original", "The first answer"), corrected: "Jev asked for a repair.", reviewCorrection: correction };
+  assert.equal(answerPart(presentResponses([held], false, false).visible).earlierVersion, "unfinished");
+  assert.equal(carrier([held]), undefined);
+  // The revision, once it is there, is the answer and carries them.
+  assert.equal(carrier([held, { ...part("revised", "The repaired answer"), reviewRevision: { ...correction, previousMessageId: "original" } }]), "revised");
+
+  // app/TurnResponses.tsx has no component harness here, so this pins its wiring at the source: one id decides both places.
+  const responses = readFileSync(new URL("../app/TurnResponses.tsx", import.meta.url), "utf8");
+  assert.match(responses, /const turnActionsId = turnActionsPartId\(visible\);/);
+  assert.match(responses, /\{part\.id === turnActionsId && regenerate\}/);
+  assert.match(responses, /\{regenerate && !turnActionsId && <div className="sp-message-actions sp-regenerate">\{regenerate\}<\/div>\}/);
+});
+
 test("a chat being opened shows placeholder lines, not the empty greeting", () => {
   // openConversation clears the old turns before the new ones arrive, and the gap showed "What shall we work on?" with
   // its suggestions - an empty chat, for as long as the request took. app/page.tsx has no component harness here, so
@@ -154,6 +180,10 @@ test("a chat being opened shows placeholder lines, not the empty greeting", () =
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /const loadingChat = conversationLoading && Boolean\(activeId\) && visibleTurns\.length === 0;/);
   assert.match(page, /loadingChat \? <div className="sp-transcript-loading" role="status">/);
-  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && \(\s*<div className="sp-intro">/, "no greeting while loading");
-  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && !draft\.trim\(\)[^>]*sp-start-suggestions/, "no start suggestions while loading");
+  // Contextual model setup and recent work replace the old greeting. The redesign of 3.3.0 also took the start
+  // suggestions away; the owner had them brought back beside the two (2026-12-19), under the page's loadingChat as
+  // before. When the rule draws them is asked in tests/start-suggestions.test.mjs.
+  assert.match(page, /visibleTurns\.length === 0 && !loadingChat && <ChatStart /, "no model setup while loading");
+  assert.match(page, /!activeId && !loadingChat && !draft && !pending\.length[^>]*<ResumeWork /, "no recent work while loading");
+  assert.match(page, /\{suggestsStart\(visibleTurns, loadingChat, draft, pending\) && <StartSuggestions /, "no start suggestions while loading");
 });

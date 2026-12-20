@@ -131,7 +131,7 @@ export async function PATCH(request: Request) {
     const run = body.runId ? getRun(String(body.runId)) : null;
     if (body.runId && !run) return Response.json({ error: "No such run." }, { status: 404 });
     const root = run?.workspace ?? workspaceRoot();
-    if (body.root !== root) throw new Error("The working folder changed. Reopen this file from Workspace.");
+    if (body.root !== root) throw new Error("The working folder changed. Reopen this file from Files.");
     return withIdleWorkspace(root, () => {
       const before = readWorkspaceFile(body.file, root); // existing regular UTF-8 text file only
       if (before.sha256 !== body.expectedHash) return Response.json({ error: "The file changed on disk. Your edits have been kept. Copy them or cancel and reload the file before merging your changes." }, { status: 409 });

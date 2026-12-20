@@ -161,8 +161,15 @@ try { live: {
     proof.executionJevEnabled = settings.settings.typeSafeEnabled;
     proof.originalPromptUsed = priorProof.originalPromptUsed;
     const chatId = priorProof.handoff.conversation_id;
+    // 2026-12-19, found while following the redesign of 3.3.0 but older than it: the chat of a coding task is not
+    // Mia's. Since 4564d367 of 2026-11-02 it stays with the bot the user addressed (app/page.tsx:960-962; the first run
+    // of this script sends as Spark), and the sidebar lists under a bot only the chats that bot owns or handed over
+    // (app/page.tsx:1505-1506), so with Mia selected the row below is not there. The chat is opened as its owner,
+    // which is still Mia for a proof recorded while such a chat was hers.
+    const owner = bots.find(bot => bot.id === conversations.find(chat => chat.id === chatId).bot_id);
+    assert.ok(owner, 'The bot that owns the original chat must still exist');
     await page.getByRole('button', { name: /^Choose bot:/ }).click();
-    await page.getByRole('navigation', { name: 'Bots', exact: true }).getByRole('button', { name: mia.name, exact: true }).click();
+    await page.getByRole('navigation', { name: 'Bots', exact: true }).getByRole('button', { name: owner.name, exact: true }).click();
     await page.locator(`[data-conversation-id="${chatId}"] .sp-rail-item`).click();
     const resumedRequest = page.waitForRequest(request => request.url().endsWith('/api/chat') && request.method() === 'POST', { timeout: 30000 });
     const resumedResponse = page.waitForResponse(response => response.url().endsWith('/api/chat') && response.request().method() === 'POST', { timeout: 30000 });

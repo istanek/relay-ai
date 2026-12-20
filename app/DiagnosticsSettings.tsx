@@ -119,14 +119,18 @@ function BackupSection() {
       <dt>{backup.name.slice("spark-chat-".length, -3)}</dt>
       <dd>{megabytes(backup.bytes)}<small> · {new Date(backup.created).toLocaleString()}</small>
         {confirming === backup.name
-          ? <> <button type="button" onClick={() => void act({ action: "restore", name: backup.name }, backup.name)} disabled={Boolean(busy)}>{busy === backup.name ? "Restoring…" : "Replace the database"}</button> <button type="button" onClick={() => setConfirming("")}>Cancel</button></>
+          ? <><p className="relay-privacy" role="alert">
+              Restore the profile database from {new Date(backup.created).toLocaleString()}? This replaces the current database.
+              A copy of today’s data stays beside it for recovery. Restart Relay to see restored chats.
+            </p>
+            <button type="button" onClick={() => void act({ action: "restore", name: backup.name }, backup.name)} disabled={Boolean(busy)}>{busy === backup.name ? "Restoring…" : "Replace the database"}</button> <button type="button" onClick={() => setConfirming("")}>Cancel</button></>
           : <> <button type="button" onClick={() => { setConfirming(backup.name); setNote(""); setFailed(""); }} disabled={Boolean(busy) || Boolean(working)}>Restore</button></>}
       </dd>
     </Fragment>)}</dl> : <p className="sp-modal-note">{backups ? "No copy yet. One is taken the first time the app runs on a new day." : "Reading…"}</p>}
   </>;
 }
 
-export default function DiagnosticsSettings() {
+export default function DiagnosticsSettings({ recovery = false }: { recovery?: boolean } = {}) {
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
   const [error, setError] = useState(""), [copied, setCopied] = useState(false), [loading, setLoading] = useState(false);
   const refresh = useCallback(async () => {
@@ -145,6 +149,12 @@ export default function DiagnosticsSettings() {
     try { await navigator.clipboard.writeText(JSON.stringify(report, null, 2)); setCopied(true); setTimeout(() => setCopied(false), 2000); }
     catch { setError("The clipboard is not available here; select the text and copy it manually."); }
   };
+  if (recovery) return <section className="sp-diagnostics" aria-label="Recovery">
+    <BackupSection />
+    <h3>Changes Relay made by itself</h3>
+    {error && <p role="alert">{error}</p>}
+    {report && <SelfAdjustments adjustments={report.adjustments} onChanged={() => void refresh()} />}
+  </section>;
   return <section className="sp-diagnostics" aria-label="Diagnostics">
     <p className="sp-modal-note">Paths, counts and connection hosts of this installation, plus the last warnings from the log. No keys or message contents. Copy the report when asking for help.</p>
     <div className="sp-diagnostics-actions"><button type="button" onClick={() => void refresh()} disabled={loading}>{loading ? "Reading…" : "Refresh"}</button><button type="button" onClick={() => void copy()} disabled={!report}>{copied ? "Copied" : "Copy report"}</button></div>
@@ -160,7 +170,7 @@ export default function DiagnosticsSettings() {
         <dt>Log</dt><dd>{report.profile.logFile ?? "logging is off"}</dd>
         <dt>Workspace</dt><dd>{report.profile.workspace}</dd>
       </dl>
-      <BackupSection />
+
       <h3>Connections</h3>
       {report.connections.length ? <table><thead><tr><th>Id</th><th>Label</th><th>Type</th><th>Host</th><th>Key</th><th>Reasoning</th><th>Context cap</th></tr></thead><tbody>
         {report.connections.map(connection => <tr key={connection.id}><td>{connection.id}</td><td>{connection.label}</td><td>{connection.type}</td><td>{connection.host}</td><td>{connection.hasKey ? "configured" : "none"}</td><td>{connection.reasoning}</td><td>{connection.contextCap ? connection.contextCap.toLocaleString("en-US") : "Agent setting"}</td></tr>)}
@@ -189,8 +199,7 @@ export default function DiagnosticsSettings() {
       <SpeedSection speed={report.speed} />
       <h3>Experience · last 30 days</h3>
       <ExperienceView book={report.experience} />
-      <h3>Changes Relay made by itself</h3>
-      <SelfAdjustments adjustments={report.adjustments} onChanged={() => void refresh()} />
+
       {report.jevUsage && <><h3>Jev · last {report.jevUsage.days} days</h3><JevUsageView usage={report.jevUsage.summary} /></>}
       <h3>Recent warnings and errors</h3>
       {report.recentLog.length ? <ol className="sp-diagnostics-log">{report.recentLog.map((entry, index) => <li key={index}><span className={`sp-diagnostics-level is-${entry.level}`}>{entry.level}</span> <time dateTime={entry.ts}>{entry.ts.replace("T", " ").slice(0, 19)}</time> <strong>{entry.event}</strong> <code>{entry.detail}</code></li>)}</ol> : <p className="sp-modal-note">Nothing in the tail of the current log.</p>}

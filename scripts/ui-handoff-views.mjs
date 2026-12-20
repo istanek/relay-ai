@@ -7,11 +7,20 @@ import { activeBot, selectBot } from "./bot-menu-driver.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-let app, recipientCalls = 0;
+let app, recipientCalls = 0, held = 0;
 const errors = [], requests = [], output = join(root, "tests/.tmp/ui-handoff-views");
+const FOLLOW_UP = "Follow-up fixture request.", HELD = "Mia is still working on the follow-up.";
 const provider = await fakeProvider((body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "source-model" }, { id: "recipient-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Shared task fixture" }, finish_reason: "stop" }] }));
+  // The follow-up gets a first sentence and no end, so the recipient's task works until Stop ends it (as "Slow task" in
+  // scripts/ui-smoke.mjs). It is told by its text, whichever model the chat asks, and is not one of the counted requests.
+  if (JSON.stringify(body.messages).includes(FOLLOW_UP)) {
+    held++;
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: HELD } }] })}\n\n`);
+    return;
+  }
   requests.push(body);
   // The first request to Picaso is an ordinary turn; the transfer happens in the second one, so the recipient's view has something to hide.
   if (body.model === "source-model" && !/Original shared fixture request/.test(JSON.stringify(body.messages))) return reply(response, { content: "Earlier reply from Picaso." });
@@ -83,15 +92,79 @@ try {
   await page.getByRole("button", { name: "Open Mia task", exact: true }).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
   await page.reload(); await activeBot(page, "Mia").waitFor();
-  await page.locator(`[data-conversation-id="${chat.id}"] > button`).click();
+  // A history row holds two buttons since the redesign: the one that opens the chat (data-navigate) and "Actions for <title>"
+  // (app/ChatHistory.tsx). The row is opened by the first, as before.
+  await page.locator(`[data-conversation-id="${chat.id}"] > button[data-navigate]`).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
   assert.equal(await page.getByText("Earlier reply from Picaso.", { exact: true }).count(), 0, "Reloaded from the database, the recipient's view still starts at the takeover");
   await page.getByRole("button", { name: "View Picaso history", exact: true }).click();
   await page.getByRole("button", { name: "Open Mia task", exact: true }).waitFor();
   assert.equal((await get("/api/conversations")).conversations.length, 1, "Views must not duplicate the task or reset its budget");
   assert.equal(recipientCalls, 2); assert.equal(requests.length, 4); assert.deepEqual(errors, []);
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ autoOpenedRecipient:true, separatedViews:true, reopenedHistory:true, originalContextPreserved:true, oneBoundedRecovery:true, requests:requests.length, errors }, null, 2));
-  console.log("Handoff UI passed: confirmation, automatic recipient view from the takeover turn, source link, reload, original context and bounded stream recovery.");
+
+  // A handoff's history offers no Stop, at any window width (owner's decision of 2026-12-19: as before the redesign).
+  // The redesign gave the Team and Session panels a Stop for a window too narrow to show the chat beside them, and drew
+  // it in a handoff's history too while the recipient's task worked. Here Mia gets a follow-up her model never finishes,
+  // so her task works while Picaso's history is looked at: beside the chat at the usual width, then in a narrow window
+  // with each panel in the chat's place. Mia's own view keeps the panels' Stop, and the task is stopped with it.
+  const box = page.getByRole("textbox", { name: "Message", exact: true }), liveStop = page.getByRole("button", { name: "Stop agent", exact: true });
+  const stops = page.getByRole("button", { name: /^(Stop|Stop agent|Stop task|Stopping…)$/ });
+  const session = page.getByRole("complementary", { name: "Session", exact: true }), panel = page.locator(".sp-task-panel");
+  const teamButton = page.getByRole("button", { name: "Team", exact: true }), current = page.getByRole("button", { name: "Open current task", exact: true });
+  const working = async () => (await get(`/api/conversations/${chat.id}`)).runs.some(run => run.status === "running");
+  await current.click();
+  await activeBot(page, "Mia").waitFor();
+  await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
+  await box.fill(FOLLOW_UP);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  // Routing may ask first whether another bot should take the request (as in scripts/ui-team-view-default.mjs).
+  const stay = page.getByRole("button", { name: /^Stay with / });
+  await stay.or(liveStop).first().waitFor();
+  if (await stay.isVisible()) await stay.click();
+  await liveStop.waitFor();
+  await page.getByText(HELD, { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "View Picaso history", exact: true }).click();
+  await current.waitFor();
+  await page.getByText("Earlier reply from Picaso.", { exact: true }).waitFor();
+  await session.waitFor();
+  assert.equal(await box.count(), 0, "A handoff's history has no message box");
+  assert.equal(await working(), true, "Mia's task works while Picaso's history is open");
+  assert.equal(await stops.count(), 0, "A handoff's history offers no Stop with Session beside the chat");
+  // 760 px is under the 940 px at which a panel stops standing beside the chat (app/ResizableReviewLayout.tsx).
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith("http")).setContentSize(760, 740));
+  await session.waitFor({ state: "detached" });
+  await teamButton.click();
+  await panel.waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await working(), true);
+  assert.equal(await stops.count(), 0, "No Stop in the Team view that takes the place of a handoff's history in a narrow window");
+  await capture("history-narrow-team.png");
+  await page.getByLabel("Chat options", { exact: true }).click();
+  await page.getByRole("button", { name: "Show session panel", exact: true }).click();
+  await session.waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await stops.count(), 0, "No Stop in Session there either");
+  await capture("history-narrow-session.png");
+  await session.getByRole("button", { name: "Hide session panel", exact: true }).click();
+  await session.waitFor({ state: "detached" });
+  // The recipient's own view of the same task, in the same narrow window: the Team view carries Stop, and it stops the task.
+  await current.click();
+  await liveStop.waitFor();
+  await teamButton.click();
+  await panel.waitFor();
+  const panelStop = panel.getByRole("button", { name: "Stop", exact: true });
+  await panelStop.waitFor();
+  await capture("recipient-narrow-team.png");
+  await panelStop.click();
+  await panel.locator(".rs-panel-stop").waitFor({ state: "detached" });
+  await panel.getByRole("button", { name: "Close task panel", exact: true }).click();
+  await panel.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  assert.equal(await working(), false, "Stop in the recipient's view ended the task");
+  assert.equal(held, 1, "One follow-up request was held, and Stop asked for no other"); assert.deepEqual(errors, []);
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ autoOpenedRecipient:true, separatedViews:true, reopenedHistory:true, originalContextPreserved:true, oneBoundedRecovery:true,
+    historyOffersNoStop:true, stoppedInRecipientView:true, requests:requests.length, errors }, null, 2));
+  console.log("Handoff UI passed: confirmation, automatic recipient view from the takeover turn, source link, reload, original context, bounded stream recovery, and no Stop in a handoff's history while the recipient's task works.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close(); temp.cleanup();

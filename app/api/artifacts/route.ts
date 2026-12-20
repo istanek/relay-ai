@@ -10,7 +10,7 @@ function rootFor(runId: string | null, expected: string | null) {
   const run = runId ? getRun(runId) : null;
   if (runId && !run) throw new Error("No such run.");
   const root = run?.workspace ?? workspaceRoot();
-  if (expected && expected !== root) throw new Error("Workspace changed. Reopen the file from Workspace.");
+  if (expected && expected !== root) throw new Error("Workspace changed. Reopen the file from Files.");
   return root;
 }
 export async function GET(request: Request) {
@@ -19,7 +19,7 @@ export async function GET(request: Request) {
     const file = q.get("file") || "", root = rootFor(q.get("runId"), q.get("root"));
     if (/\.pdf$/i.test(file)) {
       const pdf = readPdfArtifact(file, root);
-      if (q.has("sha256") && q.get("sha256") !== pdf.sha256) throw new Error("This PDF changed since it was reviewed. Reopen it from Workspace before downloading it.");
+      if (q.has("sha256") && q.get("sha256") !== pdf.sha256) throw new Error("This PDF changed since it was reviewed. Reopen it from Files before downloading it.");
       if (q.get("info") === "1") return Response.json({ name: pdf.name, bytes: pdf.bytes.length, sha256: pdf.sha256 }, { headers: { "cache-control": "no-store" } });
       const filename = encodeURIComponent(pdf.name).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
       return new Response(new Uint8Array(pdf.bytes), { headers: { "content-type": pdf.mime, "content-disposition": `attachment; filename="document.pdf"; filename*=UTF-8''${filename}`, "content-length": String(pdf.bytes.length), "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'", "x-artifact-sha256": pdf.sha256 } });
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       if (typeof body.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.sha256)) throw new Error("Invalid recorded file hash.");
       const hash = createHash("sha256");
       for await (const chunk of createReadStream(/* turbopackIgnore: true */ path)) hash.update(chunk);
-      if (hash.digest("hex") !== body.sha256.toLowerCase()) throw new Error("This file changed since this run. Review its current contents in Workspace before opening it.");
+      if (hash.digest("hex") !== body.sha256.toLowerCase()) throw new Error("This file changed since this run. Review its current contents in Files before opening it.");
     }
     const open = (globalThis as { __sparkChatOpenFile?: (path: string) => Promise<string> }).__sparkChatOpenFile;
     if (!open) throw new Error("Opening a file requires the Spark desktop app.");

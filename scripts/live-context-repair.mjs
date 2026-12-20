@@ -68,7 +68,14 @@ async function send(mia, conversationId, prompt, name) {
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const first = await until(async () => {
     const coding = page.getByRole('dialog', { name: 'Choose who writes the code' });
-    if (await coding.isVisible()) await coding.getByRole('button', { name: `${mia.name} writes it`, exact: true }).click();
+    // 2026-12-19: in the chat of the bot that is to write the code, which this chat is when Mia is proposed, the answer
+    // that declines the team reads "<bot> writes it alone" (ownChat in app/RoutingConfirmation.tsx:30 and :36, since
+    // 8fff64b8 of 2026-12-02, so before the redesign of 3.3.0; scripts/ui-routing-confirmation.mjs presses it). Where
+    // another bot is proposed it still reads "<bot> writes it". Both keep the task with Mia alone.
+    // Second reading, 2026-12-19: neither dialog is expected in this script. Mia is saved with no teammates before the
+    // first send, so routing has nobody to offer and no team she may join (routingRoster in lib/team/botRouting.ts:106,
+    // assertCodingAccess in lib/team/codingRouting.ts:25). As routing stands, these two lines are guards and not reached.
+    if (await coding.isVisible()) await coding.getByRole('button', { name: new RegExp(`^${mia.name} writes it(?: alone)?$`) }).click();
     const transfer = page.getByRole('dialog', { name: 'Confirm task transfer' });
     if (await transfer.isVisible()) await transfer.getByRole('button', { name: `Stay with ${mia.name}`, exact: true }).click();
     return query('SELECT id,conversation_id,status,error,started FROM runs ORDER BY started,rowid').find(run => !previous.has(run.id));

@@ -66,6 +66,8 @@ const results = [["unsloth/Qwen3-Coder-Next-GGUF", 412380], ["unsloth/Qwen3-Code
 let app, serverProcess, page, log = "", windowSaves = 0, loads = 0, recommendationRequests = 0, fitChecks = 0, factsReads = 0;
 // Fixture switches: whether the Local · llama.cpp connection exists yet, a chat that runs, and a window save that never answers.
 let connectionExists = true, chatRunning = false, holdWindow = null, captures = 0;
+// What /api/model-library?runtime=1 says about the engine (lib/models/nativeRuntime.ts runtimeUpdateStatus); null: nothing, and no engine line.
+let engine = null;
 // The running model's measured speed (Diagnostics medians at the Reasoning level its next run starts at); null before its first measured run.
 let measuredSpeed = { runs: 12, decodeTps: 38.2, ttftMs: 870, level: "low", mixed: false, next: "low" };
 const errors = [];
@@ -80,12 +82,13 @@ const resize = async (width, height) => {
   await page.waitForFunction(([w, h]) => Math.abs(innerWidth - w) <= 1 && Math.abs(innerHeight - h) <= 1, [width, height]); await page.waitForTimeout(150);
 };
 // Every visible control of the page focused as from the keyboard: no scrolling box may cut its ring (the scroller's
-// sides, and its top for the row of views; its own top and bottom move with scrolling).
+// sides, and its top for the row of views; its own top and bottom move with scrolling). A summary is one of them since
+// the redesign: Get models has disclosures (app/ModelRecommendations.tsx: the hardware readings and each Model details).
 const rings = () => page.evaluate(() => {
   const body = document.querySelector(".sp-settings-body"), root = body.querySelector(".sp-lm"), nav = root.querySelector(".sp-lm-nav"), cut = [];
   const name = node => (node.getAttribute("aria-label") || node.textContent || node.tagName).trim().slice(0, 40);
   body.scrollTop = 0;
-  for (const node of root.querySelectorAll("button, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])")) {
+  for (const node of root.querySelectorAll("button, summary, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])")) {
     if (node.offsetParent === null || node.disabled) continue;
     node.focus();
     const style = getComputedStyle(node);
@@ -96,8 +99,12 @@ const rings = () => page.evaluate(() => {
       if (p.overflowX === "visible" && p.overflowY === "visible") continue;
       const box = parent.getBoundingClientRect(), left = box.left + parent.clientLeft, top = box.top + parent.clientTop;
       const sides = { left: left - (rect.left - grow), right: rect.right + grow - (left + parent.clientWidth) };
-      if (parent !== body || nav.contains(node)) sides.top = top - (rect.top - grow);
-      if (parent !== body) sides.bottom = rect.bottom + grow - (top + parent.clientHeight);
+      // A clipping box around the scroller (the redesign's .sp-settings-content, app/settingsDesign.css:88) reaches at
+      // least as far up and down as the scroller does, so there it cuts nothing the scroller's own moving edge does not
+      // cut first: only its sides count. On main that box clipped nothing.
+      const around = parent !== body && parent.contains(body);
+      if (!around && (parent !== body || nav.contains(node))) sides.top = top - (rect.top - grow);
+      if (!around && parent !== body) sides.bottom = rect.bottom + grow - (top + parent.clientHeight);
       for (const [side, amount] of Object.entries(sides)) if (amount > 0.5) cut.push(`${name(node)}: ${side} ${amount.toFixed(1)} px by ${parent.className || parent.tagName}`);
     }
   }
@@ -106,6 +113,8 @@ const rings = () => page.evaluate(() => {
 });
 // The page in a short or narrow window: where the row of views sits, how much of the scroller it covers when scrolled,
 // and anything wider than the scroller (the row of tabs scrolls sideways by design, so what it holds is reachable).
+// room is the scroller's own height, without its padding: what its size container gives the rule of app/localModels.css
+// that lets the row of views scroll away in a short scroller.
 const fitsWindow = () => page.evaluate(() => {
   const body = document.querySelector(".sp-settings-body"), nav = body.querySelector(".sp-lm-nav");
   body.scrollTop = body.scrollHeight;
@@ -114,7 +123,8 @@ const fitsWindow = () => page.evaluate(() => {
   const wide = [...body.querySelectorAll(".sp-lm *")].filter(node => node.offsetParent !== null && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().right > edge + 1 && !scrolls(node))
     .map(node => `${node.tagName}.${node.className}`.slice(0, 60));
   body.scrollTop = 0;
-  return { position: getComputedStyle(nav).position, scroller: body.clientHeight, covered, wide: [...new Set(wide)], page: document.documentElement.scrollWidth - innerWidth };
+  const style = getComputedStyle(body), room = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((height, side) => height - parseFloat(style[side]), body.getBoundingClientRect().height);
+  return { position: getComputedStyle(nav).position, scroller: body.clientHeight, room, covered, wide: [...new Set(wide)], page: document.documentElement.scrollWidth - innerWidth };
 });
 const focusedId = () => page.evaluate(() => document.activeElement?.id ?? "");
 try {
@@ -169,6 +179,7 @@ try {
   await page.route("**/api/model-library?*", route => {
     const query = new URL(route.request().url()).searchParams, repo = query.get("repo");
     if (repo) return route.fulfill({ json: catalog.find(item => item.repo === repo)?.manifest ?? { repo, revision: "a".repeat(40), files: [{ path: "model-Q4_K_M.gguf", bytes: 18 * GiB }] } });
+    if (query.has("runtime") && engine) return route.fulfill({ json: engine });
     return route.fulfill({ json: { models: results } });
   });
   await page.route("**/api/model-library", route => {
@@ -204,7 +215,8 @@ try {
   await card.getByText("38.2 tok/s · first token 870 ms · median of 12 runs at Low reasoning", { exact: true }).waitFor();
   assert.equal(await card.getByText(/Changing it adds the Local · llama\.cpp connection/).count(), 0, "the connection exists");
   const footer = page.locator(".sp-settings-card > footer");
-  assert.match(await footer.innerText(), /Model changes apply immediately\.\s*Done/); assert.equal(await footer.getByRole("button", { name: "Save settings" }).count(), 0);
+  assert.match(await footer.innerText(), /Downloads stay on disk\. Server settings apply on load\.\s*Done/);
+  assert.equal(await footer.getByRole("button", { name: "Save settings" }).count(), 0);
   const list = settings.getByRole("list", { name: "Downloaded models", exact: true }), row = name => list.locator(":scope > li").filter({ hasText: name });
   assert.equal(await list.locator(":scope > li").count(), 4);
   assert.equal(await row("Qwen3-Coder-Next").getByText("Running", { exact: true }).count(), 1);
@@ -265,6 +277,7 @@ try {
   await tab(/^Installed/).focus(); await page.keyboard.press("ArrowRight");
   assert.equal(await tab(/^Get models/).getAttribute("aria-selected"), "true");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "tab");
+  assert.equal(await focusedId(), "sp-lm-tab-get", "Focus follows the selected view inside the new settings navigation");
   assert.match(await tab(/^Get models/).innerText(), /45%/);
   const transfers = settings.getByRole("region", { name: "Active transfers", exact: true });
   await transfers.getByText("Downloading Qwen3.8-27B-UD-Q4_K_M.gguf", { exact: true }).waitFor();
@@ -273,9 +286,20 @@ try {
   const progressChip = recommendations.getByRole("article", { name: "Qwen3.8 27B" }).getByText("Downloading 45%", { exact: true });
   await progressChip.waitFor();
   // The strip reports progress; the card's copy changes on every poll and is no live region.
-  assert.equal(await progressChip.getAttribute("role"), null); assert.equal(await recommendations.locator("[role=status], [aria-live=polite], [aria-live=assertive]").count(), 0);
+  assert.equal(await progressChip.getAttribute("role"), null);
+  // The server names the 35B and no check is a complete fit: the provisional starter pick, in the words it had up to
+  // 3.2.0 (lib/client/starterPick.ts; the redesign had dropped it and the owner asked for it back). It is marked as the
+  // redesign marks a model, first in the list with the primary Review download, and the list goes on saying that no fit
+  // is confirmed. The captures of Get models below show it in light and dark, down to 380 px wide, and the checks of
+  // overflow there hold its badge, which is longer than "Recommended".
+  const starter = recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B" });
+  await starter.getByText("Starter pick · verify fit", { exact: true }).waitFor(); assert.equal(await recommendations.locator(".sp-starter-badge").count(), 1);
+  assert.equal(await recommendations.getByRole("article").first().getAttribute("aria-label"), "Qwen3.6 35B-A3B", "the starter pick stands first");
+  assert.match(await starter.getByRole("button", { name: /Review download/ }).getAttribute("class"), /sp-lm-primary/);
+  const notices = recommendations.locator("[role=status], [aria-live=polite], [aria-live=assertive]");
+  assert.deepEqual(await notices.allTextContents(), ["No confirmed fit. Check memory and disk space before downloading."]);
   const search = settings.getByRole("textbox", { name: "Search Hugging Face", exact: true });
-  await search.fill("qwen3 coder"); await settings.getByRole("button", { name: "Search", exact: true }).click();
+  await search.fill("qwen3 coder"); await settings.locator(".sp-lm").getByRole("button", { name: "Search", exact: true }).click();
   const found = settings.locator(".sp-hub-search-results");
   await found.getByRole("button", { name: /unsloth\/Qwen3-Coder-Next-GGUF/ }).getByText("Installed", { exact: true }).waitFor();
   assert.equal(await found.getByRole("listitem").count(), 5);
@@ -290,11 +314,14 @@ try {
   await unverified.focus(); await page.keyboard.press("Enter");
   await unverifiedNote.waitFor(); assert.equal(await unverified.getAttribute("aria-expanded"), "true");
   assert.equal(await page.evaluate(id => document.getElementById(id)?.textContent?.startsWith("Memory needed"), await unverified.getAttribute("aria-controls")), true);
+  const hardwareDetails = recommendations.locator(".sp-recommendation-hardware summary");
+  await hardwareDetails.click();
   const readings = recommendations.getByRole("button", { name: "Notes on these readings", exact: true });
   await readings.click(); await recommendations.getByText(/^CPU and GPU share system memory/).waitFor(); assert.equal(await readings.getAttribute("aria-expanded"), "true");
   await capture("get-explained-light-1440.png");
   await unverified.focus(); await page.keyboard.press("Enter"); await unverifiedNote.waitFor({ state: "hidden" });
   await readings.click(); await recommendations.getByText(/^CPU and GPU share system memory/).waitFor({ state: "hidden" });
+  await hardwareDetails.click();
   assert.equal(await settings.locator(".sp-lm [title]").evaluateAll(nodes => nodes.filter(node => /sp-fit-badge|sp-recommendation-hardware|sp-lm-chip is-warn/.test(node.className)).length), 0, "no explanation lives only in a title");
   console.log("Explanations: the unverified badge and the hardware readings open their notes in place, by keyboard, with aria-expanded passed.");
 
@@ -320,8 +347,12 @@ try {
   for (const view of ["installed", "get", "review", "advanced"]) {
     await tab(view === "installed" ? /^Installed/ : view === "advanced" ? "Advanced" : /^Get models/).click();
     if (view === "review") { await recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B" }).getByRole("button", { name: /Review download/ }).click(); await report.getByText("May fit, with limitations", { exact: true }).waitFor(); }
+    // The hardware readings are a disclosure since the redesign, closed until asked for: open here, so that the ⓘ of
+    // their notes is shown and its ring is checked with the others, as it was while the readings were always in view.
+    if (view === "get") { await hardwareDetails.click(); await readings.waitFor(); }
     await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
     assert.deepEqual(await rings(), [], `${view}: focus rings are drawn whole`);
+    if (view === "get") { await hardwareDetails.click(); await readings.waitFor({ state: "hidden" }); }
     if (view === "review") await settings.getByRole("button", { name: "Get models", exact: true }).click();
   }
   await tab("Advanced").focus(); await page.keyboard.press("ArrowLeft"); await capture("tabs-focus-light-1440.png");
@@ -398,15 +429,26 @@ try {
 
   // Short windows (the app's smallest is 720×520): the row of views scrolls away with the page instead of covering most
   // of the little height the Settings scroller has, and nothing overflows sideways; light and dark.
+  // A short scroller is one with at most 319 px of its own height (app/localModels.css, the sp-lm-scroller container).
+  // Since the redesign Settings has the whole window (app/relay.css, .sp-shell.rs-settings) and three low bars around
+  // the scroller under 860 px (app/settingsDesign.css), so a page of 800×600 leaves the scroller about 400 px and one of
+  // 720×520 about 319 px, on one side of the bound or the other with the display's scaling. Each is held to the rule by
+  // what its scroller measures (where the row sticks, it takes less than half of the scroller). The app's smallest
+  // window stays a fixed case: its 720×520 bounds the window, not the page (electron/main.js, minWidth and minHeight),
+  // and the title bar takes 36 px of it where the app draws it (app/spark.css, .relay-titlebar) and about as much where
+  // the system does. A page of 720×484 leaves the scroller about 283 px, and there the row has to scroll away.
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-    for (const [width, height] of [[720, 520], [800, 600]]) {
+    for (const [width, height] of [[720, 484], [720, 520], [800, 600]]) {
       await resize(width, height);
       for (const view of ["installed", "get"]) {
         await tab(view === "installed" ? /^Installed/ : /^Get models/).click();
-        const result = await fitsWindow();
-        assert.equal(result.position, "static", `${width}×${height} ${view}: the row of views is not sticky in a ${result.scroller} px scroller`);
-        assert.equal(result.covered, 0, `${width}×${height} ${view}: scrolled content is not covered`); assert.deepEqual([result.wide, result.page <= 0], [[], true], `${width}×${height} ${view}: no horizontal overflow`);
+        const result = await fitsWindow(), short = result.room <= 319;
+        if (height === 484) assert.ok(short, `${width}×${height} ${view}: a scroller with ${result.room.toFixed(1)} px of its own is a short one`);
+        assert.equal(result.position, short ? "static" : "sticky", `${width}×${height} ${view}: the row of views is ${short ? "not sticky" : "sticky"} in a ${result.scroller} px scroller (${result.room.toFixed(1)} px of its own)`);
+        if (short) assert.equal(result.covered, 0, `${width}×${height} ${view}: scrolled content is not covered`);
+        else assert.ok(result.covered * 2 < result.scroller, `${width}×${height} ${view}: the row of views covers ${result.covered} of the scroller's ${result.scroller} px, not most of it`);
+        assert.deepEqual([result.wide, result.page <= 0], [[], true], `${width}×${height} ${view}: no horizontal overflow`);
         await capture(`${view}-${theme}-${width}x${height}.png`);
         // Scrolled: the content has the whole scroller.
         if (view === "installed") { await page.evaluate(() => { const body = document.querySelector(".sp-settings-body"); body.scrollTop += body.querySelector(".sp-lm-now").getBoundingClientRect().top - body.getBoundingClientRect().top; }); await capture(`${view}-${theme}-${width}x${height}-scrolled.png`); }
@@ -426,7 +468,7 @@ try {
   await resize(1024, 800);
   assert.equal((await fitsWindow()).position, "sticky", "a tall scroller keeps the row of views");
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
-  console.log("Short and narrow windows: the row of views scrolls away at 720×520 and 800×600, nothing overflows at 380, it sticks again at 1024×800 passed.");
+  console.log("Short and narrow windows: the row of views scrolls away in the page of the app's smallest window (720×484) and follows the scroller's height at 720×520 and 800×600 without taking most of it, nothing overflows at 380, it sticks at 1024×800 passed.");
 
   // Captures of every view, light and dark, 1440 and 1024 wide (app window only).
   for (const theme of ["light", "dark"]) for (const [width, height] of [[1440, 960], [1024, 800]]) {
@@ -626,6 +668,33 @@ try {
   assert.equal(await decisionRow.getByRole("region", { name: "Image support" }).count(), 0);
   assert.deepEqual(errors, []);
   console.log("Decision model: its own row without Load, Run and Stop through its own action, and what it is for passed.");
+
+  // Shown again. Settings keeps a visited section mounted behind the others, where main mounted the page anew on every
+  // return, and the page read the measured speed and the engine line once for as long as Settings stayed open. Both
+  // are read again each time Local models is shown (app/LocalModelsPage.tsx; EngineBuild in app/ModelLibrary.tsx).
+  const leaveAndReturn = async () => {
+    await settings.getByRole("button", { name: "Connections", exact: true }).click(); await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  };
+  await card.getByText("Speed is measured from the first chat", { exact: true }).waitFor();
+  // While Connections is shown a run finishes and measures the model, and the engine is a hand-placed one that has
+  // not said which build it is.
+  measuredSpeed = { runs: 1, decodeTps: 41.5, ttftMs: 640, level: "low", mixed: false, next: "low" };
+  engine = { installed: { release: "", backend: "", arch: "arm64", installed: 0, managed: false, path: "D:\\llama.cpp\\llama-server.exe" }, latest: null, updatable: false };
+  await leaveAndReturn();
+  await card.getByText("41.5 tok/s · first token 640 ms · median of 1 run at Low reasoning", { exact: true }).waitFor();
+  assert.equal(await card.getByText("Speed is measured from the first chat", { exact: true }).count(), 0);
+  await capture("speed-on-return-light-1440.png");
+  await tab("Advanced").click();
+  const engineLine = settings.getByRole("region", { name: "Runtime", exact: true }).locator("p").filter({ hasText: /^Engine / });
+  await engineLine.filter({ hasText: "Engine build unknown · it has not reported one yet; start the local model · not installed by this app" }).waitFor();
+  // The model started meanwhile, and its server said which build it is.
+  engine = { ...engine, installed: { ...engine.installed, release: "b13465" } };
+  await leaveAndReturn();
+  await engineLine.filter({ hasText: "Engine b13465 · not installed by this app" }).waitFor();
+  await capture("engine-on-return-light-1440.png");
+  engine = null;
+  assert.deepEqual(errors, []);
+  console.log("Shown again: the measured speed and the engine line are read on each return to Local models passed.");
   console.log(`PASS: Local models views, Installed card in every state and rows, Get models with review and outcomes, Advanced, sticky and short/narrow layouts, keyboard and screen-reader access; ${captures} app-only captures in tests/.tmp/ui-local-models-page. No real model, runtime, download or inference.`);
 } catch (error) { console.error(log.slice(-2000)); if (page) { await capture("failure.png").catch(() => {}); console.error((await page.locator("body").innerText()).slice(-4000)); } throw error; }
 finally { if (app) await app.close(); if (serverProcess && serverProcess.exitCode === null) { const exited = once(serverProcess, "exit"); serverProcess.kill(); await exited; } await provider.close(); temp.cleanup(); }

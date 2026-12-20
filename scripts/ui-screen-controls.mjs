@@ -45,12 +45,17 @@ try {
     const actions = [];
     page.on('request', request => { if (new URL(request.url()).pathname === '/api/screen') { const action = request.postDataJSON()?.action; if (action) actions.push(action); } });
     await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
+    // The redesigned composer groups every idle source under one keyboard-accessible Add source control.
+    const add = page.getByRole('button', { name: 'Add source', exact: true });
+    const attach = page.getByRole('button', { name: mode === 'fixer' ? 'Attach image' : 'Attach files', exact: true });
     const chrome = page.getByRole('button', { name: 'Chrome', exact: true });
     const screenshot = page.getByRole('button', { name: 'Screenshot', exact: true });
     const share = page.getByRole('button', { name: 'Share screen', exact: true });
-    await share.waitFor();
+    await add.waitFor();
+    assert.equal(await share.isVisible(), false);
+    await add.press('Enter'); await share.waitFor();
     assert.equal(await page.locator('summary').filter({ hasText: /^More options$/ }).count(), 0);
-    assert.equal((await share.innerText()).trim(), '', 'Share screen is icon-only');
+    assert.equal((await share.innerText()).trim(), 'Share screen', 'Share screen has a text label with its icon');
     assert.equal(await share.getAttribute('aria-label'), 'Share screen'); assert.equal(await share.getAttribute('title'), null); assert.equal(await share.locator('svg').count(), 1);
     const geometry = [];
     for (const [label, width, height] of [['normal', 1280, 850], ['narrow', 460, 760]]) {
@@ -66,16 +71,23 @@ try {
         const inner = await page.evaluate(() => innerWidth).catch(() => '?');
         throw new Error(`${mode} ${label}: innerWidth ${inner} of ${width}; window ${JSON.stringify(state)}`, { cause: error });
       });
-      const boxes = await Promise.all([chrome, screenshot, share].map(control => control.boundingBox()));
-      assert.ok(boxes.every(box => box && box.x >= 0 && box.x + box.width <= width + 1), `${mode} ${label}: controls fit`);
-      const centers = boxes.map(box => box.y + box.height / 2); assert.ok(Math.max(...centers) - Math.min(...centers) <= 2, `${mode} ${label}: three direct controls share one row`);
-      assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x, 'Chrome, Screenshot, Share screen order');
-      assert.ok(boxes[2].width < boxes[1].width, 'Share icon is narrower than the text control');
+      await page.keyboard.press('Escape');
+      await share.waitFor({ state: 'hidden' });
+      await add.press('Enter'); await share.waitFor();
+      await page.waitForFunction(() => document.activeElement?.closest('.rs-source-list'));
+      const boxes = await Promise.all([attach, chrome, screenshot, share].map(control => control.boundingBox()));
+      assert.ok(boxes.every(box => box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 1 && box.y + box.height <= height + 1),
+        `${mode} ${label}: all sources fit`);
+      assert.ok(boxes.every(box => Math.abs(box.x - boxes[0].x) <= 2 && box.height >= 36), 'Aligned source list with full-height targets');
+      assert.ok(boxes.slice(1).every((box, index) => box.y >= boxes[index].y + boxes[index].height - 1), 'Attach, Chrome, Screenshot, Share screen order');
+      assert.ok((await share.locator('svg').boundingBox()).width < boxes[3].width, 'Share icon fits beside its text');
       await page.screenshot({ path: join(output, `${mode}-${label}.png`), timeout: 8000 });
-      geometry.push({ label, width, sameRow: true, directControls: true });
+      geometry.push({ label, width, singleColumn: true, sourceMenu: true });
     }
     const sources = page.waitForResponse(response => new URL(response.url()).pathname === '/api/screen' && response.request().postDataJSON()?.action === 'sources');
-    await share.focus(); await share.press('Enter');
+    await page.keyboard.press('End');
+    assert.equal(await share.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Share a window or monitor', exact: true }); await dialog.waitFor();
     const response = await sources; assert.equal(response.status(), 200);
     const metadata = await response.json(); assert.ok(Array.isArray(metadata.sources));
@@ -85,6 +97,6 @@ try {
     proof.checks[mode] = { geometry, accessibleIcon: true, actualNativePicker: true, nativeSourceCount: metadata.sources.length, sourceNamesRecorded: false, sourceSelected: false, cancelled: true, actions };
     persist(); await close();
   }
-  assert.deepEqual(proof.pageErrors, []); proof.passed = true; console.log(`PASS direct screen controls: ${output}`);
+  assert.deepEqual(proof.pageErrors, []); proof.passed = true; console.log(`PASS source menu and screen controls: ${output}`);
 } catch (error) { proof.passed = false; proof.error = String(error); throw error; }
 finally { await close().catch(error => { proof.cleanupError = String(error); }); persist(); }

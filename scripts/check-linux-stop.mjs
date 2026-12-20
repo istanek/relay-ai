@@ -46,7 +46,11 @@ try {
   await page.reload();
   await page.getByRole('button', { name: /^Choose bot:/ }).click();
   await page.getByRole('navigation', { name: 'Bots', exact: true }).getByRole('button', { name: coder.name, exact: true }).click();
-  await page.locator(`[data-conversation-id="${chat.id}"] > button`).click();
+  // 2026-12-19: the redesign of 3.3.0 gave a history row two buttons of its own, the chat itself (.sp-rail-item,
+  // app/ChatHistory.tsx:75) and "Actions for <title>" (.rs-more, app/ChatHistory.tsx:83), where the chat was its only
+  // one (0e29acb:app/page.tsx:1577; Rename and Delete stood in a span). "> button" names both now, and a click on two
+  // elements is refused: the chat's button is named, as it was meant.
+  await page.locator(`[data-conversation-id="${chat.id}"] > button.sp-rail-item`).click();
   const send = async text => {
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
     await page.getByRole('button', { name: 'Send message', exact: true }).click();

@@ -14,39 +14,55 @@ afterEach(() => {
 });
 function setup() { temp = tempWorkspace(); useProvider("http://127.0.0.1:1/v1", { SPARK_CHAT_DB: join(temp.path, "preferences.db") }); }
 test("theme, pins and sidebar width survive database reopen and independent preference changes", () => {
-  setup(); assert.deepEqual(uiPreferences(), { theme: "light", pinnedModels: [], sidebarWidth: 224, modelReasoning: [] });
+  setup(); assert.deepEqual(uiPreferences(), { theme: "light", pinnedModels: [], sidebarWidth: 222, modelReasoning: [], teamViewOnTask: false });
   const pins = [{ endpoint: "one", model: "same" }, { endpoint: "two", model: "same" }];
   saveUiPreferences({ pinnedModels: [...pins, pins[0]] }); saveUiPreferences({ theme: "dark" }); saveUiPreferences({ sidebarWidth: 360 }); closeDb();
-  assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: pins, sidebarWidth: 360, modelReasoning: [] });
+  assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: pins, sidebarWidth: 360, modelReasoning: [], teamViewOnTask: false });
   saveUiPreferences({ pinnedModels: [pins[1]] }); assert.equal(uiPreferences().theme, "dark");
   saveUiPreferences({ theme: "black" }); assert.equal(uiPreferences().theme, "black", "the black appearance is a saved choice like the others");
   saveUiPreferences({ theme: "system" }); assert.deepEqual(uiPreferences().pinnedModels, [pins[1]]);
 });
-// Owner's decision of 2026-12-18: the Team view does not open by itself when a task starts unless the user turns it on.
-test("the Team view's opening with a task is off, is a saved choice, and the checks' environment only sets what is not chosen", () => {
+// Owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19: Team stays closed until the
+// user opens it or turns the choice on. A choice must survive later settings changes.
+test("Team stays closed by default and the saved choice takes precedence over the desktop checks' default", () => {
   setup();
-  assert.equal("teamViewOnTask" in uiPreferences(), false, "off, and absent while off");
-  assert.deepEqual(saveUiPreferences({ teamViewOnTask: true }), { theme: "light", pinnedModels: [], sidebarWidth: 224, modelReasoning: [], teamViewOnTask: true });
+  assert.equal(uiPreferences().teamViewOnTask, false);
+  assert.deepEqual(saveUiPreferences({ teamViewOnTask: true }), { theme: "light", pinnedModels: [], sidebarWidth: 222, modelReasoning: [], teamViewOnTask: true });
   saveUiPreferences({ theme: "dark" }); closeDb();
   assert.equal(uiPreferences().teamViewOnTask, true, "another preference's save keeps it");
-  assert.equal("teamViewOnTask" in saveUiPreferences({ teamViewOnTask: false }), false);
+  assert.equal(saveUiPreferences({ teamViewOnTask: false }).teamViewOnTask, false);
   for (const value of ["open", 1, null]) assert.throws(() => saveUiPreferences({ teamViewOnTask: value }), /Choose whether the Team view opens/);
-  // The desktop checks run with the earlier behaviour: it holds where nothing is stored, and a stored "off" stands.
+  // The desktop checks that look at the panel run with it open: that holds where nothing is chosen, and a chosen off stands.
   process.env.SPARK_TEAM_VIEW_ON_TASK = "open";
-  assert.equal(uiPreferences().teamViewOnTask, undefined, "the user's off was stored");
+  saveUiPreferences({ sidebarWidth: 301 }); closeDb();
+  assert.equal(uiPreferences().teamViewOnTask, false, "the user's off was stored");
   setSetting("ui.preferences", JSON.stringify({ theme: "dark" }));
   assert.equal(uiPreferences().teamViewOnTask, true);
   setSetting("ui.preferences", "");
   assert.equal(uiPreferences().teamViewOnTask, true);
 });
 
+test("a default that an earlier build saved beside an unrelated setting is not a choice", () => {
+  setup();
+  // Earlier builds wrote false even when only the theme had changed: it follows the default, whichever that is.
+  setSetting("ui.preferences", JSON.stringify({ theme: "dark", teamViewOnTask: false }));
+  assert.equal(uiPreferences().teamViewOnTask, false);
+  process.env.SPARK_TEAM_VIEW_ON_TASK = "open";
+  assert.equal(uiPreferences().teamViewOnTask, true);
+  assert.equal(uiPreferences().theme, "dark");
+  saveUiPreferences({ teamViewOnTask: false });
+  closeDb();
+  assert.equal(uiPreferences().teamViewOnTask, false);
+});
+
 test("legacy sidebar widths are clamped while new out-of-range writes are rejected", () => {
   setup();
-  for (const [stored, expected] of [[180, 224], [560, 360], [300, 300]]) {
+  // The redesigned history starts at 222px. Previously saved widths (including 224) remain unchanged.
+  for (const [stored, expected] of [[180, 222], [222, 222], [224, 224], [560, 360], [300, 300]]) {
     setSetting("ui.preferences", JSON.stringify({ theme: "black", sidebarWidth: stored }));
     assert.equal(uiPreferences().sidebarWidth, expected); assert.equal(uiPreferences().theme, "black");
   }
-  for (const sidebarWidth of [223, 361]) assert.throws(() => saveUiPreferences({ sidebarWidth }));
+  for (const sidebarWidth of [221, 361]) assert.throws(() => saveUiPreferences({ sidebarWidth }));
 });
 
 test("invalid UI preferences are rejected atomically without losing saved pins", () => {

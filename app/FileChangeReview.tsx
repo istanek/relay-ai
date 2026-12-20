@@ -54,6 +54,7 @@ export default function FileChangeReview({ target, onSelect, onEditLockChange }:
   };
   return <>
     <div className="sp-change-controls">
+      <p className="sp-snapshot-label">Recorded at the time of this change · Current file shows the latest version.</p>
       {files.length > 1 && <label>Files changed in this run<select aria-label="Changed file" disabled={busy} value={pathKey(target.path)} onChange={event => {
         const file = files.find(item => pathKey(item.path) === event.target.value);
         if (file) onSelect({ kind: "file", path: file.path, root: file.root, runId: target.runId, changeId: file.id, view: "changes" });

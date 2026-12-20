@@ -429,6 +429,20 @@ test('a session from an older or silent extension is reported as outdated agains
   assert.equal(bridge.extension(), null); assert.equal('extensionOutdated' in starts[0], false);
 });
 
+test('a browser that still runs the extension release 3.2.0 shipped is named outdated by the one this build bundles', async t => {
+  // 3.2.0 shipped Relay Tab 0.3.8. The redesign changed the popup and gave the worker a `disconnect` message under the
+  // same number, so new files beside a worker that was not reloaded could not be named: Stop sharing in the popup
+  // answered that the extension could not respond, and Relay had no notice to show. The bundled manifest's version is
+  // what electron/main.js gives the bridge.
+  const { bundledExtensionVersion } = await import('../electron/chrome-extension-package.js');
+  const expected = bundledExtensionVersion(fileURLToPath(new URL('../extensions/relay-tab/', import.meta.url))), starts = [];
+  const bridge = createChromeTabBridge({ expectedExtensionVersion: expected, onStart: detail => starts.push(detail) }); t.after(() => bridge.dispose());
+  const pairing = await bridge.begin();
+  assert.equal((await call(Number(pairing.code.split('.')[0]), '/pair', { code: pairing.code, name: 'Page', version: '0.3.8' })).status, 200);
+  assert.deepEqual(bridge.extension(), { expected, running: '0.3.8', outdated: true });
+  assert.equal(starts[0].extensionOutdated, true);
+});
+
 test('Relay takes the expected extension version from the manifest it bundles, logs an outdated one and tells the page', async () => {
   const { bundledExtensionVersion } = await import('../electron/chrome-extension-package.js');
   const manifest = JSON.parse(readFileSync(new URL('../extensions/relay-tab/manifest.json', import.meta.url), 'utf8'));

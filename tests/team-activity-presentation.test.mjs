@@ -28,6 +28,30 @@ test('sequential assignments share one stable card without losing previous outco
   assert.equal(result.edges.length, 1); assert.equal(result.edges[0].to, 'agent:picaso');
 });
 
+test('one visible arrow preserves each distinct delivery and assignment when repeated runs share a card', () => {
+  const children = [worker('new', 'mia', 30), worker('old', 'mia', 10)];
+  const old = graph(children);
+  assert.equal(teamActivityPresentation(old).edges[0].signals, undefined, 'legacy snapshots do not invent events');
+  const result = (from, signals) => ({ id: 'result:' + from, from, to: 'root', kind: 'context', label: 'Result delivered', signals });
+  const batch = { id: 'delivery', at: 40 };
+  const earlier = { id: 'previous', at: 20 };
+  const snapshot = graph(children, [
+    result('new', [batch]), result('old', [earlier, batch]),
+    { id: 'board', from: 'old', to: 'root', kind: 'context', label: 'Notes read', signals: [{ id: 'read', at: 22 }] },
+  ]);
+  children.forEach((child, i) => { snapshot.edges[i].signals = [{ id: child.id, at: child.started }]; });
+  const original = structuredClone(snapshot);
+  const view = teamActivityPresentation(snapshot);
+  assert.deepEqual(view.edges.map(edge => [edge.from, edge.to, edge.label, edge.signals]), [
+    ['root', 'agent:mia', 'Assigned task', [{ id: 'old', at: 10 }, { id: 'new', at: 30 }]],
+    ['agent:mia', 'root', 'Result delivered', [earlier, batch]],
+    ['agent:mia', 'root', 'Notes read', [{ id: 'read', at: 22 }]],
+  ]);
+  assert.deepEqual(snapshot, original, 'grouping links leaves the original signals untouched');
+  snapshot.edges.reverse();
+  assert.deepEqual(teamActivityPresentation(snapshot).edges.find(edge => edge.label === 'Result delivered').signals, [earlier, batch]);
+});
+
 test('all assignment history survives remapped context edges, including same-bot context', () => {
   const snapshot = graph([worker('a', 'picaso', 1, 'Limit reached', 2), worker('b', 'picaso', 3, 'Limit reached', 4), worker('c', 'picaso', 5), worker('other', 'einstein', 1)], [
     { id: 'context:a', from: 'other', to: 'a', kind: 'context', label: 'Context retrieved' },
@@ -200,4 +224,87 @@ test('the readers of a teammate that delegates have cards of their own, a level 
   assert.deepEqual(inside.nodes.map(node => node.id), ['lead', 'agent:mia']);
   assert.deepEqual(inside.nodes[0].tasks.map(task => task.runId), ['r3']);
   assert.ok(inside.nodes.every(node => node.role === 'Consultation'), 'there they are its teammates, as an owner\'s are: no card reads for another');
+});
+
+test('agent mode merges the same reader across leads and retains every delegated task, distinct signal and source', () => {
+  const lead = { ...worker('lead', 'einstein', 1, 'Coordinating'), work: 'read' };
+  const own = { ...worker('own', 'mia', 1), work: 'files' };
+  const reader = { ...worker('reader', 'mia', 2, 'Done', 3), work: 'read', state: 'completed' };
+  const again = { ...worker('again', 'mia', 5), work: 'read', state: 'attention', status: 'Waiting for your approval' };
+  const self = { ...worker('self', 'einstein', 2), work: 'read' };
+  const result = (from, at) => ({ id: 'result:' + from, from, to: 'lead', kind: 'context', label: 'Result delivered',
+    signals: [{ id: 'delivery:' + from, at }] });
+  const snapshot = graph([lead, own, reader, again, self]);
+  for (const edge of snapshot.edges) {
+    if (['reader', 'again', 'self'].includes(edge.to)) edge.from = 'lead';
+    edge.signals = [{ id: edge.to, at: snapshot.nodes.find(node => node.id === edge.to).started }];
+  }
+  snapshot.edges.push(result('again', 8), result('reader', 4), result('self', 6));
+  const before = structuredClone(snapshot);
+  const tree = teamActivityPresentation(snapshot);
+  assert.deepEqual(tree, teamActivityPresentation(snapshot, 'tasks'));
+  assert.equal(tree.nodes.length, 5);
+  const view = teamActivityPresentation(snapshot, 'agents');
+  assert.deepEqual(view.nodes.map(node => node.id), ['root', 'agent:einstein', 'agent:mia']);
+  const [spark, einstein, mia] = view.nodes;
+  assert.equal(spark.subagents, '2 delegated tasks · 2 working');
+  assert.equal(einstein.subagents, '3 delegated tasks · 1 working · 1 waiting for approval · 1 done');
+  assert.deepEqual(einstein.tasks.map(node => node.id), ['self', 'lead']);
+  assert.deepEqual(einstein.assignments[0].contextSources.map(source => source.id), ['again', 'reader', 'self']);
+  assert.deepEqual(mia.tasks.map(node => node.id), ['again', 'own', 'reader']);
+  assert.equal(mia.status, 'Waiting for your approval');
+  assert.equal(mia.assignmentSummary, '2 active · 1 completed');
+  assert.deepEqual(mia.assignments.map(task => task.assignedBy[0].id), ['root', 'lead', 'lead']);
+  assert.deepEqual(view.edges.map(edge => [edge.from, edge.to, edge.label, edge.signals.map(signal => signal.id)]), [
+    ['root', 'agent:einstein', 'Assigned task', ['lead']],
+    ['root', 'agent:mia', 'Assigned task', ['own']],
+    ['agent:einstein', 'agent:mia', 'Assigned task', ['reader', 'again']],
+    ['agent:mia', 'agent:einstein', 'Result delivered', ['delivery:reader', 'delivery:again']],
+  ]);
+  assert.deepEqual(snapshot, before);
+  assert.deepEqual(teamActivityPresentation(snapshot), tree, 'switching back restores the original map');
+});
+
+test('agent mode separates work from retrieved chats even if an earlier source precedes the working bot', () => {
+  const history = (id, bot) => ({ ...worker(id, bot, 0), state: 'source', role: 'From another chat', status: 'Context retrieved',
+    runId: null, started: null, lastSignal: null });
+  const sources = [history('past1', 'mia'), history('past2', 'mia'), history('past3', 'archive'), history('past4', 'archive'),
+    history('past5', 'spark'), history('past6', 'other')];
+  const deliveries = sources.map((node, at) => ({ id: 'context:' + node.id, from: node.id, to: 'root', kind: 'context',
+    label: 'Context retrieved', signals: [{ id: node.id, at }] }));
+  const snapshot = graph([...sources, worker('now', 'mia', 8)], deliveries);
+  const { nodes, edges } = teamActivityPresentation(snapshot, 'agents');
+  assert.deepEqual(nodes.map(node => node.bot.id), ['spark', 'mia', 'archive', 'other']);
+  const [owner, mia, archive, other] = nodes;
+  assert.deepEqual(owner.sources.map(node => node.id), ['past5']);
+  assert.equal(owner.runId, 'root');
+  assert.equal(owner.subagents, '1 delegated task · 1 working');
+  assert.deepEqual(mia.tasks.map(node => node.id), ['now']);
+  assert.deepEqual(mia.sources.map(node => node.id), ['past1', 'past2']);
+  assert.deepEqual([mia.runId, mia.state, mia.role, mia.started, mia.assignments], ['now', 'working', 'Consultation', 8, undefined]);
+  assert.equal(archive.state, 'source');
+  assert.deepEqual(archive.sources.map(node => node.conversationId), ['chat:past3', 'chat:past4']);
+  assert.deepEqual([archive.runId, archive.started, archive.assignments, archive.tasks, archive.subagents], [null, null, undefined, undefined, undefined]);
+  assert.equal(other.state, 'source');
+  assert.equal(other.conversationId, 'chat:past6');
+  assert.equal(other.sources, undefined);
+  assert.equal(edges.length, 4);
+  assert.ok(edges.every(edge => edge.from !== edge.to));
+  assert.deepEqual(edges.find(edge => edge.from === mia.id).signals, [{ id: 'past1', at: 0 }, { id: 'past2', at: 1 }]);
+  assert.equal(teamActivityPresentation(snapshot).nodes.length, 8);
+});
+
+test('agent mode reuses existing and previous owner points across handoffs, preserving distinct identities', () => {
+  const sender = worker('sender', 'same-name-a', 1), other = worker('other', 'same-name-b', 2);
+  sender.bot.name = other.bot.name = 'Reviewer';
+  const previous = { id: 'prior', name: 'Owner', avatar: 'P', color: '#888888' };
+  const snapshot = graph([{ ...sender, transferredFrom: previous }, { ...other, transferredFrom: previous }]);
+  snapshot.nodes[0].transferredFrom = other.bot;
+  const [owner, a, b] = teamActivityPresentation(snapshot, 'agents').nodes;
+  assert.notEqual(a.id, b.id);
+  assert.equal(owner.transferredFromId, b.id);
+  assert.equal(a.transferredFromId, undefined);
+  assert.equal(b.transferredFromId, 'previous:' + a.id);
+  assert.ok(snapshot.nodes.every(node => node.transferredFromId === undefined));
+  assert.ok(teamActivityPresentation(snapshot).nodes.every(node => node.transferredFromId === undefined));
 });

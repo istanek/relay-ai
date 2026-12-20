@@ -2,7 +2,8 @@
 
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markdownCache, renderMarkdown } from "@/lib/client/markdownRender";
-import { presentResponses, presentLiveSteps, type ResponsePart, type PresentedResponse } from "@/lib/client/responsePresentation";
+import { answerPart, presentResponses, presentLiveSteps, turnActionsPartId } from "@/lib/client/responsePresentation";
+import type { ResponsePart, PresentedResponse } from "@/lib/client/responsePresentation";
 import { detectLanguage } from "@/lib/prompt/responseLanguage";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
@@ -87,12 +88,19 @@ function EarlierAnswer({ part, searchMatch }: { part: PresentedResponse; searchM
   </>;
 }
 
-function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId, promptCost }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string;
+function TurnResponses({ regenerate, parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId, promptCost }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace"> & Partial<Pick<AgentRun, "status" | "ended">>; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string;
   /** The size and wait of the prompt the working round is reading (roundStatus). */
-  promptCost?: ContextInfo["promptCost"] }) {
+  regenerate?: ReactNode; promptCost?: ContextInfo["promptCost"] }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [earlierStepsOpen, setEarlierStepsOpen] = useState(false);
   const runId = run?.id, workspace = run?.workspace;
+  const lastAuthor = new Map<string, string>();
+  let previous: string | undefined;
+  for (const part of parts) {
+    if (!part.content.trim()) continue;
+    if (previous !== part.bot.id) lastAuthor.set(part.id, part.bot.name);
+    previous = part.bot.id;
+  }
   const artifactContext = useMemo(() => runId && workspace ? { id: runId, workspace } : undefined, [runId, workspace]);
   // Live prose stays on screen in order; older tool rows fold without discarding
   // their rounds. Finished: the answer, with the rest in history.
@@ -101,7 +109,9 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
   const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline, !done), [parts, done, preserveUpdates, keepTimeline]);
   const liveSteps = useMemo(() => done ? null : presentLiveSteps(visible), [done, visible]);
   // A round folded into Run activity at the end of the turn can still be being read aloud; its Stop is on the answer.
-  const answerId = [...visible].reverse().find(part => part.content.trim() && !part.withdrawn && part.earlierVersion !== "superseded")?.id;
+  const answerId = answerPart(visible)?.id;
+  // Regenerate stands with the answer's actions; a turn with no answer to carry it shows it in a row of its own, below.
+  const turnActionsId = turnActionsPartId(visible);
   const folded = useMemo(() => [...history.filter(part => part.content.trim()).map(part => part.id), ...visible.filter(part => part.earlierVersion === "superseded").map(part => part.id)], [history, visible]);
   useEffect(() => { if (searchMessageId && history.some(part => part.id === searchMessageId && part.content.trim())) setHistoryOpen(true); }, [searchMessageId, history]);
   return <ChatArtifactContext.Provider value={artifactContext}>
@@ -125,10 +135,21 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
             <div className="sp-reply" lang={replyLanguage(part.content)}><ResponseText content={part.content} /></div>
           </details>
         : part.content.trim() && <>
-        <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>{roundStatus(part, promptCost)}</small>}</div>
+        {(done || lastAuthor.has(part.id) || part.id === activeMessageId) && <div className="sp-author">
+          <strong>{part.bot.name}</strong>
+          {done && part.id === answerId && run?.status === "completed" && !!run.ended &&
+            <time className="rs-completed" dateTime={new Date(run.ended).toISOString()}>
+              {new Date(run.ended).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+            </time>}
+          {!done && part.id === activeMessageId && <small>{roundStatus(part, promptCost)}</small>}
+        </div>}
         {part.revisionLabel && <p className={styles.revision} data-review-revision-label role="note"><strong>{part.revisionLabel}</strong></p>}
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`} lang={replyLanguage(part.content)}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
-        <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} /></div>
+        <div className="sp-message-actions">
+          <CopyCodeButton content={part.content} label="Copy response" iconOnly />
+          <SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} />
+          {part.id === turnActionsId && regenerate}
+        </div>
         {/* Non-Jev verification notes retain their existing presentation. */}
         {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}
@@ -149,6 +170,7 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
         </li>)}
       </ol>}
     </details>}
+    {regenerate && !turnActionsId && <div className="sp-message-actions sp-regenerate">{regenerate}</div>}
   </ChatArtifactContext.Provider>;
 }
 

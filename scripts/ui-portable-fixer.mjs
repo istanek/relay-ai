@@ -107,7 +107,7 @@ async function launch() {
   page = await appWindow(app);
   page.on("pageerror", error => errors.push(String(error)));
   await page.waitForURL("**/portable");
-  await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  await page.locator('.pf-header [aria-label="Settings"]').waitFor();
   assert.equal(await page.title(), "Fixer");
   const branding = await app.evaluate(({ app, BrowserWindow }) => ({ name: app.getName(),
     title: BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes("/portable"))?.getTitle() }));
@@ -145,6 +145,15 @@ async function launch() {
   assert.equal(existsSync(join(isolated, "wrong-profile")), false);
 }
 const dialog = () => page.getByRole("dialog", { name: "Connection & access" });
+// The redesigned Fixer puts idle sharing actions in Add source and makes history a dialog at portable sizes.
+async function chooseSource(name) {
+  await page.getByRole("button", { name: "Add source", exact: true }).click();
+  await page.getByRole("button", { name, exact: true }).click();
+}
+async function openHistory() {
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("dialog", { name: "Chat history" }).waitFor();
+}
 async function api(path, options) {
   return page.evaluate(async ({ path, options }) => { const response = await fetch(path, options); return { status: response.status, body: await response.json() }; }, { path, options });
 }
@@ -172,6 +181,10 @@ try {
   await launch();
   await dialog().waitFor();
   await capture("setup");
+  await dialog().getByRole("button", { name: /Import connection from Relay AI/ }).click();
+  await dialog().getByRole("button", { name: "Choose encrypted connection file" }).waitFor();
+  await dialog().getByRole("button", { name: "Back" }).click();
+  await dialog().getByRole("button", { name: /Connect manually/ }).click();
   await dialog().getByLabel("Base URL", { exact: true }).fill(provider.url);
   await dialog().getByLabel("Model", { exact: true }).fill("portable-fixture");
   await dialog().getByLabel("API key", { exact: false }).fill(key);
@@ -227,7 +240,7 @@ try {
     });
   });
   for (const mode of ['Screenshot', 'Share screen']) {
-    await page.getByRole('button', { name: mode, exact: true }).click();
+    await chooseSource(mode);
     await page.getByRole('button', { name: /Native permission fixture/ }).waitFor();
     const stopped = page.waitForResponse(response => response.url().endsWith('/api/screen') && response.request().postDataJSON()?.action === 'stop');
     await page.getByRole('button', { name: /Native permission fixture/ }).click();
@@ -258,11 +271,11 @@ try {
       return stream;
     };
   }, ownSurface);
-  await page.getByRole('button', { name: 'Screenshot', exact: true }).click();
+  await chooseSource('Screenshot');
   await page.getByRole('button', { name: 'Cancel screen selection' }).click();
   assert.equal(await page.evaluate(() => window.__screenTracks.length), 0);
   phase = 'screen-snapshot';
-  await page.getByRole('button', { name: 'Screenshot', exact: true }).click();
+  await chooseSource('Screenshot');
   await page.getByRole('button', { name: /Fixer test window/ }).click();
   await page.locator('.pf-pending img').waitFor();
   assert.equal(await page.evaluate(() => window.__screenTracks.every(track => track.readyState === 'ended')), true);
@@ -270,10 +283,13 @@ try {
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await page.getByText('Screen snapshot received.', { exact: true }).waitFor({ timeout: 45000 }); await idle();
   phase = 'screen-live';
-  await page.getByRole('button', { name: 'Share screen', exact: true }).click();
+  await chooseSource('Share screen');
   await page.getByRole('button', { name: /Fixer test window/ }).click();
+  await page.getByRole('button', { name: 'Sharing details' }).click();
   await page.locator('.rs-screen-preview').waitFor();
   await capture('screen-sharing');
+  await page.getByRole('button', { name: 'Close details' }).click();
+  assert.equal(await page.getByRole('button', { name: 'Stop sharing', exact: true }).isVisible(), true);
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Inspect the currently shared screen.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await page.getByText('Current shared frame inspected.', { exact: true }).waitFor({ timeout: 45000 }); await idle();
@@ -288,8 +304,9 @@ try {
   await page.locator('.rs-screen-preview').waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.__screenTracks.every(track => track.readyState === 'ended')), true);
   assert.equal(await app.evaluate(() => Boolean(globalThis.__sparkScreenShare)), false);
-  await page.getByRole('button', { name: 'Share screen', exact: true }).click();
+  await chooseSource('Share screen');
   await page.getByRole('button', { name: /Fixer test window/ }).click();
+  await page.getByRole('button', { name: 'Sharing details' }).click();
   await page.locator('.rs-screen-preview').waitFor();
   const endedStop = page.waitForResponse(response => response.url().endsWith('/api/screen') && response.request().postDataJSON()?.action === 'stop');
   await page.evaluate(() => window.__screenTracks.at(-1).dispatchEvent(new Event('ended')));
@@ -337,7 +354,9 @@ try {
   phase = "stop";
   await send("Keep this response open until I stop it.");
   await page.getByText("Waiting for the stop test.", { exact: true }).waitFor({ timeout: 45000 });
+  await openHistory();
   assert.equal(await page.locator('.pf-history-row:has([aria-current="page"]) .pf-history-delete').isDisabled(), true);
+  await page.getByRole("dialog", { name: "Chat history" }).getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Stop run", exact: true }).click();
   await idle();
   const stopped = (await api("/api/conversations")).body.conversations;
@@ -370,6 +389,7 @@ try {
     proof.startupNavigation = true;
   } finally { releaseHistory(); await page.unroute("**/api/conversations"); page.off("request", trackChat); }
   const rows = () => page.locator(".pf-history-row");
+  await openHistory();
   await rows().first().locator(".pf-history-open").click();
   await page.getByText("Waiting for the stop test.", { exact: true }).waitFor();
   const beforeDelete = (await api("/api/conversations")).body.conversations;
@@ -379,17 +399,20 @@ try {
     ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Fixture delete failed. Try again." }) }) : route.continue());
   // A deleted chat waits ten seconds for Undo (lib/storage/undoableDelete.ts); Delete now in its toast sends it at once.
   const deleteNow = () => page.getByRole("button", { name: "Delete now", exact: true }).click();
+  await openHistory();
   await rows().nth(1).locator(".pf-history-delete").click(); await deleteNow();
   await page.getByText(/Fixture delete failed\. Try again\./).waitFor();
   assert.equal(await rows().count(), 5);
   await page.unroute(failedPath);
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Keep my unsent draft");
+  await openHistory();
   await rows().nth(1).locator(".pf-history-delete").click(); await deleteNow();
   await page.waitForFunction(() => document.querySelectorAll(".pf-history-row").length === 4);
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "Keep my unsent draft");
   assert.equal(await rows().first().locator(".pf-history-open").getAttribute("aria-current"), "page");
   for (let tries = 0; tries < 50 && (await api("/api/conversations")).body.conversations.some(chat => chat.id === beforeDelete[1].id); tries++) await page.waitForTimeout(100);
   assert.ok(!(await api("/api/conversations")).body.conversations.some(chat => chat.id === beforeDelete[1].id));
+  await openHistory();
   await rows().first().locator(".pf-history-delete").click(); await deleteNow();
   await page.getByRole("heading", { name: "What needs fixing?", exact: true }).waitFor();
   assert.equal(await rows().count(), 3);

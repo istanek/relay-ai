@@ -35,9 +35,8 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.theme === "black");
   const colors = await page.evaluate(() => { const style = getComputedStyle(document.documentElement); return { bg: style.getPropertyValue("--sp-bg").trim(), surface: style.getPropertyValue("--sp-surface").trim(), body: getComputedStyle(document.body).backgroundColor }; });
   // The production CSS minifier shortens #000000 to #000; the painted colour is what matters.
-  assert.ok(["#000", "#000000"].includes(colors.bg), colors.bg); assert.equal(colors.surface, "#0a0a0a");
-  // The 2.0 focused layout deliberately separates the sidebar from the black canvas.
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".sp-sidebar")).backgroundColor), "rgb(16, 16, 16)", "the sidebar keeps the focused layout's neutral surface");
+  // The redesigned black theme's surface: --sp-surface under :root[data-theme="black"] in app/interface.css.
+  assert.ok(["#000", "#000000"].includes(colors.bg), colors.bg); assert.equal(colors.surface, "#0e0e0e");
   assert.equal(await black.getAttribute("aria-pressed"), "true");
   const saved = await page.evaluate(async () => (await fetch("/api/ui-preferences")).json());
   assert.equal(saved.preferences.theme, "black", "the choice is saved");
@@ -63,6 +62,11 @@ try {
   writeFileSync(join(output, "settings-conflict.png"), Buffer.from(conflictShot, "base64"));
   await reload.click(); await reload.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
+  // The black theme deliberately separates the sidebar from the black canvas (--sp-pane-side in app/interface.css).
+  // Settings owns the window while it is open and hides the sidebar (app/relay.css), so its colour is read once it shows again.
+  const sidebar = page.locator(".sp-sidebar");
+  await sidebar.waitFor();
+  assert.equal(await sidebar.evaluate(element => getComputedStyle(element).backgroundColor), "rgb(8, 8, 8)", "the sidebar keeps a neutral surface apart from the black canvas");
   await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); });
   await page.waitForTimeout(350);
   const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));

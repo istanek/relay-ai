@@ -82,8 +82,16 @@ try {
   const close = page.getByRole("button", { name: "Close task panel" });
   const code = panel.locator(".sp-review-source");
   const blocks = page.locator(".sp-code");
-  // Automatic previews are cached in Code & files while the Team map stays selected.
-  await page.getByRole("tab", { name: "Code & files" }).click();
+  // The Team map keeps its selection while automatic previews wait in Files. File utilities live in More file actions.
+  const fileAction = async name => {
+    const menu = panel.locator("details.sp-reader-actions");
+    const trigger = menu.getByLabel("More file actions", { exact: true });
+    if (!await menu.evaluate(node => node.open)) await trigger.click();
+    await menu.getByRole("button", { name, exact: true }).click();
+    if (await menu.evaluate(node => node.open)) await trigger.press("Escape");
+  };
+  await page.getByRole("tab", { name: "Team", exact: true, selected: true }).waitFor();
+  await page.getByRole("tab", { name: /^Files\b/ }).click();
   await panel.waitFor();
   await close.click();
   await panel.waitFor({ state: "detached" });
@@ -139,7 +147,7 @@ try {
   assert.equal(await code.textContent(), source);
   assert.equal(await panel.locator(".sp-review-notice").count(), 0);
   writeFileSync(join(temp.path, "greet.ts"), source + "// Updated after the run\n");
-  await panel.getByRole("button", { name: "Refresh code file" }).click();
+  await fileAction("Refresh code file");
   await panel.getByText("This file has changed since this run. Showing its current contents.").waitFor();
   assert.equal(await code.textContent(), source + "// Updated after the run\n");
 
@@ -156,10 +164,12 @@ try {
   await close.click();
   await page.getByRole("button", { name: /^Working folder: / }).click();
   await page.getByRole("menuitem", { name: "Show files", exact: true }).click();
-  const workspace = page.getByRole("dialog", { name: "Workspace", exact: true });
+  // The folder and document share one Files tab. Choosing a file goes directly to its reader.
+  const workspace = page.getByRole("region", { name: "Workspace", exact: true });
+  await page.getByRole("tab", { name: "Files", selected: true, exact: true }).waitFor();
   // The row carries the size beside the name now ("long.ts 30 kB"), so an exact name no longer matches it.
   await workspace.getByRole("button", { name: "long.ts" }).click();
-  await workspace.getByRole("button", { name: "Open in review" }).click();
+  await panel.getByRole("heading", { name: "long.ts", exact: true }).waitFor();
   await workspace.waitFor({ state: "hidden" });
   await panel.getByText("Lines 1–1000 of 1100", { exact: true }).waitFor();
   assert.ok((await code.textContent()).startsWith("export const line1 = 1;"));
@@ -167,7 +177,7 @@ try {
   await panel.getByText("Lines 1001–1100 of 1100", { exact: true }).waitFor();
   assert.ok((await code.textContent()).startsWith("export const line1001 = 1001;"));
   assert.ok((await panel.locator(".sp-review-gutter").textContent()).startsWith("1001\n"));
-  await panel.getByRole("button", { name: "Copy visible lines" }).click();
+  await fileAction("Copy visible lines");
   assert.equal(await page.evaluate(() => window.copiedCode), await code.textContent());
   assert.equal(await panel.getByRole("button", { name: "Next lines" }).isDisabled(), true);
   await panel.getByRole("button", { name: "Previous lines" }).click();
@@ -180,7 +190,7 @@ try {
   await panel.getByRole("button", { name: "Next lines" }).click();
   await panel.getByText("Lines 1001–1100 of 1100", { exact: true }).waitFor();
   writeFileSync(join(temp.path, "long.ts"), "export const shorter = true;\n");
-  await panel.getByRole("button", { name: "Refresh code file" }).click();
+  await fileAction("Refresh code file");
   await panel.getByText("Lines 1–2 of 2", { exact: true }).waitFor();
   assert.equal(await code.textContent(), "export const shorter = true;\n");
   await close.click();
@@ -197,7 +207,7 @@ try {
   await page.getByRole("button", { name: "Review greet.ts", exact: true }).click();
   await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await requested;
-  await panel.getByText("Loading code…", { exact: true }).waitFor();
+  await panel.getByText("Reading file…", { exact: true }).waitFor();
   await blocks.nth(1).getByRole("button", { name: "Open code review" }).click();
   release(); await page.unrouteAll({ behavior: "wait" });
   assert.equal(await code.textContent(), 'print("hello")\n');

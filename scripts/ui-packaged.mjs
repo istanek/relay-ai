@@ -60,13 +60,15 @@ async function checkPackagedFixer(app, page, appFetch) {
   const grant = join(temp.path, "read-only-folder");
   mkdirSync(grant);
   const canonicalGrant = realpathSync(grant);
-  const nav = page.getByRole("region", { name: "Your team", exact: true });
+  // The new header separates selecting an agent from configuring the active one in Chat options.
+  const nav = page.getByRole("region", { name: "Agents", exact: true });
   const selectBot = async name => {
     await page.getByRole("button", { name: /^Choose bot:/ }).click();
     await nav.getByRole("button", { name, exact: true }).click();
   };
   const editAccess = async () => {
-    await page.getByRole("button", { name: "Bot settings", exact: true }).click();
+    await page.getByLabel("Chat options", { exact: true }).click();
+    await page.getByRole("button", { name: "Agent settings", exact: true }).click();
     await settings.getByRole("tab", { name: "Tools & access", exact: true }).click();
   };
   const settings = page.getByRole("dialog", { name: "Bot settings", exact: true });
@@ -340,14 +342,18 @@ try {
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this packaged test app.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("The packaged app is connected to the isolated mock provider.", { exact: true }).waitFor({ timeout: 30000 });
-  await page.getByRole("heading", { name: "Team activity", exact: true }).waitFor();
+  // Team now opens its visual map even when there is a single owner.
+  await page.getByRole("heading", { name: "Team map", exact: true }).waitFor();
   await page.locator(".sp-team-node").waitFor();
   assert.equal(await page.locator(".sp-team-node").count(), 1, "A real packaged run shows its actual single owner.");
   assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true");
   await page.getByRole("tab", { name: "Browser" }).click();
-  await page.getByText("When the agent opens a browser, its live view will appear here.").waitFor();
-  await page.getByRole("tab", { name: "Code & files" }).click();
-  await page.getByRole("tabpanel").getByRole("heading", { name: "Code & files" }).waitFor();
+  await page.getByText("When the agent opens a page, its live view will appear here.").waitFor();
+  // Files now opens the workspace directly, including its folder path and file controls.
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  const explorer = page.getByRole("tabpanel").getByRole("region", { name: "Workspace", exact: true });
+  await explorer.getByRole("navigation", { name: "Folder path", exact: true }).waitFor();
+  await explorer.getByRole("button", { name: "Files", exact: true, pressed: true }).waitFor();
   await page.getByRole("tab", { name: "Team", exact: true }).click();
   await page.locator(".sp-team-node").waitFor();
   if (process.platform === "darwin") assert.equal(await app.evaluate(() => process.title), productName, "The application name remains stable after model and tool requests");

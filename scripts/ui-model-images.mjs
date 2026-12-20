@@ -18,7 +18,18 @@ const modules = {};
 for (const [name, file] of Object.entries({ react: "react/cjs/react.production.js", "react/jsx-runtime": "react/cjs/react-jsx-runtime.production.js", "react-dom": "react-dom/cjs/react-dom.production.js", "react-dom/client": "react-dom/cjs/react-dom-client.production.js", scheduler: "scheduler/cjs/scheduler.production.js" })) modules[name] = readFileSync(join(root, "node_modules", file), "utf8");
 // 2026-11-13: the model library reports the step of its own save to the open Settings editor (586315a), so the
 // components import lib/client/settingsDraft; the fixture bundles it with them. Nothing listens here.
-for (const [name, file] of Object.entries({ "./LocalModels": "app/LocalModels.tsx", "./ModelLibrary": "app/ModelLibrary.tsx", "./ModelFitCheck": "app/ModelFitCheck.tsx", "./ModelRecommendations": "app/ModelRecommendations.tsx", "@/lib/models/modelFiles": "lib/models/modelFiles.ts", "@/lib/models/modelCatalog": "lib/models/modelCatalog.ts", "@/lib/client/settingsDraft": "lib/client/settingsDraft.ts" })) modules[name] = ts.transpileModule(readFileSync(join(root, file), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+// The redesigned library also registers pending token edits in SettingsDrafts. Render its real context without a provider.
+// 2026-12-19: the shortlist asks lib/client/starterPick which model it marks; the fixture bundles it with the component.
+// Recommendations are disabled here, so nothing is marked.
+for (const [name, file] of Object.entries({
+  "./LocalModels": "app/LocalModels.tsx", "./ModelLibrary": "app/ModelLibrary.tsx",
+  "./ModelFitCheck": "app/ModelFitCheck.tsx", "./ModelRecommendations": "app/ModelRecommendations.tsx",
+  "./SettingsDrafts": "app/SettingsDrafts.tsx", "@/lib/models/modelFiles": "lib/models/modelFiles.ts",
+  "@/lib/models/modelCatalog": "lib/models/modelCatalog.ts", "@/lib/client/settingsDraft": "lib/client/settingsDraft.ts",
+  "@/lib/client/starterPick": "lib/client/starterPick.ts"
+})) modules[name] = ts.transpileModule(readFileSync(join(root, file), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 }
+}).outputText;
 modules["./LocalModels.module.css"] = `exports.default=${JSON.stringify(classes)};`;
 const appSource = `
 const React=require('react'),{createRoot}=require('react-dom/client'),Support=require('./LocalModels').default,Library=require('./ModelLibrary').default;
@@ -53,7 +64,8 @@ window.renderFixture=()=>root.render(React.createElement(React.Fragment,null,
  React.createElement('div',{id:'library'},React.createElement(Library,{onDownloaded:()=>{},disabled:window.fixture.disabled}))));window.renderFixture();`;
 const registry = Object.entries(modules).map(([name, code]) => `${JSON.stringify(name)}:function(require,module,exports){\n${code}\n}`).join(",\n");
 const script = `(function(){const modules={${registry}},cache={};function require(id){if(cache[id])return cache[id].exports;if(!modules[id])throw new Error('Missing module '+id);const module=cache[id]={exports:{}};modules[id](require,module,module.exports);return module.exports;} ${appSource}})();`;
-const globalCss = ["globals.css", "spark.css", "interface.css", "localModels.css", "tasks.css", "bots.css"].map(file => readFileSync(join(root, "app", file), "utf8")).join("\n");
+const globalCss = ["globals.css", "spark.css", "interface.css", "localModels.css", "tasks.css", "bots.css", "relay.css", "settingsDesign.css"]
+  .map(file => readFileSync(join(root, "app", file), "utf8")).join("\n");
 writeFileSync(join(output, "fixture.html"), `<!doctype html><html><head><meta charset="utf-8"><style>${globalCss}\n${scopedCss}\nbody{padding:20px}#root{max-width:920px;margin:auto}h1{font-size:22px}#library{margin-top:24px}.sp-local-list{overflow:visible}@media(max-width:600px){body{padding:12px}}</style></head><body><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></body></html>`);
 let app;
 try {

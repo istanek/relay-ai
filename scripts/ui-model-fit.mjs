@@ -18,6 +18,8 @@ const catalog = [
   { id: "qwen38-27b", name: "Qwen3.8 27B", repo: "unsloth/Qwen3.8-27B-GGUF", file: "Qwen3.8-27B-UD-Q4_K_M.gguf", bytes: 16464440224 },
   { id: "qwen36-35b", name: "Qwen3.6 35B-A3B", repo: "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", file: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", bytes: 22663387424 },
 ].map(entry => ({ ...entry, manifest: { repo: entry.repo, revision: "c".repeat(40), files: [{ path: entry.file, bytes: entry.bytes }] }, error: "", assessment: { ...small, hardware: sparkHardware, status: "caution", title: "May fit, with limitations", downloadBytes: entry.bytes, weightBytes: entry.bytes, kvBytes: null, estimatedBytes: null, memoryBudget: 48 * GiB * .7, reasons: ["Context-cache memory is not verified for this hybrid model."], alternatives: [] } }));
+// The same two models with a context cache that could be estimated and fits: each check is a complete fit.
+const fitting = catalog.map(m => ({ ...m, assessment: { ...m.assessment, status: "fits", title: "Likely to fit in memory", kvBytes: GiB, estimatedBytes: m.bytes + 2 * GiB, reasons: ["Fixture: weights and context fit with headroom."] } }));
 let app, server, page, log = "", download, mode = "normal", recommendationMode = "normal", recommendationRequests = 0, releaseSlow, notifySlow, checks = 0, stalledCheck;
 let runtimeInstall = { phase: "idle", message: "", downloaded: 0, total: 0 };
 const errors = [];
@@ -41,8 +43,9 @@ try {
   await page.route("**/api/model-recommendations*", route => {
     recommendationRequests++;
     if (recommendationMode === "offline") return route.fulfill({ status: 503, json: { error: "Fixture catalog offline" } });
-    const models = recommendationMode === "small" ? catalog.map(m => ({ ...m, assessment: large })) : recommendationMode === "partial" ? catalog.map((m, i) => i ? { ...m, manifest: null, assessment: null, error: "Fixture build unavailable" } : m) : catalog;
-    return route.fulfill({ json: { hardware: recommendationMode === "small" ? hardware : sparkHardware, models, suggestedId: recommendationMode === "normal" ? "qwen36-35b" : null, checkedAt: Date.now() } });
+    const models = recommendationMode === "small" ? catalog.map(m => ({ ...m, assessment: large })) : recommendationMode === "partial" ? catalog.map((m, i) => i ? { ...m, manifest: null, assessment: null, error: "Fixture build unavailable" } : m)
+      : recommendationMode === "fits" ? fitting : catalog;
+    return route.fulfill({ json: { hardware: recommendationMode === "small" ? hardware : sparkHardware, models, suggestedId: ["normal", "fits"].includes(recommendationMode) ? "qwen36-35b" : null, checkedAt: Date.now() } });
   });
   await page.route("**/api/model-library?*", route => {
     const q = new URL(route.request().url()).searchParams;
@@ -71,8 +74,23 @@ try {
   const back = () => page.getByRole("button", { name: "Get models", exact: true }).click();
   const recommendations = page.getByRole("region", { name: "Recommended local models", exact: true });
   const firstModel = recommendations.getByRole("article", { name: "Qwen3.8 27B", exact: true }), secondModel = recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B", exact: true });
+  // The shortlist now discloses hardware on request and labels only confirmed fits as recommended.
+  await recommendations.locator(".sp-recommendation-hardware summary").click();
   await recommendations.getByText("Unified memory · counted once", { exact: true }).waitFor(); assert.equal(await recommendations.getByRole("article").count(), 2);
   assert.equal(await recommendations.getByText("Context memory unverified", { exact: true }).count(), 2); assert.equal(download, undefined);
+  // No check is a complete fit and the server names the 35B: the provisional starter pick, in the words it had up to
+  // 3.2.0 (lib/client/starterPick.ts; the redesign had dropped it and the owner asked for it back). It is marked the way
+  // the redesign marks a model: first in the list, the accent edge on its card, the primary Review download. The list
+  // goes on saying that no fit is confirmed.
+  const marks = recommendations.locator(".sp-starter-badge"), reviewClass = model => model.getByRole("button", { name: /Review download/ }).getAttribute("class");
+  const edge = model => model.evaluate(node => { const style = getComputedStyle(node); return parseFloat(style.borderLeftWidth) - parseFloat(style.borderTopWidth); });
+  const firstListed = () => recommendations.getByRole("article").first().getAttribute("aria-label");
+  await secondModel.getByText("Starter pick · verify fit", { exact: true }).waitFor(); assert.equal(await marks.count(), 1, "one model is marked");
+  assert.equal(await firstListed(), "Qwen3.6 35B-A3B", "the starter pick stands first");
+  assert.notEqual(await secondModel.getAttribute("data-preferred"), null); assert.equal(await firstModel.getAttribute("data-preferred"), null);
+  assert.ok(await edge(secondModel) > 0, "the starter pick's card has the accent edge"); assert.equal(await edge(firstModel), 0);
+  assert.match(await reviewClass(secondModel), /sp-lm-primary/); assert.match(await reviewClass(firstModel), /sp-lm-quiet/);
+  await recommendations.getByText(/^No confirmed fit\./).waitFor();
   await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-light.png");
   await secondModel.getByRole("button", { name: /Review download/ }).click();
   await page.getByRole("region", { name: "Hardware compatibility", exact: true }).getByText("May fit, with limitations", { exact: true }).waitFor();
@@ -83,13 +101,29 @@ try {
   assert.equal(await page.getByLabel("GGUF file", { exact: true }).inputValue(), catalog[0].file);
   await back(); await recommendations.waitFor();
   recommendationMode = "small"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await firstModel.getByText("Not recommended for this computer", { exact: true }).waitFor();
-  assert.equal(await recommendations.getByText(/Starter pick/).count(), 0);
+  assert.equal(await recommendations.getByText("Recommended", { exact: true }).count(), 0);
+  assert.equal(await recommendations.getByText(/Starter pick/).count(), 0); assert.equal(await marks.count(), 0, "the server names no model: none is marked");
+  assert.equal(await firstListed(), "Qwen3.8 27B", "the catalog's order");
+  await recommendations.getByText(/^No confirmed fit\./).waitFor();
   recommendationMode = "partial"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await secondModel.getByText("Fixture build unavailable", { exact: true }).waitFor();
   assert.equal(await firstModel.getByRole("button", { name: /Review download/ }).isEnabled(), true); assert.equal(await secondModel.getByRole("button", { name: /Review download/ }).isDisabled(), true);
   recommendationMode = "offline"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await recommendations.getByRole("alert").waitFor();
   assert.equal(await recommendations.getByRole("article").count(), 2); assert.equal(await firstModel.getByRole("button", { name: /Review download/ }).isDisabled(), true);
-  recommendationMode = "normal"; await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click(); await recommendations.getByText("Starter pick · verify fit", { exact: true }).waitFor();
-  assert.equal(recommendationRequests, 5, "recommendations are not refetched by the library's background job polling");
+  // A complete fit is "Recommended": the same mark with the other words, and nothing says that no fit is confirmed.
+  recommendationMode = "fits";
+  await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click();
+  await secondModel.getByText("Recommended", { exact: true }).waitFor(); assert.equal(await marks.count(), 1);
+  assert.equal(await recommendations.getByText(/Starter pick/).count(), 0); assert.equal(await recommendations.getByText(/^No confirmed fit\./).count(), 0);
+  assert.equal(await firstListed(), "Qwen3.6 35B-A3B"); assert.match(await reviewClass(secondModel), /sp-lm-primary/);
+  await recommendations.scrollIntoViewIfNeeded(); await capture("recommended-light.png");
+  recommendationMode = "normal";
+  await recommendations.getByRole("button", { name: "Refresh recommendations", exact: true }).click();
+  await recommendations.getByText("Starter pick · verify fit", { exact: true }).waitFor();
+  await recommendations.getByText(/^No confirmed fit\./).waitFor();
+  assert.equal(await recommendations.getByText("Context memory unverified", { exact: true }).count(), 2);
+  assert.equal(await recommendations.getByText("Recommended", { exact: true }).count(), 0, "a provisional pick is not called Recommended");
+  // The first reading and the five refreshes of this check (the complete fit above is the fifth request).
+  assert.equal(recommendationRequests, 6, "recommendations are not refetched by the library's background job polling");
   console.log("Automatic two-model shortlist, unified memory, pinned preselection, weak hardware and retry states passed.");
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click();
   const file = page.getByLabel("GGUF file", { exact: true }), report = page.getByRole("region", { name: "Hardware compatibility", exact: true }), button = page.getByRole("button", { name: "Download & prepare", exact: true }), consent = page.getByRole("checkbox", { name: /I understand this model is not recommended/ });
@@ -125,7 +159,7 @@ try {
   await sessionFetch(env, base + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) }); await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click();
   await page.getByLabel("Search Hugging Face", { exact: true }).fill("fixture/model"); await page.getByRole("button", { name: "Open repo", exact: true }).click(); await file.selectOption("small-Q4.gguf"); await report.getByText("Likely to fit in memory", { exact: true }).waitFor(); await report.scrollIntoViewIfNeeded(); await capture("model-fits-dark.png");
-  await back(); await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-dark.png");
+  await back(); await secondModel.getByText("Starter pick · verify fit", { exact: true }).waitFor(); await recommendations.scrollIntoViewIfNeeded(); await capture("recommendations-dark.png");
   runtimeInstall = { phase: "downloading", message: "Installing llama-b11696-bin-win-cuda-13.4-arm64.zip", downloaded: 140.1 * 1024 ** 2, total: 286.3 * 1024 ** 2 };
   await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Local models", exact: true }).click();

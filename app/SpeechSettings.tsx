@@ -1,7 +1,9 @@
 "use client";
-import { reportSettingsStep } from "@/lib/client/settingsDraft";
+import { useSectionDraft } from "./SettingsDrafts";
+import { useReadWhenShown } from "./useReadWhenShown";
+import { followRead, reportSettingsStep } from "@/lib/client/settingsDraft";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * Settings > Voice. The runtime is whisper.cpp, installed into this profile the same way llama.cpp is, and the page's
@@ -29,18 +31,52 @@ type Status = {
   cuda?: number | null;
 };
 
+type VoiceProvider = Status["voice"]["provider"];
+const voiceLabels: Record<VoiceProvider, string> = {
+  off: "Off", openai: "OpenAI", elevenlabs: "ElevenLabs", windows: "Windows voice (offline)", command: "A program on this machine"
+};
+
+// Build the next draft exclusively from persisted values. Typed credentials and program arguments never follow a switch.
+function providerVoice(status: Status, provider: VoiceProvider): Status["voice"] {
+  if (provider === status.voice.provider) return status.voice;
+  return status.voices?.[provider] ?? {
+    ...status.voice, provider, keyConfigured: false, ...(status.voiceDefaults[provider] ?? { voice: "", model: "", baseUrl: "" })
+  };
+}
+
 const SIZE = (bytes: number) => `${bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(1) + " GB" : Math.round(bytes / 1024 ** 2) + " MB"}`;
 const BUSY = ["checking", "downloading", "extracting", "verifying"];
 
 /** The languages worth a name of their own here; everything else is what `auto` is for. */
 const LANGUAGES: [string, string][] = [["auto", "Detect for each recording"], ["cs", "Czech"], ["en", "English"], ["sk", "Slovak"], ["de", "German"], ["pl", "Polish"]];
 
-export default function SpeechSettings() {
+function voicePrivacy(voice: Status["voice"], defaults: Status["voiceDefaults"]) {
+  switch (voice.provider) {
+    case "off": return "Read aloud is off.";
+    case "windows": return "Windows reads the text using a voice installed on this device.";
+    case "command": return "Relay passes answer text to the program you choose. Its network and privacy settings apply.";
+    default: {
+      try {
+        const url = new URL(voice.baseUrl.trim() || defaults[voice.provider].baseUrl);
+        if (!["https:", "http:"].includes(url.protocol)) throw new Error();
+        return `Read aloud sends answer text to ${url.host}. The service may charge for each request.`;
+      } catch {
+        return "Enter a valid service address before testing. The voice service receives answer text and may charge for requests.";
+      }
+    }
+  }
+}
+
+export default function SpeechSettings({ active = true }: { active?: boolean }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState("base");
   /** The voice draft, so a half-typed command is not saved on every keystroke. */
   const [draft, setDraft] = useState<(Status["voice"] & { key?: string }) | null>(null);
   const [tried, setTried] = useState("");
+  const [voiceSaving, setVoiceSaving] = useState(false);
+  const [pendingProvider, setPendingProvider] = useState<VoiceProvider | null>(null);
+  const voiceSelect = useRef<HTMLSelectElement>(null), keepVoice = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (pendingProvider) keepVoice.current?.focus(); }, [pendingProvider]);
   /** Follows the machine until somebody says otherwise: the GPU build is the only one the large model is usable on. */
   const [useGpu, setUseGpu] = useState<boolean | null>(null);
   /** The argument list as typed, not as parsed: a half-typed "[" is not JSON, and parsing on every keystroke meant
@@ -48,26 +84,44 @@ export default function SpeechSettings() {
   const [argsText, setArgsText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // What the page shows, for a read that answers later: the saved state it was filled from, and whether a voice is being edited.
+  const shown = useRef<{ status: Status | null; voiceEdited: boolean }>({ status: null, voiceEdited: false });
 
-  const read = useCallback(async () => {
-    try {
-      const response = await fetch("/api/speech?voices=1", { cache: "no-store" });
-      const next = await response.json();
-      if (!response.ok) throw new Error(next.error || "Could not read the speech settings.");
-      setStatus(next);
+  // A read given a signal can be abandoned: once the signal is aborted, its answer does not reach the page. The poll
+  // of an install gives none, and each of its answers is shown. A read of a visit is the one made each time the
+  // section is shown: after the first it leaves what the user picked and has not installed or saved, the speech model
+  // and a voice being edited, and fills the rest with what is saved now.
+  const read = useCallback(async (signal?: AbortSignal, visit = false) => {
+    const response = await fetch("/api/speech?voices=1", { cache: "no-store", signal });
+    const next = await response.json();
+    if (signal?.aborted) return;
+    if (!response.ok) throw new Error(next.error || "Could not read the speech settings.");
+    const before = visit ? shown.current : null;
+    setStatus(next);
+    setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
+    if (before?.status) {
+      const installed = before.status.installed?.model ?? "base", provider = before.status.voice.provider;
+      setChosen(current => followRead(current, installed, next.installed?.model ?? "base"));
+      // The select follows the provider saved now while it still shows the one saved before; one the user moved stays.
+      if (!before.voiceEdited) setDraft(current => current && providerVoice(next, followRead(current.provider, provider, next.voice.provider)));
+    } else {
       if (next.installed?.model) setChosen(next.installed.model);
-      setUseGpu(current => current ?? (typeof next.cuda === "number" ? true : false));
       setDraft(current => current ?? next.voice);
-      return next as Status;
-    } catch (failure) { setError((failure as Error).message); return null; }
+    }
   }, []);
 
-  useEffect(() => { void read(); }, [read]);
+  // Read each time the section is shown. It stays mounted behind the others, where main mounted it anew, and what it
+  // lists comes from outside the app too: the voices installed in Windows, the voices of the ElevenLabs account, the
+  // NVIDIA driver. Leaving the section before the read has answered abandons it, so the read started on the way back
+  // is the only one that fills the page, and a change saved here ends it, because its answer would be older than the
+  // change. A read that failed is made again on return; its message is taken down then, and no message of a save.
+  const readVisit = useCallback((signal: AbortSignal) => read(signal, true), [read]);
+  const endVisitRead = useReadWhenShown(active, readVisit, setError);
 
   // Polled only while something is happening: a download has a number that moves, and an idle page should not ask.
   useEffect(() => {
     const busy = status && BUSY.includes(status.install.phase);
-    if (busy && !timer.current) timer.current = setInterval(() => void read(), 700);
+    if (busy && !timer.current) timer.current = setInterval(() => void read().catch(failure => setError((failure as Error).message)), 700);
     if (!busy && timer.current) { clearInterval(timer.current); timer.current = null; }
     return () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
   }, [status, read]);
@@ -78,9 +132,15 @@ export default function SpeechSettings() {
       const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || "That did not work.");
-      setStatus(next);
+      endVisitRead(); setStatus(next);
     } catch (failure) { setError((failure as Error).message); }
   }
+
+  const voiceEdited = Boolean(draft && status && (argsText !== null || draft.key ||
+    JSON.stringify({ ...draft, key: undefined }) !== JSON.stringify(providerVoice(status, draft.provider))));
+  const changed = voiceEdited || Boolean(draft && status && draft.provider !== status.voice.provider);
+  useSectionDraft("speech", "Read aloud", changed, () => save(), () => keepVoice.current?.focus());
+  useLayoutEffect(() => { shown.current = { status, voiceEdited }; });
 
   if (!status) return <div className="sp-agent-fields"><p className="sp-modal-note">{error || "Reading…"}</p></div>;
 
@@ -88,13 +148,17 @@ export default function SpeechSettings() {
   const busy = BUSY.includes(install.phase);
   const progress = install.total ? Math.min(100, Math.round(100 * install.downloaded / install.total)) : 0;
   const selected = models.find(model => model.name === chosen);
+  const switchProvider = (provider: VoiceProvider) => {
+    setDraft(providerVoice(status, provider));
+    setArgsText(null); setTried(""); setError(""); setPendingProvider(null);
+    voiceSelect.current?.focus();
+  };
+  const cancelSwitch = () => { setPendingProvider(null); voiceSelect.current?.focus(); };
 
   return (
     <div className="sp-agent-fields">
-      <p className="sp-modal-note">
-        Dictate into the composer with the microphone button. Recognition runs on this machine with whisper.cpp:
-        the recording never leaves it, and nothing is kept once the words come back.
-      </p>
+      <h3>Dictation</h3>
+      <p className="sp-modal-note">Use the microphone to write a message. Whisper transcribes recordings on this device.</p>
 
       {!support.automatic && <p className="sp-modal-note" role="alert">{support.reason}</p>}
 
@@ -117,8 +181,8 @@ export default function SpeechSettings() {
       </label>
       <p className="sp-modal-note">
         {typeof status.cuda === "number"
-          ? `A driver for CUDA ${status.cuda} is installed. Measured on this machine, an 18-second Czech note: large-v3-turbo took 25 seconds on the processor and 2.9 on the GPU, small 7.2 and 2.5. The GPU download is about 278 MB instead of 4.`
-          : "No NVIDIA driver was found, so the processor build is the only one. It is fine for base and small; large-v3-turbo on it takes longer than the recording."}
+          ? `GPU acceleration is available (CUDA ${status.cuda}). The runtime download is about 278 MB instead of 4 MB.`
+          : "No NVIDIA driver found. Small models run faster on the processor."}
       </p>
 
       <label className="sp-agent-field"><span>Spoken language</span>
@@ -157,35 +221,37 @@ export default function SpeechSettings() {
         checked against a pinned SHA-256. Installing a different model removes the one it replaces.
       </p>
 
-      <h3>Reading answers aloud</h3>
+      <h3>Read aloud</h3>
+      <p className="relay-privacy" role="status">Current setting · {voicePrivacy(status.voice, status.voiceDefaults)}</p>
       <label className="sp-agent-field"><span>Read answers aloud automatically</span>
         <input type="checkbox" aria-label="Read answers aloud automatically" checked={status.speakAnswers === true}
           onChange={event => void act({ action: "speak-answers", speakAnswers: event.target.checked })} />
       </label>
       <p className="sp-modal-note">
-        Reads complete sentences while the agent writes, in the voice chosen above. The first sentence still needs
-        a moment to generate its audio. Opening an old chat stays silent. Stop, leaving the chat, or asking the next
-        question ends playback. A stop icon appears beside the answer only while it is being read.
+        This switch saves immediately. Playback uses the saved voice and stops when you leave the chat or send a message.
       </p>
 
       {draft && <>
         <label className="sp-agent-field"><span>Voice</span>
-          <select aria-label="Voice provider" value={draft.provider} onChange={event => {
-            const provider = event.target.value as Status["voice"]["provider"];
-            // A service with empty boxes looks broken and saves as an error; its own answers go in when it is picked.
-            // Each provider keeps its own voice, model and address, so switching shows that one's - not the last
-            // one's name handed to a service that has never heard of it.
-            const stored = status.voices?.[provider];
-            setDraft({ ...draft, ...(stored ?? {}), provider, key: "" });
+          <select ref={voiceSelect} aria-label="Voice provider" value={draft.provider} disabled={voiceSaving} onChange={event => {
+            const provider = event.target.value as VoiceProvider;
+            if (voiceEdited) setPendingProvider(provider);
+            else switchProvider(provider);
           }}>
-            <option value="off">Off</option>
-            <option value="openai">OpenAI</option>
-            <option value="elevenlabs">ElevenLabs</option>
-            <option value="windows">Windows voice (free, offline, poor)</option>
-            <option value="command">A program on this machine</option>
+            {Object.entries(voiceLabels).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
-
+        {pendingProvider && <div role="group" aria-label="Change voice provider" className="relay-privacy" onKeyDown={event => {
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelSwitch(); }
+        }}>
+          <p role="alert">Discard unsaved voice settings for {voiceLabels[draft.provider]} and switch to {voiceLabels[pendingProvider]}?</p>
+          <div className="sp-integration-actions">
+            <button type="button" ref={keepVoice} onClick={cancelSwitch}>Keep editing</button>
+            <button type="button" onClick={() => switchProvider(pendingProvider)}>Discard and switch</button>
+          </div>
+        </div>}
+        <fieldset style={{ display: "contents" }} disabled={voiceSaving || Boolean(pendingProvider)}>
+        {changed && <p className="relay-privacy" role="status">After saving · {voicePrivacy(draft, status.voiceDefaults)}</p>}
         {(draft.provider === "openai" || draft.provider === "elevenlabs") && <>
           <label className="sp-agent-field"><span>API key</span>
             <input aria-label="Voice API key" type="password" autoComplete="off" value={draft.key ?? ""}
@@ -222,10 +288,7 @@ export default function SpeechSettings() {
               ? "gpt-4o-mini-tts speaks Czech well."
               : "eleven_multilingual_v2 speaks Czech well."}
           </p>
-          <p className="sp-modal-note">
-            <strong>This one leaves the machine.</strong> Every answer that is read is sent to {draft.provider === "openai" ? "OpenAI" : "ElevenLabs"} to
-            be spoken, and billed by them. Listening stays here either way — only speaking goes out.
-          </p>
+
           <details className="sp-advanced"><summary>Service address</summary>
             <label className="sp-agent-field"><span>Base URL</span>
               <input aria-label="Voice base URL" value={draft.baseUrl} onChange={event => setDraft({ ...draft, baseUrl: event.target.value })} />
@@ -243,9 +306,7 @@ export default function SpeechSettings() {
             </select>
           </label>
           <p className="sp-modal-note">
-            The synthesiser Windows ships. It needs no download and it sounds like it: it is here so there is something
-            to hear before a real voice is set up. It speaks the languages whose voices Windows has installed, which on
-            many machines is English only — for anything else, use a program below.
+            Choose a language installed in Windows. Add more voices in Windows settings.
           </p>
         </>}
 
@@ -282,16 +343,23 @@ export default function SpeechSettings() {
         <div className="sp-agent-field"><span />
           <span>
             <button type="button" onClick={() => void save()}>Save voice</button>{" "}
-            {draft.provider !== "off" && <button type="button" onClick={() => void tryVoice()}>Test</button>}
+            {draft.provider !== "off" && <button type="button" onClick={() => void tryVoice()}>Save and test</button>}
           </span>
         </div>
+        </fieldset>
       </>}
       {tried && <p className="sp-modal-note" role="status">{tried}</p>}
     </div>
   );
 
   async function save(extra: { removeKey?: boolean } = {}) {
-    if (!draft) return;
+    if (!draft || voiceSaving || pendingProvider) return false;
+    if (draft.provider === "command" && argsText !== null) {
+      try {
+        if (!Array.isArray(JSON.parse(argsText))) throw new Error();
+      } catch { setError("Enter arguments as a JSON array before saving."); return false; }
+    }
+    setVoiceSaving(true);
     setTried("");
     setError("");
     try {
@@ -299,15 +367,15 @@ export default function SpeechSettings() {
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || "That voice could not be saved.");
       reportSettingsStep(next);
-      setStatus(next); setDraft(next.voice); setArgsText(null); setTried("Saved.");
-    } catch (failure) { setError((failure as Error).message); }
+      endVisitRead(); setStatus(next); setDraft(next.voice); setArgsText(null); setTried("Voice saved."); return true;
+    } catch (failure) { setError((failure as Error).message); return false; }
+    finally { setVoiceSaving(false); }
   }
 
   async function tryVoice() {
     // Test speaks with what is saved, so an API key typed but not saved would be tested as the key that was there
     // before it - which is exactly how a fixture key left in a configuration file came to be sent to OpenAI.
-    await save();
-    if (!draft) return;
+    if (!await save()) return;
     setTried("Reading…");
     setError("");
     try {
@@ -316,7 +384,7 @@ export default function SpeechSettings() {
       const audio = new Audio(URL.createObjectURL(await response.blob()));
       audio.onended = () => URL.revokeObjectURL(audio.src);
       await audio.play();
-      setTried("Played. Save the voice to keep it.");
+      setTried("Voice saved and tested.");
     } catch (failure) { setTried(""); setError((failure as Error).message); }
   }
 }

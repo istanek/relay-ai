@@ -99,12 +99,20 @@ try {
   await page.reload();
   await page.locator(`[data-conversation-id="${record.runs[0].conversation_id}"] .sp-rail-item`).click();
   const team = page.getByRole('tab', { name: 'Team', exact: true });
-  const openTeam = async () => { if (!await team.isVisible()) await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.click(); };
+  // Opening a recorded chat should now select the Team map without a manual tab change.
+  const openTeam = async () => {
+    await team.waitFor();
+    assert.equal(await team.getAttribute('aria-selected'), 'true');
+    await page.locator('.sp-team-view[data-graph="true"] .sp-team-map').waitFor();
+  };
   await openTeam();
   const card = page.locator(`.sp-team-node[data-bot-id="${botId}"]`);
   await card.waitFor(); assert.equal(await card.count(), 1);
-  assert.match(await card.innerText(), /2 assignments/); assert.match(await card.innerText(), /1 completed · 1 needs attention/);
   await card.click();
+  // The new compact nodes move assignment counts to the selected agent's details.
+  const detail = page.getByRole('region', { name: 'Selected agent details' });
+  await detail.getByRole('heading', { name: 'Assignments (2)', exact: true }).waitFor();
+  assert.match(await detail.locator('.sp-team-assignment-counts').innerText(), /1 completed · 1 needs attention/);
   const rows = page.locator('.sp-team-assignments details');
   assert.equal(await rows.count(), 2);
   proof.checks.assignments = [];

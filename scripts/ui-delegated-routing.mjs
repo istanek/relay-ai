@@ -94,7 +94,9 @@ try {
     return route.fulfill({ contentType: "text/event-stream", body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") });
   });
   await page.reload(); await page.emulateMedia({ reducedMotion: "reduce" });
-  const rail = id => page.locator(`[data-conversation-id="${id}"] > button`);
+  // A history row holds two buttons since the redesign: the one that opens the chat (data-navigate) and, for a chat
+  // that is not a delegation, "Actions for <title>" (app/ChatHistory.tsx). The row's opening button is the one meant.
+  const rail = id => page.locator(`[data-conversation-id="${id}"] > button[data-navigate]`);
   const dialog = () => page.getByRole("dialog", { name: "Confirm task transfer", exact: true });
   const output = join(root, "tests/.tmp/ui-delegated-routing"); mkdirSync(output, { recursive: true });
   const capture = async name => {

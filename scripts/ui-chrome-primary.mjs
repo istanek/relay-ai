@@ -50,12 +50,40 @@ try {
     }
   });
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+  // 2026-12-19, follows the redesign (840a18e8), which moved these controls and left this check as it was. Chrome,
+  // Screenshot and Share screen stood as three buttons above the message box. They are rows of the Add source menu in
+  // it now (app/SourceMenu.tsx:82-97, mounted by app/ScreenShare.tsx:629-631 into the slot at app/page.tsx:1659). The
+  // menu is a popover: closed, it has no row to find, and choosing a row closes it again (SourceMenu.tsx:32, 54-58).
+  // So a step that pressed one of the three opens Add source first, with the pointer or the keyboard as the step did.
+  const addSource = page.getByRole("button", { name: "Add source", exact: true }), sourceList = page.locator(".rs-source-list");
   const chromeButton = page.getByRole("button", { name: "Chrome", exact: true });
   const snapshot = page.getByRole("button", { name: "Screenshot", exact: true });
   const share = page.getByRole("button", { name: "Share screen", exact: true });
+  // Two frames of the app window, or an error where it draws none (the launcher keeps a hidden window drawing).
+  const frames = () => page.evaluate(() => new Promise((resolve, reject) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+    setTimeout(() => reject(new Error("The app window drew no frame in 5 seconds")), 5000);
+  }));
+  const openSources = async (keyboard = false) => {
+    if (!keyboard) { await addSource.click(); await sourceList.waitFor(); return; }
+    // Two things move focus by themselves and are over before a row is focused by hand, or Enter would land on another
+    // control: a dialog closed just before gives focus back to Add source in the next frame (closePicker,
+    // ScreenShare.tsx:115-120), and the opened menu moves it to its first row (SourceMenu.tsx:33-39).
+    await frames();
+    await addSource.focus(); await page.keyboard.press("Enter"); await sourceList.waitFor();
+    await waitFor(() => page.evaluate(() => Boolean(document.activeElement?.closest(".rs-source-list"))), "Add source moved focus into its menu");
+  };
+  const chooseSource = async (row, keyboard = false) => {
+    await openSources(keyboard);
+    if (keyboard) { await row.focus(); await page.keyboard.press("Enter"); } else await row.click();
+  };
+  await openSources();
   await chromeButton.waitFor(); await snapshot.waitFor(); await share.waitFor();
   assert.equal(await page.locator("summary").filter({ hasText: /^More options$/ }).count(), 0);
-  assert.equal((await share.innerText()).trim(), "", "Share screen is an accessible icon-only control");
+  // The row shows its icon and its name (SourceMenu.tsx:95-97); it was the icon alone.
+  assert.equal((await share.innerText()).trim(), "Share screen", "Share screen is an accessible control with its icon and its name");
+  assert.equal(await share.locator("svg").count(), 1, "Share screen keeps its icon");
+  await page.keyboard.press("Escape"); await share.waitFor({ state: "hidden" });
   const remembered = () => app.evaluate(() => globalThis.__sparkChromeTabs.hasRemembered());
   const idle = () => app.evaluate(() => !globalThis.__sparkChromeTabs.active() && !globalThis.__sparkScreenShare);
   const sourceCount = () => actions.filter(action => action === "sources").length;
@@ -63,7 +91,7 @@ try {
   let nativeFocusChecked = false;
   const openChrome = async () => {
     const before = sourceCount(), capability = responseFor("chromeCapabilities");
-    await chromeButton.click(); assert.equal((await capability).status(), 200);
+    await chooseSource(chromeButton); assert.equal((await capability).status(), 200);
     const dialog = page.getByRole("dialog", { name: "Chrome browser", exact: true }); await dialog.waitFor();
     assert.equal(sourceCount(), before, "Chrome opening must never enumerate native sources");
     assert.equal(await dialog.getByRole("textbox", { name: "Find a window" }).count(), 0);
@@ -116,6 +144,10 @@ try {
   assert.equal(await actualPair.getByRole("button", { name: "Cancel pairing", exact: true }).evaluate(node => node === document.activeElement), true, "Keyboard focus wraps inside pairing dialog");
   await chrome.pair(await actualPair.getByLabel("Chrome pairing code", { exact: true }).innerText());
   await actualPair.waitFor({ state: "hidden", timeout: 20000 }); await waitFor(remembered, "browser trust recorded");
+  // The dialog closed by itself, and the page says by itself that the browser is paired (lib/client/chromePairing.ts,
+  // app/ScreenShare.tsx): the owner's decision of 2026-12-19, after the redesign had left it to the Add source menu.
+  const confirmation = page.getByText("Chrome paired. Ask about your current page in chat.", { exact: true });
+  await confirmation.waitFor();
   assert.equal(await idle(), true, "Browser pairing must not read or share any tab");
   assert.equal(sourceCount(), 0, "Pairing must not enumerate any desktop sources");
   proof.checks.actualBrowserPairing = { passed: true, chrome: chrome.version, extensionUnmodified: chrome.extensionUnmodified, tabCaptureStarted: false };
@@ -129,6 +161,7 @@ try {
   assert.equal((await forget).status(), 200); await waitFor(async () => !(await remembered()), "explicit Forget removed trust");
   assert.equal(actions.filter(action => action === "chromeForget").length, 1);
   await pairedDialog.getByRole("button", { name: "Cancel screen selection", exact: true }).click();
+  assert.equal(await confirmation.count(), 0, "With every browser forgotten the page no longer says that Chrome is paired");
   proof.checks.explicitForgetOnly = true;
   console.log("PASS real invitation cancel, unchanged-extension pairing, Keep and explicit Forget; no tab capture or native source access.");
   await chrome.dispose(); chrome = null;
@@ -136,12 +169,12 @@ try {
   assert.equal(actions.includes("capabilities"), false, "Chrome setup must not request model capabilities");
   assert.equal(actions.some(action => ["sources", "restoreWindow", "select", "start", "frame", "chromeCapture"].includes(action)), false);
   proof.checks.chromeWithoutModelOrNativeAccess = true;
-  const refused = responseFor("capabilities"); await share.focus(); await page.keyboard.press("Enter");
+  const refused = responseFor("capabilities"); await chooseSource(share, true);
   assert.equal((await refused).status(), 400);
   await page.getByText("Choose a model before sharing the screen.", { exact: true }).waitFor();
   assert.equal(sourceCount(), 0);
   assert.equal(await page.getByRole("button", { name: "Refresh windows", exact: true }).count(), 0, "No refresh bypass after failed capability check");
-  const refusedSnapshot = responseFor("capabilities"); await snapshot.click(); assert.equal((await refusedSnapshot).status(), 400);
+  const refusedSnapshot = responseFor("capabilities"); await chooseSource(snapshot); assert.equal((await refusedSnapshot).status(), 400);
   assert.equal(sourceCount(), 0); proof.checks.nativeRequiresModel = true;
   // Actual settings persistence, with no real provider, secret, or mocked reply.
   const saved = await page.evaluate(async () => {
@@ -153,7 +186,7 @@ try {
   assert.equal(saved.status, 200, saved.error);
   await page.reload(); await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
 
-  const sources = responseFor("sources"); await share.focus(); await page.keyboard.press("Enter");
+  const sources = responseFor("sources"); await chooseSource(share, true);
   const native = page.getByRole("dialog", { name: "Share a window or monitor", exact: true }); await native.waitFor();
   const nativeResponse = await sources; assert.equal(nativeResponse.status(), 200);
   const metadata = await nativeResponse.json(); assert.ok(Array.isArray(metadata.sources));
@@ -161,14 +194,14 @@ try {
   await native.getByRole("button", { name: "Cancel screen selection", exact: true }).click(); await native.waitFor({ state: "hidden" });
   assert.equal(await idle(), true); assert.equal(actions.some(action => ["select", "start", "frame", "chromeCapture"].includes(action)), false);
   // Screenshot retains its real chooser. No window is selected and no pixels are captured.
-  const screenshotSources = responseFor("sources"); await snapshot.click();
+  const screenshotSources = responseFor("sources"); await chooseSource(snapshot);
   const screenshotDialog = page.getByRole("dialog", { name: "Take a screenshot", exact: true }); await screenshotDialog.waitFor();
   assert.equal((await screenshotSources).status(), 200);
   await screenshotDialog.getByRole("button", { name: "Cancel screen selection", exact: true }).click();
   proof.checks.screenshotChooserPreserved = true;
 
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith("http")); window.setMinimumSize(0, 0); window.setContentSize(460, 760); });
-  await chromeButton.focus(); await page.keyboard.press("Enter");
+  await chooseSource(chromeButton, true);
   const keyboardDialog = page.getByRole("dialog", { name: "Chrome browser", exact: true }); await keyboardDialog.waitFor();
   const beforeKeyboard = sourceCount();
   const bounds = await keyboardDialog.boundingBox(), viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
@@ -176,7 +209,11 @@ try {
   await keyboardDialog.getByRole("button", { name: "Cancel screen selection", exact: true }).focus();
   await page.keyboard.press("Escape"); await keyboardDialog.waitFor({ state: "hidden" });
   assert.equal(sourceCount(), beforeKeyboard);
-  for (const control of [chromeButton, snapshot, share]) {
+  // The three have a place only in the open menu, and Add source is what stands in the narrow message box. The menu is
+  // placed by its ResizeObserver in the frame after it opens (SourceMenu.tsx:12-27): until then it keeps the place it
+  // was last given, which may be one of the wide window.
+  await openSources(); await frames();
+  for (const control of [addSource, chromeButton, snapshot, share]) {
     const box = await control.boundingBox(); assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width + 1, "Main action fits narrow window");
   }
   proof.checks.keyboardAndNarrow460 = true;
@@ -184,7 +221,8 @@ try {
   proof.screenActions = actions; proof.functionalChecksPassed = true;
   writeFileSync(join(output, "proof.json"), JSON.stringify(proof, null, 2));
   console.log("PASS no-model native guard, actual native enumeration without selection, Screenshot chooser, keyboard and narrow layout.");
-  // Capture only our app after every source list and pairing code is closed.
+  // Capture only our app after every source list and pairing code is closed. The Add source menu stays open for the
+  // picture: it names no window of the desktop, and the three actions the picture used to show are its rows.
   try {
     const png = await app.evaluate(async ({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith("http"));

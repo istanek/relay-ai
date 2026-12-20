@@ -1,57 +1,3 @@
-/* Focused chat: shared surfaces and spacing, using existing theme and layout state. */
-:root {
-  --sp-bg: #fafafa; --sp-surface: #ffffff; --sp-inset: #f8f8fa;
-  --sp-ink: #23232b; --sp-muted: #626270; --sp-faint: #70707d;
-  --sp-line: #dddde5; --sp-line-strong: #c5c5d1;
-  --sp-accent: #6952bc; --sp-accent-hover: #5841a9; --sp-selected: #e9e3fa;
-  --sp-pane: var(--sp-bg); --sp-pane-side: #f0f0f3; --sp-panel: var(--sp-bg);
-  --sp-said: #eeeef3; --sp-wallpaper: none;
-  --sp-control-fill: var(--sp-surface); --sp-control-lift: none; --sp-card-lift: none;
-  --sp-control-radius: 8px; --sp-card-radius: 12px; --sp-on-accent: #fff;
-}
-:root[data-theme="dark"] {
-  --sp-bg: #151619; --sp-surface: #202126; --sp-inset: #191a1e;
-  --sp-ink: #ededf1; --sp-muted: #a5a5b2; --sp-faint: #9999a7;
-  --sp-line: #33343d; --sp-line-strong: #4b4c59;
-  --sp-accent: #b6a0f5; --sp-accent-hover: #c8b5ff; --sp-selected: #353043;
-  --sp-pane: var(--sp-bg); --sp-pane-side: #1c1d21; --sp-panel: var(--sp-bg);
-  --sp-said: #25262c; --sp-on-accent: #20172e;
-}
-:root[data-theme="black"] {
-  --sp-pane: var(--sp-bg); --sp-pane-side: #101010; --sp-panel: var(--sp-bg); --sp-on-accent: #20172e;
-}
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="system"] {
-    --sp-bg: #151619; --sp-surface: #202126; --sp-inset: #191a1e;
-    --sp-ink: #ededf1; --sp-muted: #a5a5b2; --sp-faint: #9999a7;
-    --sp-line: #33343d; --sp-line-strong: #4b4c59;
-    --sp-accent: #b6a0f5; --sp-accent-hover: #c8b5ff; --sp-selected: #353043;
-    --sp-pane: var(--sp-bg); --sp-pane-side: #1c1d21; --sp-panel: var(--sp-bg);
-    --sp-said: #25262c; --sp-on-accent: #20172e;
-  }
-}
-.sp-shell { grid-template-rows: 68px minmax(0, 1fr); background: var(--sp-bg); }
-.sp-topbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); padding: 10px 24px; box-shadow: none; gap: 14px; }
-.sp-brand { flex-basis: 68px; font-size: 17px; letter-spacing: -.4px; }
-.sp-brand strong { font-weight: 600; }
-.sp-brand > span { width: 28px; height: 28px; }
-.sp-chat-actions { display: flex; flex-direction: column; gap: 6px; }
-.sp-chat-actions .sp-new-chat { width: 100%; min-height: 38px; border-color: var(--sp-line); }
-.sp-chat-actions .sp-search-chats { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; border: 0; box-shadow: none; border-radius: 8px; padding: 8px 10px; background: transparent; text-align: left; color: var(--sp-muted); cursor: pointer; }
-.sp-search-chats > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-search-chats svg { flex-shrink: 0; }
-.sp-search-chats kbd { flex-shrink: 0; white-space: nowrap; margin-left: auto; font: inherit; font-size: 10px; color: var(--sp-faint); }
-.sp-rail > .sp-rail-item { padding: 9px 10px; color: var(--sp-muted); min-height: 36px; }
-.sp-search-chats:hover, .sp-rail > .sp-rail-item:hover { background: var(--sp-surface); color: var(--sp-ink); }
-.sp-rail-label { padding-top: 23px; }
-.sp-rail-row .sp-rail-item { min-height: 38px; }
-.sp-rail-bottom .sp-agent-settings-button { border-top: 0; padding: 10px; border-radius: 8px; }
-.sp-page-title { min-width: 0; text-align: center; font-size: 12px; font-weight: 400; color: var(--sp-muted); }
-.sp-header-context { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
-/* The title has the header's middle third to itself since the activity overview went; it is cut only where that is too narrow. */
-.sp-header-context > .sp-page-title { flex: 0 1 auto; max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
-.sp-header-actions > .sp-model-control { min-width: 0; max-width: 100%; flex-shrink: 1; }
 .sp-model-trigger { min-width: 0; border-color: transparent; background: transparent; box-shadow: none; padding: 7px 9px; }
 .sp-model-current strong { font-size: 12px; font-weight: 500; }
 .sp-model-current small { font-size: 10px; }
@@ -96,10 +42,17 @@
 .sp-chat-empty .sp-intro-spark .sp-bot-avatar { width: 40px; height: 40px; }
 .sp-intro h1 { font-size: 29px; font-weight: 600; letter-spacing: -.8px; margin: 0 0 12px; }
 .sp-intro p { color: var(--sp-muted); font-size: 13px; max-width: 460px; margin: 0; }
-.sp-start-suggestions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
-.sp-start-suggestions button { border: 0; background: transparent; color: var(--sp-muted); border-radius: 8px; padding: 8px 10px; font-size: 12px; cursor: pointer; }
-.sp-start-suggestions button:hover { color: var(--sp-ink); background: var(--sp-selected); }
+/* An empty chat's start suggestions: one row under the message box and its hint, above the recent work (.rs-resume). */
+.sp-start-suggestions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.sp-start-suggestions button {
+  border: 1px solid var(--sp-line); background: transparent; color: var(--sp-muted); border-radius: 6px;
+  padding: 5px 10px; font-size: 13px; line-height: 18px; cursor: pointer;
+}
+.sp-start-suggestions button:hover:enabled { color: var(--sp-ink); background: var(--sp-inset); border-color: var(--sp-line-strong); }
 .sp-start-suggestions button:disabled { opacity: .5; cursor: default; }
+.sp-composer-wrap:has(.sp-tool-approval) > .sp-start-suggestions { display: none; }
+/* Where the hint's line is folded away (app/relay.css, the same height), the row keeps its distance from the box. */
+@media (max-height: 620px) { .sp-start-suggestions { margin-top: 10px; } }
 .sp-settings-card { max-width: 1080px; padding: 30px 28px; column-gap: 32px; }
 .sp-settings-content > header h2 { font-size: 23px; font-weight: 600; letter-spacing: -.6px; }
 .sp-settings-tabs button { border-radius: 8px; }
@@ -140,40 +93,12 @@
 .sp-bot-settings fieldset { border: 0; border-top: 1px solid var(--sp-line); padding: 16px 0; border-radius: 0; }
 .sp-bot-settings > footer button[type=submit] { color: var(--sp-on-accent); }
 .sp-mobile-navigation, .sp-navigation-backdrop { display: none; }
-@media(max-width: 1000px) {
-  .sp-shell { grid-template-rows: 96px minmax(0, 1fr); }
-  .sp-topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 40px 28px; gap: 4px 8px; }
-  .sp-topbar > .sp-bot-menu { grid-column: 1; grid-row: 1; }
-  .sp-header-actions { grid-column: 2; grid-row: 1; }
-  .sp-topbar > .sp-header-context { grid-column: 1 / -1; grid-row: 2; }
-}
-@media(max-width: 700px) { .sp-header-actions > .sp-obsidian-export { display: none; } }
 @media(max-width: 820px) {
   .sp-settings-card { padding: 20px; gap: 18px; }
   .sp-settings-tabs { flex-shrink: 0; }
   .sp-connection-heading .sp-connection-badges { align-items: flex-end; flex-direction: column; gap: 4px; }
 }
 @media(max-width: 620px) {
-  .sp-shell { grid-template-columns: minmax(0,1fr); grid-template-rows: 96px minmax(0,1fr); }
-  .sp-topbar, .sp-main { grid-column: 1; }
-  .sp-topbar { padding: 10px 12px; gap: 4px 5px; }
-  .sp-topbar > .sp-bot-menu { padding-left: 30px; }
-  .sp-bot-trigger { gap: 5px; padding: 4px; }
-  .sp-bot-trigger strong { max-width: 66px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-  .sp-bot-trigger .sp-bot-avatar { width: 26px; height: 26px; }
-  .sp-model-current strong { font-size: 11px; }
-  .sp-body > .sp-sidebar { display: none; }
-  .sp-sidebar-resizer { display: none; }
-  .sp-mobile-navigation { display: grid; place-items: center; position: absolute; z-index: 61; left: 8px; top: 17px; width: 32px; height: 34px; border: 0; background: transparent; color: var(--sp-ink); border-radius: 8px; }
-  .sp-mobile-navigation svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.5; fill: none; }
-  .sp-navigation-open .sp-body > .sp-sidebar { display: flex; position: absolute; z-index: 60; inset: 0 auto 0 0; width: min(280px, calc(100vw - 52px)); box-shadow: var(--sp-lift); }
-  .sp-navigation-open .sp-brand { padding-left: 40px; }
-  .sp-navigation-open .sp-brand strong { font-size: 17px; }
-  .sp-navigation-backdrop { display: block; position: absolute; z-index: 59; inset: 0; border: 0; background: #0005; }
-  .sp-team-popover { position: fixed; left: 12px; right: 12px; top: 65px; width: auto; }
-  .sp-chat-empty > .sp-composer-wrap { width: calc(100% - 36px); padding-block: 28px; }
-  .sp-intro h1 { font-size: 27px; }
-  .sp-composer-meta > .sp-composer-hint { display: none; }
   .sp-settings-card { padding: 18px 14px; }
   .sp-connections-list .sp-connection-heading { padding: 13px 10px; gap: 8px; }
   .sp-connection-health { font-size: 10px; }

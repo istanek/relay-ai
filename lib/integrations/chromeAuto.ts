@@ -20,7 +20,7 @@ const host = globalThis as typeof globalThis & {
 };
 // Relay remembering a browser does not mean the extension still holds that pairing (Forget in the extension, or Chrome
 // paired with Fixer instead), so this no longer says "browser pairing is remembered" (audit, 2026-10-21).
-const unavailable = `Could not read the active Chrome tab. Check that Chrome is running and automatic tab reading is enabled in the paired Relay Tab extension; no per-tab Connect or Share action is needed. If the extension was paired with another Relay or Fixer, or its pairing was removed, pair the browser again in Chrome > Pair Chrome browser.${CHROME_READ_NEXT}`;
+const unavailable = `Could not read the active Chrome tab. Check that Chrome is running and automatic tab reading is enabled in the paired Relay Tab extension; no per-tab Connect or Share action is needed. If the extension was paired with another Relay or Fixer, or its pairing was removed, pair the browser again in Add source > Chrome > Pair Chrome browser.${CHROME_READ_NEXT}`;
 /** Why no tab connected for this request, from what the bridge saw of the extension during its invitation. Only an
  * extension that proved its pairing ("accepted"), or no record at all, keeps the caller's own wording. */
 function noTabFailure(request: ChromeReadRequest, otherwise = unavailable) {

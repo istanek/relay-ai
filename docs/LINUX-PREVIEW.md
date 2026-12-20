@@ -112,7 +112,7 @@ The settings are validated when saved and apply to the next Load. They cannot be
 running or an agent task is running.
 
 **Installed** lists the saved model entries and the complete Safetensors checkpoints in the model library, each
-with **Load** (or **Reload**); a saved entry also has **Remove entry**, which keeps the downloaded files. The status
+with **Load** (or **Reload**); a saved entry also has **Remove entry (keep files)**, which keeps the downloaded files. The status
 card shows what is being served and offers **Stop**, or **Cancel loading** while a model starts.
 
 The **Context window** card in Installed offers **8k, 16k, 32k, 64k, 128k and 256k** presets (1k is 1,024 tokens),

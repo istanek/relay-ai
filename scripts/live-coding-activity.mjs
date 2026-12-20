@@ -62,14 +62,20 @@ async function captureRoles(name, activity, reviewerPhase, workerPhase) {
     const reviewer = menu.getByRole('button', { name: activity.reviewer.bot.name, exact: true });
     const workerStatus = workerPhase === 'coding' ? 'working' : 'waiting';
     const reviewerStatus = reviewerPhase === 'reviewing' ? 'working' : 'waiting';
+    // 2026-12-19, found while following the redesign of 3.3.0 but older than it: the selected bot is not the worker.
+    // Since 4564d367 of 2026-11-02 a coding chat stays with the bot the user addressed (app/page.tsx:960-962, and
+    // app/api/conversations/route.ts:65 refuses another owner): here Spark, the reviewer, whom this script selects
+    // before it sends. The bot button describes the selected bot's part (app/BotMenu.tsx:22 and :34, read for a coding
+    // chat in lib/client/botActivity.ts:17-20), so it is compared with the reviewer's label. The worker's label is
+    // still read on Mia's row of the menu, below.
     botMenu = {
-      selectedWorkerLabel: await page.locator('.sp-bot-trigger').getAttribute('aria-description'),
+      selectedBotLabel: await page.locator('.sp-bot-trigger').getAttribute('aria-description'),
       workerStatus: await worker.getAttribute('data-bot-status'), workerLabel: await worker.getAttribute('data-bot-status-label'),
       workerWorkingIcon: await worker.getByRole('img', { name: 'Bot is working', exact: true }).count(),
       reviewerStatus: await reviewer.getAttribute('data-bot-status'), reviewerLabel: await reviewer.getAttribute('data-bot-status-label'),
       reviewerWorkingIcon: await reviewer.getByRole('img', { name: 'Bot is working', exact: true }).count(),
     };
-    if (botMenu.selectedWorkerLabel !== activity.worker.label || botMenu.workerStatus !== workerStatus || botMenu.workerLabel !== activity.worker.label
+    if (botMenu.selectedBotLabel !== activity.reviewer.label || botMenu.workerStatus !== workerStatus || botMenu.workerLabel !== activity.worker.label
       || botMenu.workerWorkingIcon !== Number(workerStatus === 'working') || botMenu.reviewerStatus !== reviewerStatus
       || botMenu.reviewerLabel !== activity.reviewer.label || botMenu.reviewerWorkingIcon !== Number(reviewerStatus === 'working')) return false;
     await page.screenshot({ path: join(output, `${name}-bot-menu.png`), timeout: 15000 });
@@ -180,8 +186,9 @@ try {
   await until(async () => {
     const activity = (await api('/api/conversations')).conversations.find(chat => chat.id === conversationId)?.codingActivity;
     if (!activity || activity.reviewer.phase !== 'completed' || activity.worker.phase !== 'completed') return false;
-    // The selected bot is the worker; its button says the worker's part once the task has ended.
-    if (await page.locator('.sp-bot-trigger').getAttribute('aria-description') !== activity.worker.label) return false;
+    // 2026-12-19: the selected bot is Spark, the reviewer (see captureRoles above); its button says the reviewer's part
+    // once the task has ended.
+    if (await page.locator('.sp-bot-trigger').getAttribute('aria-description') !== activity.reviewer.label) return false;
     proof.checks.terminalRoles = activity;
     return true;
   }, 'completed roles');

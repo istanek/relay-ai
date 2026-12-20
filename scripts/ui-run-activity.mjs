@@ -18,7 +18,7 @@ await sharp({ create: { width: 72, height: 48, channels: 3, background: "#38bdf8
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|OBSIDIAN_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
 Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "test.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace,
-  SPARK_BUILD_DIR: buildDirectory(root, ".next-mailfix"), AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
+  SPARK_BUILD_DIR: buildDirectory(root, ".next-mailfix"), SPARK_TEAM_VIEW_ON_TASK: "open", AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 delete env.ELECTRON_RUN_AS_NODE;
 const launcher = join(output, "launch.cjs");
 writeFileSync(launcher, `const {app}=require('electron'); app.on('browser-window-created',(_e,w)=>{w.show=()=>{};w.showInactive=()=>{};w.webContents.setBackgroundThrottling(false);}); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
@@ -90,7 +90,7 @@ try {
     // A handed-over conversation belongs to the recipient and the sidebar lists the active bot's chats, so
     // the user picks that bot first - which is where the app already is when the handoff happens live.
     if (bot) await selectBot(page, bot.name);
-    await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
+    await page.locator(`[data-conversation-id="${conversation.id}"] > button[data-navigate]`).click();
     await page.locator(".sp-turn").waitFor();
   };
   await open(complete, recipient);
@@ -122,7 +122,9 @@ try {
   await earlierImage.waitFor();
   await page.waitForFunction(() => document.querySelector('img[alt="Earlier image"]')?.naturalWidth === 72);
   await history.getByRole("button", { name: "Open code review", exact: true }).click();
-  await page.getByRole("region", { name: "Code content", exact: true }).getByText("history-code-fixture", { exact: false }).waitFor();
+  const taskPanel = page.getByRole("region", { name: "Task workspace", exact: true });
+  await taskPanel.getByRole("tab", { name: "Files", selected: true, exact: true }).waitFor();
+  await taskPanel.getByRole("region", { name: "Code content", exact: true }).getByText("history-code-fixture", { exact: false }).waitFor();
   proof.checks.collapsedRoundsFinalIdentityAndEarlierArtifacts = true;
   await capture("expanded-activity-code-review.png");
   await open(complete, recipient); assert.equal(await history.evaluate(node => node.open), false);
@@ -141,6 +143,26 @@ try {
   assert.match(await oversight.innerText(), /59 remaining shared requests/);
   proof.checks.attemptCapKeepsSharedAllowanceVisible = true;
   await capture("attempt-budget-remaining.png");
+  // Reopening a chat now opens the Team map. The owner can still inspect the timeline.
+  await page.getByRole("button", { name: "Team", exact: true, pressed: true }).waitFor();
+  await taskPanel.getByRole("tab", { name: "Team", selected: true, exact: true }).waitFor();
+  await taskPanel.locator(".sp-team-map .sp-team-node").waitFor();
+  await taskPanel.getByRole("button", { name: "Show timeline", exact: true }).click();
+  const timeline = taskPanel.getByRole("list", { name: "Activity timeline", exact: true });
+  await timeline.getByText("Task owner", { exact: true }).waitFor();
+  assert.equal(await timeline.getByRole("listitem").count(), 1);
+  await taskPanel.getByRole("button", { name: "Show map", exact: true }).click();
+  await taskPanel.locator(".sp-team-map .sp-team-node").waitFor();
+  await taskPanel.getByRole("button", { name: "Close task panel", exact: true }).click();
+  proof.checks.singleAgentTimeline = true;
+  // Saving remains in Settings, so verify the saved state before returning to chat.
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const saveSettings = async () => {
+    await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+    await settings.getByText("Settings saved.", { exact: true }).waitFor();
+    await settings.getByRole("button", { name: "Done", exact: true }).click();
+    await settings.waitFor({ state: "hidden" });
+  };
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Agent", exact: true }).click();
   await page.getByText("Advanced settings", { exact: true }).click();
@@ -149,14 +171,14 @@ try {
   // The memory upkeep's request to a bot's model is the user's to turn on: off in a fresh profile, kept once saved.
   const mergeNotes = page.getByRole("checkbox", { name: /^Let the memory upkeep merge similar notes/ });
   assert.equal(await mergeNotes.isChecked(), false); await mergeNotes.check();
-  await maxRounds.fill("17"); await page.getByRole("button", { name: "Save settings", exact: true }).click();
-  await page.getByRole("region", { name: "Settings", exact: true }).waitFor({ state: "hidden" });
+  await maxRounds.fill("17");
+  await saveSettings();
   assert.equal((await api("/api/agent-settings")).settings.maxRounds, 17);
   assert.equal((await api("/api/agent-settings")).settings.mergeSimilarNotes, true);
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await page.getByRole("button", { name: "Agent", exact: true }).click(); await page.getByText("Advanced settings", { exact: true }).click();
   assert.equal(await maxRounds.inputValue(), "17"); await page.getByRole("button", { name: "Restore recommended limits", exact: true }).click(); assert.equal(await maxRounds.inputValue(), "0");
   assert.equal(await mergeNotes.isChecked(), true, "Restoring the recommended limits is not a decision about memory"); await mergeNotes.uncheck();
-  await page.getByRole("button", { name: "Save settings", exact: true }).click(); await page.getByRole("region", { name: "Settings", exact: true }).waitFor({ state: "hidden" });
+  await saveSettings();
   assert.equal((await api("/api/agent-settings")).settings.maxRounds, 0);
   assert.equal((await api("/api/agent-settings")).settings.mergeSimilarNotes, false);
   proof.checks.explicitAndAutomaticAttemptSettingsPersist = true;
@@ -168,18 +190,27 @@ try {
       .run(`${conversation.id}-note`, "spark", "global", "deploy-host", "builds run on the ARM box", "agent", conversation.id, now, now);
   }, { conversation: reasoningOnly });
   await page.reload();
-  await page.getByRole("button", { name: `Delete ${complete.title}`, exact: true }).click();
+  // Only the chat itself is a navigation target. Rename and Delete live in its Actions menu.
+  const remove = async conversation => {
+    const row = page.locator(`[data-conversation-id="${conversation.id}"]`);
+    await row.getByRole("button", { name: `Actions for ${conversation.title}`, exact: true }).click();
+    await row.getByRole("button", { name: `Delete ${conversation.title}`, exact: true }).click();
+  };
+  await remove(complete);
   await page.getByRole("dialog", { name: "Delete chat", exact: true }).waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
   assert.equal(await page.getByRole("dialog", { name: "Delete chat", exact: true }).count(), 0, "a chat that taught nothing is deleted without a question");
   const confirm = page.getByRole("dialog", { name: "Delete chat", exact: true });
-  await page.getByRole("button", { name: `Delete ${reasoningOnly.title}`, exact: true }).click();
+  await remove(reasoningOnly);
   await confirm.waitFor();
+  // Optional backup and note removal now lives in a disclosure, with Undo available immediately.
+  await confirm.locator(".rs-delete-options > summary").click();
   await confirm.getByText("deploy-host", { exact: false }).waitFor();
   await confirm.getByLabel("Also forget what was learned here", { exact: true }).click();
   await confirm.getByRole("button", { name: "Delete and forget", exact: true }).click();
   await confirm.waitFor({ state: "detached" });
   await page.locator(`[data-conversation-id="${reasoningOnly.id}"]`).waitFor({ state: "detached" });
   // The chat leaves the list at once and is deleted after ten seconds of Undo (lib/storage/undoableDelete.ts); Delete now sends it.
+  await page.locator(".sp-undo-toast summary").click();
   await page.getByRole("button", { name: "Delete now", exact: true }).click();
   for (let tries = 0; tries < 50 && (await api(`/api/conversations/${reasoningOnly.id}`).catch(() => null))?.conversation; tries++) await page.waitForTimeout(100);
   assert.equal((await api(`/api/agent-memory?workspace=${encodeURIComponent(workspace)}`)).memories?.some(note => note.key === "deploy-host") ?? false, false,

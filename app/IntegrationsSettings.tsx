@@ -1,4 +1,5 @@
 "use client";
+import { useSectionDraft } from "./SettingsDrafts";
 import { reportSettingsStep } from "@/lib/client/settingsDraft";
 import { useEffect, useState } from "react";
 import type { SkillCompatibility } from "@/lib/tools/skillCompatibility";
@@ -19,18 +20,20 @@ function connectionLine(server: Server, args: string) {
 }
 const emptyServer = (): Server => ({ id: `mcp_${Date.now().toString(36)}`, name: "", enabled: true, transport: "http", url: "", command: "", args: [], cwd: "" });
 
-export default function IntegrationsSettings({ section }: { section: "mcp" | "skills" }) {
+export default function IntegrationsSettings({ section, active = true }: { section: "mcp" | "skills"; active?: boolean }) {
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
   const [server, setServer] = useState<Server | null>(null), [args, setArgs] = useState("[]"), [env, setEnv] = useState(""), [token, setToken] = useState(""), [removeToken, setRemoveToken] = useState(false);
   const [requiredValues, setRequiredValues] = useState<Record<string, string>>({}), [publicValues, setPublicValues] = useState<Record<string, string>>({});
   // What a saved server connects with rarely changes, so its editor shows the name, the switch and the keys, and keeps
   // the rest folded. A server being added has nothing to fold yet.
+  const [baseline, setBaseline] = useState("");
+  const [remove, setRemove] = useState("");
   const [connection, setConnection] = useState(true);
   const [path, setPath] = useState(""), [content, setContent] = useState(""), [mode, setMode] = useState("folder"), [preview, setPreview] = useState<{ id: string; file: string; content: string } | null>(null);
   const [expandedSkills, setExpandedSkills] = useState<string[]>([]), [removingSkill, setRemovingSkill] = useState<string | null>(null);
   const [showSkillImport, setShowSkillImport] = useState(false);
   async function refresh() { const response = await fetch("/api/integrations"); const value = await response.json(); if (!response.ok) throw new Error(value.error); setData(value); }
-  useEffect(() => { void refresh().catch(error => setError(error.message)); const timer = setInterval(() => { if (document.visibilityState === "visible") void refresh().catch(() => {}); }, 5000); return () => clearInterval(timer); }, []);
+  useEffect(() => { if (!active) return; void refresh().catch(error => setError(error.message)); const timer = setInterval(() => { if (document.visibilityState === "visible") void refresh().catch(() => {}); }, 5000); return () => clearInterval(timer); }, [active]);
   async function action(body: Record<string, unknown>) {
     setBusy(true); setError(""); setNotice("");
     try { const response = await fetch("/api/integrations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const value = await response.json(); if (!response.ok) throw new Error(value.error);
@@ -40,6 +43,7 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
   }
   // Credentials start blank and a blank keeps them; a setting starts at its value, which is the point of showing it.
   function edit(item: Server) {
+    setBaseline(JSON.stringify([item, JSON.stringify(item.args), item.publicEnvValues ?? {}]));
     setServer(item); setArgs(JSON.stringify(item.args)); setEnv(""); setToken(""); setRequiredValues({}); setPublicValues({ ...item.publicEnvValues }); setRemoveToken(false); setNotice("");
     setConnection(!data?.servers.some(saved => saved.id === item.id));
   }
@@ -49,29 +53,49 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
     if (!await action({ action: "toggle-skill", id: skill.id, enabled })) setData(current => current && ({ ...current, skills: current.skills.map(item => item.id === skill.id ? skill : item) }));
   }
   async function saveServer() {
-    if (!server) return;
+    if (!server || busy) return false;
     try {
       const value = await action({ action: "save-mcp", server: { ...server, args: JSON.parse(args), ...(env.trim() ? { env: JSON.parse(env) } : {}), envPatch: { ...publicValues, ...requiredValues }, token, removeToken } });
       if (value) { setServer(null); setToken(""); setEnv(""); setRequiredValues({}); setPublicValues({}); setNotice("Server saved. Connect to check its tools."); }
-    } catch { setConnection(true); setError("Arguments must be a JSON array; environment must be a JSON object."); }
+      return Boolean(value);
+    } catch { setConnection(true); setError("Arguments must be a JSON array; environment must be a JSON object."); return false; }
   }
+  const changed = Boolean(server && (JSON.stringify([server, args, publicValues]) !== baseline
+    || env || token || removeToken || Object.values(requiredValues).some(Boolean)));
+  useSectionDraft("mcp", "MCP server", changed, saveServer);
+  const ready = data?.skills.filter(skill => skill.enabled && !skill.error && skill.compatibility?.status !== "blocked").length;
+  useSectionDraft("skills", "Skill import", Boolean(path || content), async () => {
+    setShowSkillImport(true);
+    setError("Review and add the skill here, or clear the import before leaving.");
+    return false;
+  });
   return <fieldset className="sp-integration-settings" disabled={busy}>
     {error && <p role="alert" className="sp-modal-warn">{error}</p>}{notice && <p role="status" className="sp-modal-note">{notice}</p>}
     {section === "mcp" ? <>
-      <p className="sp-modal-note">Connect tools and data sources. Supports local stdio, Streamable HTTP and legacy SSE. A remote server authenticates with a bearer token or with OAuth sign-in in your browser.</p>
-      <p className="sp-modal-note">You can also ask in chat: “Install this MCP server” and include its documentation link. The agent adds it here and checks the connection. npx and uvx servers can prepare their runtimes automatically; enter any required keys here.</p>
-      <div className="sp-integration-actions"><button type="button" onClick={() => edit(emptyServer())}>Add MCP server</button><button type="button" onClick={() => void refresh().catch(error => setError(error.message))}>Refresh status</button></div>
+      <p className="sp-modal-note">Give bots access to external tools. Each call shares its arguments with that server. Disable a server in Edit, or remove it here.</p>
+      <details className="sp-help-details"><summary>Other ways to connect</summary><p className="sp-modal-note">You can also ask in chat: “Install this MCP server” and include its documentation link. The agent adds it here and checks the connection. npx and uvx servers can prepare their runtimes automatically; enter any required keys here.</p></details>
+      <div className="sp-integration-actions"><button type="button" disabled={changed} onClick={() => edit(emptyServer())}>Add MCP server</button><button type="button" onClick={() => void refresh().catch(error => setError(error.message))}>Refresh status</button></div>
       {data?.servers.map(item => <article className="sp-integration-card" key={item.id}><header><div><strong>{item.name}</strong><small>{item.transport} · {item.status === "needs_credentials" ? "Needs credentials" : item.status === "needs_oauth" ? "Needs sign-in" : item.status} · {item.tools} tools</small></div><span>{item.enabled ? "Enabled" : "Disabled"}</span></header>{item.error && <p className="sp-modal-warn">{item.error}</p>}
         {!!item.missing?.length && <p className="sp-modal-note">Required: {item.missing.join(", ")}. Choose Edit to enter these on this device.</p>}
         {item.oauth && !item.authorization && <p className="sp-modal-note">This server uses OAuth. Sign in opens its sign-in page in your browser; Relay registers itself with the server and keeps the tokens encrypted on this device.</p>}
         {item.authentication === "oauth" && item.authorization && (item.authorization.status === "error" ? <p className="sp-modal-warn">{item.authorization.error}</p> : <p role="status" className="sp-modal-note">{SIGN_IN_STATE[item.authorization.status]}</p>)}
         {item.sourceUrl && <p className="sp-modal-note"><a href={item.sourceUrl} target="_blank" rel="noreferrer">Setup documentation</a></p>}
-        <div className="sp-integration-actions"><button type="button" onClick={() => edit(item)}>Edit</button>
+        <div className="sp-integration-actions"><button type="button" disabled={changed} onClick={() => edit(item)}>Edit</button>
           {item.authentication === "oauth" && item.transport !== "stdio" && (["pending", "exchanging"].includes(item.authorization?.status ?? "")
             ? <button type="button" onClick={() => void action({ action: "mcp-oauth-cancel", id: item.id })}>Cancel sign-in</button>
             : item.oauthSignedIn ? <button type="button" onClick={async () => { const result = await action({ action: "mcp-oauth-signout", id: item.id }); if (result) setNotice(result.revoked ? "Signed out. The server revoked the sign-in." : "Signed out on this device."); }}>Sign out</button>
             : <button type="button" onClick={async () => { if (await action({ action: "mcp-oauth-start", id: item.id })) setNotice("Finish signing in in your browser, then return here."); }}>Sign in</button>)}
-          <button type="button" disabled={!item.enabled || !!item.missing?.length || item.oauth} onClick={async () => { const result = await action({ action: "test-mcp", id: item.id }); if (result) setNotice(result.tools.length ? `Connected: ${result.tools.map((tool: { name: string }) => tool.name).join(", ")}` : "Connected. No tools advertised."); }}>Connect / refresh tools</button><button type="button" onClick={() => void action({ action: "remove-mcp", id: item.id })}>Remove</button></div>
+          <button type="button" disabled={!item.enabled || !!item.missing?.length || item.oauth} onClick={async () => { const result = await action({ action: "test-mcp", id: item.id }); if (result) setNotice(result.tools.length ? `Connected: ${result.tools.map((tool: { name: string }) => tool.name).join(", ")}` : "Connected. No tools advertised."); }}>Connect / refresh tools</button><button type="button" disabled={changed} onClick={() => setRemove(item.id)}>Remove</button></div>
+        {remove === item.id && <div className="sp-integration-actions">
+          <span>Remove {item.name} and its connection settings?</span>
+          <button type="button" onClick={() => setRemove("")}>Keep server</button>
+          <button type="button" disabled={changed} onClick={async () => {
+            if (await action({ action: "remove-mcp", id: item.id })) {
+              if (server?.id === item.id) setServer(null);
+              setRemove("");
+            }
+          }}>Remove server</button>
+        </div>}
       </article>)}
       {server && <div className="sp-integration-card sp-agent-fields">
         <label className="sp-agent-field"><span>Server name</span><input value={server.name} onChange={event => setServer({ ...server, name: event.target.value })} /></label>
@@ -98,13 +122,17 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
         </>}
         {!!server.publicEnv?.length && <div className="sp-agent-fields"><h3>Server settings</h3><p className="sp-modal-note">Plain settings this server reads, such as the address it talks to. Blank fields keep the saved value.</p>{server.publicEnv.map(name => <label className="sp-agent-field" key={name}><span>{name}</span><input autoComplete="off" spellCheck={false} aria-label={`MCP ${name}`} value={publicValues[name] ?? ""} placeholder={server.publicEnvValues?.[name] || "Not set"} onChange={event => setPublicValues(current => ({ ...current, [name]: event.target.value }))} /></label>)}</div>}
         {!!server.requiredEnv?.length && <div className="sp-agent-fields"><h3>Required server credentials</h3><p className="sp-modal-note">Values stay in this app's local configuration. Blank fields keep saved values.</p>{server.requiredEnv.map(name => <label className="sp-agent-field" key={name}><span>{name}</span><input type="password" autoComplete="new-password" aria-label={`MCP ${name}`} value={requiredValues[name] || ""} placeholder={server.envNames?.includes(name) ? "Saved — enter to replace" : "Required by this server"} onChange={event => setRequiredValues(current => ({ ...current, [name]: event.target.value }))} /></label>)}</div>}
-        <div className="sp-integration-actions"><button type="button" onClick={() => void saveServer()}>Save server</button><button type="button" onClick={() => setServer(null)}>Cancel</button></div>
+        <div className="sp-integration-actions"><button type="button" onClick={() => void saveServer()}>Save server</button><button type="button" onClick={() => {
+          setServer(null); setToken(""); setEnv(""); setRequiredValues({});
+        }}>{changed ? "Discard edits" : "Cancel"}</button></div>
       </div>}
       <p className="sp-modal-note">Agent → Ask for approval pauses each MCP tool call. Auto approval executes calls within the requested task.</p>
     </> : <>
-      <p className="sp-modal-note">Enabled skills are available to the agent when relevant. Open a skill to read its instructions and requirements.</p>
+      <p className="sp-modal-note">{data ? `${ready} of ${data.skills.length} skills ready. ` : "Checking skills… "}
+        Open a skill to review its instructions and requirements.</p>
       <div className="sp-integration-actions"><button type="button" aria-expanded={showSkillImport} onClick={() => setShowSkillImport(value => !value)}>{showSkillImport ? "Close import" : "Add a skill"}</button><button type="button" onClick={() => void refresh().catch(error => setError(error.message))}>Recheck requirements</button></div>
       {showSkillImport && <div className="sp-skill-import">
+        {(path || content) && <button type="button" onClick={() => { setContent(""); setPath(""); setError(""); }}>Clear import</button>}
       <p className="sp-modal-note">Supports SKILL.md with name and description, also used by Claude. Add a folder with resources or paste instructions. Claude-specific plugins and tools may need adaptation.</p>
       <details className="sp-help-details"><summary>Install from chat with npx skills</summary><p>Ask the agent to install a named skill from a public GitHub repository. It prepares Node.js if needed, downloads the skill, checks requirements and registers it here. Installation follows your approval mode.</p><pre className="sp-skill-preview">npx skills add https://github.com/mattpocock/skills --skill grill-me</pre><p>Skills with scripts or extra requirements stay disabled until you review them. Private repositories and automatic updates are not supported by this importer.</p></details>
       <div className="sp-integration-actions"><button type="button" aria-pressed={mode === "folder"} onClick={() => setMode("folder")}>Local skill folder</button><button type="button" aria-pressed={mode === "paste"} onClick={() => setMode("paste")}>Paste SKILL.md</button></div>

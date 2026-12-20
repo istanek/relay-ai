@@ -27,22 +27,28 @@ function reasoningChoices(value: unknown, save: boolean): ModelReasoning[] {
   }
   return [...latest.values()].slice(-MODEL_REASONING_LIMIT);
 }
-/**
- * What teamViewOnTask is while the user has not chosen: off. SPARK_TEAM_VIEW_ON_TASK=open turns it on for a profile
- * that has no choice stored: the desktop checks that were written when every task opened the panel on Team set it
- * for their own profile; scripts/ui-team-view-default.mjs checks the app as a user gets it.
- */
-const teamViewDefault = () => process.env.SPARK_TEAM_VIEW_ON_TASK === "open";
-export function uiPreferences(): UiPreferences {
-  const preferences: UiPreferences = { theme: "light", pinnedModels: [], sidebarWidth: SIDEBAR_WIDTH.default, modelReasoning: [] };
-  const unchosen = (): UiPreferences => teamViewDefault() ? { ...preferences, teamViewOnTask: true } : preferences;
-  // A malformed optional preference must not prevent opening the app, nor cost the others.
-  let stored: Record<string, unknown>;
+function storedPreferences(): Record<string, unknown> {
   try {
     const value = JSON.parse(getSetting(key) || "null");
-    if (!value || typeof value !== "object" || Array.isArray(value)) return unchosen();
-    stored = value;
-  } catch { return unchosen(); }
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+
+/**
+ * What teamViewOnTask is while the user has not chosen: off, so the Team view is closed when a chat opens or a task
+ * starts (owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19: "tak dej team view na
+ * zacatku zavreny"). SPARK_TEAM_VIEW_ON_TASK=open turns it on for a profile with no choice stored: the desktop checks
+ * that look at the panel set it for their own profile; scripts/ui-team-view-default.mjs checks the app as a user gets it.
+ */
+const teamViewDefault = () => process.env.SPARK_TEAM_VIEW_ON_TASK === "open";
+// Earlier builds wrote false on every unrelated save, so a stored false is a choice only with the marker; without it
+// the default decides. Reading the profile never rewrites it.
+const chosenTeamView = (stored: Record<string, unknown>) => stored.teamViewOnTask === true
+  || (stored.teamViewChosen === true && stored.teamViewOnTask === false);
+
+function readPreferences(stored: Record<string, unknown>): UiPreferences {
+  const teamViewOnTask = chosenTeamView(stored) ? stored.teamViewOnTask === true : teamViewDefault();
+  const preferences: UiPreferences = { theme: "light", pinnedModels: [], sidebarWidth: SIDEBAR_WIDTH.default, modelReasoning: [], teamViewOnTask };
   if (typeof stored.theme === "string" && themes.includes(stored.theme)) preferences.theme = stored.theme as Theme;
   // Clamp widths saved by earlier layouts without discarding other preferences.
   if (typeof stored.sidebarWidth === "number" && Number.isInteger(stored.sidebarWidth) && stored.sidebarWidth > 0) {
@@ -50,15 +56,15 @@ export function uiPreferences(): UiPreferences {
   }
   try { if (stored.pinnedModels) preferences.pinnedModels = pins(stored.pinnedModels); } catch { /* Invalid pins start empty. */ }
   preferences.modelReasoning = reasoningChoices(stored.modelReasoning, false);
-  if (typeof stored.teamViewOnTask === "boolean" ? stored.teamViewOnTask : teamViewDefault()) preferences.teamViewOnTask = true;
   return preferences;
 }
+export function uiPreferences(): UiPreferences { return readPreferences(storedPreferences()); }
 export function saveUiPreferences(value: unknown): UiPreferences {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected appearance or model preferences.");
   const patch = value as Record<string, unknown>;
   const known = ["theme", "pinnedModels", "sidebarWidth", "modelReasoning", "teamViewOnTask"];
   if (!Object.keys(patch).length || Object.keys(patch).some(name => !known.includes(name))) throw new Error("Unknown preference.");
-  const next = uiPreferences();
+  const stored = storedPreferences(), next = readPreferences(stored);
   if ("theme" in patch) {
     if (typeof patch.theme !== "string" || !themes.includes(patch.theme)) throw new Error("Choose light, dark, black or system appearance.");
     next.theme = patch.theme as UiPreferences["theme"];
@@ -71,9 +77,10 @@ export function saveUiPreferences(value: unknown): UiPreferences {
   if ("modelReasoning" in patch) next.modelReasoning = reasoningChoices(patch.modelReasoning, true);
   if ("teamViewOnTask" in patch) {
     if (typeof patch.teamViewOnTask !== "boolean") throw new Error("Choose whether the Team view opens when a task starts.");
-    if (patch.teamViewOnTask) next.teamViewOnTask = true; else delete next.teamViewOnTask;
+    next.teamViewOnTask = patch.teamViewOnTask;
   }
-  // The choice is stored either way, so that "off" holds where the default is on.
-  setSetting(key, JSON.stringify({ ...next, teamViewOnTask: next.teamViewOnTask === true }));
+  // Saving a theme, width or model must not pin the environment's default.
+  const chosen = "teamViewOnTask" in patch || chosenTeamView(stored);
+  setSetting(key, JSON.stringify({ ...next, teamViewOnTask: chosen ? next.teamViewOnTask : undefined, teamViewChosen: chosen || undefined }));
   return next;
 }

@@ -1,8 +1,11 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import SourceMenu, { SourcePopover } from "./SourceMenu";
 import { waitForScreenFrame, captureScreenFrame, NextScreenFrameTimeoutError, ScreenFrameUnavailableError } from "./screenFrames";
 import { chromeEndBanner, chromeExtensionOutdatedBanner, type ChromeReadEnd } from "@/lib/integrations/chromeReadEnd";
+import { CHROME_PAIRED_CONFIRMATION, chromePairedConfirmed } from "@/lib/client/chromePairing";
 
 type Source = { id: string; name: string };
 type RestorableWindow = { token: string; name: string; application: string };
@@ -44,9 +47,13 @@ function frame(video: HTMLVideoElement, bitmap?: ImageBitmap | null) {
 }
 
 export default forwardRef<ScreenShareHandle, {
+  sourceTarget: HTMLSpanElement | null; onAttach(): void; botName: string; imagesOnly?: boolean;
   disabled: boolean; snapshotDisabled: boolean; botId: string; conversationId?: string; scope?: string; model?: { endpoint: string; model: string } | null; onChooseModel?(): void;
   ensureConversation(): Promise<string>; onSnapshot(file: File): Promise<void>; onError(message: string): void;
-}>(function ScreenShare({ disabled, snapshotDisabled, botId, conversationId: visibleConversationId, scope, model, onChooseModel, ensureConversation, onSnapshot, onError }, ref) {
+}>(function ScreenShare({
+  disabled, snapshotDisabled, botId, conversationId: visibleConversationId, scope, model, onChooseModel,
+  ensureConversation, onSnapshot, onError, sourceTarget, onAttach, botName, imagesOnly,
+}, ref) {
   const [picker, setPicker] = useState<"chrome" | "snapshot" | "live" | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [sourceError, setSourceError] = useState("");
@@ -59,6 +66,8 @@ export default forwardRef<ScreenShareHandle, {
   const [canControlWindow, setCanControlWindow] = useState(false);
   const [canShareChrome, setCanShareChrome] = useState(false);
   const [chromeBrowserPaired, setChromeBrowserPaired] = useState(false);
+  // A browser was paired here and nothing has been stopped or opened since: the page says so (lib/client/chromePairing.ts).
+  const [justPaired, setJustPaired] = useState(false);
   // An older Relay Tab still running after its files were replaced (electron/chrome-tab-bridge.js). Kept until a later
   // session reports the bundled version, so the cause stays visible after that tab disconnects.
   const [extensionOutdated, setExtensionOutdated] = useState<{ expected: string; running: string } | null>(null);
@@ -99,6 +108,9 @@ export default forwardRef<ScreenShareHandle, {
     if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
     if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
     if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setForgetConfirm(false); setControl(false); setInputApproval("each_action"); setTerminal(null); setControlPending(false); }
+    // A pairing stays confirmed until the next thing is done: opening a source dialog and leaving the chat or the bot
+    // stop here first, and a tab that connected on a page request stops here when its share ends.
+    if (mounted.current) setJustPaired(false);
     const canceled = pairing ?? (previous?.pairingId && previous.conversationId && previous.botId ? { pairingId: previous.pairingId, conversationId: previous.conversationId, botId: previous.botId } : null);
     // A pairing has no share to stop yet. Its scoped cancel and a late start's
     // exact-id cleanup must never stop a replacement that connected meanwhile.
@@ -187,7 +199,9 @@ export default forwardRef<ScreenShareHandle, {
     // Switching from the native dialog to Chrome keeps the original opener;
     // the intermediate dialog button disappears as soon as it is closed.
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && !focused.closest(".rs-screen-picker")) pickerOpener.current = focused;
+    if (focused instanceof HTMLElement && !focused.closest(".rs-screen-picker")) {
+      pickerOpener.current = sourceTarget?.querySelector<HTMLButtonElement>(".rs-add-source") ?? focused;
+    }
     const operation = Symbol();
     const opening = revision.current + 1;
     const stopping = stop();
@@ -330,7 +344,7 @@ export default forwardRef<ScreenShareHandle, {
       pairing.expiresAt = paired.expiresAt;
       if (automatic && !paired.remembered) {
         failure = "not_paired";
-        throw new Error("Open Chrome and choose Pair Chrome browser once. Afterwards, page requests connect automatically.");
+        throw new Error("Open Add source > Chrome and choose Pair Chrome browser once. Afterwards, page requests connect automatically.");
       }
       if (!automatic) setChromePair(paired);
       setPending(false);
@@ -409,16 +423,20 @@ export default forwardRef<ScreenShareHandle, {
       const poll = async () => {
         if (!pairIsCurrent()) return;
         try {
-          if (Date.now() >= Math.min(paired.expiresAt, automatic?.expiresAt ?? Infinity)) throw new Error(automatic ? "Chrome did not answer the page request. Keep Chrome open on a normal website with automatic reading enabled in Relay Tab. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: open Chrome in Relay and pair the browser again." :"The pairing code expired. Choose Pair Chrome browser to get a new code.");
+          if (Date.now() >= Math.min(paired.expiresAt, automatic?.expiresAt ?? Infinity)) throw new Error(automatic ? "Chrome did not answer the page request. Keep Chrome open on a normal website with automatic reading enabled in Relay Tab. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: open Add source > Chrome in Relay and pair the browser again." :"The pairing code expired. Choose Add source > Chrome > Pair Chrome browser to get a new code.");
           const status = await request<{ state: "idle" | "pairing" | "paired" | "connected"; source?: Source }>({ action: "chromeStatus", ...credentials }, ownedPairing.controller.signal);
           if (!pairIsCurrent()) return;
           if (status.state === "paired" && !automatic) {
+            // This stop closes the dialog, with nobody's click. The page then says that the browser is paired: after
+            // the stop, which clears what the bar said, and only if nothing else was begun while the stop ran.
+            const closing = revision.current + 1;
             await stop();
             if (mounted.current) setChromeBrowserPaired(true);
+            if (mounted.current && revision.current === closing) setJustPaired(true);
             return;
           }
           if (status.state === "connected" && status.source) { await connect(status.source); return; }
-          if (status.state === "idle") throw new Error("Chrome pairing ended. Choose Pair Chrome browser to try again.");
+          if (status.state === "idle") throw new Error("Chrome pairing ended. Choose Add source > Chrome > Pair Chrome browser to try again.");
           ownedPairing.timer = setTimeout(() => void poll(), 1000);
         } catch (error) {
           if (pairIsCurrent()) { await stop({ reason: "pairing_ended" }); onError(error instanceof Error ? error.message : "Could not connect the Chrome tab."); }
@@ -491,7 +509,7 @@ export default forwardRef<ScreenShareHandle, {
       media.getVideoTracks().forEach(track => track.addEventListener("ended", () => {
         if (session.current !== active) return;
         void stop();
-        onError("The shared window stopped supplying images. Restore it from the taskbar, then choose Share screen again. Keep the window restored; it can stay behind this app.");
+        onError("The shared window stopped supplying images. Restore it from the taskbar, then choose Add source > Share screen again. Keep the window restored; it can stay behind this app.");
       }, { once: true }));
       let refreshing = false, requestedFrame: string | undefined, pausing: Promise<void> | undefined;
       const showPaused = () => {
@@ -612,32 +630,66 @@ export default forwardRef<ScreenShareHandle, {
     <div className="rs-chrome-pair-code"><code ref={pairingCode} tabIndex={0} aria-label="Chrome pairing code">{chromePair.code}</code><button type="button" aria-label="Copy pairing code" onClick={() => void copyPairingCode()}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" /></svg></button></div>
   </>;
 
+  const sourceType = chromeSharing ? "Chrome tab" : session.current?.sourceId?.startsWith("screen:") ? "Monitor" : "Window";
+  const access = !control ? "Read-only" : inputApproval === "session"
+    ? terminal ? "Control · terminal restrictions" : "Control · session"
+    : "Control · ask before input";
+
   return <>
+    {sourceTarget && createPortal(<SourceMenu open={open} onAttach={onAttach} images={imagesOnly} disabled={disabled}
+      busy={snapshotDisabled} pending={pending || automaticPending} sharing={Boolean(sharing)} paired={chromeBrowserPaired}
+      imageSupport={modelSupportsImages} onChooseModel={onChooseModel} />, sourceTarget)}
     <div className="rs-screen-actions">
-      {automaticPending && <div className="rs-screen-context" role="status"><span>Connecting to the active tab in your paired Chrome…</span><button type="button" onClick={() => void stop()}>Cancel tab connection</button></div>}
-      {!sharing && <>
-        <button type="button" className="rs-screen-chrome" disabled={disabled || pending} onClick={() => void open("chrome")}>Chrome</button>
-        <button type="button" disabled={disabled || snapshotDisabled || pending || modelSupportsImages === false} onClick={() => void open("snapshot")}>Screenshot</button>
-        <button type="button" className="rs-screen-share" aria-label="Share screen" disabled={disabled || pending || modelSupportsImages === false} onClick={() => void open("live")}>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2" /><path d="M8 21h8m-4-4v4m0-8V7m-3 3 3-3 3 3" /></svg>
-        </button>
-      </>}
-      {!sharing && chromeBrowserPaired && !automaticPending && <span role="status">Chrome paired. Ask about your current page in chat.</span>}
-      {extensionOutdated && <span role="alert">{chromeExtensionOutdatedBanner(extensionOutdated.expected, extensionOutdated.running)} <a href="/api/chrome-extension" download>Download extension</a></span>}
-      {modelSupportsImages === false && picker !== "chrome" && <span>This model cannot read images. {onChooseModel && <button type="button" onClick={onChooseModel}>Choose a vision model</button>}</span>}
-      {sharing && <div className="rs-screen-live" data-paused={paused}>
-        <div className="rs-screen-context" role="status"><span className="rs-screen-dot" /><span>{paused ? "Sharing paused: " : chromeSharing ? "Sharing Chrome tab: " : "Sharing: "}{sharing}<small>{paused ? chromeSharing ? control ? "No fresh tab image. Keep the connected tab open. Viewing resumes when it is available. Tab control stays allowed for up to 30 seconds; nothing is sent until Relay has read the page again." : "No fresh tab image. Keep the connected tab open. Viewing resumes when it is available; enable control again if needed." :"No new image. Restore the shared window within 5 minutes to resume viewing. Enable control again if needed." : control ? inputApproval === "session" ? "Scrolling, clicks, typing and keys allowed until control is stopped." : "Scrolling allowed; clicks, typing and keys need approval." : "Read-only · updates every 3 seconds."}</small>{chromeSharing && !paused && <small>Uses your connected Chrome tab without bringing Chrome to the front.</small>}{offersControl && !control && !paused && <small>Allow control for scrolling until stopped. Clicks, typing and keys ask by default.</small>}</span></div>
-        <div className="rs-screen-controls" role="group" aria-label="Shared screen actions">
-          <button type="button" onClick={() => void stop()}>Stop sharing</button>
-          {offersControl && <button type="button" disabled={controlPending || paused && !control} onClick={() => void changeControl(!control)}>{controlPending ? "Preparing…" : control ? "Stop control" : chromeSharing ? "Allow tab control" : "Allow window control"}</button>}
-          {offersControl && control && <div className="rs-screen-permission">
-            <label><input type="checkbox" checked={inputApproval === "session"} disabled={controlPending || paused} onChange={event => void changeControl(true, event.target.checked ? "session" : "each_action")} /><span>Allow clicks, typing and keys without asking</span></label>
-            <small>Only this {chromeSharing ? "tab" : "window"}, until you stop control.</small>
-            {terminal && <small role="note">{terminal === "shell" ? "This window is a terminal: typing and Enter can run commands, so they still ask each time." : "This window can show a terminal panel: Enter can run a command there, so it still asks each time."}</small>}
-          </div>}
-        </div>
-        {preview && <img className="rs-screen-preview" src={preview} alt="Current shared screen preview" />}
+      {automaticPending && <div className="rs-screen-context" role="status">
+        <span>Connecting to the active tab in Chrome…</span>
+        <button type="button" onClick={() => void stop()}>Cancel tab connection</button>
       </div>}
+      {sharing && <div className="rs-screen-live" data-paused={paused}>
+        <div className="rs-screen-context" role="status">
+          <span className="rs-screen-dot" />
+          <span>
+            <strong>{paused ? "Paused · " : ""}{sourceType} · {sharing}</strong>
+            <small>{botName} · {access}</small>
+          </span>
+        </div>
+        <div className="rs-screen-controls" role="group" aria-label="Shared screen actions">
+          <SourcePopover className="rs-screen-options" label="Sharing details" trigger="Details">
+            <section className="rs-sharing-details" tabIndex={-1} aria-label="Sharing details">
+              <strong>{sourceType} · {sharing}</strong>
+              <p>{botName} · {model?.model}</p>
+              {paused ? <p>{chromeSharing
+                ? control ? "Keep the tab open. Control stays allowed for up to 30 seconds. Input waits for a new image."
+                  : "Keep the tab open to resume. Enable control again if needed."
+                : "Restore the shared window within 5 minutes to resume. Enable control again if needed."}</p>
+                : preview && <img className="rs-screen-preview" src={preview} alt="Current shared screen preview" />}
+              <p>{control ? inputApproval === "session"
+                ? "Scrolling, clicks, typing and keys are allowed until you stop control."
+                : "Scrolling allowed. Clicks, typing and keys need approval."
+                : "Read-only. Images sent to your model provider remain in chat history."}</p>
+              {offersControl && !control && <>
+                <p>Allow scrolling until you stop control. Clicks, typing and keys ask by default.</p>
+                <button type="button" data-keep-open disabled={controlPending || paused && !control} onClick={() => void changeControl(true)}>
+                  {controlPending ? "Preparing…" : chromeSharing ? "Allow tab control" : "Allow window control"}
+                </button>
+              </>}
+              {offersControl && control && <div className="rs-screen-permission">
+                <label><input type="checkbox" checked={inputApproval === "session"} disabled={controlPending || paused}
+                  onChange={event => void changeControl(true, event.target.checked ? "session" : "each_action")} />
+                  <span>Allow clicks, typing and keys without asking</span></label>
+                <small>Only this {chromeSharing ? "tab" : "window"}, until you stop control.</small>
+                {terminal && <small role="note">{terminal === "shell" ? "This window is a terminal: typing and Enter can run commands, so they still ask each time." : "This window can show a terminal panel: Enter can run a command there, so it still asks each time."}</small>}
+              </div>}
+              <button type="button">Close details</button>
+            </section>
+          </SourcePopover>
+          {offersControl && control && <button type="button" disabled={controlPending} onClick={() => void changeControl(false)}>Stop control</button>}
+          <button type="button" className="rs-stop-sharing" onClick={() => void stop()}>Stop sharing</button>
+        </div>
+      </div>}
+      {chromePairedConfirmed(justPaired, Boolean(sharing), automaticPending)
+        && <span className="rs-screen-paired" role="status">{CHROME_PAIRED_CONFIRMATION}</span>}
+      {extensionOutdated && <span role="alert">{chromeExtensionOutdatedBanner(extensionOutdated.expected, extensionOutdated.running)}
+        {" "}<a href="/api/chrome-extension" download>Download extension</a></span>}
     </div>
     {picker && <div className="rs-screen-overlay"><section className="rs-screen-picker" role="dialog" aria-modal="true" aria-label={pickerTitle} onKeyDown={event => {
       if (event.key === "Escape") void closePicker();
@@ -658,8 +710,10 @@ export default forwardRef<ScreenShareHandle, {
         <button type="button" onClick={() => void closePicker()}>Cancel pairing</button>
       </div> : picker === "chrome" ? <div className="rs-chrome-option">
         {pending ? <p role="status">Checking Chrome browser pairing…</p> : sourceError ? <><p className="rs-screen-note" role="alert">{sourceError}</p><button type="button" onClick={() => void open("chrome")}>Refresh Chrome status</button></> : !canShareChrome ? <p className="rs-screen-note" role="status">Chrome browser pairing requires the updated desktop application. Open Relay or Fixer on your computer to pair the browser.</p> : <>
-        <strong role="status">{chromeBrowserPaired ? "Chrome paired" : "Chrome is not paired"}</strong>
-        <p className="rs-screen-note">{chromeBrowserPaired ? "Ask about your current Chrome page in chat. Relay selects the active tab automatically; no Share button in the extension is needed." : "Connect your Chrome browser once. Afterwards, page requests select the active tab automatically."}</p>
+        <strong role="status">{chromeBrowserPaired ? "Chrome paired · no tab shared" : "Chrome is not paired"}</strong>
+        <p className="rs-screen-note">{chromeBrowserPaired
+          ? "Ask about a page in chat. Chrome connects its active tab when automatic reading is enabled in the extension."
+          : "Pair your browser once to let Relay read the active tab when you ask."}</p>
         <button type="button" autoFocus disabled={pending} onClick={() => void pairChromeTab()}>{chromeBrowserPaired ? "Pair another browser" : "Pair Chrome browser"}</button>
         {chromeBrowserPaired && (forgetConfirm
           ? <p className="rs-screen-note" role="group" aria-label="Forget paired browsers">Forget every Chrome browser paired with Relay? Each must be paired again with a new code. <button type="button" disabled={pending} onClick={() => void forgetBrowsers()}>Forget</button> <button type="button" onClick={() => setForgetConfirm(false)}>Keep</button></p>

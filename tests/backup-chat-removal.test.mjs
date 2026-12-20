@@ -117,7 +117,7 @@ test("ticked, every backup that holds the chat is rewritten without it, and the 
     assert.equal(count(file, "SELECT count(*) FROM session_fts WHERE session_fts MATCH ?", MARKER), 0);
     assert.equal(count(file, "SELECT count(*) FROM session_fts WHERE session_fts MATCH 'weather'"), 1, "and the search index still finds the rest");
     assert.equal(count(file, "PRAGMA freelist_count"), 0, "compacted: no free page left to hold the deleted text");
-    assert.equal(statSync(file).mtimeMs, STAMP.getTime(), "Settings > Diagnostics still dates it to the day it was taken");
+    assert.equal(statSync(file).mtimeMs, STAMP.getTime(), "Settings > Backup & restore still dates it to the day it was taken");
   }
   assert.deepEqual(readFileSync(earliest), untouched, "a backup without the chat is only read");
   assert.equal(statSync(earliest).mtimeMs, STAMP.getTime());

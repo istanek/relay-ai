@@ -68,6 +68,8 @@ try {
   const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
   assert.equal((await saved).status(), 200);
+  // Save keeps the editor open for further changes. Done closes it before we re-check the persisted URL.
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
   await settings.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await card.locator(".sp-connection-heading").click();
