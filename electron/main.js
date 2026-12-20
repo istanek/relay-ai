@@ -149,13 +149,14 @@ let spectreSupervisor;
 // A splash can close or time out before the local server has created the real window.
 // That auxiliary window disappearing must not terminate a cold startup.
 let startupInProgress = true;
-// Set by every before-quit: the handler holds a quit back only for the cleanup and then asks for it again (within
-// 12 s in the Fixer; in Relay once every hook has ended well or one has failed). The quit that goes through closes
-// the windows that exist at that moment. One opened later is a window nobody asked to close, and the process stays
-// for it. So while the note is set, a start whose server answers only then makes no app window, and a server that
-// fails or a page whose load fails (at a start or after a Dock click) opens no window that reports it (startCutShort,
-// loadMainPage and the startup below). Once the app has started, a Dock click still makes its window. The note is
-// taken back in one place: the page of the app window refused to unload (createWindow).
+// Set by every before-quit: the handler first asks the app window to close (quitWaitsForWindow), then holds the quit
+// back for the cleanup and asks for it again (within 12 s in the Fixer; in Relay once every hook has ended well or
+// one has failed). The quit that goes through closes the windows that exist at that moment. One opened later is a
+// window nobody asked to close, and the process stays for it. So while the note is set, a start whose server answers
+// only then makes no app window, and a server that fails or a page whose load fails (at a start or after a Dock
+// click) opens no window that reports it (startCutShort, loadMainPage and the startup below). Once the app has
+// started, a Dock click still makes its window. The note is taken back in one place: the page of the app window
+// refused to unload (createWindow).
 let quitRequested = false;
 if (!app.requestSingleInstanceLock()) {
   reportPreviewStartup("blocked", { message: "Another Relay instance is already using this profile. The requested preview did not start. Close the installed Relay app and run the preview again. Closing Relay may stop its loaded local model; load it again in the preview." });
@@ -524,12 +525,12 @@ function createWindow(url, splash = null) {
     // Offscreen agent browser windows count as windows: without this, window-all-closed never fires.
     void globalThis.__sparkChatStopBrowser?.();
   });
-  // A page with unsaved text refuses to unload (app/CodeEditor.tsx, app/TaskEditor.tsx), and its window stays. When a
-  // quit was closing the windows, that quit is given up there. The app goes on, with the cleanup run or given up, the
-  // database handle closed and no cleanup at the next quit; a window asked for later is wanted again, and its failed
-  // load is reported instead of taken for one more start the quit cut short. The event comes for every unload the
-  // page refuses (its close button, a navigation), also while a quit is still held for its cleanup; before-quit notes
-  // that quit again before it closes anything.
+  // A page with unsaved text refuses to unload (app/CodeEditor.tsx, app/TaskEditor.tsx), and its window stays. A quit
+  // that had asked the window to close ends there (quitWaitsForWindow says what has been stopped by then: as a rule
+  // nothing); a window asked for later is wanted again, and its failed load is reported instead of taken for one
+  // more start the quit cut short. The event comes for every unload the page refuses (its close button, a
+  // navigation), also while a quit is still held for its cleanup; before-quit notes that quit again before it closes
+  // anything.
   window.webContents.on("will-prevent-unload", () => { quitRequested = false; });
 
   // macOS edit roles enable native Cmd+C/V/A and application controls.
@@ -743,15 +744,61 @@ void app.whenReady().then(async () => {
   });
 });
 
+let readyToQuit = false;
+let shutdownStarted = false;
+// The app window a quit has asked to close and is waiting for.
+let askedToClose = null;
+/**
+ * A quit asks the app window to close before anything is stopped, and waits for the answer. Returns true while the
+ * quit waits; the window's closing asks for the quit again, which then finds no window.
+ *
+ * The page may refuse (unsaved text). The quit ends there, nothing has been stopped, and the window comes to the
+ * front, since the page itself shows nothing. Until 20 December 2026 the cleanup ran first and the database was
+ * closed before any window was asked: the page refused, its window stayed, and requests that read the database
+ * (chats, tasks) answered 500 until the app was started again, while the next quit ran no cleanup (3.3.0, the real
+ * shell over its own server). One answer still comes after the cleanup: that of a window a Dock click opened while
+ * the cleanup ran. Its line in the log says afterCleanup; the hooks have run and later quits run none.
+ *
+ * A page that does not answer is closed by Chromium itself after about a second, and the quit goes on. With a
+ * debugger attached, as the desktop checks have, such a page holds the quit instead, as it did before, but with
+ * nothing stopped. Electron then usually says so after five seconds: the log gets a line, the window comes to the
+ * front, and the wait goes on, because the page may still answer. A page whose process is gone cannot answer, so
+ * its window is closed.
+ */
+function quitWaitsForWindow(event) {
+  const window = mainWindow;
+  if (!window || window.isDestroyed()) return false;
+  event.preventDefault();
+  if (askedToClose === window) return true;
+  askedToClose = window;
+  const page = window.webContents;
+  const answered = () => {
+    if (askedToClose === window) askedToClose = null;
+    window.removeListener("closed", closed);
+    window.removeListener("unresponsive", unanswered);
+    if (!window.isDestroyed()) { page.removeListener("will-prevent-unload", refused); page.removeListener("render-process-gone", gone); }
+  };
+  const toFront = () => { if (window.isMinimized()) window.restore(); window.show(); window.focus(); };
+  const when = () => shutdownStarted ? { afterCleanup: true } : {};
+  const closed = () => { answered(); app.quit(); };
+  const refused = () => { answered(); desktopLog("info", "app.quit_refused", when()); toFront(); };
+  const unanswered = () => { desktopLog("warn", "app.quit_unanswered", when()); toFront(); };
+  const gone = () => { if (!window.isDestroyed()) window.destroy(); };
+  window.once("closed", closed);
+  window.once("unresponsive", unanswered);
+  page.once("will-prevent-unload", refused);
+  page.once("render-process-gone", gone);
+  window.close();
+  return true;
+}
 /**
  * Fold the write-ahead log back in before the process goes away. The database
  * module is inside the server bundle, so it is reached the same way the routes
  * reach it - through the global the server parked it on.
  */
-let readyToQuit = false;
-let shutdownStarted = false;
 app.on("before-quit", (event) => {
   quitRequested = true;
+  if (quitWaitsForWindow(event)) return;
   spectreSupervisor?.stop(); spectreSupervisor = undefined;
   globalThis.__sparkSpectreObservation = undefined;
   if (portable) lockPortableSession();
