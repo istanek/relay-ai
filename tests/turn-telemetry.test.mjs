@@ -91,6 +91,12 @@ test("the clock measures from dispatch: first token, first answer and stream end
   const thinkingOnly = newTurnTelemetry(time.now);
   markDispatch(thinkingOnly); time.advance(10); markToken(thinkingOnly, "reasoning"); time.advance(90); markEnd(thinkingOnly);
   assert.equal(thinkingOnly.ttftMs, 10); assert.equal(thinkingOnly.firstContentMs, null, "A reasoning-only round never started its answer.");
+  // A request that began to think and was asked again (lib/models/provider.ts streamCompatible): the first deltas are
+  // those of the attempt that answered.
+  const again = newTurnTelemetry(time.now);
+  markDispatch(again); time.advance(40); markToken(again, "reasoning"); time.advance(60); markToken(again, "content");
+  time.advance(100); markDispatch(again); time.advance(7); markHeaders(again); time.advance(13); markToken(again, "content"); time.advance(30); markEnd(again);
+  assert.deepEqual([again.attempts, again.headersMs, again.ttftMs, again.firstContentMs, again.streamMs], [2, 7, 20, 20, 50]);
   const never = newTurnTelemetry(time.now); markToken(never, "content"); markEnd(never);
   assert.deepEqual([never.attempts, never.streamMs, never.ttftMs], [0, null, null], "A request that was never dispatched has no timings.");
   assert.deepEqual(Object.keys(t).sort(), ["attempts", "build", "cacheWriteTokens", "cachedTokens", "decodeMs", "draftAccepted", "draftTokens", "firstContentMs", "headersMs", "loadMs", "outputTokens",

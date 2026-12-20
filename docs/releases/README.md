@@ -31,8 +31,10 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   that way. Until now only a title, a summary or a lesson found such a server out (3.3.0), and a run that had
   asked for none of them never learned it. The same server as an Ollama-type connection was not affected: there
   the recovery lowers the effort, which that server honours. A server that honours the switch is asked as before.
-  Tried with simulated servers that answer as that server was measured, not against the server itself; the first
-  request of a run still thinks as long as the connection's Reasoning choice lets it.
+  Asking again costs one more of the task's requests, so it is not done with the last one a run can spend: that
+  response is then read to its end, and the model is remembered for the next request. Tried with simulated
+  servers that answer as that server was measured, not against the server itself; the first request of a run
+  still thinks as long as the connection's Reasoning choice lets it.
 
 ## Published releases
 

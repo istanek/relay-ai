@@ -14,7 +14,7 @@ import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "../team
 import { noteSentRequest } from "./sentRequest";
 import { runActivity } from "../agent/runActivity";
 import { isPortableFixer, portableEndpoint } from "../integrations/portableFixer";
-import { isTaskBudgetError } from "../team/taskCoordinator";
+import { isTaskBudgetError, usableRequests } from "../team/taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
@@ -352,6 +352,14 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
  * a run that asks for neither first never learned it. Once the thinking of such a request passes OFF_IGNORED_TOKENS
  * with nothing said or called, the request is ended, the model is remembered, and the request is asked once more,
  * now with the lowest effort beside the switch. The first words of that thought were passed on and stay on the turn.
+ *
+ * Asking again is one more request of the task's allowance. It is done only while the task has more than the one
+ * request its closing turn needs: asked again with the last one, the run would end with nothing where this response,
+ * read to its end, may still answer. The model is remembered either way. The request asked again runs under the
+ * watch of the one that was ended, which has seen output: it gets the usual limit of silence, not the longer one a
+ * request's first byte or a long prompt gets (lib/models/modelStreamWatchdog.ts). Should the server refuse the request
+ * with the effort for a reason no fallback knows, the model is taken as one that rejects an effort, so its later
+ * requests go out with the switch alone and are read to their end, as before this watch.
  */
 async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
   // A router that put the model to sleep loads it on this request; say so while the first byte is awaited.
@@ -368,8 +376,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   const partials = new Map<number, ToolCall>();
   const thinkingLimit = thinkingLimitFor(cfg);
   // Read after the request went out: a rejection may have taught it the shape this model takes.
-  const watchOff = offAlone(cfg);
-  let offIgnored = false;
+  let watchOff = offAlone(cfg), offIgnored = false;
   for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal,
     error => log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) }))) {
     options.signal?.throwIfAborted();
@@ -405,8 +412,12 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
       // ends here, as above.
       const silent = !result.content && !partials.size && !delta.tool_calls?.length;
       if (watchOff && silent && result.reasoning.trim().length >= OFF_IGNORED_TOKENS * THINKING_CHARS_PER_TOKEN) {
-        offIgnored = true;
-        break;
+        offIgnored = usableRequests(taskUsageRunId()) > 1;
+        watchOff = false;
+        offNeedsEffort.add(effortKey(cfg));
+        log("info", "provider.off_ignored", { endpoint: cfg.endpoint.id, model: cfg.model, streamed: true, askedAgain: offIgnored,
+          thinkingChars: result.reasoning.length });
+        if (offIgnored) break;
       }
     }
     for (const fragment of delta.tool_calls ?? []) {
@@ -425,10 +436,15 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   }
   options.signal?.throwIfAborted();
   if (offIgnored) {
-    offNeedsEffort.add(effortKey(cfg));
-    log("info", "provider.off_ignored", { endpoint: cfg.endpoint.id, model: cfg.model, streamed: true, thinkingChars: result.reasoning.length });
     // Asked once: the model is remembered now, so the request that follows is not watched.
-    return streamCompatible(messages, cfg, options, telemetry);
+    try { return await streamCompatible(messages, cfg, options, telemetry); }
+    catch (error) {
+      if (error instanceof ModelEndpointError && / returned 4\d\d\. /.test(error.message)) {
+        offNeedsEffort.delete(effortKey(cfg)); effortRejected.add(effortKey(cfg));
+        log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "offWithEffortRefused" });
+      }
+      throw error;
+    }
   }
   for (const [index, call] of partials) options.onToolArguments?.(index, call.function.name, call.function.arguments, true);
   if (!result.finishReason) throw new InterruptedModelStreamError(result);
