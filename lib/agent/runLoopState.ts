@@ -76,6 +76,22 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
     ...(ledger.speed ? { speed: speedStats(ledger.speed) } : {}) };
 }
 
+/**
+ * When the wait for Jev's review of a final answer ends: three seconds before the run's time limit, which is what the
+ * review's record and the completion decision after it need. undefined for a run without a limit.
+ *
+ * The answer is written by then, and the run's clock stops only when the loop returns (lib/agent/execution.ts). A
+ * review that was still waited for at the limit was stopped by it: the run ended budget_exhausted with its answer
+ * written, its review row "stopped" and no learning. With TypeSafe that took a review asked in the run's last 30 s;
+ * a decision model on this computer may be waited for 90 s and TypeSafe 30 s after it (lib/review/jevLocalLimit.ts),
+ * while a run keeps at most 60 s for its end. A review that is not there by this time is "unavailable" and the run
+ * completes.
+ */
+export function reviewDeadline(ctx: Pick<RunContext, "remainingMs">): number | undefined {
+  const remaining = ctx.remainingMs?.();
+  return remaining !== undefined && Number.isFinite(remaining) ? Date.now() + Math.max(0, remaining - 3000) : undefined;
+}
+
 /** When a tool's wait for another chat's workspace gives up (lib/tools/toolOperations.ts): the run keeps its closing reserve. */
 export function waitDeadline(ctx: Pick<RunContext, "remainingMs" | "summaryReserveMs">): number | undefined {
   const remaining = ctx.remainingMs?.();

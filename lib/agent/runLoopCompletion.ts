@@ -26,8 +26,8 @@ import { markGuardMoment, type ModelCall } from "../models/sentRequest";
 import { usableRequests } from "../team/taskCoordinator";
 import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
-import { closeRun, endRun, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger,
-  type Speaker } from "./runLoopState";
+import { closeRun, endRun, reviewDeadline, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters,
+  type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
  * The app side of completion: what happens when the model answers without tool calls.
@@ -371,7 +371,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
     try {
       const reviewStarted = performance.now();
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal,
-        previous ? { previousCandidate: previous.candidate, previousCandidateId: previous.candidateId } : undefined);
+        previous ? { previousCandidate: previous.candidate, previousCandidateId: previous.candidateId } : undefined, reviewDeadline(ctx));
       ctx.signal?.throwIfAborted();
       if (getRun(ctx.runId)?.cancel_requested) throw new DOMException("The run was stopped during review.", "AbortError");
       addTime(ledger.speed, "reviewMs", reviewStarted);

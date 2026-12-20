@@ -12,6 +12,7 @@ import { reviewSummary } from "../lib/review/reviewPresentation.ts";
 import { inspectExternalContent } from "../lib/review/jevAssistance.ts";
 import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLargestQuestion, localJevLimit, localJevTokens, localReadingSpeed, noteLocalReading }
   from "../lib/review/jevLocalLimit.ts";
+import { reviewDeadline } from "../lib/agent/runLoopState.ts";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const LOCAL = "http://127.0.0.1:8091/v1", TYPESAFE = "https://typesafe.example/v1", KEY = "typesafe-key-of-the-fixture";
@@ -232,4 +233,33 @@ test("a request's largest question is its state and that one question: what has 
   assert.ok(largest > 10_900 && largest < 11_100, `${largest}: 32 kB of state and 3 kB of question at 3.2 bytes a token`);
   assert.ok(largest < localJevTokens(request), "less than the whole request, which reads the state once for each question");
   assert.equal(localJevLargestQuestion({ state: { a: 1 }, questions: {} }), 0);
+});
+
+// ---- A review inside its run's time (reviewDeadline in lib/agent/runLoopState.ts) ----
+
+test("a review is waited for no longer than its run has: it is unavailable in time, and nobody is asked with no time left", async () => {
+  const { temp, sent } = setup();
+  const { conv, entry } = buildReviewScenario({ db, beginRun }, { id: "until", request: "Say hello.", tools: [], answer: "Hello." }, temp.path);
+  cleanups.push(() => { db.finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const started = Date.now();
+  // The decision model reads and reads, and the run has 300 ms: the wait ends with the run's time, not after 30 s.
+  const late = await reviewAnswer(conv.id, entry.run.id, "Hello.", undefined, undefined, Date.now() + 300);
+  assert.equal(late.status, "unavailable");
+  assert.match(late.detail, /^Jev's service on this computer timed out after 0\.\d+ seconds \(1 attempt\)/);
+  assert.ok(Date.now() - started < 1500, `${Date.now() - started} ms`);
+  assert.deepEqual(sent.map(request => request.to), ["local"], "TypeSafe was not asked either: there was no time left for its answer");
+  // With no time at all nothing is sent, to either.
+  sent.length = 0;
+  const none = await reviewAnswer(conv.id, entry.run.id, "Hello again.", undefined, undefined, Date.now() - 1);
+  assert.equal(none.status, "unavailable");
+  assert.equal(none.detail, "Jev's service on this computer was not asked: the run had no time left for its answer.");
+  assert.deepEqual(sent, []);
+});
+
+test("the review's time ends three seconds before the run's, and a run without a limit names none", () => {
+  const now = Date.now(), at = remaining => reviewDeadline({ remainingMs: () => remaining });
+  assert.ok(Math.abs(at(20_000) - (now + 17_000)) < 200);
+  assert.ok(Math.abs(at(1000) - now) < 200, "a run in its last three seconds has no time for a review");
+  assert.equal(at(Infinity), undefined);
+  assert.equal(reviewDeadline({}), undefined);
 });

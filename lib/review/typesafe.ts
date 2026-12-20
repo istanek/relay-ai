@@ -175,6 +175,8 @@ async function askTypeSafe(request: Record<string, unknown>, options: AskOptions
   const settings = managed ? { ...saved, jevLocalUrl: await managedJevAddress(Math.max(0, left(options.timeoutMs)), options.signal) } : saved;
   const local = settings.jevService === "local", started = performance.now();
   try {
+    // A caller whose time is over gets no request that would be given up as it is sent.
+    if (left(1) < 1) throw new Error(`${local ? LOCAL_JEV : TYPESAFE_ASKED} was not asked: the run had no time left for its answer.`);
     const room = managed && settings.jevLocalUrl ? managedJevContext() : null, largest = room ? localJevLargestQuestion(request) : 0;
     if (room && largest > room) {
       const tokens = (count: number) => count.toLocaleString("en-US");
@@ -522,7 +524,13 @@ export async function judgeSpecialist(input: {
 }
 
 export type ReviewRecoveryContext = { previousCandidate: string; previousCandidateId: string };
-export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal, recovery?: ReviewRecoveryContext): Promise<SemanticReview> {
+/**
+ * `until`: when the run that asks has to have its review, as a time of day in milliseconds (reviewDeadline in
+ * lib/agent/runLoopState.ts). A review that is not there by then is unavailable, and its run completes: a decision
+ * model on this computer may be waited for 90 s and TypeSafe 30 s after it, which is more than a run keeps for its end.
+ */
+export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal, recovery?: ReviewRecoveryContext,
+  until?: number): Promise<SemanticReview> {
   signal?.throwIfAborted();
   const started = Date.now();
   const service = jevService(harnessSettings(), managedJevAvailable());
@@ -702,7 +710,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   let result: SemanticReview;
   try {
     const data = await askTypeSafe(request, { model: service.label, purpose: "semantic_review", rejectedEvent: "review.rejected", timeoutMs: 30000,
-      localCeilingMs: LOCAL_REVIEW_CEILING_MS, attempts: 3, signal, runId, redactText });
+      localCeilingMs: LOCAL_REVIEW_CEILING_MS, until, attempts: 3, signal, runId, redactText });
     const answers: Record<string, ReviewAnswer> = {}, probabilities: Record<string, number> = {};
     const evidenceGap = blockingGaps(gaps, Object.keys(questions)).some(gap => EVIDENCE_GAPS.has(gap));
     for (const [id, definition] of Object.entries(questions)) {
