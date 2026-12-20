@@ -282,7 +282,10 @@ model behind a local llama-server's `/v1/systemone`, with TypeSafe answering whe
 That server is the user's own, at an address they give, or one the app runs itself for a decision model among the
 local files (`lib/review/jevLocalServer.ts`, a process apart from the chat model's server; the modules that ask Jev
 reach it through `lib/review/jevManaged.ts`, which imports nothing). TypeSafe is waited for a fixed time; a decision
-model on this computer is waited for by the size of the question (`lib/review/jevLocalLimit.ts`).
+model on this computer is waited for by the size of the question (`lib/review/jevLocalLimit.ts`). The app's own
+server is started by the GPU's memory: beside the chat model whenever both have room, and not at all where the free
+memory `nvidia-smi` reports is less than the model needs at least. After a start that failed, questions begin no new
+one for five minutes.
 
 [HARNESS.md](HARNESS.md) describes the harness end to end: the contract and its check ledger, every check kind,
 the roles, the run loop and its recoveries, completion, verification, the coding review gate and Jev. The design

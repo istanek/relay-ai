@@ -33,6 +33,16 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   one after another. A review that ran out of time now says who did not answer: "Jev's service on this computer
   timed out", where it said "TypeSafe review timed out" of both. Tried with stand-ins for both models; not yet with
   a real decision model beside a real chat model.
+- **The decision model is started by the GPU's memory, and a start that failed says why.** The decision model runs
+  in a server of its own beside the chat model whenever the GPU has room for both. With the llama.cpp that Relay
+  installed for an NVIDIA GPU, Relay now asks how much GPU memory is free before each start. When that is less than
+  the model's file and about 1 GB beside it, nothing is started and the model's row says how much is missing: in
+  3.3.0 such a start was tried, and one beside a 95B chat model failed after more than two minutes in which the app
+  stopped responding. The figure is a minimum, not a measurement, so a start can still run out of memory; it then
+  says **The GPU ran out of memory**, where it showed the place in llama.cpp's source at which the driver gave up.
+  After a start that failed, a question no longer starts the model again at once: for five minutes it goes to
+  TypeSafe, or gets no answer without its key, and **Run** starts the model at any time. Tried with a simulated
+  engine and a simulated `nvidia-smi`; not yet with a real decision model on a GPU that is short of memory.
 - **For developers: the desktop check `ui-portable-lifecycle` ends an app it could not close, once.** After a failed
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
