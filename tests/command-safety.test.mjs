@@ -47,6 +47,36 @@ test("recursive deletion is flagged only when the whole command reaches outside 
   for (const command of ["rm -rf build", "Remove-Item .\\out -Recurse", "rd /s /q .next", "rm -r ./cache/*", "cd dist && rm -rf *"]) assert.equal(destructiveCommand(command), null, command);
 });
 
+// Found while measuring a Terminal-Bench finding on absolute paths (2026-12-20): a step up was seen only at the start of a
+// word and only before a separator, a space or the end. `rm -rf x/../../etc`, `rm -rf ./..`, `rm -rf ".."` and
+// `rm -rf ..;echo done` ran in Auto mode without a card. Owner's decision of that day: asked "Mám zavřít i starší
+// mezeru s „..“ uprostřed relativní cesty v commandSafety?", the owner answered "Ano, zavřít".
+test("a step up counts as a whole segment of a path, wherever the segment stands", () => {
+  const steps = [
+    // As before: at the start of a word.
+    "rm -rf ../sibling", "rm -rf ..", "cd .. && rm -rf x",
+    // In the middle or at the end of a path, with either separator.
+    "rm -rf x/../../etc", "rm -rf build/../../sibling", "rm -rf ./..", "rm -rf ./../x", "rm -rf dist/..", "rm -rf a/../b", "rm -rf x/..\\..\\y",
+    "Remove-Item -Recurse .\\a\\..\\..\\x", "rd /s /q a\\..\\..\\b", "cd build/../.. && rm -rf x", "Remove-Item -Recurse \"$dir\\..\\x\"",
+    // Before a quote, a statement separator, a closing bracket or a comma.
+    "rm -rf \"..\"", "rm -rf '..'", "rm -rf \"x/..\"", "rm -rf ..;echo done", "rm -rf x/..; echo done", "(cd x && rm -rf ..)", "Remove-Item -Recurse build,..\\other",
+    // The other members of the two classes: after `=`, before a closing brace, `&`, `|` and a backtick.
+    "d=..; rm -rf $d/x", "rm -rf {x,..}", "cd ..&&rm -rf x", "echo ..|xargs rm -rf", "rm -rf `echo ..`",
+    // In another statement than the deletion, with `;` after the step: it ran before, and written with `&&` it asked.
+    "rm -rf build; mkdir build; cd build; cmake ..; make", "cd web; Remove-Item -Recurse -Force node_modules; npm install; cd ..; npm test",
+  ];
+  for (const command of steps) for (const workspace of ["", "/app", "C:\\work\\proj"]) {
+    assert.equal(destructiveCommand(command, workspace)?.kind, "deletion-outside-workspace", `${command} in ${workspace || "no working folder"}`);
+  }
+  // Two dots that are no step up: an ellipsis, a range, a name that starts or ends with dots, a spread.
+  for (const command of ["rm -rf build; echo Cleaning...", "rm -rf build; echo \"...\"", "1..40 | ForEach-Object { Remove-Item -Recurse \"d$_\" }",
+    "git log main..feature; rm -rf dist", "git diff HEAD~3..HEAD > p.diff; rm -rf dist", "rm -rf dist ..build", "rm -rf a..b", "rm -rf .../x", "rm -rf x/..hidden",
+    "rm -rf x/...", "rm -rf build; node -e \"console.log([...'ab'])\"", "rm -rf build; node -e \"f(...args)\""]) {
+    assert.equal(destructiveCommand(command), null, command);
+    assert.equal(destructiveCommand(command, "/app"), null, command);
+  }
+});
+
 test("OS scheduled tasks and services require individual approval without blocking queries or ordinary servers", () => {
   for (const command of [
     "Register-ScheduledTask -TaskName stavspis-dev-server -Action $action -Force; Start-ScheduledTask -TaskName stavspis-dev-server",

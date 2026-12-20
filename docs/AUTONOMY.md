@@ -314,7 +314,11 @@ tool lists.
   shutting down or restarting the computer, changing disks or the registry, Git commands that discard history or
   uncommitted work, recursive deletion outside the working folder, reaching for the app's saved keys, and encoded
   or decoded-then-run commands. The card names the matched text and the reason. In-workspace cleanup such as
-  removing `node_modules` runs unattended.
+  removing `node_modules` runs unattended. A step up (`..`) counts as a whole segment of a path wherever the segment stands (`STEP_UP` in
+  `lib/security/commandSafety.ts`; the owner's decision of 2026-12-20): `rm -rf x/../../etc`, `rm -rf ./..` and
+  `rm -rf ".."` ask, where until then a step counted only at the very start of a word and only before a path
+  separator, a space or the end. Two dots after a colon (`C:..\x`, `-Path:..\x`), after an opening brace, glued to a word
+  (`cd..`) or followed by `$` or `*` are not read as a step.
 - **Changes to operating-system scheduled tasks and services** (`hostPersistenceRisk`), which would keep running
   after the run ends.
 - These command checks cover `run_command`, a `verify_command` attached to a file write, the command checks

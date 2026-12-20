@@ -115,6 +115,18 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   runs, all with Jev off. The step is no longer shown when Jev or its checks before the work are switched off.
   With Jev on it is shown as before, also where the reviewer is not asked (a chat with content from a connected
   account, for one), and reads "did not answer" there. It never changed a run, and does not now.
+- **In Auto mode, a recursive deletion that steps up out of the working folder asks also when the step stands in
+  the middle or at the end of a path.** A command that deletes a folder with everything in it asks first when it
+  reaches outside the working folder. A step up (`..`) was seen only at the very start of a word and only before
+  a path separator, a space or the end: `rm -rf ../other` asked, and `rm -rf x/../../etc`, `rm -rf ./..`,
+  `rm -rf ".."` and `rm -rf ..;echo done` ran without a card. They ask now (the owner's decision of
+  2026-12-20). Two dots that are no step, as in `1..40`, `main..feature` or an ellipsis, change nothing. More
+  asks than has to: a path that steps up and comes back (`a/../b`), since the command's text does not say where
+  `a` leads, and a command that deletes inside the folder and steps up in another statement with `;` after the
+  step, as in `rm -rf build; mkdir build; cd build; cmake ..; make` (written with `&&` it asked before). Still
+  not seen: two dots after a colon (`C:..\x`, `-Path:..\x`), after an opening brace, glued to a word (`cd..`) or
+  followed by `$` or `*`. Compared on generated commands: nothing that asked before runs without asking now.
+  Tried with tests, not in the running app.
 
 ## Published releases
 

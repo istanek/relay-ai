@@ -28,14 +28,32 @@ const STATEMENT = /(?:;|&&|\|\||\r?\n)\s*/;
 const AT = String.raw`(?:^|[|(&]\s*)(?:sudo\s+(?:-\S+\s+)*)?`;
 // Redirection operands such as `> /dev/null` or `2>$null` are not deletion targets.
 const REDIRECTION = /\d?[<>]{1,2}\s*\S+/g;
-// Absolute, UNC, MSYS-drive, home, environment or parent-relative targets. Windows
+// Absolute, UNC, MSYS-drive, home or environment targets, and a step up (STEP_UP). Windows
 // single-letter switches such as /s /q /f are not paths; /c/Users is.
 // In parts: where a target may start, and what it looks like.
 const OUTSIDE_START = String.raw`(?:^|[\s"'=(])`;
 const OUTSIDE_PLACES = String.raw`%(?:userprofile|appdata|localappdata|programdata|programfiles(?:\(x86\))?|systemroot|windir|homepath|homedrive|temp|tmp)%`;
 const OUTSIDE_ROOTS = String.raw`[a-z]:[\\/]|\\\\[^\s]|\/(?![a-z]\b(?![\\/]))[^\s"']*|~(?:[\\/]|$|\s|[;&|)])|\$env:|\$\{?home\}?\b`;
-const OUTSIDE_TARGET = String.raw`(?:${OUTSIDE_ROOTS}|${OUTSIDE_PLACES}|\.\.(?:[\\/]|$|\s))`;
-const OUTSIDE_WORKSPACE = new RegExp(OUTSIDE_START + OUTSIDE_TARGET, "i");
+const OUTSIDE_TARGET = String.raw`(?:${OUTSIDE_ROOTS}|${OUTSIDE_PLACES})`;
+// A step up (`..`) as a whole segment of a path. Owner's decision of 2026-12-20 under rule 3 of AGENTS.md, a
+// tightening: asked "Mám zavřít i starší mezeru s „..“ uprostřed relativní cesty v commandSafety?", the owner
+// answered "Ano, zavřít". Until then a step up counted only at the very start of a word and only before a separator,
+// a space or the end, so `rm -rf x/../../etc`, `rm -rf ./..`, `rm -rf ".."` and `rm -rf ..;echo done` ran in Auto
+// mode without a card.
+//
+// Read as a step: two dots after the start, a space, a quote, `=`, a path separator, a bracket or a separator of
+// statements or of a list, and before the end, a space, a quote, a path separator, a closing bracket or such a
+// separator. Not read, and running as before: two dots after a colon (`C:..\x`, `-Path:..\x`), after an opening
+// brace (`{..,x}`), glued to a word (`cd..`), or with `$` or `*` after them (`..$X/y`, `..*/y`). Two dots inside
+// a name, an ellipsis, a range (`1..40`, `main..feature`) and a spread are no step up.
+//
+// What asks now without leaving the folder: a path that steps up and comes back (`a/../b`: the text cannot tell
+// where `a` leads); a step up in another statement of a command that deletes recursively, where `;` follows the step
+// (`rm -rf build; mkdir build; cd build; cmake ..; make`; written with `&&` it asked before); and two dots between
+// quotes or separators in other text of such a command (`'a'..'z'`, `sed 's/../x/'`). Where a later statement
+// trips another rule, the card now names the deletion, which comes first (`rm -rf x/..; pkill node`).
+const STEP_UP = String.raw`(?:^|[\\/\s"'=(;|&,<>)])\.\.(?=$|[\\/\s"'\x60;|&)<>,}\]])`;
+const OUTSIDE_WORKSPACE = new RegExp(String.raw`${OUTSIDE_START}${OUTSIDE_TARGET}|${STEP_UP}`, "i");
 const rule = (source: string) => new RegExp(source, "i");
 const HOST_REASON = "Changes operating-system scheduled tasks or services outside this run's process ownership. They can keep running after Stop, handoff or app exit, so this needs individual approval even in Auto mode. For a temporary dev server, use run_command with background:true and the actual server command; run browser checks in the same worker, then stop that exact command with background:true, stop:true. Do not register an OS task/service to keep a server alive.";
 // This is an approval heuristic, not containment: arbitrary programs can call OS APIs or assemble commands at runtime.
