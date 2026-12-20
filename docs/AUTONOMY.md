@@ -79,7 +79,8 @@ own model and personality (`lib/agent/runLoopHandoff.ts`).
   confirms; the run's own start-of-run snapshot of the team does not decide. A run can write those settings itself
   (`update_bot`, `create_bot`), and in Auto mode without a card, so it can add a teammate and ask for a handoff to it
   in the same run. The handoff card still stands and nothing allows more than before, but the card does not say that
-  the recipient joined the team during this run. `delegate_tasks` and `schedule_task` still check the run's snapshot.
+  the recipient joined the team during this run; the owner decided on 2026-12-20 that the card is enough.
+  `delegate_tasks` and `schedule_task` still check the run's snapshot.
 - It must be the only tool call of its round, and a run may hand off at most four times.
 - An approved handoff makes the recipient the task's owner and moves the chat to it (`recordTaskHandoff`).
 - A worker cannot hand off. Nor can the coordinator of a coding task, or a bot that is working on the user's shared
