@@ -11,9 +11,11 @@ import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/tools/toolOperations.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { readWorkspaceFile } from "../lib/tools/workspace.ts";
+import { disconnectMcp } from "../lib/integrations/mcpServers.ts";
 
 const cleanups = [];
-afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); closeDb(); });
+// A test that started a stdio MCP server and failed before its last call would leave the server running, and the file waiting for it.
+afterEach(async () => { await disconnectMcp(); for (const cleanup of cleanups.splice(0).reverse()) cleanup(); closeDb(); });
 function setup() {
   useProvider("http://127.0.0.1:1/v1");
   const workspace = tempWorkspace(); cleanups.push(workspace.cleanup);
