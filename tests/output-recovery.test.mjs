@@ -112,6 +112,39 @@ test("the latest visual tool group fits with old history compacted and output sp
   assert.equal(harnessSettings().maxOutputTokens, 16384);
 });
 
+// Terminal-Bench, 2026-12-20: GLM-5.3-Flash behind vLLM on the owner's server. Measured there (the brief's table): the
+// switch alone and reasoning_effort "none" are ignored, and "low" gives no thinking tokens. Three runs spent a whole
+// response on reasoning, the one recovery switched thinking off, the server thought another whole response, and the run
+// ended budget_exhausted after two requests and no tool call. This server answers as that one was measured.
+const thinksUnlessLow = (body, response) => body.reasoning_effort === "low"
+  ? reply(response, { content: "The function is written." }) : reply(response, { thinking: "Considering the task at length. ".repeat(30), finish: "length" });
+const thinkingSent = body => [body.chat_template_kwargs?.enable_thinking, body.think, body.reasoning_effort];
+
+test("on an OpenAI-compatible connection the recovery reaches a server that goes on thinking with the switch off", async () => {
+  const { root, provider } = await setup(thinksUnlessLow);
+  const conversation = createConversation("Recovery on a server that ignores the switch");
+  addMessage(conversation.id, "user", "Write a Python function that checks whether a number is prime.");
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "glm-5.3-flash", workspace: root });
+  // The first request thinks as the connection is set (Auto); the recovery switches thinking off; the server thinks all
+  // the same, so that request is ended at its first thought and asked once more with the lowest effort beside the switch.
+  assert.deepEqual(provider.requests.map(thinkingSent), [[true, true, undefined], [false, false, undefined], [false, false, "low"]]);
+  assert.equal(outcome.status, "completed", outcome.reason);
+  assert.equal(listMessages(conversation.id).filter(message => message.name === "recover_output").length, 1, "one recovery, as before");
+  assert.equal(listMessages(conversation.id).at(-1).content, "The function is written.");
+});
+
+test("on an Ollama-type connection the recovery lowers the effort, which that server honours", async () => {
+  // The owner's app has the same server as an "ollama" connection with the address ending in /v1 and no Ollama behind
+  // it: /api/show answers 404 (the fake provider's metadata), so the levels are the built-in ones of glm-5.3-flash.
+  const { root, provider } = await setup(thinksUnlessLow);
+  process.env.LLM_TEST_TYPE = "ollama";
+  const conversation = createConversation("Recovery on an Ollama-type connection");
+  addMessage(conversation.id, "user", "Write a Python function that checks whether a number is prime.");
+  const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "glm-5.3-flash", workspace: root });
+  assert.deepEqual(provider.requests.map(thinkingSent), [[undefined, undefined, "high"], [undefined, undefined, "low"]]);
+  assert.equal(outcome.status, "completed", outcome.reason);
+});
+
 test("local llama.cpp recovery disables thinking and finishes a single HTML file through complete small edits", async () => {
   const skeleton = '<!doctype html>\n<title>Counter</title>\n<style>/* styles */</style>\n<button id="counter">0</button>\n<script>/* behavior */</script>\n';
   const css = 'button { padding: 1rem; color: navy; }';

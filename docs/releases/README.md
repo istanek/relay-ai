@@ -22,6 +22,17 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
   indentation, so a line that is commented out or moved into a nested block fails it.
+- **A run recovers from a response spent on thinking also on a server that ignores the thinking switch.** When a
+  response goes wholly on thinking, the run asks once more with thinking switched off. On an OpenAI-compatible
+  connection to GLM-5.3-Flash behind vLLM the switch is ignored: in Terminal-Bench on 2026-12-20 three runs thought
+  through a second whole response and ended as "Limit reached", two of them without one tool call. A run's own
+  request with thinking off is now watched: when the server thinks all the same, the request is ended at its first
+  thought and asked once more with the lowest effort beside the switch, and later requests to that model go out
+  that way. Until now only a title, a summary or a lesson found such a server out (3.3.0), and a run that had
+  asked for none of them never learned it. The same server as an Ollama-type connection was not affected: there
+  the recovery lowers the effort, which that server honours. A server that honours the switch is asked as before.
+  Tried with simulated servers that answer as that server was measured, not against the server itself; the first
+  request of a run still thinks as long as the connection's Reasoning choice lets it.
 
 ## Published releases
 

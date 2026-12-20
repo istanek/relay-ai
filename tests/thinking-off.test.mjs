@@ -99,6 +99,96 @@ test('a model that thinks with the switch off is asked with the lowest effort fr
   assert.deepEqual(server.requests.slice(-2).map(body => [body.model, ...sent(body)]), [['glm-large', false, undefined], ['glm-large', false, 'low']]);
 });
 
+/**
+ * A server that streams and goes on thinking with the switch off unless the effort is "low", to the response limit and
+ * with nothing said, as the brief of 2026-12-20 measured the owner's vLLM. `pieces` of thought go out one by one, so
+ * `left()` says whether the app ended a response before the server had sent all of it. `rejectsEffort`: it answers
+ * 400 to any effort, as a template that names none.
+ */
+async function streamingThinker({ pieces = 60, rejectsEffort = false, answer = { content: 'ok' } } = {}) {
+  const leftEarly = [];
+  const server = await fakeProvider(async (body, response) => {
+    if (rejectsEffort && body.reasoning_effort !== undefined) {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      return response.end(JSON.stringify({ error: { message: 'reasoning_effort is not supported by this model' } }));
+    }
+    if (body.reasoning_effort === 'low' || body.chat_template_kwargs?.enable_thinking !== false) {
+      if (body.stream) return reply(response, answer);
+      return response.end(JSON.stringify({ choices: [{ message: { content: answer.content }, finish_reason: 'stop' }], usage: { prompt_tokens: 9, completion_tokens: 2 } }));
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    let closed = false, sent = 0;
+    response.on('close', () => { closed = true; });
+    for (; sent < pieces && !closed; sent++) {
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'Weighing it. ' } }] })}\n\n`);
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    leftEarly.push(sent < pieces);
+    if (!closed) response.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }], usage: { prompt_tokens: 9, completion_tokens: body.max_tokens } })}\n\ndata: [DONE]`);
+  });
+  cleanup.push(() => server.close());
+  const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
+  process.env.SPARK_LOG_DIR = join(temp.path, 'logs');
+  delete process.env.SPARK_LOG_LEVEL;
+  const events = name => { try { return readFileSync(join(temp.path, 'logs', 'spark-chat.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(row => row.event === name); } catch { return []; } };
+  // The server notices a closed connection at its next piece, which may be after the app has its second answer.
+  const left = async () => { for (let i = 0; i < 400 && !leftEarly.length; i++) await new Promise(resolve => setTimeout(resolve, 5)); return leftEarly; };
+  return { server, events, left, endpoint: { id: 'vllm', label: 'vLLM', baseUrl: server.url, type: 'openai', apiKey: 'not-needed' } };
+}
+const stream = (turn, thoughts = []) => streamTurn([{ role: 'user', content: 'Hi.' }], turn, { onDelta() {}, onThinking: text => thoughts.push(text), useTools: false });
+
+// Terminal-Bench, 2026-12-20 (GLM-5.3-Flash behind vLLM as an "openai" connection): the output-limit recovery switched
+// thinking off, the server thought another 16,380 tokens, and the run ended budget_exhausted. Nothing but a title or a
+// lesson (completeText above) had ever found out that this server ignores the switch, and that run had asked for neither.
+test('a streamed request with the switch off to a model that thinks anyway is ended at its first thought and asked once more with the lowest effort', async () => {
+  const { server, events, left, endpoint } = await streamingThinker();
+  const turn = { endpoint, model: 'glm', maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
+  const thoughts = [], result = await stream(turn, thoughts);
+  assert.equal(result.content, 'ok'); assert.equal(result.finishReason, 'stop');
+  assert.deepEqual(server.requests.map(sent), [[false, undefined], [false, 'low']], 'the switch stays off; the lowest effort goes with it');
+  assert.deepEqual(await left(), [true], 'the first response was left while the server was still thinking');
+  assert.equal(result.reasoning, '', 'the answer is the second request\'s own');
+  assert.ok(thoughts.join('').length < 200, 'only the first words of thought were passed on');
+  assert.deepEqual(events('provider.off_ignored').map(row => [row.model, row.streamed]), [['glm', true]]);
+  assert.equal(result.telemetry.attempts, 2);
+  // The model is remembered: its next streamed request and its next title go out in that shape at once.
+  assert.equal((await stream(turn)).content, 'ok');
+  assert.equal(await completeText(endpoint, 'glm', 'Name the chat.', 'A chat about tea.'), 'ok');
+  assert.deepEqual(server.requests.slice(2).map(sent), [[false, 'low'], [false, 'low']]);
+  assert.equal(events('provider.off_ignored').length, 1, 'said once for a model');
+  // Another model on that server is found out by itself, and a request that thinks is not watched.
+  assert.equal((await stream({ ...turn, model: 'glm-large' })).content, 'ok');
+  assert.deepEqual(server.requests.slice(-2).map(body => [body.model, ...sent(body)]), [['glm-large', false, undefined], ['glm-large', false, 'low']]);
+  assert.equal((await stream({ ...turn, enableThinking: true, reasoningChoice: 'on' })).content, 'ok');
+  assert.deepEqual(sent(server.requests.at(-1)), [true, undefined]);
+});
+
+test('a streamed answer with the switch off that does not think, thinks a few words or thinks after it began to answer is read to its end', async () => {
+  for (const answer of [{ content: 'ok' }, { content: 'ok', thinking: 'A short note. ' }, { content: 'ok', thinking: 'Thinking once the answer has begun. '.repeat(20) },
+    { calls: [{ name: 'list_files', args: { path: '.' } }], thinking: 'Thinking beside a call. '.repeat(20) }]) {
+    // This server honours the switch: it never reaches its thinking branch, and what it answers is `answer`.
+    const server = await fakeProvider((body, response) => reply(response, answer));
+    cleanup.push(() => server.close());
+    const endpoint = { id: 'quiet', label: 'Quiet', baseUrl: server.url, type: 'openai', apiKey: 'not-needed' };
+    const turn = { endpoint, model: 'quiet', maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
+    const result = await stream(turn);
+    assert.equal(result.reasoning, answer.thinking ?? '');
+    assert.deepEqual(server.requests.map(sent), [[false, undefined]], JSON.stringify(answer).slice(0, 60));
+    assert.equal((await stream(turn)).reasoning, answer.thinking ?? '');
+    assert.deepEqual(server.requests.map(sent), [[false, undefined], [false, undefined]]);
+  }
+});
+
+test('a server that thinks with the switch off and rejects every effort is asked three times, not for ever', async () => {
+  const { server, events, endpoint } = await streamingThinker({ pieces: 12, rejectsEffort: true });
+  const turn = { endpoint, model: 'stubborn', maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
+  const result = await stream(turn);
+  assert.equal(result.finishReason, 'length'); assert.equal(result.content, '');
+  assert.deepEqual(server.requests.map(sent), [[false, undefined], [false, 'low'], [false, undefined]], 'Off alone, Off with an effort, the effort taken away again');
+  assert.deepEqual(events('provider.fallback').map(row => row.kind), ['reasoningEffort']);
+  assert.equal(result.reasoning, 'Weighing it. '.repeat(12), 'the third answer is read whole, as before');
+});
+
 test('a model that does not think with the switch off, or reports no thinking tokens, is asked as before', async () => {
   const { server, events, endpoint } = await thinker(0);
   assert.equal(await completeText(endpoint, 'quiet', 'Name the chat.', 'A chat about tea.'), 'A title');

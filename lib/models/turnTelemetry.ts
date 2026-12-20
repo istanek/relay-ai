@@ -70,7 +70,8 @@ export function newTurnTelemetry(now: () => number = () => performance.now()): T
 export function markDispatch(t: TurnTelemetry): void {
   const mark = marks.get(t);
   t.attempts += 1;
-  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = undefined; mark.thoughts = 0; mark.tail = ""; }
+  // The first deltas are those of the attempt that answers: one asked again after it began to think starts anew.
+  if (mark && !mark.ended) { mark.dispatch = mark.now(); mark.headers = mark.thinking = mark.content = undefined; mark.thoughts = 0; mark.tail = ""; }
 }
 /** The thinking budget an attempt sends and the message that closes a thought it cuts, set before it is dispatched; a
  * retry without them clears them. */
