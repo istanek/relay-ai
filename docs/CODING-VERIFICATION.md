@@ -204,6 +204,27 @@ result stood after it, in none of 8 with the reminder there. A command that gave
 itself are not told. The check is unchanged, so a model that does not follow the hint is stopped as before. The log line `output_scope.hint` names the run and the tool, never the command, and counts how
 often outputs are left out.
 
+**A folder under a declared name.** Outputs are files. A folder that exists is refused as an output when the call
+is admitted (`declaredArtifactPaths`). A folder the call itself makes, an unpacked archive or a build tree, does not
+exist yet when its name is given, so the name is taken. When the call has returned and there is a folder under a
+name it brought, the name is not kept (`withdrawFolderOutputs`, `lib/review/artifactRegistry.ts`; the owner's
+decision of 2026-12-20): its record is removed, the task event `artifact_folder_declaration_withdrawn` keeps what
+was withdrawn, the result lists it in `folderOutputs`, and the output scope is open again. From there it is the
+paragraph above: the `Declared output scope` check holds the answer until the model calls `verify_task` with
+`outputs`, the files it delivers (at most 32) or `[]`, and the result says so at once, with
+`FOLDER_OUTPUTS_HINT` in the field `undeclaredOutputs`; the log line is `output_scope.folder`. Files named beside
+the folder in the same call are recorded as usual. A call that failed after it made the folder is treated as one
+that returned; it has no result to carry the note, so the reminder with a later result and the check tell the model.
+
+A name the task already had a record of is not withdrawn, with a hash or without. It stays in the registry and is
+corrected as every folder there was before this decision (`reconcileDirectoryDeclarations`): a folder of up to 32
+files only by a list of every file in it, and a larger one refuses every `verify_task` with `outputs`, for any
+file, so the run can only delete the tree. That holds for a record made before this decision, for a file a command
+delivered that is a folder now (within one run the list of the folder's files retires it), and for a name an
+earlier call gave and did not make, when a retry makes a folder under it. The last is a known limit: counting such
+a name as new would let a later call retire an output the run still owes by making a folder under its name, which
+is the owner's to decide.
+
 **A check that is wrong.** The requirements are fixed once work has started; the checks are not. The task owner
 replaces a wrong check with `revise_checks` and a reason. The old check stays in the contract, marked superseded,
 and a replacement made after work started is listed with the result (`Checks replaced during the task: ...`). The

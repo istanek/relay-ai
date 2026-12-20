@@ -18,7 +18,7 @@ import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSett
 import { RunProgress } from "../lib/agent/runProgress.ts";
 import { dispatchToolCall } from "../lib/agent/runLoopDispatch.ts";
 import { BROWSER_COMMAND_HINT } from "../lib/integrations/browserGuidance.ts";
-import { UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../lib/review/artifactRegistry.ts";
+import { FOLDER_OUTPUTS_HINT, UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../lib/review/artifactRegistry.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -84,6 +84,32 @@ test("a command without outputs is told what it left open; one with outputs, [] 
   for (const line of hints) assert.deepEqual(Object.keys(line).sort(), ["event", "level", "pid", "runId", "tool", "ts"]);
   assert.ok(hints.every(line => line.tool === "run_command" && line.runId === runId));
   assert.ok(!hints.some(line => JSON.stringify(line).includes("secret-token-123")));
+});
+
+// Terminal-Bench, 2026-12-20 (build-pov-ray): a command named a folder it was about to make as its output. The name
+// was kept, and no later declaration was taken. Owner's decision of that day: the name is not kept, the command's
+// result says so, and the scope is open as after a command that named nothing.
+test("a command that made a folder under a name it gave as an output is told so with its result", async () => {
+  assert.equal(FOLDER_OUTPUTS_HINT, "A name given in outputs is a folder now (folderOutputs), so it was not recorded: outputs are files, and a final answer is not accepted yet."
+    + " Before answering, call verify_task with outputs: the files this call delivered, at most 32, or [] if none of them is a deliverable. Do not repeat the call.");
+  const { root, runId, run, call } = dispatcher();
+  process.env.SPARK_LOG_DIR = join(root, "logs");
+  const made = await run("mkdir tree", { outputs: ["tree"] });
+  assert.equal(made.state, "done"); assert.equal(made.result.exitCode, 0);
+  assert.deepEqual(made.result.folderOutputs, ["tree"]);
+  assert.equal(made.result.undeclaredOutputs, FOLDER_OUTPUTS_HINT);
+  assert.equal(unresolvedArtifactScope(runId), true);
+  // While the scope is open another tool's result reminds of it, as after a command that named nothing.
+  assert.equal((await call("list_files", { path: "." })).result.undeclaredOutputs, UNDECLARED_OUTPUTS_REMINDER);
+  const declared = await call("verify_task", { outputs: [] });
+  assert.equal(declared.result.passed, true, JSON.stringify(declared.result));
+  assert.equal(unresolvedArtifactScope(runId), false);
+  // A command whose outputs are files, or that names none, reads as before.
+  assert.equal("folderOutputs" in (await run(say("declared"), { outputs: [] })).result, false);
+  const lines = readFileSync(join(root, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const folders = lines.filter(line => line.event === "output_scope.folder");
+  assert.equal(folders.length, 1); assert.deepEqual(Object.keys(folders[0]).sort(), ["event", "level", "pid", "runId", "tool", "ts"]);
+  assert.equal(lines.some(line => line.event === "output_scope.hint"), false);
 });
 
 test("the text a model reads is pinned, and it stands before the browser hint when both are due", async () => {

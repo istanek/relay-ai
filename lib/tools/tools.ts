@@ -24,6 +24,7 @@ import { testFailureGuidance } from "./testFailureGuidance";
 import { missingRuntime, missingRuntimeGuidance } from "./missingRuntime";
 import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
 import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../review/artifactRegistry";
+import { newOutputNames, withdrawFolderOutputs } from "../review/artifactRegistry";
 import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "../prompt/observations";
@@ -79,7 +80,9 @@ import { integer, str, type Schema, type ToolDefinition } from "./toolTypes";
 import type { ModelReasoning } from "../storage/uiPreferenceTypes";
 export type { Schema, ToolDefinition } from "./toolTypes";
 /** holdOperation: the action outlives the call (a background process); see runToolOperation. */
-export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[]; holdOperation?: (id: string) => void };
+/** withdrawnOutputs: the output names of this call that were not kept because the call made folders under them
+ * (withdrawFolderOutputs). Beside the result, which for an MCP call is the server's own text. */
+export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[]; holdOperation?: (id: string) => void; withdrawnOutputs?: string[] };
 /** modelReasoning: the per-model Reasoning choices as the calling run started; its delegated workers use them too.
  * progress: a new detail for this call's tool row while it still runs, such as a wait for another chat.
  * waitUntil: when a wait for another chat must give up, so the run keeps its time for the closing answer. */
@@ -426,6 +429,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   const verificationPlan = name === "verify_task" ? await prepareVerifyTask(args, context, root, parentCoding) : undefined;
   await approveCodingAction(name, approvalArguments(name, args, root, verificationPlan), context, root);
   context.signal?.throwIfAborted();
+  // The output names this call brings, as its admission found them: one that is a folder afterwards is not kept.
+  let brought: string[] = [];
   const admit = () => {
     const current = assertComputerToolAccess(name, context);
     if (JSON.stringify(computerAccess) !== JSON.stringify(current)) throw notStarted(new Error("Computer access changed during this action. Start a new task with the current permissions."));
@@ -433,13 +438,21 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       if (context.runId) markTaskAction(context.runId);
       saveVerification(context.conversationId, null);
     }
+    brought = newOutputNames(context.runId, declaredOutputs);
     declareRunArtifacts(context.runId, root, declaredOutputs, name);
     if (["run_command", "mcp_call"].includes(name)) noteArtifactScope(context.runId, args.outputs !== undefined);
   };
   const performAndRecord = async () => {
     // Calls without a run have no durable operation transaction; preserve their local invalidation.
     if (!context.runId && invalidatesVerification(name)) admit();
-    let outcome = await performTool({ name, args, context, root, computerAccess, parentCoding, verificationPlan });
+    let outcome: ToolOutcome;
+    try { outcome = await performTool({ name, args, context, root, computerAccess, parentCoding, verificationPlan }); }
+    catch (error) {
+      // A call that failed after it made a folder under a name it brought leaves that name no more than one that
+      // returned does. The failure is the call's own and stands whatever happens here.
+      try { withdrawFolderOutputs(context.runId, root, brought, name); } catch { /* The name stays; the call's error is what is reported. */ }
+      throw error;
+    }
     const guidance = name === "run_command" ? testFailureGuidance(outcome.result as Parameters<typeof testFailureGuidance>[0],
       context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
     if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
@@ -448,11 +461,14 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
     const returned = [...FILE_WRITERS, "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
     if (name === "mcp_call" && Array.isArray(value?.pictures)) for (const picture of value.pictures) if (typeof picture.path === "string") returned.push(picture.path);
-    const paths = [...new Set([...declaredOutputs, ...declaredArtifactPaths(returned, root)])];
+    const folders = withdrawFolderOutputs(context.runId, root, brought, name);
+    const paths = [...new Set([...declaredOutputs.filter(path => !folders.includes(path)), ...declaredArtifactPaths(returned, root)])];
     const purpose = name === "write_file" && args.purpose ? args.purpose === "temporary" : undefined;
     const artifacts = recordRunArtifacts(context.runId, root, paths, name, purpose);
-    return artifacts.length ? { ...outcome, result: { ...outcome.result as Record<string, unknown>, artifacts,
+    const recorded = artifacts.length ? { ...outcome, result: { ...outcome.result as Record<string, unknown>, artifacts,
       ...(artifacts.some(file => !file.sha256) ? { artifactWarning: "Some declared outputs are missing or unreadable. Verification must pass before claiming delivery." } : {}) } } : outcome;
+    if (!folders.length) return recorded;
+    return { ...recorded, withdrawnOutputs: folders, result: { ...recorded.result as Record<string, unknown>, folderOutputs: folders } };
   };
   return runToolOperation(name, args, context.runId, root, performAndRecord,
     { signal: context.signal, progress: context.progress, until: context.waitUntil, admit, file: specialistTarget(name, args, root) });

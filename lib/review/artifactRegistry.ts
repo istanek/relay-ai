@@ -41,6 +41,15 @@ export const UNDECLARED_OUTPUTS_HINT = "No outputs were given, so the files this
  */
 export const UNDECLARED_OUTPUTS_REMINDER = "An earlier command or MCP call in this run gave no outputs, so a final answer is not accepted yet."
   + " Before answering, call verify_task with outputs: the files it delivered, or [] if it delivered none.";
+/**
+ * What a command or MCP call is told when it made a folder under a name it gave as an output (folderOutputs in its
+ * result, withdrawFolderOutputs below), where its run has to verify its files. The scope is open then, as after a
+ * call that named no outputs.
+ */
+export const FOLDER_OUTPUTS_HINT = "A name given in outputs is a folder now (folderOutputs), so it was not recorded:"
+  + " outputs are files, and a final answer is not accepted yet."
+  + " Before answering, call verify_task with outputs: the files this call delivered, at most 32,"
+  + " or [] if none of them is a deliverable. Do not repeat the call.";
 /** Missing output declarations are unknown scope, not proof that no file was produced. */
 export function noteArtifactScope(runId: string | undefined, declared: boolean) {
   if (!runId) return;
@@ -93,7 +102,8 @@ function boundRoot(runId: string, root: string) {
   if (resolve(getRun(runId)?.workspace ?? "") !== resolve(root)) throw new Error("Artifact registration requires its run's workspace.");
 }
 
-/** Repair an old non-file declaration through explicit output files, before the
+/** Repair a non-file declaration the registry holds (one recorded before withdrawFolderOutputs, or a name the task
+ * already knew when a call made a folder under it) through explicit output files, before the
  * source-review gate reads the registry. Never retire a missing/previously hashed
  * file, scan the whole workspace, or grant completion. Old records stay in the
  * task event; every current file under the named folder must be supplied. */
@@ -151,6 +161,48 @@ export function reconcileDirectoryDeclarations(runId: string | undefined, root: 
     saveVerification(getRun(runId)!.conversation_id, null);
   });
   return corrections.map(item => item.path);
+}
+/** The names among `paths` the run's task has no record of yet: what a call's outputs bring. Read as the call is
+ * admitted, before its names are recorded (declareRunArtifacts). */
+export function newOutputNames(runId: string | undefined, paths: string[]): string[] {
+  if (!runId || !paths.length) return [];
+  const known = new Set(registeredArtifacts(runId, true).map(row => artifactPathKey(row.path)));
+  return paths.filter(path => !known.has(artifactPathKey(path)));
+}
+/**
+ * A folder is not an output. One that exists is refused when the call is admitted (declaredArtifactPaths). One the
+ * call itself makes, an unpacked archive or a build tree, does not exist yet, so its name was taken and then stood
+ * in the registry without a hash: up to 32 files it could be corrected by a list of every file in it
+ * (reconcileDirectoryDeclarations), and beyond that no verify_task with outputs was taken at all, for that folder or
+ * any other file. In Terminal-Bench on 2026-12-20 (build-pov-ray) a run whose task had passed ended needs_review after
+ * 11 such refusals.
+ *
+ * Owner's decision of 2026-12-20: asked "Mám nález 3 (složka jako výstup) opravit podle možnosti A?", the owner
+ * answered "Ano, možnost A". When the call has returned, a name under which there is a folder now is not kept: its
+ * record is removed, the task's events keep what was withdrawn, and the run's output scope is open again, as after a
+ * call that named no outputs. The "Declared output scope" check therefore holds a final answer until the model
+ * declares files, or none, with verify_task; the check itself is unchanged. Only a name this call brought
+ * (`brought`, newOutputNames), and a call that failed after it made the folder is treated as one that returned. A
+ * name the task already had a record of, with a hash or without, is not withdrawn: it stays in the registry and goes
+ * through reconcileDirectoryDeclarations like any folder without a hash. That covers a file that was delivered and is
+ * a folder now, and also a name an earlier call gave and did not make: a retry that makes a folder under it is back
+ * in the old dead end when the folder is too large to list. Counting such a name as new would let a later call
+ * retire an output the run still owes by making a folder under its name, which is the owner's to decide.
+ * Returns the names withdrawn.
+ */
+export function withdrawFolderOutputs(runId: string | undefined, root: string, brought: string[], producer: string): string[] {
+  if (!runId || !brought.length) return [];
+  boundRoot(runId, root);
+  const folders = brought.filter(path => { try { return statSync(resolveInside(path, root)).isDirectory(); } catch { return false; } });
+  if (!folders.length) return [];
+  const handle = store(), task = taskContext(runId);
+  const withdraw = () => {
+    for (const path of folders) handle.prepare("DELETE FROM run_artifacts WHERE run_id=? AND path=? AND sha256 IS NULL AND bytes IS NULL").run(runId, path);
+    noteArtifactScope(runId, false);
+    if (task) appendTaskEvent(handle, task.taskId, runId, "artifact_folder_declaration_withdrawn", { paths: folders, producer, acceptanceUnchanged: true });
+  };
+  if (task) taskTransaction(handle, withdraw); else withdraw();
+  return folders;
 }
 /** Correct a mistaken output label on a proven unchanged input. An omitted file
  * is NOT generally retracted: created/edited files, command outputs, missing files

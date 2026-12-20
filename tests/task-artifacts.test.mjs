@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { createConversation, addMessage, closeDb, finishRun, getAgentState, db } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
@@ -79,6 +79,108 @@ test("explicit files repair a legacy directory declaration without discarding fi
   assert.equal(event.records[0].path,'images');assert.equal(event.requiresVerification,true);
   unlinkSync(join(root,'images/b.txt'));
   assert.equal((await executeTool('verify_task',{},ctx)).result.passed,false,'Removing a formerly declared file still fails');
+});
+
+// Terminal-Bench, 2026-12-20 (build-pov-ray): the task's own tests passed, and the run ended needs_review after 75
+// requests; 11 of its 19 verify_task calls were refused with "Replace directory output povray-2.2/povdoc with all its
+// individual files". A folder that exists is refused as an output when the command is admitted (the first test of this
+// file). One the command itself creates, an unpacked archive or a build tree, does not exist yet, so its name is taken,
+// and from then on the folder stands in the registry. Up to 32 files can still be listed one by one. Beyond that no
+// list is taken, the empty one included, for that folder or for any other output, and a verification without a list
+// fails on "it is a folder": the only way left is to delete the tree and record its absence.
+// Owner's decision of 2026-12-20 ("Ano, možnost A"): the rule of the first test is finished. A folder is not an output,
+// so a name under which the command made one is not kept (withdrawFolderOutputs in lib/review/artifactRegistry.ts). The
+// run's output scope is open again, and the "Declared output scope" check holds the answer until files, or none, are
+// declared with verify_task. Until then every file of such a folder had to be listed.
+test("a folder a command created under a declared output name leaves the run a way to declare its outputs", async () => {
+  const { root, ctx } = setup();
+  const unpack = "const fs=require('node:fs');fs.mkdirSync('src/doc',{recursive:true});for(let i=0;i<40;i++)fs.writeFileSync('src/doc/page'+i+'.txt','text');";
+  await executeTool("write_file", { path: "unpack.cjs", content: unpack, purpose: "temporary", expected_hash: "" }, ctx);
+  const unpacked = await executeTool("run_command", { command: "node unpack.cjs", outputs: ["src/doc"] }, ctx);
+  assert.equal(unpacked.result.exitCode, 0);
+  assert.equal(readdirSync(join(root, "src", "doc")).length, 40, "more files than one list of outputs holds");
+  // The name is not kept, the result says which, and nothing is reported as missing.
+  assert.deepEqual(unpacked.result.folderOutputs, ["src/doc"]);
+  assert.equal("artifacts" in unpacked.result, false); assert.equal("artifactWarning" in unpacked.result, false);
+  assert.equal(registeredArtifacts(ctx.runId, true).some(row => row.path === "src/doc"), false);
+  const event = JSON.parse(db().prepare("SELECT payload FROM task_events WHERE type='artifact_folder_declaration_withdrawn'").get().payload);
+  assert.deepEqual(event.paths, ["src/doc"]); assert.equal(event.producer, "run_command");
+  // The answer is held as after a call that named no outputs: the check is the same one.
+  assert.equal(unresolvedArtifactScope(ctx.runId), true);
+  await executeTool("write_file", { path: "result.txt", content: "built" }, ctx);
+  const held = await executeTool("verify_task", {}, ctx);
+  assert.equal(held.result.passed, false);
+  assert.deepEqual(held.result.results.filter(item => !item.passed).map(item => item.check.description), ["Declared output scope"]);
+  const verified = await executeTool("verify_task", { outputs: ["result.txt"] }, ctx);
+  assert.equal(verified.result.passed, true);
+  assert.equal(unresolvedArtifactScope(ctx.runId), false);
+  assert.equal(existsSync(join(root, "src", "doc", "page0.txt")), true, "without deleting the tree");
+  // Named again now that it exists, the folder is refused when the command is admitted, as any folder is.
+  await assert.rejects(executeTool("run_command", { command: "node unpack.cjs", outputs: ["src/doc"] }, ctx), /src\/doc is a directory/);
+});
+
+test("files named beside a folder are recorded, and a name the task already had a record of is not withdrawn", async () => {
+  const { root, ctx } = setup();
+  const build = "const fs=require('node:fs');fs.mkdirSync('site');fs.writeFileSync('site/index.html','<p>x</p>');fs.writeFileSync('out.txt','done');";
+  await executeTool("write_file", { path: "build.cjs", content: build, purpose: "temporary", expected_hash: "" }, ctx);
+  const built = await executeTool("run_command", { command: "node build.cjs", outputs: ["site", "out.txt"] }, ctx);
+  assert.deepEqual(built.result.folderOutputs, ["site"]);
+  assert.deepEqual(built.result.artifacts.map(file => [file.path, Boolean(file.sha256)]), [["out.txt", true]]);
+  assert.equal((await executeTool("verify_task", { outputs: [] }, ctx)).result.passed, true, "out.txt is verified, the folder was declared as no deliverable");
+  assert.deepEqual(registeredArtifacts(ctx.runId, true).filter(row => !row.temporary).map(row => row.path), ["out.txt"]);
+  // A name the task already has a record of is not withdrawn: it stays in the registry, without a hash now, and is
+  // corrected like any folder there (reconcileDirectoryDeclarations, the test of the legacy declaration above).
+  const swap = "const fs=require('node:fs');fs.unlinkSync('out.txt');fs.mkdirSync('out.txt');fs.writeFileSync('out.txt/part','x');";
+  await executeTool("write_file", { path: "swap.cjs", content: swap, purpose: "temporary", expected_hash: "" }, ctx);
+  const swapped = await executeTool("run_command", { command: "node swap.cjs", outputs: ["out.txt"] }, ctx);
+  assert.equal("folderOutputs" in swapped.result, false);
+  assert.deepEqual(swapped.result.artifacts.map(file => [file.path, file.sha256]), [["out.txt", null]]);
+  assert.equal((await executeTool("verify_task", {}, ctx)).result.passed, false);
+  assert.equal(existsSync(join(root, "out.txt", "part")), true);
+});
+
+// The independent reading of 2026-12-20 (F1): a name the registry already holds is not withdrawn, also when it holds
+// it only because an earlier call gave it and did not make it. This is the limit as it stands, not a wish: counting
+// such a name as new would let a later call retire an output the run still owes, which the owner has not decided.
+test("a retry that makes a folder under a name an earlier call gave and did not make is not withdrawn", async () => {
+  const { root, ctx } = setup();
+  const failed = await executeTool("run_command", { command: "node missing-script.cjs", outputs: ["tree"] }, ctx);
+  assert.notEqual(failed.result.exitCode, 0);
+  assert.deepEqual(registeredArtifacts(ctx.runId, true).map(row => [row.path, row.sha256]), [["tree", null]], "the name is owed from now on");
+  const make = "const fs=require('node:fs');fs.mkdirSync('tree');for(let i=0;i<40;i++)fs.writeFileSync('tree/f'+i,'x');";
+  await executeTool("write_file", { path: "make.cjs", content: make, purpose: "temporary", expected_hash: "" }, ctx);
+  const retried = await executeTool("run_command", { command: "node make.cjs", outputs: ["tree"] }, ctx);
+  assert.equal(retried.result.exitCode, 0); assert.equal("folderOutputs" in retried.result, false);
+  assert.deepEqual(retried.result.artifacts.map(file => [file.path, file.sha256]), [["tree", null]]);
+  await assert.rejects(executeTool("verify_task", { outputs: [] }, ctx), /Directory output tree exceeds the bounded entry count/);
+  assert.equal(readdirSync(join(root, "tree")).length, 40);
+});
+
+// The same server makes its folder and answers, or makes it and fails the call. Its answer carries a field named like
+// the app's own, which decides nothing.
+test("an MCP call that makes a folder under a name it gave is treated as a command is, also when the call fails", async () => {
+  const { root, ctx } = setup();
+  const previous = process.env.SPARK_MCP_SERVERS;
+  cleanups.push(() => { if (previous === undefined) delete process.env.SPARK_MCP_SERVERS; else process.env.SPARK_MCP_SERVERS = previous; });
+  const server = folder => { process.env.SPARK_MCP_SERVERS = Buffer.from(JSON.stringify([{ id: "folders", name: "Folder fixture", enabled: true, transport: "stdio",
+    command: process.execPath, args: [resolve("tests/fixtures/mcp-folder.mjs"), join(root, folder)], env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {} }])).toString("base64"); };
+  server("site");
+  const made = await executeTool("mcp_call", { server: "folders", tool: "make", arguments: "{}", outputs: ["site"] }, ctx);
+  assert.deepEqual(made.withdrawnOutputs, ["site"]); assert.deepEqual(made.result.folderOutputs, ["site"], "the app's names, not the server's");
+  assert.equal(registeredArtifacts(ctx.runId, true).some(row => row.path === "site"), false);
+  assert.equal(unresolvedArtifactScope(ctx.runId), true);
+  assert.equal((await executeTool("verify_task", { outputs: [] }, ctx)).result.passed, true);
+  // A folder under a name the call did not give: nothing is withdrawn, whatever the server's answer says.
+  const quiet = await executeTool("mcp_call", { server: "folders", tool: "make", arguments: "{}", outputs: [] }, ctx);
+  assert.equal(quiet.withdrawnOutputs, undefined); assert.deepEqual(quiet.result.folderOutputs, ["somewhere-else"]);
+  assert.equal(unresolvedArtifactScope(ctx.runId), false);
+  // The call fails after the server made the folder: the name is not left in the registry, and the answer is held.
+  server("broken");
+  await assert.rejects(executeTool("mcp_call", { server: "folders", tool: "break", arguments: "{}", outputs: ["broken"] }, ctx));
+  assert.equal(existsSync(join(root, "broken", "index.html")), true);
+  assert.equal(registeredArtifacts(ctx.runId, true).some(row => row.path === "broken"), false);
+  assert.equal(unresolvedArtifactScope(ctx.runId), true);
+  assert.equal(db().prepare("SELECT count(*) AS n FROM task_events WHERE type='artifact_folder_declaration_withdrawn'").get().n, 2);
 });
 
 test("directory reconciliation cannot forget a previously hashed file or missing output",async()=>{
