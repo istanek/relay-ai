@@ -82,6 +82,21 @@ test("the head's Google sentence names the controls of the account's card", () =
   assert.ok(said("lib/integrations/googleWorkspacePolicy.ts").includes(sentence), sentence);
 });
 
+test("a decision model that needs a newer engine is sent to the view that updates it", () => {
+  // Local models has three views beside each other (app/LocalModelsPage.tsx). The engine line and Update the engine are
+  // in the last, Advanced; the message went on saying "Get models > Advanced", a place the redesign of 3.3.0 took apart.
+  const views = Object.fromEntries([...read("app/LocalModelsPage.tsx").matchAll(/\["(installed|get|advanced)", "([^"]+)"\]/g)].map(match => [match[1], match[2]]));
+  assert.deepEqual(Object.keys(views), ["installed", "get", "advanced"], "the views were not read from app/LocalModelsPage.tsx");
+  const library = read("app/ModelLibrary.tsx"), runtime = library.indexOf('<h3 id="sp-lm-runtime-title">Runtime</h3>');
+  assert.ok(library.includes(">Update the engine</button>"), "the button that updates the engine");
+  // The library draws its views as panels; the last panel opened before the Runtime block is the one that holds it.
+  const panel = [...library.slice(0, runtime).matchAll(/<section className="sp-lm-panel"[^>]*hidden=\{view !== "(\w+)"\}/g)].at(-1)?.[1];
+  assert.equal(panel, "advanced", "the Runtime block stands in the Advanced view");
+  const sentence = `Update the engine in Local models > ${views.advanced}, then run the model again.`;
+  assert.ok(said("lib/review/jevLocalServer.ts").includes(sentence), sentence);
+  assert.deepEqual(saying(new RegExp(`${views.get} (?:>|→|›) ${views.advanced}`)), [], "no text sends through Get models to Advanced");
+});
+
 test("a sentence that asks for Chrome to be paired again names the way to it", async () => {
   // Chrome is an entry of the menu beside the message box, and Pair Chrome browser a button of the dialog the entry opens.
   const way = chromeEntry();

@@ -174,7 +174,7 @@ test("a llama.cpp that does not serve decisions, or that gives the file up, is s
     child.stderr.emit("data", "\u001b[34m0.03.433.398\u001b[0m \u001b[31mE srv    load_model: failed to init decision model: unsupported decision model type: nvidia-nemotron-decision\u001b[0m\n");
     h.exit(child);
   }, 5);
-  await assert.rejects(startDecisionServer(), /does not serve this decision model\. Update the engine in Local models > Get models > Advanced/);
+  await assert.rejects(startDecisionServer(), /does not serve this decision model\. Update the engine in Local models > Advanced, then run the model again\./);
   assert.ok(!decisionServerState().error.includes("\u001b"), "no colour codes in what the row shows");
   // A build that refuses the file never lists it and ends: its last words are passed on.
   h.outputs = ["decisions"]; h.ready = false;

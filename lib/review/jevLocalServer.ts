@@ -80,7 +80,7 @@ const FLAGS = ["-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "
 const loadMs = () => Number(process.env.JEV_LOCAL_LOAD_TIMEOUT_MS ?? 180_000), idleMs = () => Number(process.env.JEV_LOCAL_IDLE_MS ?? 600_000);
 const NOT_A_DECISION_MODEL = "That file is not a decision model in a configured model folder.";
 const OLD_BUILD = "This engine (llama.cpp) does not serve this decision model. "
-  + "Update the engine in Local models > Get models > Advanced, then run the model again.";
+  + "Update the engine in Local models > Advanced, then run the model again.";
 const STOPPED = "The decision model was stopped while it was starting.";
 /** What a stop says when its process is still alive after the wait. */
 const NOT_STOPPED = "The decision model did not stop in time. Press Stop again.";
