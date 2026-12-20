@@ -33,9 +33,9 @@ Packages, checksums and package manifests are published on the project's GitLab 
    chats and workspace files are kept.
 2. Open **Settings → Connections** and add a model service with your own key, or load a local model in
    **Settings → Local models**. Choose a model that supports tool calls.
-3. Choose a working folder with the folder control under the message box. A new installation uses `Spark Workspace`
+3. Choose a working folder with the folder control in the chat header. A new installation uses `Spark Workspace`
    in the home directory.
-4. Set the approval mode under the message box (**Approvals: ask** or **auto**) and send a message.
+4. Set the approval mode in the message box (**Approvals: ask** or **auto**) and send a message.
 
 No credentials, chat history, memory, model weights or external skills are distributed with the app; model
 providers and optional integrations need their own access. The [feature guide](docs/FEATURES.md) describes the
