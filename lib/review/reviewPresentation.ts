@@ -6,6 +6,7 @@ import { codingGateReason } from "../team/codingReviewReasons";
 import type { CodingPhase } from "../harness/completion";
 import { listed } from "../harness/wording";
 import { modelNotOffered, requestNotReceived } from "../models/modelEndpointError";
+import { LOCAL_JEV } from "./jevService";
 /** Fixer imports it from here; the one definition is lib/agent/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
 
@@ -259,7 +260,7 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
     // Detailed diagnostics belong in the disclosure, not an echoed provider body in the headline.
     const reason = review.detail === "fetch failed" || review.detail?.startsWith("TypeSafe connection failed")
       ? "The request to Jev failed during network transfer."
-      : review.detail?.startsWith("TypeSafe review timed out")
+      : review.detail?.startsWith("TypeSafe review timed out") || review.detail?.startsWith(`${LOCAL_JEV} timed out`)
         ? "The request to Jev exceeded its time limit."
         : "The review did not run successfully.";
     return { label: "Jev: unavailable", detail: `${reason} The answer has not been checked by Jev.`, tone: "neutral" };

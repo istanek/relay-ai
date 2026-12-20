@@ -20,7 +20,7 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTransport";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
-import { jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
+import { LOCAL_JEV, jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
 import { managedJevAddress, managedJevAvailable } from "./jevManaged";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
@@ -137,6 +137,12 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
   return letters.filter(letter => /[A-Za-z]/.test(letter)).length / letters.length >= 0.6 ? "en" : "other";
 }
 
+/**
+ * What a failure calls the service that was asked. A review that could not run shows these words as its detail, and the
+ * log line of a fallback gives them as its reason: until 2026-12-20 both said "TypeSafe review timed out" of a decision
+ * model on this computer too.
+ */
+const TYPESAFE_ASKED = "TypeSafe review";
 type AskOptions = { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string;
   conversationId?: string; redactText: (text: string) => string; spendRound?: boolean };
 
@@ -154,7 +160,7 @@ async function askTypeSafe(request: Record<string, unknown>, options: AskOptions
   const saved = harnessSettings();
   const settings = saved.jevService === "local" && !saved.jevLocalUrl.trim()
     ? { ...saved, jevLocalUrl: await managedJevAddress(options.timeoutMs, options.signal) } : saved;
-  try { return await sendJev(jevRequestTarget(settings), request, options); } catch (error) {
+  try { return await sendJev(jevRequestTarget(settings), request, options, settings.jevService === "local" ? LOCAL_JEV : TYPESAFE_ASKED); } catch (error) {
     const typeSafe = options.signal?.aborted || isTaskBudgetError(error) ? null : typeSafeFallback(settings);
     if (!typeSafe) throw error;
     const reason = scrub(options.redactText(error instanceof Error ? error.message : String(error)));
@@ -172,7 +178,8 @@ async function askTypeSafe(request: Record<string, unknown>, options: AskOptions
  * the run has written anything may not: the user is watching an empty reply, so it gets one short attempt and its
  * caller treats silence as no opinion.
  */
-async function sendJev({ endpoint, headers }: { endpoint: URL; headers: Record<string, string> }, request: unknown, options: AskOptions) {
+async function sendJev({ endpoint, headers }: { endpoint: URL; headers: Record<string, string> }, request: unknown, options: AskOptions,
+  asked = TYPESAFE_ASKED) {
   const requestSignal = combinedSignal(options.signal, options.timeoutMs);
   let attempts = 0;
   try {
@@ -228,7 +235,7 @@ async function sendJev({ endpoint, headers }: { endpoint: URL; headers: Record<s
     }
   } catch (error) {
     options.signal?.throwIfAborted();
-    if (requestSignal.aborted) throw new Error(`TypeSafe review timed out after ${options.timeoutMs / 1000} seconds (${attempts} attempt${attempts === 1 ? "" : "s"}). No judgment was returned.`);
+    if (requestSignal.aborted) throw new Error(`${asked} timed out after ${options.timeoutMs / 1000} seconds (${attempts} attempt${attempts === 1 ? "" : "s"}). No judgment was returned.`);
     throw error;
   }
   throw new Error("TypeSafe review did not dispatch a request.");
