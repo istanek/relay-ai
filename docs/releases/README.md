@@ -11,13 +11,26 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 3.3.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A quit no longer leaves a dead app behind unsaved text.** A page with unsaved text (the code editor, the task
+  editor) refuses to close. In 3.3.0 a quit that did not begin with the window's close button (**Quit** in the macOS
+  menu, Cmd+Q) ran its cleanup and closed the database before it asked the window: the window stayed, and from then
+  on reading chats or tasks failed (the server answered 500) until the app was started again. Closing the window,
+  which is how the app is quit on Windows and Linux, was not affected. A quit now asks the app window to close first
+  and stops nothing until it has closed. When the page refuses, the quit ends there and the app goes on as it was;
+  the page shows nothing, as when its close button is pressed over unsaved text, so the window comes to the front,
+  and the log has `app.quit_refused`. With no unsaved text the window closes at once and the cleanup runs without
+  it, as it does when the window is closed by its button. A page that does not answer at all is closed after about
+  a second, as before, and the quit goes on. One case is as it was: a window opened again from the Dock while the
+  cleanup runs can still refuse after it. Tried on Windows with the real shell over its own server from the 3.3.0
+  build, the quit asked for by a script, with and without a debugger attached, and by the desktop check
+  `ui-quit-unsaved` as Relay and as the Fixer; not tried on macOS.
 - **A quit that a page gave up no longer hides a failed load.** A page with unsaved text (the code editor, the task
   editor) refuses to close, and a quit ends there. In 3.3.0 the shell went on as if it were quitting: a window opened
   again from the Dock whose page failed to load was destroyed, with only `app.start_cut_short` in the log. It now
   shows the start-failure window and logs `app.window_load_failed`. The case is rare: the app window has to be closed
   while a hidden window still keeps the app running. Tried with the real shell over a stand-in page on Windows, the
-  Dock click driven by the `activate` event; not tried on macOS. What such a quit leaves behind is as it was: the
-  cleanup has run and the database handle is closed.
+  Dock click driven by the `activate` event; not tried on macOS. What such a quit left behind in 3.3.0 is the entry
+  above.
 - **For developers: the desktop check `ui-portable-lifecycle` ends an app it could not close, once.** After a failed
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their

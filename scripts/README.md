@@ -110,13 +110,13 @@ it in the bare test window `ui-shell.cjs`; `ui-standalone-session.mjs` gives tha
 the desktop session the server requires. These checks need a build (`SPARK_BUILD_DIR=<dir> npm run build`), Electron
 and Playwright. `ui-checks.mjs` keeps three lists, and `tests/ui-checks.test.mjs` fails when a `ui-*.mjs` file is in
 none. The checks without a mark are the suite, which `npm run test:ui` runs whole. A new check that has passed only on
-its own waits in `BY_NAME`, runs only when named, and joins the suite once a group run is green. (s) is never run by
-`ui-checks.mjs`, because it needs what the last column says, and its header gives the command.
+its own waits in `BY_NAME`, runs only when named, is marked (n) here, and joins the suite once a group run is green.
+(s) is never run by `ui-checks.mjs`, because it needs what the last column says, and its header gives the command.
 
 | Feature | Checks | Extra needs of the (s) checks |
 |---|---|---|
 | Chat basics: keys, file actions and receipts, drafts, New chat, copy, search, paste, deleting chats | `ui-smoke`, `ui-session`, `ui-conversation-reset`, `ui-copy-search`, `ui-desktop-feedback`, `ui-real-local`, `ui-chat-search`, `ui-delete-last-chat` (s), `ui-delete-cancelled-image` (s) | A release stage |
-| Appearance, layout and speed: themes, pinned models, the Settings footer in small windows, scrolling and streaming on a long chat, splash, startup, the window that reports a failed start | `ui-black-theme`, `ui-light-wallpaper`, `ui-design`, `ui-settings-footer`, `ui-scroll-perf`, `ui-stick-to-bottom`, `ui-splash`, `ui-start-failure`, `ui-startup-perf`, `ui-native-window-scroll` (s) | `--allow-own-window-input`: sends native input to its own window |
+| Appearance, layout and speed: themes, pinned models, the Settings footer in small windows, scrolling and streaming on a long chat, splash, startup, the window that reports a failed start, a quit that a page with unsaved text refuses | `ui-black-theme`, `ui-light-wallpaper`, `ui-design`, `ui-settings-footer`, `ui-scroll-perf`, `ui-stick-to-bottom`, `ui-splash`, `ui-start-failure`, `ui-quit-unsaved` (n), `ui-startup-perf`, `ui-native-window-scroll` (s) | `--allow-own-window-input`: sends native input to its own window |
 | Settings, bots and scheduled tasks: transfer of settings and bots, the bundled team, Diagnostics, tool groups, cron tasks, bot icons, the no-limit setting | `ui-settings-transfer`, `ui-bot-transfer`, `ui-default-team`, `ui-diagnostics-tools`, `ui-bots-cron`, `ui-schedule-task`, `ui-autonomy`, `ui-bot-icon`, `ui-unlimited-settings` (s) | A release stage |
 | Connections and the model menu: model search, the Reasoning control, the Ollama search key, the response limit, advanced options, Tailscale | `ui-model-picker`, `ui-model-reasoning`, `ui-reasoning-setting`, `ui-ollama-search`, `ui-output-budget`, `ui-connection-advanced`, `ui-tailscale`, `ui-real-services` (s) | Real services through `SPARK_REAL_CONFIG`; a request can be charged |
 | Local models: loading a fixture model, the context window, the Local models page, hardware fit, image support, the startup preference | `ui-local-model-connection`, `ui-local-models-page`, `ui-model-fit`, `ui-model-images`, `ui-local-startup-preference`, `ui-local-inference` (s) | A release stage and a loaded local model |

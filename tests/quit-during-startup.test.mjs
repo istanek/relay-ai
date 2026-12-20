@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 
 // The windows need Electron, so this reads the source, as desktop-reopen.test.mjs does for the Dock. A quit while the
 // app starts is driven by scripts/ui-portable-lifecycle.mjs, which closes a relaunched app while it is still starting.
-// A page that refuses to unload (the first test) is read from the source only: no desktop check drives it. It was
-// tried by hand with the real shell over a stand-in page, the Dock click driven by "activate" (Windows, 20 December
-// 2026): the shell of 3.3.0 dropped the failed load of the window opened again, this one reports it.
+// A page that refuses to unload at a quit is driven by scripts/ui-quit-unsaved.mjs. That the refusal takes the note
+// back (the first test), and the failed load reported afterwards, are read from the source only. They were tried by
+// hand with the real shell over a stand-in page, the Dock click driven by "activate" (Windows, 20 December 2026):
+// the shell of 3.3.0 dropped the failed load of the window opened again, this one reports it.
 const main = readFileSync(new URL("../electron/main.js", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 /** The source from one anchor up to another. Empty when either is missing, so that a lost anchor fails the test that asked. */
 const between = (from, to) => {
@@ -32,8 +33,9 @@ const LISTENER = '  window.webContents.on("will-prevent-unload", () => { quitReq
 const QUITTING = "    if (quitRequested) { startCutShort(splash, error); window.destroy(); return; }";
 
 test("a quit is noted when it is asked for, and only a page that refuses to unload takes the note back", () => {
-  // The handler holds a quit back only to run the cleanup and then asks for it again. Outside the Fixer a hook that
-  // never ends holds it for good while no other hook fails; the note then stays. Once the app has started, a Dock
+  // The handler holds a quit back to ask the app window to close, then to run the cleanup, and asks for it again
+  // each time. A page that never answers holds it for good, and outside the Fixer so does a hook that never ends
+  // while no other hook fails; the note then stays. Once the app has started, a Dock
   // click still makes its window, and a page load that fails is then taken for a start the quit cut short. The note
   // is read while the app starts and when the page of a window opened again fails to load (activate, createWindow,
   // loadMainPage). A page with unsaved text can refuse to unload when the quit closes its window: the quit is given
@@ -51,7 +53,9 @@ test("a quit is noted when it is asked for, and only a page that refuses to unlo
   assert.equal(main.match(/\bquitRequested\s*(?:[-+*/%&|^]|&&|\|\||\?\?)?=(?!=)/g).length, 3, "assigned at its declaration, in before-quit and by that page, nowhere else");
   assert.equal(main.match(/app\.on\("before-quit"/g).length, 1, "and there is one place a quit begins");
   assert.equal(main.match(/["'`]before-quit["'`]/g).length, 1, "however a second listener were written");
-  assert.equal(main.match(/["'`]will-prevent-unload["'`]/g).length, 1, "and one listener of it in main.js, so that nothing there overrules the page");
+  // The second is the quit that waits for the window (quit-asks-the-window.test.mjs); it takes no event either.
+  const listening = /\.(?:on|once|addListener|prependListener|prependOnceListener)\(["'`]will-prevent-unload["'`]/g;
+  assert.equal(main.match(listening).length, 2, "and two listeners of it in main.js, neither of which overrules the page");
 });
 
 test("a start the quit cut short says so in the log, closes the splash and opens no window", () => {
