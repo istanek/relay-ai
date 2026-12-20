@@ -99,6 +99,12 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   asks for (Python 3.10 or newer with the venv and ensurepip modules; Node.js 22.20 or newer with npm) and the last
   line of what the check said; with none on PATH it says that first. The step still ends as an error, since no
   environment was prepared. Tried with a stand-in runtime on Windows, not in a Linux container.
+- **With Jev off, a run shows no "Checking the plan with Jev".** When a run recorded its plan, the activity showed
+  that step with "The reviewer did not answer; the run is unchanged." also with Jev switched off, or with its
+  checks before the work switched off: nobody had been asked. In Terminal-Bench on 2026-12-20 it stood in 9 of 11
+  runs, all with Jev off. The step is no longer shown when Jev or its checks before the work are switched off.
+  With Jev on it is shown as before, also where the reviewer is not asked (a chat with content from a connected
+  account, for one), and reads "did not answer" there. It never changed a run, and does not now.
 
 ## Published releases
 
