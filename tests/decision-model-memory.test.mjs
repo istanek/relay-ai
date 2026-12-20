@@ -97,12 +97,15 @@ function setup({ backend = "cuda-13.5", gpu = "Fixture RTX, 73728, 60000", type 
   return h;
 }
 const SERVES = /^http:\/\/127\.0\.0\.1:\d+\/v1$/;
+/** What a start that found no room says after the two sizes. */
+const OR_RUN = "Unload the chat model or close another program that uses the GPU. Run starts it all the same, with the smallest room for a question, "
+  + "and it then takes the computer's memory where the GPU's is short.";
 
-test("the model is started by the GPU's memory: nothing is spawned where it is short, and with room it runs", llamaOnly, async () => {
+test("the model is started by the GPU's memory: a start nobody pressed Run for spawns nothing where it is short, and with room it runs", llamaOnly, async () => {
   const h = setup({ gpu: "Fixture RTX, 73728, 512" });
-  await assert.rejects(startDecisionServer(h.file), error => {
-    assert.equal(error.message, "The decision model was not started: it needs at least 1.0 GiB of GPU memory and 0.5 GiB is free. "
-      + "Unload the chat model or close another program that uses the GPU, then run the decision model again.");
+  // A start without a model's name is a question's, or the app's own after it starts.
+  await assert.rejects(startDecisionServer(), error => {
+    assert.equal(error.message, `The decision model was not started: it needs at least 1.0 GiB of GPU memory and 0.5 GiB is free. ${OR_RUN}`);
     return true;
   });
   assert.equal(h.children.length, 0, "no process took what was left of the GPU's memory");
@@ -111,7 +114,7 @@ test("the model is started by the GPU's memory: nothing is spawned where it is s
   assert.match(refused.error, /needs at least 1\.0 GiB of GPU memory and 0\.5 GiB is free/, "the model's row says how much is missing");
   // A chat model that holds most of the memory and leaves room: the two run together.
   h.gpu = "Fixture RTX, 73728, 9000";
-  assert.match(await startDecisionServer(h.file), SERVES);
+  assert.match(await startDecisionServer(), SERVES);
   assert.equal(h.children.length, 1); assert.equal(decisionServerState().error, null);
   assert.equal(h.children[0].context, 32768, "a type that was not measured is started with the whole context or not at all");
   assert.equal(h.smi, 2, "asked anew for each start: the reading of a start before says nothing of this moment");
@@ -122,6 +125,26 @@ test("a question finds no room: it is given no address and nothing is spawned fo
   assert.equal(await managedJevAddress(1000), "");
   assert.equal(h.children.length, 0);
   assert.match(decisionServerState().error, /was not started: it needs at least 1\.0 GiB/);
+  // A review that is asked then says that the model is not running and why. It said "Jev's local service is not set."
+  const review = await answerToReview(h, "not-running", 2);
+  assert.equal(review.status, "unavailable");
+  assert.match(review.detail, /^Jev's service on this computer is not running\. The decision model was not started: it needs at least 1\.0 GiB of GPU memory and 0\.3 GiB is free\./);
+  assert.equal(h.children.length, 0, "and the review began no second start inside the wait after the first");
+});
+
+test("Run is the user's own word: where there is no room it starts the model all the same, with the smallest context it is known to run with", llamaOnly, async () => {
+  // A GPU that never has the room for the model: the desktop's share of its memory is enough to refuse every start.
+  const h = setup({ type: NEMOTRON, gpu: "NVIDIA GeForce RTX 4060, 8188, 2048" });
+  await assert.rejects(startDecisionServer(), /needs at least 2\.7 GiB of GPU memory and 2\.0 GiB is free\. Unload the chat model or close another program that uses the GPU\. Run starts it all the same/);
+  assert.equal(h.children.length, 0);
+  assert.match(await startDecisionServer(h.file), SERVES);
+  assert.deepEqual([h.children.length, h.children[0].context, decisionServerState().context, decisionServerState().error], [1, 8192, 8192, null]);
+  assert.equal(await managedJevAddress(1000), decisionServerState().url, "and the questions that follow are answered by it");
+  await stopDecisionServer(); mock.restoreAll(); syncBuiltinESMExports(); closeDb(); delete globalThis.sparkDecisionServer; temp.cleanup(); temp = undefined;
+  // A type that was not measured has one context, the whole one: Run starts it with that, as 3.3.0 did.
+  const other = setup({ gpu: "NVIDIA GeForce RTX 4060, 8188, 512" });
+  assert.match(await startDecisionServer(other.file), SERVES);
+  assert.equal(other.children[0].context, 32768);
 });
 
 test("memory that is not known decides nothing: the start goes on as it did", llamaOnly, async () => {
@@ -165,8 +188,8 @@ test("Nemotron 3.5 Decision is started with the largest context the GPU's free m
   await startedWith("NVIDIA RTX Spark N1X, 73728, 11264", 16384);
   await startedWith("NVIDIA RTX Spark N1X, 73728, 4096", 8192);
   h.gpu = "NVIDIA RTX Spark N1X, 73728, 2048";
-  await assert.rejects(startDecisionServer(h.file), /was not started: it needs at least 2\.7 GiB of GPU memory and 2\.0 GiB is free\. Unload the chat model/);
-  assert.equal(h.children.length, 3, "nothing was spawned for the start that had no room for the smallest context");
+  await assert.rejects(startDecisionServer(), /was not started: it needs at least 2\.7 GiB of GPU memory and 2\.0 GiB is free\. Unload the chat model/);
+  assert.equal(h.children.length, 3, "nothing was spawned for a start nobody pressed Run for, with no room for the smallest context");
 });
 
 /** A finished answer whose run has `results` command results of 1 kB each, ready for its review. */

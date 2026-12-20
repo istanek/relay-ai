@@ -80,7 +80,8 @@ import { registerManagedJev } from "./jevManaged";
  *   for NVIDIA the GPU's free memory is asked before every start, and the model is started with the largest context
  *   and batch that memory has room for: 32,768 tokens, else 16,384, else 8,192 (roomFor; the owner's word of
  *   2026-12-20). Nemotron 3.5 Decision 8B was measured to take 17.7, 10.6 and 7.5 GiB with them. Where there is no
- *   room for the smallest, nothing is spawned and the start says how much is missing. The context is the largest
+ *   room for the smallest, a start that a question or the app began spawns nothing and says how much is missing, and
+ *   Run starts the model with the smallest all the same. The context is the largest
  *   question the server takes, the state and one question: a request with a larger one is not sent to it
  *   (lib/review/typesafe.ts) and is one the local service did not answer. A type that was not measured is started
  *   with the whole context or not at all, on a low guess. A start that passes may still end for memory; a server that
@@ -114,6 +115,9 @@ const CLOSING = "The decision model was not started, because the app is closing.
 /** What a start says whose server ended because the GPU had no memory for it, and what to do about it. */
 const OUT_OF_MEMORY = "The GPU ran out of memory while the decision model was starting";
 const FREE_THE_GPU = "Unload the chat model or close another program that uses the GPU, then run the decision model again.";
+/** What a start that found no room says: Run is the user's own word and starts the model all the same (launch). */
+const OR_RUN = "Unload the chat model or close another program that uses the GPU. Run starts it all the same, with the smallest room for a question, "
+  + "and it then takes the computer's memory where the GPU's is short.";
 /**
  * The first official llama.cpp build that knows a decision type, where that is known. The owner's own engine, b12987,
  * answered "unsupported decision model type: nvidia-nemotron-decision" on 2026-12-18; b13335 serves it.
@@ -316,20 +320,23 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * all: what a smaller one would save it is not known. A start that passes may still end for memory, and then says so
  * (OUT_OF_MEMORY).
  *
- * A start that does not pass is not tried, although it might have run: where the GPU's own memory is short, Windows
- * lets a model take the computer's memory in its place. That is how the model ran with the whole context beside a 95B
- * chat model on 2026-12-20, whose files alone left it 14 GiB of the 18 it takes, and how one start there failed after
- * 144 s with the app not responding for 37 s of them. Several GPUs count together, because llama.cpp splits a
- * model's layers across them.
+ * A start that does not pass is not tried when a question or the app itself began it, although it might have run:
+ * where the GPU's own memory is short, Windows lets a model take the computer's memory in its place. That is how the
+ * model ran with the whole context beside a 95B chat model on 2026-12-20, whose files alone left it 14 GiB of the 18
+ * it takes, and how one start there failed after 144 s with the app not responding for 37 s of them. Run is the
+ * user's own word: it starts the model there with the smallest context (`least`), as 3.3.0 started it with the
+ * whole one, so that a GPU which never has the room, one of 8 GiB with a desktop on it, still runs the model. Several
+ * GPUs count together, because llama.cpp splits a model's layers across them.
  */
-function roomFor(model: LocalModel, gpus: Awaited<ReturnType<typeof gpuMemoryNow>>): { context: number } | { short: string } {
+function roomFor(model: LocalModel, gpus: Awaited<ReturnType<typeof gpuMemoryNow>>): { context: number } | { short: string; least: number } {
   const whole = CONTEXTS[0], measured = BESIDE_THE_FILE[model.decision ?? ""];
   if (!gpus.length || gpus.some(gpu => gpu.free === null)) return { context: whole };
   const free = gpus.reduce((sum, gpu) => sum + gpu.free!, 0), sizes = measured ? CONTEXTS : [whole];
   const wanted = (context: number) => model.bytes + (measured?.[context] ?? runtimeOverhead(model.bytes));
   const context = sizes.find(size => free >= wanted(size));
   return context ? { context }
-    : { short: `The decision model was not started: it needs at least ${gib(wanted(sizes.at(-1)!))} of GPU memory and ${gib(free)} is free. ${FREE_THE_GPU}` };
+    : { short: `The decision model was not started: it needs at least ${gib(wanted(sizes.at(-1)!))} of GPU memory and ${gib(free)} is free. ${OR_RUN}`,
+      least: sizes.at(-1)! };
 }
 
 /** Spawns the server for `model` and waits until it serves. `signal` is the start's means of stopping (startDecisionServer). */
@@ -353,8 +360,10 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
   if (engine?.managed && engine.backend.startsWith("cuda")) {
     const room = roomFor(model, await gpuMemoryNow());
     stopped();
-    if ("short" in room) throw new Error(room.short);
-    context = room.context;
+    // No room for the smallest context: refused, unless Run asked for this start, alone or with a question.
+    if ("short" in room && !current.named) throw new Error(room.short);
+    context = "short" in room ? room.least : room.context;
+    if ("short" in room) log("warn", "jev.local_server", { state: "no_room", model: model.name, context, reason: room.short.slice(0, 200) });
   }
   const port = await freePort();
   // A stop may have come during any wait above. Nothing is spawned for a start that was stopped: between this
@@ -599,4 +608,5 @@ shared.__sparkChatStopDecisionModel = () => {
   state().closed = true;
   return stopDecisionServer().catch(() => {});
 };
-registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor, context: () => running() ? state().context ?? null : null });
+registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor, context: () => running() ? state().context ?? null : null,
+  why: () => state().reason?.text ?? null });

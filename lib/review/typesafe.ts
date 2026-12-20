@@ -21,7 +21,7 @@ import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTr
 import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
 import { LOCAL_JEV, jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
-import { managedJevAddress, managedJevAvailable, managedJevContext } from "./jevManaged";
+import { managedJevAddress, managedJevAvailable, managedJevContext, managedJevWhy } from "./jevManaged";
 import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLargestQuestion, localJevLimit, noteLocalReading } from "./jevLocalLimit";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
@@ -175,6 +175,11 @@ async function askTypeSafe(request: Record<string, unknown>, options: AskOptions
   const settings = managed ? { ...saved, jevLocalUrl: await managedJevAddress(Math.max(0, left(options.timeoutMs)), options.signal) } : saved;
   const local = settings.jevService === "local", started = performance.now();
   try {
+    // The app's own decision model that gave no address is set and is not running: the start's own reason says why.
+    // Until 2026-12-20 this read "Jev's local service is not set.", for minutes at a time while the model had no room.
+    if (managed && !settings.jevLocalUrl) {
+      throw new Error(`${LOCAL_JEV} is not running. ${managedJevWhy() ?? "The decision model was not ready in time for this question."}`);
+    }
     // A caller whose time is over gets no request that would be given up as it is sent.
     if (left(1) < 1) throw new Error(`${local ? LOCAL_JEV : TYPESAFE_ASKED} was not asked: the run had no time left for its answer.`);
     const room = managed && settings.jevLocalUrl ? managedJevContext() : null, largest = room ? localJevLargestQuestion(request) : 0;
