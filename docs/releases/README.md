@@ -41,8 +41,6 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   while a hidden window still keeps the app running. Tried with the real shell over a stand-in page on Windows, the
   Dock click driven by the `activate` event; not tried on macOS. What such a quit left behind in 3.3.0 is the entry
   above.
-  Dock click driven by the `activate` event; not tried on macOS. What such a quit leaves behind is as it was: the
-  cleanup has run and the database handle is closed.
 - **Jev's decision model on this computer gets the time its questions need, beside a chat model on the same GPU.**
   In 3.3.0 it was waited for as long as TypeSafe: 2.5 seconds for a check before or during the work and 30 seconds
   for the final review. TypeSafe answers in under a second whatever the size; a decision model reads every token on
@@ -52,16 +50,15 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   recent speed when that was slower): up to 6 seconds for a check and up to 90 seconds for a review. TypeSafe's
   limits are unchanged, and with a TypeSafe key it still answers when the decision model does not, so one question
   is waited for at most 8.5 seconds and a review 2 minutes (11 seconds and 2.5 minutes when the model has to be
-  started first), and a review never past its run's time limit: a run
-  whose answer is written now completes with "Jev: unavailable" where the limit used to stop the review and the run
-  with it. Suggestions, content checks and the ranking of search
-  results, which gave up by a timer of their own without asking TypeSafe, now follow the same rule. A teammate's
-  lesson check on a model on this computer no longer runs in the middle of the task, where it took the GPU from
-  Jev's checks and from the review of the task's answer: it waits until the task has ended, and such checks then run
-  one after another. What that costs: a lesson check that was still waiting is not made when the task is stopped,
-  when the next request comes or when Relay is closed. A review that ran out of time now says who did not answer: "Jev's service on this computer
-  timed out", where it said "TypeSafe review timed out" of both. Tried with stand-ins for both models; not yet with
-  a real decision model beside a real chat model.
+  started first), and a review never past its run's time limit: a run whose answer is written now completes with
+  "Jev: unavailable" where the limit used to stop the review and the run with it. Suggestions, content checks and
+  the ranking of search results, which gave up by a timer of their own without asking TypeSafe, now follow the same
+  rule. A teammate's lesson check on a model on this computer no longer runs in the middle of the task, where it
+  took the GPU from Jev's checks and from the review of the task's answer: it waits until the task has ended, and
+  such checks then run one after another. What that costs: a lesson check that was still waiting is not made when
+  the task is stopped, when the next request comes or when Relay is closed. A review that ran out of time now says
+  who did not answer: "Jev's service on this computer timed out", where it said "TypeSafe review timed out" of
+  both. Tried with stand-ins for both models; not yet with a real decision model beside a real chat model.
 - **The decision model is started by the GPU's memory, and a start that failed says why.** The decision model runs
   in a server of its own beside the chat model whenever the GPU has room for both. With the llama.cpp that Relay
   installed for an NVIDIA GPU, Relay now asks how much GPU memory is free before each start, and starts the model
@@ -79,8 +76,9 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   same, with the smallest, for that one start: after ten idle minutes or a restart of Relay it has to be pressed
   again. A model that was started with less room keeps it until it is stopped. For another decision model the file
   and about 1 GiB are counted, a low guess, and only the largest room is known for it: where that does not fit,
-  nothing is started by itself and **Run** starts it with the largest. A start that runs out of memory after all says **The GPU
-  ran out of memory**, where it showed the place in llama.cpp's source at which the driver gave up. After a start
+  nothing is started by itself and **Run** starts it with the largest. A start that runs out of memory after all
+  says **The GPU ran out of memory**, where it showed the place in llama.cpp's source at which the driver gave up.
+  After a start
   that failed, a question no longer starts the model again at once: for five minutes it goes to TypeSafe, or gets no
   answer without its key, and **Run** starts the model at any time. The memory was measured with real starts on a
   GPU that was free; the choice of the room and the refusal were tried with a simulated engine and a simulated
