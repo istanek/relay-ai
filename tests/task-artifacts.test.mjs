@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createConversation, addMessage, closeDb, finishRun, getAgentState, db } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
@@ -79,6 +79,27 @@ test("explicit files repair a legacy directory declaration without discarding fi
   assert.equal(event.records[0].path,'images');assert.equal(event.requiresVerification,true);
   unlinkSync(join(root,'images/b.txt'));
   assert.equal((await executeTool('verify_task',{},ctx)).result.passed,false,'Removing a formerly declared file still fails');
+});
+
+// Terminal-Bench, 2026-12-20 (build-pov-ray): the task's own tests passed, and the run ended needs_review after 75
+// requests; 11 of its 19 verify_task calls were refused with "Replace directory output povray-2.2/povdoc with all its
+// individual files". A folder that exists is refused as an output when the command is admitted (the first test of this
+// file). One the command itself creates, an unpacked archive or a build tree, does not exist yet, so its name is taken,
+// and from then on the folder stands in the registry. Up to 32 files can still be listed one by one. Beyond that no
+// list is taken, the empty one included, for that folder or for any other output, and a verification without a list
+// fails on "it is a folder": the only way left is to delete the tree and record its absence.
+// What the declaration of such a folder should be is the owner's decision; this test asks only that there is one.
+test("a folder a command created under a declared output name leaves the run a way to declare its outputs", async () => {
+  const { root, ctx } = setup();
+  const unpack = "const fs=require('node:fs');fs.mkdirSync('src/doc',{recursive:true});for(let i=0;i<40;i++)fs.writeFileSync('src/doc/page'+i+'.txt','text');";
+  await executeTool("write_file", { path: "unpack.cjs", content: unpack, purpose: "temporary", expected_hash: "" }, ctx);
+  const unpacked = await executeTool("run_command", { command: "node unpack.cjs", outputs: ["src/doc"] }, ctx);
+  assert.equal(unpacked.result.exitCode, 0);
+  assert.equal(readdirSync(join(root, "src", "doc")).length, 40, "more files than one list of outputs holds");
+  await executeTool("write_file", { path: "result.txt", content: "built" }, ctx);
+  const verified = await executeTool("verify_task", { outputs: ["result.txt"] }, ctx);
+  assert.equal(verified.result.passed, true);
+  assert.equal(existsSync(join(root, "src", "doc", "page0.txt")), true, "without deleting the tree");
 });
 
 test("directory reconciliation cannot forget a previously hashed file or missing output",async()=>{
