@@ -7,7 +7,7 @@ import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "../platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "../integrations/browserGuidance";
-import { UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../review/artifactRegistry";
+import { FOLDER_OUTPUTS_HINT, UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../review/artifactRegistry";
 import { requiresArtifactVerification } from "../team/workerPolicy";
 import type { ToolCall } from "../models/provider";
 import type { Attachment, RunTaskPhase } from "../types";
@@ -237,18 +237,20 @@ export function collectTeamResults(deps: Omit<DispatchDeps, "handoff">): Promise
  * verification reads it, and verify_task is among the speaker's tools. Every such call is told, since each one opens
  * the scope again. While the scope stays open, the result of any other tool reminds of it (UNDECLARED_OUTPUTS_REMINDER):
  * a model follows the note in the latest result, and less once another result stands after it. A command that gave
- * its outputs is not told, and neither is verify_task, which is how the scope is declared. The call has already run:
- * this never blocks it.
+ * its outputs is not told, and neither is verify_task, which is how the scope is declared. A command that made a
+ * folder under a name it gave is told that instead (FOLDER_OUTPUTS_HINT): the name was not kept, so the scope is open
+ * all the same (withdrawFolderOutputs). The call has already run: this never blocks it.
  */
 function undeclaredOutputsNote(ctx: RunContext, speaker: Speaker, name: string, args: Record<string, unknown>, result: unknown): string | undefined {
   if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
   const command = name === "run_command" || name === "mcp_call";
-  if (command ? args.outputs !== undefined : name === "verify_task") return undefined;
+  const folders = command && Array.isArray((result as { folderOutputs?: unknown }).folderOutputs);
+  if (command ? args.outputs !== undefined && !folders : name === "verify_task") return undefined;
   if (!requiresArtifactVerification(speaker.bot) || !unresolvedArtifactScope(ctx.runId)) return undefined;
   if (!availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "verify_task")) return undefined;
   // How often a model leaves the outputs out; never the command, which can carry credentials.
-  if (command) log("info", "output_scope.hint", { runId: ctx.runId, tool: name });
-  return command ? UNDECLARED_OUTPUTS_HINT : UNDECLARED_OUTPUTS_REMINDER;
+  if (command) log("info", folders ? "output_scope.folder" : "output_scope.hint", { runId: ctx.runId, tool: name });
+  return folders ? FOLDER_OUTPUTS_HINT : command ? UNDECLARED_OUTPUTS_HINT : UNDECLARED_OUTPUTS_REMINDER;
 }
 
 /** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */

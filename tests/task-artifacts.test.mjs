@@ -88,7 +88,10 @@ test("explicit files repair a legacy directory declaration without discarding fi
 // and from then on the folder stands in the registry. Up to 32 files can still be listed one by one. Beyond that no
 // list is taken, the empty one included, for that folder or for any other output, and a verification without a list
 // fails on "it is a folder": the only way left is to delete the tree and record its absence.
-// What the declaration of such a folder should be is the owner's decision; this test asks only that there is one.
+// Owner's decision of 2026-12-20 ("Ano, možnost A"): the rule of the first test is finished. A folder is not an output,
+// so a name under which the command made one is not kept (withdrawFolderOutputs in lib/review/artifactRegistry.ts). The
+// run's output scope is open again, and the "Declared output scope" check holds the answer until files, or none, are
+// declared with verify_task. Until then every file of such a folder had to be listed.
 test("a folder a command created under a declared output name leaves the run a way to declare its outputs", async () => {
   const { root, ctx } = setup();
   const unpack = "const fs=require('node:fs');fs.mkdirSync('src/doc',{recursive:true});for(let i=0;i<40;i++)fs.writeFileSync('src/doc/page'+i+'.txt','text');";
@@ -96,10 +99,43 @@ test("a folder a command created under a declared output name leaves the run a w
   const unpacked = await executeTool("run_command", { command: "node unpack.cjs", outputs: ["src/doc"] }, ctx);
   assert.equal(unpacked.result.exitCode, 0);
   assert.equal(readdirSync(join(root, "src", "doc")).length, 40, "more files than one list of outputs holds");
+  // The name is not kept, the result says which, and nothing is reported as missing.
+  assert.deepEqual(unpacked.result.folderOutputs, ["src/doc"]);
+  assert.equal("artifacts" in unpacked.result, false); assert.equal("artifactWarning" in unpacked.result, false);
+  assert.equal(registeredArtifacts(ctx.runId, true).some(row => row.path === "src/doc"), false);
+  const event = JSON.parse(db().prepare("SELECT payload FROM task_events WHERE type='artifact_folder_declaration_withdrawn'").get().payload);
+  assert.deepEqual(event.paths, ["src/doc"]); assert.equal(event.producer, "run_command");
+  // The answer is held as after a call that named no outputs: the check is the same one.
+  assert.equal(unresolvedArtifactScope(ctx.runId), true);
   await executeTool("write_file", { path: "result.txt", content: "built" }, ctx);
+  const held = await executeTool("verify_task", {}, ctx);
+  assert.equal(held.result.passed, false);
+  assert.deepEqual(held.result.results.filter(item => !item.passed).map(item => item.check.description), ["Declared output scope"]);
   const verified = await executeTool("verify_task", { outputs: ["result.txt"] }, ctx);
   assert.equal(verified.result.passed, true);
+  assert.equal(unresolvedArtifactScope(ctx.runId), false);
   assert.equal(existsSync(join(root, "src", "doc", "page0.txt")), true, "without deleting the tree");
+  // Named again now that it exists, the folder is refused when the command is admitted, as any folder is.
+  await assert.rejects(executeTool("run_command", { command: "node unpack.cjs", outputs: ["src/doc"] }, ctx), /src\/doc is a directory/);
+});
+
+test("files named beside a folder are recorded, and a name the task already had a record of is not withdrawn", async () => {
+  const { root, ctx } = setup();
+  const build = "const fs=require('node:fs');fs.mkdirSync('site');fs.writeFileSync('site/index.html','<p>x</p>');fs.writeFileSync('out.txt','done');";
+  await executeTool("write_file", { path: "build.cjs", content: build, purpose: "temporary", expected_hash: "" }, ctx);
+  const built = await executeTool("run_command", { command: "node build.cjs", outputs: ["site", "out.txt"] }, ctx);
+  assert.deepEqual(built.result.folderOutputs, ["site"]);
+  assert.deepEqual(built.result.artifacts.map(file => [file.path, Boolean(file.sha256)]), [["out.txt", true]]);
+  assert.equal((await executeTool("verify_task", { outputs: [] }, ctx)).result.passed, true, "out.txt is verified, the folder was declared as no deliverable");
+  assert.deepEqual(registeredArtifacts(ctx.runId, true).filter(row => !row.temporary).map(row => row.path), ["out.txt"]);
+  // A file that was a recorded output and is a folder now is still an output that is not there: nothing forgets it.
+  const swap = "const fs=require('node:fs');fs.unlinkSync('out.txt');fs.mkdirSync('out.txt');fs.writeFileSync('out.txt/part','x');";
+  await executeTool("write_file", { path: "swap.cjs", content: swap, purpose: "temporary", expected_hash: "" }, ctx);
+  const swapped = await executeTool("run_command", { command: "node swap.cjs", outputs: ["out.txt"] }, ctx);
+  assert.equal("folderOutputs" in swapped.result, false);
+  assert.deepEqual(swapped.result.artifacts.map(file => [file.path, file.sha256]), [["out.txt", null]]);
+  assert.equal((await executeTool("verify_task", {}, ctx)).result.passed, false);
+  assert.equal(existsSync(join(root, "out.txt", "part")), true);
 });
 
 test("directory reconciliation cannot forget a previously hashed file or missing output",async()=>{
