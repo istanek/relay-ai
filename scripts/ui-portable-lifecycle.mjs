@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,6 +14,22 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 mkdirSync(output, { recursive: true });
 const results = [];
 let app;
+// close() waits for the process without a limit. An app that did not exit left this check silent until the runner's
+// 15 minutes ran out (the release run of 3.3.0, 20 December 2026); it is ended here, and the check says what it saw.
+// On Windows child.kill() left the app and its window running, so the whole tree is ended, as the runner ends a check.
+const exits = async (running, message) => {
+  const child = running.process();
+  let limit, closed = false;
+  try {
+    closed = await Promise.race([running.close().then(() => true), new Promise(resolve => { limit = setTimeout(resolve, 20000, false); })]);
+  } finally { clearTimeout(limit); }
+  if (!closed && process.platform === "win32") {
+    const taskkill = join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+    const ended = spawnSync(taskkill, ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    if (ended.status !== 0) child.kill();
+  } else if (!closed) child.kill("SIGKILL");
+  assert.ok(closed, message);
+};
 try {
   for (const stuck of [false, true]) {
     const fixture = join(temp.path, stuck ? "stuck-cleanup" : "ordinary-cleanup");
@@ -92,7 +109,10 @@ try {
     app = await launch();
     assert.equal(await app.evaluate(() => Boolean(globalThis.__sparkPortableSession?.key)), false,
       "A relaunched process cannot inherit the previous unlocked session");
-    await app.close(); app = null;
+    // The app is still starting here, so this is also a quit during startup: the page is still loading when the quit
+    // closes its window (and this fixture's quit hook closes the server as well), and the app has to exit all the
+    // same (electron/main.js, quitRequested).
+    await exits(app, "An app closed while it is still starting exits within 20 seconds"); app = null;
     results.push({ stuck, elapsedMs, ...closing, restartHasKey: false });
   }
   writeFileSync(join(output, "proof.json"), JSON.stringify({ passed: true, realWindowClose: true, isolatedMockKey: true, results }, null, 2));

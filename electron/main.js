@@ -149,6 +149,11 @@ let spectreSupervisor;
 // A splash can close or time out before the local server has created the real window.
 // That auxiliary window disappearing must not terminate a cold startup.
 let startupInProgress = true;
+// Set by the first before-quit and never cleared: the handler holds a quit back only for the cleanup and then asks
+// for it again (within 12 s in the Fixer; in Relay once every hook has settled). The quit that goes through closes
+// the windows that exist at that moment. One opened later is a window nobody asked to close, and the process stays
+// for it; so from the request on, startup opens none (startCutShort, loadMainPage and the startup below).
+let quitRequested = false;
 if (!app.requestSingleInstanceLock()) {
   reportPreviewStartup("blocked", { message: "Another Relay instance is already using this profile. The requested preview did not start. Close the installed Relay app and run the preview again. Closing Relay may stop its loaded local model; load it again in the preview." });
   app.exit(previewLaunchStatus ? 1 : 0);
@@ -539,6 +544,11 @@ function loadMainPage(window, url, splash) {
     reportPreviewStartup("ready", { visible: window.isVisible(), windowId: window.id });
   }).catch(error => {
     if (window.isDestroyed() || mainWindow !== window) return;
+    // A quit closes the window under a page that is still loading, and the load is reported here as failed
+    // (ERR_FAILED) before the window is gone. That is not a failed start. From the redesign of 19 December 2026 to
+    // the next day the window reporting one opened here, after the quit had asked the others to close, and the app
+    // stayed until someone closed that window.
+    if (quitRequested) { startCutShort(splash, error); window.destroy(); return; }
     reportPreviewStartup("failed", { message: `The preview window could not load: ${String(error?.message ?? error).slice(0, 300)}` });
     desktopLog("error", "app.window_load_failed", { error: String(error?.message ?? error).slice(0, 300) });
     closeSplash(splash);
@@ -595,6 +605,15 @@ function closeSplash(splash) {
   if (!splash.isVisible()) { splash.destroy(); return; }
   // Long enough for the bar to finish its last move, short enough that nobody waits for it.
   setTimeout(() => { if (!splash.isDestroyed()) splash.close(); }, 260);
+}
+
+/**
+ * A start that a quit cut short (quitRequested). It is not a failed start and gets no window. The log says so,
+ * because app.started and app.exit may never be written for it and the log would otherwise end at app.quit.
+ */
+function startCutShort(splash, error) {
+  desktopLog("info", "app.start_cut_short", error === undefined ? {} : { error: String(error?.message ?? error).slice(0, 300) });
+  closeSplash(splash);
 }
 
 function showFailure(error) {
@@ -671,6 +690,7 @@ void app.whenReady().then(async () => {
   let serverUrl = null;
   try {
     const url = serverUrl = await startServer();
+    if (quitRequested) { startCutShort(splash); return; }
     tellSplash(splash, 70, "Opening the workspace…");
     desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next", buildId: runtimeBuildId() });
     recordSessionStart();
@@ -688,6 +708,7 @@ void app.whenReady().then(async () => {
       },
     });
   } catch (error) {
+    if (quitRequested) { startCutShort(splash, error); return; }
     closeSplash(splash);
     reportPreviewStartup("failed", { message: `Relay preview startup failed: ${String(error?.message ?? error).slice(0, 300)}` });
     desktopLog("error", "app.start_failed", { error: String(error?.message ?? error).slice(0, 500) });
@@ -719,6 +740,7 @@ void app.whenReady().then(async () => {
 let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
+  quitRequested = true;
   spectreSupervisor?.stop(); spectreSupervisor = undefined;
   globalThis.__sparkSpectreObservation = undefined;
   if (portable) lockPortableSession();

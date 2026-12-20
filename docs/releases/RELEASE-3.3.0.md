@@ -629,6 +629,18 @@ itself. After the update the Chrome extension has to be reloaded.
   `usableCuda` raises the usable CUDA version to the one a managed engine was built for. The line is `EngineBuild`
   in `app/ModelLibrary.tsx`, over `GET /api/model-library?runtime=1` with `&fresh=1` for Check again.
   `tests/runtime-update.test.mjs`.
+- **A quit while the app starts.** The redesign made an app page that fails to load open the window that reports a
+  failed start; 3.2.0 only logged such a load. A quit that arrived while the page was still loading closed the
+  window under it, the load was reported as failed (`ERR_FAILED`), and that window opened after the quit had asked
+  the windows there were to close: the process stayed until someone closed it. No published version did this.
+  `before-quit` in `electron/main.js` now sets `quitRequested` first, and from then on startup opens no window,
+  neither the app's nor the one that reports a failed start; the log has `app.start_cut_short` for such a start.
+  It showed as `scripts/ui-portable-lifecycle.mjs`, which closes a relaunched app at once, running into the
+  runner's 15-minute limit in a whole run of the desktop suite before the release build. Tried with the real
+  shell over a stand-in server: with a server that stays up, as Relay's does, and a page that takes 800 ms, 24 of
+  24 launches closed during the load never exited before the repair; with it all of 150 launches exited, closed
+  at once or up to 1.5 seconds later. Relay over its own server was not tried. The check now ends an app that has
+  not exited after 20 seconds and says so. `tests/quit-during-startup.test.mjs`.
 - [ARCHITECTURE.md](../ARCHITECTURE.md) has the module map, and the
   [component diagram](../images/relay-ai-architecture-2026-12.md) shows this release. [FEATURES.md](../FEATURES.md)
   describes the interface as it is now; [AUTONOMY.md](../AUTONOMY.md) the task in one chat, the mail condition,
