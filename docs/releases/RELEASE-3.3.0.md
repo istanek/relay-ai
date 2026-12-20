@@ -29,38 +29,48 @@ itself. After the update the Chrome extension has to be reloaded.
 - **The Team view stays closed when you send a request.** Every request opened the side panel on Team. It now
   stays as you left it: closed until you press **Team** in the header, and open on Team for the next request when
   you had it open. A file or page the agent shows while it works is kept for its tab and does not open the panel
-  either. A chat you open again still opens the generated image its last run left by itself, on the panel's
-  **Files** tab; a panel that only this opened closes with the next request. **Open Team with chats and new
-  tasks**, at the foot of the Team view, opens it by itself with every request and with a chat that has an earlier
-  one.
-  <!-- PENDING-REPAIR: 7 a generated image opens by itself when its chat is opened again -->
+  either. A chat you open again, whose last run has ended, still opens by itself what that run left to show, on
+  the panel's **Files** tab: the web page the run verified, otherwise the last Markdown document or picture it
+  wrote (a generated image is one), otherwise the last output it declared, otherwise the last picture it looked
+  at. A run that left none of these opens nothing. The file takes Session's place where the window has room for
+  the chat and the panel; in a narrower window the chat stays and the file waits under **Files**. A panel that
+  only this opened closes with the next request; one in which you picked a tab or a file, or edited the document,
+  stays open, on Team. **Open Team with chats and new tasks**, at the foot of the Team view, opens the panel on
+  Team by itself with every request and with a chat that has an earlier one; the file then waits under **Files**.
 - **One menu for what you attach.** **Add source** in the message box offers **Attach files**, **Chrome**,
   **Screenshot** and **Share screen**; once a browser is paired, **Chrome** there says **Paired · idle**. While a
   screen or a Chrome tab is shared, a bar under the header has **Details**, **Stop control** while control is on,
   and **Stop sharing**; the preview and the permission to control the window or the tab are under **Details**.
-  Right after a browser is paired, the same bar says "Chrome paired. Ask about your current page in chat." until
-  you next open a source or leave the chat. **Approvals: ask** or **auto** is inside the message box.
-  <!-- PENDING-REPAIR: 6 Chrome pairing confirmation -->
+  When a browser has just been paired and the pairing dialog has closed, the same bar says "Chrome paired. Ask
+  about your current page in chat." It goes when a tab connects and when you open **Chrome**, **Screenshot** or
+  **Share screen**, change the model, stop the task or leave the chat. The sentence used to stand beside the
+  message box for as long as the page knew of a paired browser. **Approvals: ask** or **auto** is inside the
+  message box.
 - **A new chat shows where you left off.** A new chat greets with "What would you like to prepare?" above the
-  message box. Under the message box, below the start suggestions (**Explore a topic**, **Build something**,
-  **Work with a file**), **Pick up where you left off** lists up to three recent chats of the selected agent in
-  which a task ran, one that waits for your approval first; both go away when you start to type. Without a usable
+  message box. The three start suggestions (**Explore a topic**, **Build something**, **Work with a file**) stand
+  under the message box, as before: a press writes the opening words of a request into the box and sends nothing.
+  Below them, **Pick up where you left off** lists up to three recent chats of the selected agent in which a task
+  ran, one that waits for your approval first. Both go away when you type or attach a file. Without a usable
   model the greeting says what is missing and offers **Try again**, **Choose model** or **Change model**,
-  **Connect a service** or **Connections**, and **Run locally**.
-  <!-- PENDING-REPAIR: 5 empty chat start suggestions -->
+  **Connect a service** or **Connections**, and **Run locally**; the suggestions stand there too.
 - **The approval card has three answers.** **Stop task**, **Reject and stop** and **Approve once**. **Approve and
   stop asking** is replaced by **Change approvals for all agents…**, then **Switch to Auto…**, then **Approve and
   enable Auto for all**. **Approve and allow for this task**, on the card of a scheduled task's command (below),
-  is a button on the card, with what it allows written beside it. While a card waits, the conversation stays
-  visible above it and the message box stays where it is, under it.
-  <!-- PENDING-REPAIR: 1 approval card -->
+  is a button on the card itself, in a row of its own above the three answers, with what it allows written beside
+  it; nothing has to be opened to reach it. A waiting card stands between the conversation and the message box:
+  the conversation scrolls above it, and the message box stays under it and works as in any running chat, with
+  **Queue**, **Send now** and **Stop**. Where the card has more to show than fits, its details scroll and its
+  answers stay in view. In a window too narrow for two panes the chat with its card is shown in place of Session
+  or the side panel.
 - **Settings fills the window and can be searched.** Its sections are listed on the left in four groups, with
   **Search settings** and **Back to chat**. **Jev, X & search** is now **Answer checks** and **Search**.
   **Accounts and MCP** is **Google Workspace** and **MCP servers**. The transfer of bots and tasks is **Import &
   export**, which also holds the portable Fixer. Backups, restore and the changes Relay made by itself moved from
   Diagnostics to **Backup & restore**. **Save settings** saves and leaves Settings open, and **Done** closes it. A
   section with unsaved changes is marked, what you typed stays while you look at another section, and leaving
-  Settings with unsaved changes asks whether to save or discard them.
+  Settings with unsaved changes asks whether to save or discard them. **Google Workspace**, **Voice**,
+  **Obsidian** and, in **Local models**, the measured speed and the engine line read their state again each time
+  you return to them, and leave what you changed and did not save.
 - **Tasks is a table.** One row for a task with its status, next run and last result; **More** opens its
   instructions, schedule controls, allowed commands and recent runs. **New task** and **Edit task** open the editor
   as a dialog that asks before it discards changes. Pause and Resume are **Pause all schedules** and **Resume all
@@ -68,9 +78,10 @@ itself. After the update the Chrome extension has to be reloaded.
 - **Team is a map.** The Team view draws the agents of a task with arrows for assigned tasks, handoffs, delivered
   results and shared context, grouped **By task** or **By agent**. A finished task can be played again with
   **Replay**, or **Step through** when the system asks for reduced motion. **Show timeline** gives the list in
-  time order. A card shows an agent's portrait, name, state and model; its role and its delegated runs are in the
-  details of the selected card. The side panel's third tab is called **Files**.
-  <!-- PENDING-REPAIR: 2 Team map card model -->
+  time order. A card shows an agent's portrait, name and state and, on a third line, the model it runs on with its
+  connection, as the Session panel names it; a name too long for the card is cut at its edge, and a card whose
+  model is not known has no such line. The role, the delegated runs and the whole model name are in the details
+  of the selected card. The side panel's third tab is called **Files**.
 - **An answer shows its files and its evidence.** A file a run delivered is a row under the answer with one button
   to look at it, named for the kind of file (**Preview**, **Changes**, **Source**, **Review** or **PDF details**),
   and **Open ↗** for a web page, an image or a PDF. Of several files the first is shown and the rest are under **N
@@ -79,9 +90,21 @@ itself. After the update the Chrome extension has to be reloaded.
 - **Deleting a chat says what goes.** The dialog says what happens to the chat, its notes, its backup copies and
   its files; the two choices are under **Also remove notes or backup copies…**. The Undo bar has **Options** with
   **Delete now**.
+- **A request that is being routed says in its card why it waits.** While Relay chooses who handles a request,
+  the card under the message box, with **Cancel routing**, says "Choosing who handles this task…" and counts the
+  seconds from the fifth, as in 3.2.0. From the eighth second its heading now also says why the answer is late:
+  "Choosing who handles this task… its model is still loading or busy." That sentence stood in the line of hints
+  under the message box, which is not shown while a request is routed.
+- **Get models puts the model to begin with first.** Under **Recommended for this computer** the marked model now
+  stands first in the list: **Recommended** when its check is a complete fit, and **Starter pick · verify fit**
+  while no check is one and Relay can name a model to begin with. Without a complete fit the list also says "No
+  confirmed fit. Check memory and disk space before downloading."
 - **Two names changed.** A bot's **History** tab is **Versions**, and a PDF opens with **PDF details**, which was
   **PDF document**.
-  <!-- PENDING-REPAIR: 3 routing reason, 4 starter pick, 5 start suggestions, 6 Chrome pairing (removed here) -->
+- **What a bot tells you names the places as they are now.** The messages the app and its tools hand a bot, which
+  it repeats to you, send to "Settings > Google Workspace", "Settings → MCP servers" and "Settings > Search", to
+  "Add source > Chrome > Pair Chrome browser" for a pairing, to "under More on the task in Tasks" for a task's
+  allowed commands, and to "Local models > Advanced" for the engine a decision model needs.
 
 ## Chats and answers
 
@@ -99,6 +122,11 @@ itself. After the update the Chrome extension has to be reloaded.
   declared the files and wrote the same answer again. The command's result now tells the bot at once, so it
   declares them before it answers, and the results of the tools it uses next remind it until it has. The check
   that holds an answer is unchanged: a bot that does not follow the note is stopped as before.
+- **A bot no longer sends you to a calendar setting that does not exist.** Asked for a calendar that is not
+  enabled for agents, the Google Calendar tool told the bot that it has to be enabled in Settings first, and the
+  bot passed that on. Settings has no control that enables a calendar: an account is connected with its primary
+  calendar. The tool's refusal now ends "Only the primary calendar is read." Which calendars are read is
+  unchanged.
 
 ## The team at work
 
@@ -168,17 +196,16 @@ itself. After the update the Chrome extension has to be reloaded.
 - **A scheduled task can be allowed single commands.** A scheduled run that has read a web page, search results
   or an MCP result waits for you before every command, and the only way round that was the task's switch **Run
   commands without waiting for me, even after reading the web or an MCP server**, which gives the protection up
-  for the whole task. In Auto mode the card of such a command now has one more answer, the button **Approve and
-  allow for this task**, with what it does beside it: the task's later runs then run that exact command without
-  waiting, and nothing else, and they are told which commands those are. The command stays bound to the files it
-  names in the task's folder and waits again when one changes. All of a task's allowed commands wait again once a
-  run that had read outside content writes a script, or a file that decides what a command runs (git's own files,
-  a package manager's settings or lock file, a `.env` file), until you lift that hold. A bot that schedules a task
-  can ask for such commands on the card you confirm: **Create task** allows none, **Create task and allow N
-  commands** allows the ones you left ticked. They are listed under **More** on the task in Tasks, in **Allowed
-  commands**, where **Remove** takes one off the list and **Lift the hold** ends a hold. Commands that always ask,
-  a chat with Gmail, Drive or Calendar content and Ask mode ask as before.
-  <!-- PENDING-REPAIR: 1 approval card: "Approve and allow for this task" is a button on the card itself -->
+  for the whole task. In Auto mode the card of such a command now has one more answer, on the card itself: the
+  button **Approve and allow for this task**, with what it does written beside it. The task's later runs then run
+  that exact command without waiting, and nothing else, and they are told which commands those are. The command
+  stays bound to the files it names in the task's folder and waits again when one changes. All of a task's
+  allowed commands wait again once a run that had read outside content writes a script, or a file that decides
+  what a command runs (git's own files, a package manager's settings or lock file, a `.env` file), until you lift
+  that hold. A bot that schedules a task can ask for such commands on the card you confirm: **Create task** allows
+  none, **Create task and allow N commands** allows the ones you left ticked. They are listed under **More** on
+  the task in Tasks, in **Allowed commands**, where **Remove** takes one off the list and **Lift the hold** ends a
+  hold. Commands that always ask, a chat with Gmail, Drive or Calendar content and Ask mode ask as before.
 - **A scheduled run is not handed what a web page could have written into its bot's memory.** Every run is given
   short excerpts of the bot's two most relevant earlier runs. An excerpt of a run that had read a web page, search
   results or an MCP result can repeat what was written there, and it reached a scheduled run with nothing marking
@@ -319,7 +346,11 @@ itself. After the update the Chrome extension has to be reloaded.
   request: the chat showed **Review needed**. Such an answer is no longer sent to the final review and shows
   **Jev: Not checked**; the work itself is reviewed when the task runs. This holds only for a run that did nothing
   but schedule: when the same run also searched, read or wrote a file, ran a command, or had an action fail, its
-  answer is reviewed like any other. A schedule you declined is reviewed as before.
+  answer is reviewed like any other. Beside the schedule only what the bot did not do as work may stand: the
+  run's own bookkeeping, such as its plan; the frame the app itself takes at the start of a turn in a chat that
+  shares a screen or a Chrome tab; and the verification the harness runs by itself before the review. A look at
+  the screen, a picture or a verification the bot calls itself is other work. A schedule you declined is reviewed
+  as before.
 - **A review's correction is told once.** When Jev's review of an answer finds a concrete problem, the bot is told
   what to reconcile and writes a complete replacement. That instruction reached the model twice in one request: on
   the answer it withdrew and again in the note of the next request. It is told once now, by the note, which also
@@ -417,13 +448,18 @@ itself. After the update the Chrome extension has to be reloaded.
   `app/SelfAdjustments.tsx`. Desktop checks: `scripts/ui-settings-footer.mjs`, `scripts/ui-settings-transfer.mjs`.
 - **The approval card.** `app/ToolApproval.tsx`, with `AutoDecision` for the three steps to Auto;
   `canStopAskingForApproval` and `canAllowForTask` in `lib/tools/toolApprovalPolicy.ts` say which card offers
-  what, and the card's place between the conversation and the message box is set in `app/relay.css`. A handoff, a
+  what. `app/page.tsx` draws the card in `sp-composer-wrap`, after the conversation and before the message box;
+  `app/relay.css` gives it its limit (`max-height: min(50dvh, 520px)`), lets its details (`rs-decision`) scroll,
+  keeps its footer in view and keeps the conversation a share of the panel. **Approve and allow for this task**
+  is the row `rs-allow-task`, between the details and the footer, with `allowNote` as its sentence. A handoff, a
   schedule and a browser request keep their own names for the second and third answer. Tests:
-  `tests/approvals.test.mjs`, `tests/approvals-auto-mode.test.mjs`, `tests/approval-card.test.mjs`.
-  <!-- PENDING-REPAIR: 1 approval card (the card's place in app/relay.css and tests/approval-card.test.mjs) -->
+  `tests/approvals.test.mjs`, `tests/approvals-auto-mode.test.mjs` and `tests/approval-card.test.mjs`, which reads
+  the card's place and the row at the source; the desktop checks that look at them in the window are
+  `scripts/ui-task-allowed-commands.mjs`, `scripts/ui-coding-orchestration.mjs` and `tests/ui-focused-chat.mjs`.
 - **The Team map.** `app/TeamActivityView.tsx`, `app/TeamMap.tsx` and `app/TeamMotion.tsx` (`useTeamMotion`) over
   `lib/client/teamMapLayout.ts`, `lib/client/teamTransfers.ts` and `lib/client/teamActivityPresentation.ts`; the
-  panel's tab names are in `app/TaskPanel.tsx`. Tests: `tests/team-map-layout.test.mjs`,
+  panel's tab names are in `app/TaskPanel.tsx`. A card's model line is `teamModelLabel`, the label the Session
+  panel uses, and the layout keeps room for it (`MODEL_LINE`). Tests: `tests/team-map-layout.test.mjs`,
   `tests/team-transfers.test.mjs`; desktop checks `tests/ui-team-panel.mjs` and
   `scripts/ui-team-assignment-replay.mjs`.
 - **Tasks.** `app/TasksPanel.tsx` (`TaskRow`), `app/TaskEditor.tsx` (a `<dialog>` with `useTaskDialog`) and
@@ -435,17 +471,31 @@ itself. After the update the Chrome extension has to be reloaded.
   dialog and the Undo bar are in `app/page.tsx`, over `lib/storage/undoableDelete.ts`. The tab **Versions** is
   still `history` in `app/BotSettings.tsx`.
 - **What the redesign had left out and has again.** One module holds each rule, with a test:
-  `lib/client/startSuggestions.ts` with `app/StartSuggestions.tsx` for the start suggestions of an empty chat
-  (`tests/start-suggestions.test.mjs`); `routingProgressText` in `lib/client/routingConfirmation.ts` for why a
-  task that is being routed waits (`tests/routing-confirmation.test.mjs`); `lib/client/chromePairing.ts` for the
-  confirmation after a pairing (`tests/chrome-pairing-confirmation.test.mjs`); `lib/client/starterPick.ts` for the
-  provisional starter pick in Get models (`tests/model-recommendations.test.mjs`); `stopOffered` in
-  `lib/client/runStop.ts`, by which the view of a handoff's history has no Stop (`tests/run-stop-ui.test.mjs`);
-  `app/useReadWhenShown.ts`, by which Google Workspace, Voice, Obsidian and parts of Local models read their state
-  again each time the section is shown (`tests/settings-shown-again.test.mjs`); and `observeTaskPanel` with
-  `leftOpen` in `lib/client/taskPanelState.ts`, by which a chat that is opened again opens what its last run left
-  to show and a panel that only this opened closes with the next request (`tests/chat-view.test.mjs`).
-  <!-- PENDING-REPAIR: 3 4 5 6 7 8 9 (these modules and tests are on the repair branches, not in this tree) -->
+  `lib/client/startSuggestions.ts` (`START_SUGGESTIONS`, `suggestsStart`) with `app/StartSuggestions.tsx` for the
+  start suggestions of an empty chat (`tests/start-suggestions.test.mjs`); `routingProgressText` in
+  `lib/client/routingConfirmation.ts`, which `app/RoutingProgress.tsx` reads, for why a task that is being routed
+  waits (`ROUTING_COUNTED_AFTER_S` 5, `ROUTING_REASON_AFTER_S` 8; `tests/routing-confirmation.test.mjs`);
+  `chromePairedConfirmed` in `lib/client/chromePairing.ts` for the confirmation after a pairing, which `stop()` in
+  `app/ScreenShare.tsx` takes down (`tests/chrome-pairing-confirmation.test.mjs`); `starterPick` in
+  `lib/client/starterPick.ts` for the model Get models marks and the words of the mark
+  (`tests/model-recommendations.test.mjs`); `stopOffered` in `lib/client/runStop.ts`, by which neither a delegated
+  session nor the view of a handoff's history has the panels' Stop (`tests/run-stop-ui.test.mjs`);
+  `app/useReadWhenShown.ts` with `followRead` in `lib/client/settingsDraft.ts`, by which Google Workspace, Voice,
+  Obsidian and, in Local models, the measured speed and the engine line read again each time the section is shown
+  and leave what was changed and not saved (`tests/settings-shown-again.test.mjs`); and `observeTaskPanel` with
+  `leftOpen` in `lib/client/taskPanelState.ts`, by which a chat that is opened again opens what `artifactFromRun`
+  in `lib/client/chatTurns.ts` finds for its last run, and a panel that only this opened closes with the next
+  request (`tests/chat-view.test.mjs`). `artifactFromRun` takes the run's verified web page, else its last written
+  Markdown document or picture (after a browser screenshot as the last change, its own last written file), else
+  its last declared output, else the last picture it looked at.
+- **Texts a model reads that name places.** The results and errors of the MCP, Google, search and Chrome tools,
+  the two errors of a bot without Google access and the Google sentence of the prompt head
+  (`lib/integrations/googleWorkspacePolicy.ts`), and two sentences about a task's allowed commands
+  (`lib/tools/toolApprovals.ts`, `lib/tools/untrustedContent.ts`) name the sections and menus of the new
+  interface; only the name of the place changed. The refusal of `calendar_list_events` in
+  `lib/integrations/googleWorkspaceTools.ts` ends with what is read: the primary calendar, or the calendars
+  enabled for the account where its stored list holds others. `tests/settings-section-names.test.mjs` and
+  `tests/control-names.test.mjs` hold the names, `tests/google-tools.test.mjs` the refusal.
 - **The Chrome extension.** `extensions/relay-tab/manifest.json` is 0.3.9. The popup follows the worker's state
   every second and sends `disconnect`, which `background.js` answers through `client.disconnect()` in `client.js`:
   it stops the share and keeps the stored pairing. Relay compares the version the extension reports with the
@@ -548,8 +598,11 @@ itself. After the update the Chrome extension has to be reloaded.
   onto the withdrawn answer's row; `tellInNote` in `lib/agent/llm.ts` writes it into the next request once, as
   the short `BRIEF_REPAIR` when the full text would leave fewer than 128 tokens for the response
   (`tests/review-recovery-note.test.mjs`). `scheduledTaskApplicability` in `lib/review/reviewApplicability.ts`
-  reads the run's own tool rows before the final review (`tests/run-loop-completion.test.mjs`). The label
-  **Decision model** is in `app/JevServiceFields.tsx`; the setting is still `jevService`.
+  reads the run's own tool rows before the final review: beside a `schedule_task` that created a task it lets
+  stand the run's bookkeeping and the two calls the run makes for itself, known by their ids, the app's frame
+  (`screen_context`) and the harness's `verify_task` (`verify`, `resume_verify`, `inspect_verify`), unless one of
+  them failed (`tests/run-loop-completion.test.mjs`). The label **Decision model** is in
+  `app/JevServiceFields.tsx`; the setting is still `jevService`.
 - **The decision server.** `lib/review/jevLocalServer.ts` starts and stops the second llama-server
   (`startDecisionServer`, `stopDecisionServer`, and `keepDecisionServer` on the scheduler's tick;
   `JEV_LOCAL_IDLE_MS`, `JEV_LOCAL_LOAD_TIMEOUT_MS`) and registers itself in `lib/review/jevManaged.ts`, which
@@ -593,12 +646,13 @@ and not run. With a real model: the rules of the lesson check about quotes, know
 come from a trial on one; the note that tells a bot to declare a command's files was tried with GLM-5.3-Flash on
 two servers, where recorded requests sent again checked completion first in 8 of 8 on each; and the request with
 thinking switched off was measured on GLM-5.3-Flash behind vLLM. Not tried with a real model or service: whether a
-model asked for a new chat uses the scheduling tool that way; the mail condition with a real Gmail account; the
-commands allowed for a task, which the desktop check follows with a scripted model; a teammate that really hangs,
-and its card in the Team view; the starts and stops of the decision model, which were tried with simulated servers
-only and whose row was not looked at in the running app; and the extension 0.3.9 in a real Chrome. How well a
-given model keeps to the rule about answers written for a person, for which no request was sent to a model, and
-how well it merges two notes has not been measured.
+model asked for a new chat uses the scheduling tool that way; the mail condition with a real Gmail account and
+the calendar tool's refusal with a real Google account; the commands allowed for a task, which the desktop check
+follows with a scripted model; a teammate that really hangs, and its card in the Team view; the starts and stops
+of the decision model, which were tried with simulated servers only and whose row was not looked at in the
+running app; and the extension 0.3.9 in a real Chrome. How well a given model keeps to the rule about answers
+written for a person, for which no request was sent to a model, and how well it merges two notes has not been
+measured.
 
 This release provides Windows installers for ARM64 and x64 (Intel/AMD), built on a Windows ARM64 computer. The
 desktop checks ran on the ARM64 build. The x64 installer is cross-built and checked for its architecture there;

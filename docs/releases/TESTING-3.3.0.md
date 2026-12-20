@@ -57,9 +57,8 @@ step asks for it.
 2. Send a request: **Context**, **Team**, **Plan** and **Files** appear as the task has them.
 3. Press **›** (Hide session panel) in its header: it goes. Send another request in the same chat: it stays
    hidden.
-4. Press **New chat**, or open another chat: Session is back. A chat whose last run left a picture or a document
-   opens that in Session's place instead (step 5 of the next section).
-   <!-- PENDING-REPAIR: 7 a generated image opens by itself when its chat is opened again -->
+4. Press **New chat**, or open another chat: Session is back. A chat whose last run left a file to show, such as
+   a Markdown document or a picture, opens that file in Session's place instead (step 5 of the next section).
 5. Hide it again and press **•••**, then **Show session panel**: it returns.
 6. Make the window narrow and press **•••**, then **Show session panel**: Session takes the chat's place until
    **Hide session panel**.
@@ -72,10 +71,17 @@ step asks for it.
 3. Close it with **×** (Close task panel) and send another request: it stays closed.
 4. Press **Team**, tick **Open Team with chats and new tasks** at the foot of the Team view, send a request and
    then open an earlier chat that has a task: the Team view opens by itself both times. Untick it again.
-5. Needs an image generator, and a window wide enough for the chat and the panel. With the choice off, open a chat
-   whose last run generated an image: the image opens by itself on the panel's **Files** tab, in Session's place.
-   Send a request there: the panel closes.
-   <!-- PENDING-REPAIR: 7 a generated image opens by itself when its chat is opened again -->
+5. Needs a model that calls tools, and a window wide enough for the chat and the panel. With the choice off, ask
+   a bot in a new chat to write a short Markdown report into the working folder, or to generate an image where
+   an image generator is set up. When the run has ended, the panel is still closed. Open another chat and come
+   back: the report or the image opens by itself on the panel's **Files** tab, in Session's place.
+6. Close it with **×**: Session is back. Make the window too narrow for the chat and the panel, open another chat
+   and come back: the chat stays and nothing takes its place. Press **Team** in the header: the panel takes the
+   chat's place, and its **Files** tab holds the file. Close it and widen the window again.
+7. Open another chat and come back: the file is open again. Send a request there that writes another file, such
+   as "Write notes.md with three lines": the panel closes and Session is back.
+8. When that run has ended, open another chat and come back: notes.md is open. Press **Team** among the panel's
+   tabs and send a request: this time the panel stays open, on Team. Close it with **×**.
 
 ### Add source and Approvals
 
@@ -93,22 +99,29 @@ step asks for it.
 2. Above the message box stands "What would you like to prepare?". Under the message box stand **Explore a
    topic**, **Build something** and **Work with a file**, then **Pick up where you left off** with up to three
    chats of the selected agent, one that waits for your approval first.
-   <!-- PENDING-REPAIR: 5 empty chat start suggestions -->
-3. Press **Explore a topic**: "Help me research " is in the message box and nothing is sent. The suggestions and
-   the list go; clear the box and they return.
-   <!-- PENDING-REPAIR: 5 empty chat start suggestions -->
+3. Press **Explore a topic**: "Help me research " is in the message box, the cursor is in the box and nothing is
+   sent. The suggestions and the list go; clear the box and they return. **Build something** writes "Help me
+   build " and **Work with a file** "Help me work with this file: ".
 4. Press a chat in the list: it opens.
 5. With no connection that lists a model (stop the model's server, or disconnect), press **New chat**:
-   **Connection unavailable** with **Try again**, **Connections** and **Run locally**.
+   **Connection unavailable** with **Try again**, **Connections** and **Run locally**. The three suggestions
+   still stand under the message box.
 
 ### A request that is being routed
 
-This cannot be produced on demand: it needs a routing answer that is late, as when the model that decides is still
-loading or busy. While a request is being routed, a card under the message box says "Choosing who handles this
-task…" with **Cancel routing**. From the fifth second it counts them ("Waiting for the routing service · Ns. Your
-task has not started yet."), and from the eighth its heading also says why it waits: "its model is still loading or
-busy."
-<!-- PENDING-REPAIR: 3 routing: the message box says why it waits -->
+Needs more than one agent, and a routing answer that is late: the model that decides is still loading, or is
+answering another chat. One way that usually produces it with a local model: send a request that takes a while
+in one chat and, while it is answered, press **New chat** and send another request. Where the card goes within a
+few seconds, the answer came in time, which is no failure.
+
+1. A card under the message box says "Choosing who handles this task…" over "Checking the available team. Your
+   draft is saved.", with **Cancel routing**.
+2. From the fifth second its second line counts: "Waiting for the routing service · Ns. Your task has not started
+   yet."
+3. From the eighth second its heading says why it waits: "Choosing who handles this task… its model is still
+   loading or busy."
+4. Press **Cancel routing**: the card goes, "Routing cancelled. Your message is still in the composer." stands
+   under the message box and your text is still in it.
 
 ### Settings
 
@@ -124,9 +137,13 @@ busy."
    back, save again and press **Done**.
 6. Find **Answer checks**, **Search**, **Google Workspace**, **MCP servers** and **Import & export** (with
    **Portable Fixer**) in the list.
-7. Open **Google Workspace**, **Voice**, **Obsidian** or **Local models**, look at another section and come back:
-   the section reads its state again each time you return to it, and what you typed without saving stays.
-   <!-- PENDING-REPAIR: 9 sections of Settings read their state again on return -->
+7. On Windows open **Voice** and, under **Read aloud**, set **Voice** to **Windows voice (offline)**: **Which
+   voice** lists the voices installed in Windows. Untick **Stop when I stop speaking** and tick it again. The
+   switch saves at once and the answer to a save carries no list of voices, so **Which voice** now offers
+   **Default** only. Open another section and come back: after a moment the installed voices are listed again,
+   because the section read its state again, and **Voice** still shows **Windows voice (offline)**, also when you
+   had not saved it. Set **Voice** back to what it was. **Google Workspace**, **Obsidian** and, in **Local
+   models**, the measured speed and the engine line read again in the same way each time you return to them.
 
 ### Tasks
 
@@ -147,9 +164,10 @@ Needs a bot with a teammate, and a model that delegates to it.
    agent and arrows between them. The kinds of arrow the task has are named under the map: **Task**, **Handoff**,
    **Result**, **Context**.
 2. Press **By agent**, then **By task**.
-3. Read a card: the portrait, the name, the state and, under it, the model the agent runs on. Press the card: its
-   details below show the role, the delegated runs and **Model: …**.
-   <!-- PENDING-REPAIR: 2 Team map card model -->
+3. Read a card without pressing it: the portrait, the name, the state and, on a third line, the model the agent
+   runs on with its connection, as **Session** names it under **Team**. A name too long for the card is cut at
+   its edge. Press the card: its details below show the role, the delegated runs and the whole name after
+   "Model:".
 4. When the task has ended press **Replay**; **Stop replay** ends it. With reduced motion on in the system the
    button reads **Step through**, then **Next** and **Finish**.
 5. Press **Show timeline**, then **Show map**.
@@ -160,9 +178,10 @@ Needs a bot with a teammate, and a model that delegates to it.
 Needs a model that calls tools.
 
 1. Leave **Approvals: ask** on and ask the bot to write a file in the working folder.
-2. When the card comes it has **Stop task**, **Reject and stop** and **Approve once**. The conversation is still
-   visible above the card, and the message box is where it was, under it.
-   <!-- PENDING-REPAIR: 1 approval card -->
+2. When the card comes it has **Stop task**, **Reject and stop** and **Approve once**. It stands between the
+   conversation and the message box: the conversation is still above it, and scrolls where it is longer than
+   its place. Type a word into the message box under the card: **Send now** appears and **Queue** can be
+   pressed, beside **Stop**. Clear the box again.
 3. Open **Change approvals for all agents…** and press **Switch to Auto…**: **Keep asking** and **Approve and
    enable Auto for all**. Press **Keep asking**.
 4. Press **Approve once**: the file is written.
@@ -174,9 +193,12 @@ Needs a model that calls tools.
 Needs a model that hands its task to another bot, which you confirm on the card **Transfer this task?**. In the
 recipient's chat press **View <giver> history**, above the conversation. That view is the chat as the bot that
 gave the task away had it: it says "Task transferred to <recipient>" with **Open current task** where the message
-box would be. While the recipient's task works, neither the Team view nor **Session** has a Stop there, in a
-narrow window too. The task is stopped in the recipient's chat, one press on **Open current task** away.
-<!-- PENDING-REPAIR: 8 no Stop in the view of a handoff's history -->
+box would be. While the recipient's task works, make the window narrow and look at that view: neither the Team
+view, opened with **Team** in the header, nor **Session**, shown with **•••** and **Show session panel**, has
+a **Stop**. Press **Open current task** and look again in the same narrow window: there both have **Stop**,
+and it stops the task. In a wide window neither panel shows a **Stop** in any chat, because the message box
+has it. **Stop <name>** for a single working teammate, in the details of its card in the Team view, is another
+button and stays in both views.
 
 ### Deleting a chat
 
@@ -220,6 +242,12 @@ Needs a model that calls tools.
   completion** before it answers, the answer appears once and is not withdrawn and written a second time, and Run
   details shows no failed "Declared output scope" check. A model that ignores the note is still stopped by that
   check, as before.
+- **A calendar that is not read.** Needs a real Google account with **Calendar** enabled and ticked for the bot
+  in Settings → Google Workspace; this was not tried with a real account before the release. Ask the bot for next
+  week's events of a calendar that is not your own, such as a holidays calendar. Where the bot asks the tool for
+  that calendar, the tool answers that only the primary calendar is read, and the bot's answer does not send you
+  to Settings to enable a calendar. Whether the bot asks at all depends on the model: please report the model
+  with what it answered.
 
 ## A coding team: a question starts no coding run
 
@@ -318,9 +346,10 @@ Needs a model that does what the instructions say: read a page, then run a comma
    and report both". Under **Run conditions** leave **Run commands without waiting for me, even after reading the
    web or an MCP server** unticked. Press **Create task**, then **Run now**.
 3. When the row says **Waiting for approval**, press **Review approval**: the card "Approval required even in
-   Auto mode" shows the command and, on the card itself, the button **Approve and allow for this task** with what
-   it allows written beside it. Press it.
-   <!-- PENDING-REPAIR: 1 approval card: "Approve and allow for this task" is a button on the card itself -->
+   Auto mode" shows the command. Under its details, in a row of its own above **Stop task**, **Reject and stop**
+   and **Approve once**, stands the button **Approve and allow for this task** with a sentence beside it that
+   begins "Allowing it for the task lets later runs of" and ends "You can remove it under More on the task in
+   Tasks." Nothing has to be opened to reach it. Press it.
 4. In Tasks press **More** on the task: **Allowed commands (1)** lists the command with **Remove**.
 5. Press **Run now** again: after the page is read the same command runs without a card. Any other command still
    waits.
@@ -406,7 +435,9 @@ Needs a model on an OpenAI-compatible connection; the local llama.cpp model will
   scheduled, which you confirmed on its card. The work itself is reviewed when the task runs.") and the chat does
   not show **Review needed**. Ask again so that the run also works first, such as "Search the web for today's
   weather, then schedule a reminder for tomorrow": that answer is reviewed like any other. Ask once more and press
-  **Don't schedule**: the answer is reviewed.
+  **Don't schedule**: the answer is reviewed. With a model that reads images, share a window with **Add source**
+  and **Share screen** and ask the first question again in that chat: the app takes a frame of the window by
+  itself at the start of the turn, and the answer still reads **Jev: Not checked**.
 
 ## Local models and the decision model
 
@@ -456,11 +487,12 @@ after GitHub has refused the address, so it cannot be produced on demand.
 
 ### The starter pick
 
-Open Settings → Local models → **Get models** and read **Recommended for this computer**. A model whose check is a
-complete fit is marked **Recommended**. While no check is a complete fit, the list says "No confirmed fit. Check
-memory and disk space before downloading." and the model to begin with, where Relay can name one, is marked
-**Starter pick · verify fit**.
-<!-- PENDING-REPAIR: 4 the provisional starter pick in Get models -->
+Open Settings → Local models → **Get models** and read **Recommended for this computer**. Which of the two marks
+you see depends on the computer. A model whose check is a complete fit is marked **Recommended**. While no check
+is a complete fit, the list says "No confirmed fit. Check memory and disk space before downloading." and the
+model to begin with, where Relay can name one, is marked **Starter pick · verify fit**; its fit reads **Context
+memory unverified**. Either way the marked model stands first in the list. Please report the computer's memory
+and graphics card with what you saw.
 
 ## The Chrome extension 0.3.9
 
@@ -478,15 +510,18 @@ before the release.
 5. Press **Stop sharing**: the share ends in Relay and the popup says "Browser paired · no tab shared…". The next
    question about a page connects without a new code.
 6. Pair the browser anew: in the extension's popup press **Forget pairing**; in Relay press **Add source**,
-   **Chrome** and **Pair another browser**; type the code into the popup and press **Pair browser**. When the
-   dialog has closed, the bar under the header says "Chrome paired. Ask about your current page in chat." until
-   you next open a source or leave the chat.
-   <!-- PENDING-REPAIR: 6 Chrome pairing confirmation -->
+   **Chrome** and **Pair another browser**; type the code into the popup and press **Pair browser**. The dialog
+   in Relay closes by itself, and the bar under the header says "Chrome paired. Ask about your current page in
+   chat."
+7. Ask about a page: the bar says "Connecting to the active tab in Chrome…" and then names the shared tab, in
+   place of the sentence. Press **Stop sharing**: the sentence does not return. Opening **Chrome**, **Screenshot**
+   or **Share screen** from **Add source**, changing the model and leaving the chat take it down as well.
 
 ## What this guide leaves out
 
 Some changes show nothing in the app on demand, because they are in the request a model receives or need a fault
-that cannot be staged: the review's correction that is told once, the teammate that is stopped after 15 or 45
+that cannot be staged: the review's correction that is told once, the verification the harness runs by itself
+beside a confirmed schedule, the places that messages to a bot name, the teammate that is stopped after 15 or 45
 minutes without a sign of life, the excerpts a scheduled run is given from its bot's memory, the reason a coding
 task is given for a project test it cannot use, file names that differ only in case on a Mac, the quote rules of
 the lesson check and its recalls, a memory file that cannot be written, a request with thinking switched off on a
