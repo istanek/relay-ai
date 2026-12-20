@@ -8,14 +8,28 @@ import { readFileSync } from "node:fs";
 // tried by hand with the real shell over a stand-in page, the Dock click driven by "activate" (Windows, 20 December
 // 2026): the shell of 3.3.0 dropped the failed load of the window opened again, this one reports it.
 const main = readFileSync(new URL("../electron/main.js", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-const between = (from, to) => { const start = main.indexOf(from); return start < 0 ? "" : main.slice(start, main.indexOf(to, start)); };
-/** Where a whole line of the source stands in a piece of it; the line must be there, alone on its line and not commented out. */
-const lineAt = (piece, line, message) => {
-  const at = piece.split("\n").findIndex(candidate => candidate.trim() === line);
-  assert.ok(at >= 0, message ?? `main.js has the line: ${line}`);
+/** The source from one anchor up to another. Empty when either is missing, so that a lost anchor fails the test that asked. */
+const between = (from, to) => {
+  const start = main.indexOf(from), end = start < 0 ? -1 : main.indexOf(to, start);
+  return end < 0 ? "" : main.slice(start, end);
+};
+/** No block comment is open at a line of a piece: one opened on an earlier line and not closed yet would hide the line. */
+const notInComment = (lines, at, what) => {
+  const open = lines.slice(0, at).reduce((depth, earlier) => depth + earlier.split("/*").length - earlier.split("*/").length, 0);
+  assert.equal(open, 0, `no block comment is open around ${what}`);
+};
+/**
+ * Where a line of code stands in a piece of the source. The line is compared with its indentation, so one that is
+ * commented out with //, or moved into a nested block, is not there; one inside a block comment is refused as well.
+ */
+const codeAt = (piece, line, message) => {
+  const lines = piece.split("\n"), at = lines.indexOf(line);
+  assert.ok(at >= 0, message ?? `main.js has the line: ${line.trim()}`);
+  notInComment(lines, at, `the line: ${line.trim()}`);
   return at;
 };
-const QUITTING = "if (quitRequested) { startCutShort(splash, error); window.destroy(); return; }";
+const LISTENER = '  window.webContents.on("will-prevent-unload", () => { quitRequested = false; });';
+const QUITTING = "    if (quitRequested) { startCutShort(splash, error); window.destroy(); return; }";
 
 test("a quit is noted when it is asked for, and only a page that refuses to unload takes the note back", () => {
   // The handler holds a quit back only to run the cleanup and then asks for it again. Outside the Fixer a hook that
@@ -31,20 +45,26 @@ test("a quit is noted when it is asked for, and only a page that refuses to unlo
   assert.match(main, /^let quitRequested = false;$/m);
   const made = between("function createWindow(url, splash = null) {", "\n}\n");
   assert.ok(made.length > 0, "main.js makes the app window in createWindow");
-  // The listener takes no event: it must not overrule the page, only note that the quit is over.
-  lineAt(made, 'window.webContents.on("will-prevent-unload", () => { quitRequested = false; });', "the page of the app window takes the note back");
+  // With its two spaces the line stands in the body of createWindow itself, not in a nested block. The listener
+  // takes no event: it must not overrule the page, only note that no quit is closing the windows.
+  codeAt(made, LISTENER, "the page of the app window takes the note back");
   assert.equal(main.match(/\bquitRequested\s*(?:[-+*/%&|^]|&&|\|\||\?\?)?=(?!=)/g).length, 3, "assigned at its declaration, in before-quit and by that page, nowhere else");
   assert.equal(main.match(/app\.on\("before-quit"/g).length, 1, "and there is one place a quit begins");
-  assert.equal(main.match(/"will-prevent-unload"/g).length, 1, "and one place a page ends it");
+  assert.equal(main.match(/["'`]before-quit["'`]/g).length, 1, "however a second listener were written");
+  assert.equal(main.match(/["'`]will-prevent-unload["'`]/g).length, 1, "and one listener of it in main.js, so that nothing there overrules the page");
 });
 
 test("a start the quit cut short says so in the log, closes the splash and opens no window", () => {
   const body = between("function startCutShort(splash, error) {", "\n}\n");
   assert.ok(body.length > 0, "main.js has startCutShort");
-  // Whole lines, as for the three questions below: a line that is commented out is not there.
-  const logs = body.split("\n").some(line => line.trim().startsWith('desktopLog("info", "app.start_cut_short", '));
-  assert.ok(logs, "app.started and app.exit may be missing for such a start");
-  lineAt(body, "closeSplash(splash);");
+  // The whole body: nothing in it can be commented out, made to depend on the splash (a window opened again has none)
+  // or joined by something that opens a window. app.started and app.exit may be missing for such a start, so the log
+  // line is all that tells it.
+  assert.deepEqual(body.split("\n"), [
+    "function startCutShort(splash, error) {",
+    '  desktopLog("info", "app.start_cut_short", error === undefined ? {} : { error: String(error?.message ?? error).slice(0, 300) });',
+    "  closeSplash(splash);",
+  ]);
   assert.doesNotMatch(body, /showFailure|createWindow|new BrowserWindow/);
 });
 
@@ -56,22 +76,35 @@ test("a page whose load the quit cut short is not reported as a failed start", (
   // (20 December 2026, found by a 15-minute timeout of the lifecycle check in a whole run of the desktop suite).
   const load = between("function loadMainPage(", "\n}\n");
   assert.ok(load.length > 0, "main.js loads the app page in loadMainPage");
-  const failed = load.slice(load.indexOf(".catch(error => {")).split("\n");
-  const guard = lineAt(failed.join("\n"), QUITTING, "the catch of the page load asks whether the app is quitting");
-  const report = failed.findIndex(line => line.includes("showFailure(error)")), logged = failed.findIndex(line => line.includes("app.window_load_failed"));
-  assert.ok(report >= 0 && logged >= 0, "the catch still reports a load that failed while the app goes on");
+  const failed = load.slice(load.indexOf("  }).catch(error => {")).split("\n");
+  assert.equal(failed[1], "    if (window.isDestroyed() || mainWindow !== window) return;", "the catch leaves a window that is gone to itself");
+  const guard = codeAt(failed.join("\n"), QUITTING, "the catch of the page load asks whether the app is quitting");
+  assert.ok(guard > 1 && failed.slice(2, guard).every(line => line.startsWith("    // ")), "and asks it before it does anything about a live window");
+  const report = codeAt(failed.join("\n"), "    showFailure(error);", "the catch still reports a load that failed while the app goes on");
+  const logged = failed.findIndex(line => line.startsWith('    desktopLog("error", "app.window_load_failed", '));
+  assert.ok(logged >= 0, "and still logs it as an error");
+  notInComment(failed, logged, "the error log of the load catch");
   assert.ok(guard < report, "the question stands before the window is opened");
   assert.ok(guard < logged, "and before the load is logged as an error");
+  // The definition and three places: the two that ask about a quit first (here and in the startup) and the catch of
+  // the Dock click, which does not. A fourth place has to decide what it does while the app is quitting.
+  assert.equal(main.match(/\bshowFailure\(/g).length, 4, "the window that reports a failed start is opened from three places");
 });
 
 test("startup opens no window once a quit was asked for", () => {
-  const startup = between("const url = serverUrl = await startServer();", "startupInProgress = false;").split("\n");
-  assert.ok(startup.length > 1, "main.js starts the server, then opens the window");
-  assert.equal(startup[1].trim(), "if (quitRequested) { startCutShort(splash); return; }", "a server that answered after the quit began gets no window");
-  const opened = startup.findIndex(line => line.includes("createWindow(url, splash)"));
-  assert.ok(opened > 1, "the window is opened after that question");
-  const caught = startup.findIndex(line => line.trim() === "} catch (error) {");
+  const piece = between("    const url = serverUrl = await startServer();", "    startupInProgress = false;"), startup = piece.split("\n");
+  // The first line whole, so that nothing after the call can open a comment over the question.
+  assert.equal(startup[0], "    const url = serverUrl = await startServer();", "main.js starts the server, then opens the window");
+  const asked = codeAt(piece, "    if (quitRequested) { startCutShort(splash); return; }", "a server that answered after the quit began gets no window");
+  assert.equal(asked, 1, "and that is asked as soon as the server has answered");
+  const opened = codeAt(piece, "    createWindow(url, splash);", "the window is opened");
+  assert.ok(opened > asked, "after that question");
+  assert.ok(startup.slice(asked + 1, opened).every(line => !/\bawait\b/.test(line)), "with nothing awaited in between, where a quit would arrive unasked");
+  const caught = startup.indexOf("  } catch (error) {");
   assert.ok(caught > opened, "startup catches a failed start");
-  assert.equal(startup[caught + 1].trim(), "if (quitRequested) { startCutShort(splash, error); return; }", "and a start the quit cut short is not reported as failed");
-  assert.ok(startup.slice(caught).some(line => line.includes("showFailure(error)")), "a start that failed while the app goes on still is");
+  const askedAgain = codeAt(piece, "    if (quitRequested) { startCutShort(splash, error); return; }", "and a start the quit cut short is not reported as failed");
+  assert.equal(askedAgain, caught + 1, "which the catch asks before anything else");
+  const report = codeAt(piece, "    showFailure(error);", "a start that failed while the app goes on still is");
+  assert.ok(report > askedAgain, "after that question");
+  assert.ok(startup.slice(askedAgain + 1, report).every(line => !/\bawait\b/.test(line)), "again with nothing awaited in between");
 });
