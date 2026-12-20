@@ -4,6 +4,8 @@ import { createServer } from "node:net";
 import { listLocalModels, type LocalModel } from "../models/localModels";
 import { ensureLlamaRuntime, installedRuntime, llamaExecutable } from "../models/nativeRuntime";
 import { endProcess, isAlive } from "../models/serverProcess";
+import { gpuMemoryNow } from "../models/modelHardware";
+import { runtimeOverhead } from "../models/modelFit";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { log } from "../platform/log";
 import { registerManagedJev } from "./jevManaged";
@@ -71,9 +73,15 @@ import { registerManagedJev } from "./jevManaged";
  *   exiting, and on Windows a child does not end with its parent: it would keep the model in the GPU's memory and
  *   the next launch of the app would start a second one beside it.
  *
- * Not done here: no memory check before a start (the chat model's Load has none either; the download shows the fit),
- * nothing remembers across restarts which of several decision models was last run, and a server that does not end
- * when told to is told again by the next Stop or Run, never ended by other means.
+ * - **By the GPU's memory.** The model runs beside the chat model whenever both have room. With the app's own engine
+ *   for NVIDIA the GPU's free memory is asked before every start, and where it is known to be less than the model's
+ *   file and the runtime's allowance beside it, nothing is spawned and the start says how much is missing (noRoom).
+ *   The allowance is a low guess, so a start that passes may still end for memory; a server that ended that way says
+ *   so, in the words of the driver's error and not of the place where ggml gave up (lastWords).
+ *
+ * Not done here: what the model takes with a batch of 32,768 tokens is not measured, the chat model's Load keeps no
+ * memory free for it, nothing remembers across restarts which of several decision models was last run, and a server
+ * that does not end when told to is told again by the next Stop or Run, never ended by other means.
  */
 const FLAGS = ["-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "32768", "-np", "1"];
 /** How long a start may take, and how long the server stays without a question. */
@@ -259,6 +267,25 @@ function lastWords(said: string): string | undefined {
   return (named ? named.slice(named.indexOf(`${gaveUp}: `)) : last)?.slice(0, 300);
 }
 
+const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+/**
+ * Why the GPU has no room for `model`, or null when it has room or its free memory is not known (the owner's word of
+ * 2026-12-20: the model is started by memory, and beside a chat model whenever both have room).
+ *
+ * The model goes into the GPU's memory whole, so it needs its file and the runtime's buffers beside it. The allowance
+ * for those is the one a chat model's fit plans with (runtimeOverhead), which is on the low side here: what a batch of
+ * 32,768 tokens takes has not been measured. So a start that passes may still end for memory, and then says so
+ * (OUT_OF_MEMORY). One that does not pass would have ended that way too, after minutes in which it took what was left
+ * from the chat model: on 2026-12-20 a start beside a 95B chat model failed after 144 s, and the app did not respond
+ * for 37 s of them. Several GPUs count together, because llama.cpp splits a model's layers across them.
+ */
+function noRoom(model: LocalModel, gpus: Awaited<ReturnType<typeof gpuMemoryNow>>): string | null {
+  if (!gpus.length || gpus.some(gpu => gpu.free === null)) return null;
+  const free = gpus.reduce((sum, gpu) => sum + gpu.free!, 0), wanted = model.bytes + runtimeOverhead(model.bytes);
+  return free >= wanted ? null
+    : `The decision model was not started: it needs at least ${gib(wanted)} of GPU memory and ${gib(free)} is free. ${FREE_THE_GPU}`;
+}
+
 /** Spawns the server for `model` and waits until it serves. `signal` is the start's means of stopping (startDecisionServer). */
 async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
   const current = state();
@@ -273,8 +300,15 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
   const engine = exe === llamaExecutable() ? installedRuntime() : null, build = Number(engine?.release.replace(/^b/, "")) || 0;
   const needs = NEEDS_BUILD[model.decision ?? ""];
   if (needs && build && build < needs) throw new Error(`${OLD_BUILD} The engine in use is ${engine!.release}; this model needs b${needs} or newer.`);
+  // The app's own engine for NVIDIA puts the whole model into the GPU's memory (-ngl 99). Where that memory is known
+  // to be short nothing is spawned (noRoom). Another engine's memory is not known to be the GPU's, and is not asked.
+  if (engine?.managed && engine.backend.startsWith("cuda")) {
+    const short = noRoom(model, await gpuMemoryNow());
+    stopped();
+    if (short) throw new Error(short);
+  }
   const port = await freePort();
-  // A stop may have come during either wait above. Nothing is spawned for a start that was stopped: between this
+  // A stop may have come during any wait above. Nothing is spawned for a start that was stopped: between this
   // look and the process id reaching the state below there is no wait in which a stop could miss the process.
   stopped();
   const child = spawn(exe, ["--model", model.file, "--alias", model.name, "--host", "127.0.0.1", "--port", String(port), ...FLAGS],

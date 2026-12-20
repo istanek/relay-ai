@@ -1091,8 +1091,14 @@ Point the app at whatever you have:
   close, it starts no decision model. A question that comes while it is still loading waits for it
   as long as that question may take. When it is not ready by then or cannot start (a llama.cpp
   older than b13335, not enough memory), the review goes to TypeSafe if its key is set, and Jev is
-  unavailable without one. Relay does not check memory before starting it: the model takes about
-  9 GB next to the chat model.
+  unavailable without one. The decision model runs beside the chat model whenever the GPU has
+  room for both. With the llama.cpp that Relay installed for an NVIDIA GPU, Relay asks how much
+  GPU memory is free before each start: when that is less than the model's file and about 1 GB
+  beside it, it starts nothing and the model's row says how much is missing, so that a start
+  which cannot work does not take the chat model's memory. The figure is a minimum, not a
+  measurement of what the model takes while it reads a long question; a start that runs out of
+  memory after all says **The GPU ran out of memory**. Unload the chat model or close another
+  program that uses the GPU, then press **Run**.
 - **Local, in this app** — download a GGUF from Hugging Face and run it on a llama.cpp server the
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >

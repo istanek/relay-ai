@@ -47,6 +47,15 @@ export async function inspectHardware(input: HardwareInput, probe: Probe): Promi
   if (snapshot.gpus.length > 1) snapshot.notes.push("Each GPU is assessed separately. Memory is not added across cards; multi-GPU splitting needs a compatible server configuration.");
   return snapshot;
 }
+/**
+ * The GPUs' memory as nvidia-smi reports it at this moment, asked anew each time: [] where it cannot be asked. For a
+ * decision that must not rest on an earlier reading (modelHardware keeps one for fifteen seconds), and that needs
+ * nothing else of the hardware. The query is the one inspectHardware makes.
+ */
+export function gpuMemoryNow(): Promise<HardwareSnapshot["gpus"]> {
+  return new Promise(resolve => execFile("nvidia-smi", ["--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"],
+    { windowsHide: true, timeout: 4000, maxBuffer: 1024 * 1024 }, (error, stdout) => resolve(error ? [] : parseNvidiaMemory(String(stdout)))));
+}
 export function availableDisk(directory: string): number | null {
   try {
     let parent = directory;
