@@ -315,6 +315,43 @@ tool lists.
   uncommitted work, recursive deletion outside the working folder, reaching for the app's saved keys, and encoded
   or decoded-then-run commands. The card names the matched text and the reason. In-workspace cleanup such as
   removing `node_modules` runs unattended.
+
+  What counts as outside is read from the command's text (`OUTSIDE_WORKSPACE`). Three of its readings are the
+  owner's decisions of 2026-12-20, each of which asks about more:
+  - A step up (`..`) counts as a whole segment of a path wherever the segment stands (`STEP_UP`):
+    `rm -rf x/../../etc`, `rm -rf ./..` and `rm -rf ".."` ask, where until then a step counted only at the very
+    start of a word and only before a path separator, a space or the end.
+  - A place outside the working folder counts also right after a comma, a semicolon, a pipe, `&`, an opening
+    brace or a parameter's colon (`OUTSIDE_START`): PowerShell reads
+    `Remove-Item -Recurse dist,C:\Users\me\Documents` as a list of two folders, and until then only the first
+    was looked at.
+  - PowerShell's `${env:TEMP}` counts as a place outside it as `$env:TEMP` does.
+
+  What these cost: the whole command is read, so one that deletes recursively inside the folder asks when
+  another part of it holds such text. That is a step up in another statement with `;`, `)` or a closing quote
+  after it (`rm -rf dist; cd ..; npm run build`, `rm -rf build && mkdir build && (cd build && cmake ..)`,
+  `bash -lc "rm -rf build && cd build && cmake .."`; with a space or the end after the step these asked
+  before), a path that steps up and comes back (`a/../b`), a rooted word right after a comma
+  (`gcc -Wl,-rpath,/usr/local/lib`, `sed 's,/usr,/opt,'`) and an environment variable in braces in other text
+  (`Write-Host "Built by ${env:USERNAME}"`). In a run nobody watches the card is not answered: a scheduled run
+  waits 15 minutes and stops without the action, and a request to schedule a task that names such a command
+  among its allowed commands is refused.
+
+  What still runs without a card although it leaves the working folder, as it did before these decisions (the
+  check reads text and is no containment):
+  - what a variable or a substitution holds: `rm -rf $TMPDIR/x`, `rm -rf "${TMPDIR:-/tmp}/x"`,
+    `rm -rf $(dirname $PWD)`;
+  - the home folder as a bare `~` before a comma, a closing brace or a quote (`dist,~,build`, `{dist,~}`,
+    `"~"`), and another user's home (`~bob/x`);
+  - two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`), or followed by `$` or `*` (`..$X/y`,
+    `..*/y`);
+  - `cd` with no folder, which goes home under sh (`cd && rm -rf x`);
+  - a path from the root of the current drive (`\Users\me\x`), a root folder with a one-letter name (`/a`, read
+    as a switch) and a provider path (`FileSystem::C:\Users\me\x`);
+  - a place glued to a redirection, which is taken for its operand (`rd /s /q dist 2>nul;C:\Users\me\x`), or
+    after an escape character (`\/etc`, a backtick before `C:\`);
+  - a deletion the rule does not know as recursive: PowerShell's short `-r` (`Remove-Item -r -fo C:\x`) and a
+    dash before `Recurse` that is not the ASCII one.
 - **Changes to operating-system scheduled tasks and services** (`hostPersistenceRisk`), which would keep running
   after the run ends.
 - These command checks cover `run_command`, a `verify_command` attached to a file write, the command checks

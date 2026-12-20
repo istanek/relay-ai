@@ -47,6 +47,84 @@ test("recursive deletion is flagged only when the whole command reaches outside 
   for (const command of ["rm -rf build", "Remove-Item .\\out -Recurse", "rd /s /q .next", "rm -r ./cache/*", "cd dist && rm -rf *"]) assert.equal(destructiveCommand(command), null, command);
 });
 
+// Found while measuring a Terminal-Bench finding on absolute paths (2026-12-20): a step up was seen only at the start of a
+// word and only before a separator, a space or the end. `rm -rf x/../../etc`, `rm -rf ./..`, `rm -rf ".."` and
+// `rm -rf ..;echo done` ran in Auto mode without a card. Owner's decision of that day: asked "Mám zavřít i starší
+// mezeru s „..“ uprostřed relativní cesty v commandSafety?", the owner answered "Ano, zavřít".
+test("a step up counts as a whole segment of a path, wherever the segment stands", () => {
+  const steps = [
+    // As before: at the start of a word.
+    "rm -rf ../sibling", "rm -rf ..", "cd .. && rm -rf x",
+    // In the middle or at the end of a path, with either separator.
+    "rm -rf x/../../etc", "rm -rf build/../../sibling", "rm -rf ./..", "rm -rf ./../x", "rm -rf dist/..", "rm -rf a/../b", "rm -rf x/..\\..\\y",
+    "Remove-Item -Recurse .\\a\\..\\..\\x", "rd /s /q a\\..\\..\\b", "cd build/../.. && rm -rf x", "Remove-Item -Recurse \"$dir\\..\\x\"",
+    // Before a quote, a statement separator, a closing bracket or a comma.
+    "rm -rf \"..\"", "rm -rf '..'", "rm -rf \"x/..\"", "rm -rf ..;echo done", "rm -rf x/..; echo done", "(cd x && rm -rf ..)", "Remove-Item -Recurse build,..\\other",
+    // The other members of the two classes: after `=`, before a closing brace, `&`, `|` and a backtick.
+    "d=..; rm -rf $d/x", "rm -rf {x,..}", "cd ..&&rm -rf x", "echo ..|xargs rm -rf", "rm -rf `echo ..`",
+    // In another statement than the deletion, with `;` after the step: it ran before, and written with `&&` it asked.
+    "rm -rf build; mkdir build; cd build; cmake ..; make", "cd web; Remove-Item -Recurse -Force node_modules; npm install; cd ..; npm test",
+  ];
+  for (const command of steps) for (const workspace of ["", "/app", "C:\\work\\proj"]) {
+    assert.equal(destructiveCommand(command, workspace)?.kind, "deletion-outside-workspace", `${command} in ${workspace || "no working folder"}`);
+  }
+  // Two dots that are no step up: an ellipsis, a range, a name that starts or ends with dots, a spread.
+  for (const command of ["rm -rf build; echo Cleaning...", "rm -rf build; echo \"...\"", "1..40 | ForEach-Object { Remove-Item -Recurse \"d$_\" }",
+    "git log main..feature; rm -rf dist", "git diff HEAD~3..HEAD > p.diff; rm -rf dist", "rm -rf dist ..build", "rm -rf a..b", "rm -rf .../x", "rm -rf x/..hidden",
+    "rm -rf x/...", "rm -rf build; node -e \"console.log([...'ab'])\"", "rm -rf build; node -e \"f(...args)\""]) {
+    assert.equal(destructiveCommand(command), null, command);
+    assert.equal(destructiveCommand(command, "/app"), null, command);
+  }
+});
+
+// Measured on 2026-12-20, after the step up above: a target outside the working folder counted only after a space, a
+// quote, `=` or an opening bracket. Right after a comma it did not, and PowerShell, which runs the commands on
+// Windows, reads a comma as a list: `Remove-Item -Recurse -Force dist,C:\Users\me\Documents` deleted both without
+// a card. The same held inside braces (`rm -rf {dist,/etc}`), after cmd's `;` and after a parameter's colon
+// (`-Path:C:\x`). Owner's decision of that day, after asking how serious it is: asked "Mám tu mezeru zavřít?",
+// the owner answered "Ano, zavřít".
+test("an outside target counts right after a list or statement separator, an opening brace and a parameter's colon", () => {
+  const outside = [
+    // A list: PowerShell's comma, the shell's braces, cmd's comma and semicolon.
+    "Remove-Item -Recurse -Force dist,C:\\Users\\me\\Documents", "Remove-Item -Recurse dist,$env:USERPROFILE\\Documents", "Remove-Item -Recurse dist,~\\Documents",
+    "Remove-Item -Recurse dist,\\\\server\\share\\x", "Remove-Item -Recurse dist,%TEMP%\\x", "Remove-Item -Recurse dist,..\\other",
+    "rm -rf {dist,/etc}", "rm -rf {/etc,dist}", "rm -rf {~/old,dist}", "rm -rf {..,dist}",
+    "cmd /c \"rd /s /q dist;C:\\Users\\me\\x\"", "cmd /c \"rd /s /q dist,C:\\Users\\me\\x\"", "rd /s /q dist;C:\\Users\\me\\x",
+    // The end of a statement without a space after it.
+    "rm -rf dist;rm -rf x;/etc/init.d/x stop", "rm -rf dist|/etc", "rm -rf dist&/etc",
+    // PowerShell's -Name:value.
+    "Remove-Item -Recurse -Path:C:\\Users\\me\\x", "Remove-Item -Recurse -Path:~\\x", "Remove-Item -Recurse -LiteralPath:\"C:\\Users\\me\\x\"", "Remove-Item -Recurse -Path:..\\x",
+  ];
+  for (const command of outside) for (const workspace of ["", "/app", "C:\\work\\proj"]) {
+    assert.equal(destructiveCommand(command, workspace)?.kind, "deletion-outside-workspace", `${command} in ${workspace || "no working folder"}`);
+  }
+  // The same separators before something that is no outside target: a list of places in the folder, text, an address.
+  for (const command of ["Remove-Item -Recurse a,b,c", "rm -rf {build,dist}", "Remove-Item -Recurse -Path:dist", "rm -rf build; echo a,b;c|d",
+    "rm -rf build; sed -i 's,old,new,' f.txt", "rm -rf build; git log --format=%h,%s", "rm -rf build; echo '{\"a\":1}'", "rm -rf build;npm run build", "rm -rf build|cat",
+    "Get-ChildItem dist -Recurse | Remove-Item -Recurse -Force; Write-Output done;exit 0", "rm -rf \"${BUILD_DIR}/tmp\"",
+    "rm -rf node_modules && npm install --registry https://registry.npmjs.org", "rm -rf dist; curl -s http://localhost:3000/health"]) {
+    assert.equal(destructiveCommand(command), null, command);
+    assert.equal(destructiveCommand(command, "/app"), null, command);
+  }
+  // What it costs: a rooted word after a comma in other text of a command that also deletes recursively asks.
+  assert.equal(destructiveCommand("rm -rf build; sed -i 's,/usr,/opt,' f.txt")?.kind, "deletion-outside-workspace");
+});
+
+// Measured with the starts above (2026-12-20): PowerShell's `$env:TEMP` counted as a place outside the working folder,
+// its other spelling `${env:TEMP}` did not. Owner's decision of that day: asked "Mám doplnit i zápis proměnné
+// prostředí ${env:TEMP}?", the owner answered "Ano, doplnit".
+test("an environment place counts in braces as it does without them", () => {
+  for (const command of ["Remove-Item -Recurse $env:TEMP\\x", "Remove-Item -Recurse ${env:TEMP}\\x", "Remove-Item -Recurse ${Env:USERPROFILE}\\Documents",
+    "Remove-Item -Recurse \"${env:LOCALAPPDATA}\\x\"", "Remove-Item -Recurse dist,${env:TEMP}\\x", "Remove-Item -Recurse -Path:${env:TEMP}\\x",
+    "$d = ${env:TEMP}; Remove-Item -Recurse $d\\x", "rm -rf ${HOME}/old", "rm -rf $HOME/old"]) {
+    for (const workspace of ["", "C:\\work\\proj"]) assert.equal(destructiveCommand(command, workspace)?.kind, "deletion-outside-workspace", command);
+  }
+  // Another variable in braces is not an environment place: what it holds is not in the text, as before.
+  for (const command of ["rm -rf \"${BUILD_DIR}/tmp\"", "Remove-Item -Recurse ${name}", "Remove-Item -Recurse ${environment}\\x"]) {
+    assert.equal(destructiveCommand(command, "C:\\work\\proj"), null, command);
+  }
+});
+
 test("OS scheduled tasks and services require individual approval without blocking queries or ordinary servers", () => {
   for (const command of [
     "Register-ScheduledTask -TaskName stavspis-dev-server -Action $action -Force; Start-ScheduledTask -TaskName stavspis-dev-server",
