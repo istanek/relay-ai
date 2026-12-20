@@ -106,13 +106,13 @@ test('a model that thinks with the switch off is asked with the lowest effort fr
  * A server that streams and goes on thinking with the switch off unless the effort is "low", to the response limit and
  * with nothing said, as the brief of 2026-12-20 measured the owner's vLLM. `pieces` of thought go out one by one, so
  * `left()` says whether the app ended a response before the server had sent all of it. `rejectsEffort`: it answers
- * 400 to any effort, as a template that names none.
+ * `status` to any effort, as a template that names none.
  */
-async function streamingThinker({ pieces = 60, rejectsEffort = false, answer = { content: 'ok' } } = {}) {
+async function streamingThinker({ pieces = 60, rejectsEffort = false, status = 400, answer = { content: 'ok' } } = {}) {
   const leftEarly = [];
   const server = await fakeProvider(async (body, response) => {
     if (rejectsEffort && body.reasoning_effort !== undefined) {
-      response.writeHead(400, { 'content-type': 'application/json' });
+      response.writeHead(status, { 'content-type': 'application/json' });
       // 'silently': the refusal does not name the field, so no fallback of request() knows what to take away.
       return response.end(JSON.stringify({ error: { message: rejectsEffort === 'silently' ? 'invalid request' : 'reasoning_effort is not supported by this model' } }));
     }
@@ -193,10 +193,10 @@ test('a server that thinks with the switch off and rejects every effort is asked
   assert.equal(result.reasoning, 'Weighing it. '.repeat(12), 'the third answer is read whole, as before');
 });
 
-// The independent reading of 2026-12-20: asking again is one more request of the task's allowance. With the last one
-// the run could spend, the request asked again was refused, the response that had just been ended was gone, and the
-// run ended with nothing, where the same response read to its end may still have answered.
-test('a watched request is ended and asked again only while the task has a request to spare beyond its closing turn', async () => {
+// The independent readings of 2026-12-20: asking again costs requests of the task's allowance, two when the server
+// refuses the effort. With fewer left, a request was refused after the response had been ended, and the run ended with
+// nothing, where the same response read to its end may still have answered.
+test('a watched request is ended and asked again only while the task has two requests to spare beyond its closing turn', async () => {
   const { server, events, endpoint } = await streamingThinker({ pieces: 12 });
   const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
   const run = cap => {
@@ -213,16 +213,25 @@ test('a watched request is ended and asked again only while the task has a reque
   assert.deepEqual(server.requests.map(sent), [[false, undefined]]);
   assert.equal(taskContext(tight).roundsRemaining, 1, 'the closing turn still has its request');
   assert.deepEqual(events('provider.off_ignored').map(row => [row.model, row.askedAgain]), [['tight', false]]);
-  // The model is remembered all the same: the closing turn goes out with the effort and is answered.
+  // The model is not remembered by a response that was not asked again: the closing turn goes out as before the watch
+  // and is read to its end too, so a server that refuses the effort is never sent one by a turn with no request to lose.
   const closing = await withTaskUsageContext(tight, () => withTaskUsagePhase('closing_summary', () => stream(turn('tight'))), true);
-  assert.equal(closing.content, 'ok'); assert.deepEqual(sent(server.requests.at(-1)), [false, 'low']);
+  assert.equal(closing.finishReason, 'length'); assert.deepEqual(sent(server.requests.at(-1)), [false, undefined]);
   assert.equal(taskContext(tight).roundsRemaining, 0);
-  // Three requests: one to spare, so the request is ended and asked again, and the closing turn keeps its own.
-  const spare = run(3);
-  const asked = await withTaskUsageContext(spare, () => stream(turn('spare')), true);
+  // Three requests: one to spare is not enough, since a refused effort would cost a second.
+  const short = run(3);
+  const whole = await withTaskUsageContext(short, () => stream(turn('tight')), true);
+  assert.equal(whole.finishReason, 'length'); assert.deepEqual(sent(server.requests.at(-1)), [false, undefined]);
+  assert.equal(taskContext(short).roundsRemaining, 2);
+  assert.deepEqual(events('provider.off_ignored').map(row => row.askedAgain), [false, false, false]);
+  // Four requests: the request is ended and asked again, and the closing turn keeps its own. A request with room
+  // finds out the model that the ones above left as it was.
+  const spare = run(4);
+  const asked = await withTaskUsageContext(spare, () => stream(turn('tight')), true);
   assert.equal(asked.content, 'ok');
-  assert.deepEqual(server.requests.slice(-2).map(body => [body.model, ...sent(body)]), [['spare', false, undefined], ['spare', false, 'low']]);
-  assert.equal(taskContext(spare).roundsRemaining, 1);
+  assert.deepEqual(server.requests.slice(-2).map(sent), [[false, undefined], [false, 'low']]);
+  assert.equal(taskContext(spare).roundsRemaining, 2);
+  assert.deepEqual(events('provider.off_ignored').at(-1).askedAgain, true);
   // A closing turn with nothing after it is not ended either: its one request is the answer.
   const last = run(1);
   const only = await withTaskUsageContext(last, () => withTaskUsagePhase('closing_summary', () => stream(turn('last'))), true);
@@ -230,16 +239,52 @@ test('a watched request is ended and asked again only while the task has a reque
   assert.equal(server.requests.filter(body => body.model === 'last').length, 1);
 });
 
-test('a server that refuses the effort beside the switch without saying why is asked with the switch alone from then on', async () => {
-  const { server, events, endpoint } = await streamingThinker({ pieces: 12, rejectsEffort: 'silently' });
-  const turn = { endpoint, model: 'opaque', maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
-  await assert.rejects(stream(turn), /returned 400\. /);
+// The second reading of 2026-12-20: with four requests the run below keeps its closing turn whichever way the server
+// refuses the effort. With three it was refused its third request after the response had been ended.
+test('a server that refuses the effort leaves the task its closing turn, whether it names the field or not', async () => {
+  for (const rejectsEffort of [true, 'silently']) {
+    const { server, endpoint } = await streamingThinker({ pieces: 12, rejectsEffort });
+    const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
+    useProvider(server.url, { SPARK_TASK_MAX_ROUNDS: '4', AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent') });
+    const entry = beginRun(createConversation(`Refused ${rejectsEffort}`, 'spark').id, temp.path, 'test', 'test-model');
+    cleanup.push(() => { finishRun(entry.run.id, 'stopped'); entry.dispose(); });
+    const turn = { endpoint, model: `refuses-${rejectsEffort}`, maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
+    const result = await withTaskUsageContext(entry.run.id, () => stream(turn), true);
+    assert.equal(result.finishReason, 'length'); assert.equal(result.reasoning, 'Weighing it. '.repeat(12));
+    assert.deepEqual(server.requests.map(sent), [[false, undefined], [false, 'low'], [false, undefined]]);
+    assert.equal(taskContext(entry.run.id).roundsRemaining, 1, 'the closing turn still has its request');
+    for (const close of cleanup.splice(0).reverse()) await close();
+    closeDb();
+  }
+});
+
+test('a server that refuses the effort beside the switch without saying why is asked a third time with the switch alone, and so from then on', async () => {
+  for (const status of [400, 422, 500]) {
+    const { server, events, endpoint } = await streamingThinker({ pieces: 12, rejectsEffort: 'silently', status });
+    const turn = { endpoint, model: `opaque-${status}`, maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
+    const result = await stream(turn);
+    assert.equal(result.finishReason, 'length'); assert.equal(result.reasoning, 'Weighing it. '.repeat(12), 'the third answer is read whole');
+    assert.deepEqual(server.requests.map(sent), [[false, undefined], [false, 'low'], [false, undefined]], String(status));
+    assert.deepEqual(events('provider.fallback').map(row => row.kind), ['offWithEffortRefused']);
+    // Not the model's shape for the life of the process: the next request is read to its end, as before the watch.
+    const next = await stream(turn);
+    assert.equal(next.finishReason, 'length'); assert.equal(next.reasoning, 'Weighing it. '.repeat(12));
+    assert.deepEqual(server.requests.slice(3).map(sent), [[false, undefined]]);
+    assert.equal(events('provider.off_ignored').length, 1);
+  }
+});
+
+// A refusal that is not about the request's shape says nothing about the effort. Taken as one, a single refused
+// credential or rate limit took the effort from every request of the model until the app was started again.
+test('a refusal of the request asked again that is not about its shape stands as the error and teaches nothing about the effort', async () => {
+  const { server, events, endpoint } = await streamingThinker({ pieces: 12, rejectsEffort: 'silently', status: 401 });
+  const turn = { endpoint, model: 'unauthorised', maxTokens: 64, temperature: 0, enableThinking: false, reasoningChoice: 'off', reasoningSource: 'bot' };
+  await assert.rejects(stream(turn), /returned 401\. /);
   assert.deepEqual(server.requests.map(sent), [[false, undefined], [false, 'low']]);
-  assert.deepEqual(events('provider.fallback').map(row => row.kind), ['offWithEffortRefused']);
-  // Not the model's shape for the life of the process: the next request is read to its end, as before the watch.
-  const next = await stream(turn);
-  assert.equal(next.finishReason, 'length'); assert.equal(next.reasoning, 'Weighing it. '.repeat(12));
-  assert.deepEqual(server.requests.slice(2).map(sent), [[false, undefined]]);
+  assert.deepEqual(events('provider.fallback'), []);
+  // The model is still one that needs the effort beside the switch: its next request goes out so.
+  await assert.rejects(stream(turn), /returned 401\. /);
+  assert.deepEqual(sent(server.requests.at(-1)), [false, 'low']);
 });
 
 test('a model that does not think with the switch off, or reports no thinking tokens, is asked as before', async () => {

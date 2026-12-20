@@ -151,6 +151,13 @@ const EFFORT_REJECTED = /reasoning[_ .-]?effort/;
 const offNeedsEffort = new Set<string>();
 /** Thinking tokens in an answer to a request with thinking switched off, from which the switch counts as not honoured. */
 const OFF_IGNORED_TOKENS = 16;
+/** Requests a task must still have for a request that thinks with the switch off to be ended and asked again: the one
+ * with the effort, one with the switch alone should the server refuse the effort, and the one its closing turn needs. */
+const OFF_AGAIN_REQUESTS = 3;
+/** Whether the server refused a request for its shape: a field it does not take, or a template that fails on it
+ * (learnedShape). The status is the first one the message names, as notOfferedFrom reads it; the server's words follow it. */
+const shapeRefused = (error: unknown) => error instanceof ModelEndpointError
+  && ["400", "422", "500"].includes(/ returned (\d{3})\. /.exec(error.message)?.[1] ?? "");
 const modelKey = (url: string, model: string) => `${url}|${model}`;
 const effortKey = (cfg: TurnConfig) => modelKey(cfg.endpoint.baseUrl, cfg.model);
 /** Whether this model's requests go out with thinking switched off and nothing beside the switch: the shape whose
@@ -353,13 +360,23 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
  * with nothing said or called, the request is ended, the model is remembered, and the request is asked once more,
  * now with the lowest effort beside the switch. The first words of that thought were passed on and stay on the turn.
  *
- * Asking again is one more request of the task's allowance. It is done only while the task has more than the one
- * request its closing turn needs: asked again with the last one, the run would end with nothing where this response,
- * read to its end, may still answer. The model is remembered either way. The request asked again runs under the
- * watch of the one that was ended, which has seen output: it gets the usual limit of silence, not the longer one a
- * request's first byte or a long prompt gets (lib/models/modelStreamWatchdog.ts). Should the server refuse the request
- * with the effort for a reason no fallback knows, the model is taken as one that rejects an effort, so its later
- * requests go out with the switch alone and are read to their end, as before this watch.
+ * Asking again can cost two more requests of the task's allowance: the one with the effort and, should the server
+ * refuse the effort, one with the switch alone. So it is done only while the task has both beyond the one request its
+ * closing turn needs (OFF_AGAIN_REQUESTS): asked again with fewer, the run could end with nothing where this
+ * response, read to its end, may still answer. Otherwise the response is read to its end, as before this watch, and
+ * the model is not remembered: a later request with room finds it out. A closing turn is counted the same way,
+ * although no request follows it. The count is read, not reserved. Another request of the same task that reserves
+ * between the read and the request asked again (a parallel worker, the parent, a Jev question), or the hourly limit
+ * of unattended work, which the count does not read, can still refuse that request after the response was ended; the
+ * run then ends on its limit without that turn's answer. The request asked again runs under the watch of the one that
+ * was ended, which has seen output: it gets the usual limit of silence, not the longer one a request's first byte or
+ * a long prompt gets (lib/models/modelStreamWatchdog.ts).
+ *
+ * A server that refuses the request with the effort and names the field is asked again with the switch alone by
+ * request(). One that refuses it for its shape without naming the field (shapeRefused) has refused the one thing
+ * added to a request it had just accepted: the model is taken as one that rejects an effort, and the request goes out
+ * a third time with the switch alone and is read to its end. Any other refusal (a rate limit, a credential, a
+ * gateway) says nothing about the effort: it stands as the error and the model stays remembered.
  */
 async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
   // A router that put the model to sleep loads it on this request; say so while the first byte is awaited.
@@ -412,9 +429,9 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
       // ends here, as above.
       const silent = !result.content && !partials.size && !delta.tool_calls?.length;
       if (watchOff && silent && result.reasoning.trim().length >= OFF_IGNORED_TOKENS * THINKING_CHARS_PER_TOKEN) {
-        offIgnored = usableRequests(taskUsageRunId()) > 1;
+        offIgnored = usableRequests(taskUsageRunId()) >= OFF_AGAIN_REQUESTS;
         watchOff = false;
-        offNeedsEffort.add(effortKey(cfg));
+        if (offIgnored) offNeedsEffort.add(effortKey(cfg));
         log("info", "provider.off_ignored", { endpoint: cfg.endpoint.id, model: cfg.model, streamed: true, askedAgain: offIgnored,
           thinkingChars: result.reasoning.length });
         if (offIgnored) break;
@@ -439,11 +456,11 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
     // Asked once: the model is remembered now, so the request that follows is not watched.
     try { return await streamCompatible(messages, cfg, options, telemetry); }
     catch (error) {
-      if (error instanceof ModelEndpointError && / returned 4\d\d\. /.test(error.message)) {
-        offNeedsEffort.delete(effortKey(cfg)); effortRejected.add(effortKey(cfg));
-        log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "offWithEffortRefused" });
-      }
-      throw error;
+      // Not when request() learned it from a refusal that named the field: that request went out alone already.
+      if (!shapeRefused(error) || effortRejected.has(effortKey(cfg))) throw error;
+      offNeedsEffort.delete(effortKey(cfg)); effortRejected.add(effortKey(cfg));
+      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "offWithEffortRefused" });
+      return streamCompatible(messages, cfg, options, telemetry);
     }
   }
   for (const [index, call] of partials) options.onToolArguments?.(index, call.function.name, call.function.arguments, true);
