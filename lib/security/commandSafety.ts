@@ -30,10 +30,8 @@ const AT = String.raw`(?:^|[|(&]\s*)(?:sudo\s+(?:-\S+\s+)*)?`;
 const REDIRECTION = /\d?[<>]{1,2}\s*\S+/g;
 // Absolute, UNC, MSYS-drive, home or environment targets, and a step up (STEP_UP). Windows
 // single-letter switches such as /s /q /f are not paths; /c/Users is.
-// In parts: where a target may start, and what it looks like.
-// An environment place counts in braces too (`${env:TEMP}` as `$env:TEMP`). Owner's decision of 2026-12-20, a tightening:
-// asked "Mám doplnit i zápis proměnné prostředí ${env:TEMP}?", the owner answered "Ano, doplnit". Until then
-// `Remove-Item -Recurse ${env:TEMP}\x` ran in Auto mode without a card.
+// In parts: where a target may start, and what it looks like. What still runs without a card although it leaves the
+// working folder is listed in docs/AUTONOMY.md, under "Commands that reach beyond the task".
 //
 // Where a target may start. Owner's decision of 2026-12-20 under rule 3 of AGENTS.md, a tightening: asked, after
 // "je to velky bezpecnostni problem?", "Mám tu mezeru zavřít?", the owner answered "Ano, zavřít". Until then a target
@@ -42,10 +40,17 @@ const REDIRECTION = /\d?[<>]{1,2}\s*\S+/g;
 // card; so did `rm -rf {dist,/etc}`, cmd's `rd /s /q dist;C:\x`, and PowerShell's `-Path:C:\x`. A target now
 // also starts after `,`, `;`, `|`, `&`, `{` and after a parameter's colon (PARAMETER). Not after any colon: an
 // address (`https://…`) is no target. What asks now without being a target: a rooted word after one of these in
-// other text of a command that also deletes recursively (`sed 's,/usr,/opt,'`).
+// other text of a command that also deletes recursively (`sed 's,/usr,/opt,'`, `gcc -Wl,-rpath,/usr/local/lib`).
+// Still no target, as before: the home folder as a bare `~` before a comma, a closing brace or a quote
+// (`dist,~,build`, `{dist,~}`, `"~"`); OUTSIDE_ROOTS knows `~` only before a path separator, a space, the end
+// or `;`, `&`, `|`, `)`.
 const PARAMETER = String.raw`(?<=(?:^|\s)-\w+:)`;
 const OUTSIDE_START = String.raw`(?:^|[\s"'=(,;|&{]|${PARAMETER})`;
 const OUTSIDE_PLACES = String.raw`%(?:userprofile|appdata|localappdata|programdata|programfiles(?:\(x86\))?|systemroot|windir|homepath|homedrive|temp|tmp)%`;
+// An environment place counts in braces too (`${env:TEMP}` as `$env:TEMP`). Owner's decision of 2026-12-20, a tightening:
+// asked "Mám doplnit i zápis proměnné prostředí ${env:TEMP}?", the owner answered "Ano, doplnit". Until then
+// `Remove-Item -Recurse ${env:TEMP}\x` ran in Auto mode without a card. Like `$env:`, it counts wherever it stands,
+// so such a variable in other text of a command that also deletes recursively asks (`"Built by ${env:USERNAME}"`).
 const OUTSIDE_ROOTS = String.raw`[a-z]:[\\/]|\\\\[^\s]|\/(?![a-z]\b(?![\\/]))[^\s"']*|~(?:[\\/]|$|\s|[;&|)])|\$\{?env:|\$\{?home\}?\b`;
 const OUTSIDE_TARGET = String.raw`(?:${OUTSIDE_ROOTS}|${OUTSIDE_PLACES})`;
 // A step up (`..`) as a whole segment of a path. Owner's decision of 2026-12-20 under rule 3 of AGENTS.md, a
@@ -58,13 +63,17 @@ const OUTSIDE_TARGET = String.raw`(?:${OUTSIDE_ROOTS}|${OUTSIDE_PLACES})`;
 // a parameter's colon (`-Path:..\x`) or a separator of statements or of a list, and before the end, a space, a
 // quote, a path separator, a closing bracket or such a separator. Not read, and running as before: two dots after
 // a drive's colon (`C:..\x`), glued to a word (`cd..`), or with `$` or `*` after them (`..$X/y`, `..*/y`). Two
-// dots inside a name, an ellipsis, a range (`1..40`, `main..feature`) and a spread are no step up.
+// dots inside a name, an ellipsis, a range (`1..40`, `main..feature`) and a spread are no step up. `<` and `>` in
+// the expression's start never apply: a redirection is taken out of the text with the word after it before the
+// text is read (REDIRECTION).
 //
 // What asks now without leaving the folder: a path that steps up and comes back (`a/../b`: the text cannot tell
-// where `a` leads); a step up in another statement of a command that deletes recursively, where `;` follows the step
-// (`rm -rf build; mkdir build; cd build; cmake ..; make`; written with `&&` it asked before); and two dots between
-// quotes or separators in other text of such a command (`'a'..'z'`, `sed 's/../x/'`). Where a later statement
-// trips another rule, the card now names the deletion, which comes first (`rm -rf x/..; pkill node`).
+// where `a` leads); a step up in another statement of a command that deletes recursively, where `;`, `)` or a
+// closing quote follows the step (`rm -rf build; mkdir build; cd build; cmake ..; make`,
+// `rm -rf build && mkdir build && (cd build && cmake ..)`, `bash -lc "rm -rf build && cd build && cmake .."`;
+// with a space or the end after the step these asked before); and two dots between quotes or separators in other
+// text of such a command (`'a'..'z'`, `sed 's/../x/'`). Where a later statement trips another rule, the card now
+// names the deletion, which comes first (`rm -rf x/..; pkill node`).
 const STEP_UP = String.raw`(?:^|[\\/\s"'=(;|&,<>){]|${PARAMETER})\.\.(?=$|[\\/\s"'\x60;|&)<>,}\]])`;
 const OUTSIDE_WORKSPACE = new RegExp(String.raw`${OUTSIDE_START}${OUTSIDE_TARGET}|${STEP_UP}`, "i");
 const rule = (source: string) => new RegExp(source, "i");

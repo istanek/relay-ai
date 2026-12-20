@@ -122,24 +122,34 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   `rm -rf ".."` and `rm -rf ..;echo done` ran without a card. They ask now (the owner's decision of
   2026-12-20). Two dots that are no step, as in `1..40`, `main..feature` or an ellipsis, change nothing. More
   asks than has to: a path that steps up and comes back (`a/../b`), since the command's text does not say where
-  `a` leads, and a command that deletes inside the folder and steps up in another statement with `;` after the
-  step, as in `rm -rf build; mkdir build; cd build; cmake ..; make` (written with `&&` it asked before). Still
-  not seen: two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by `$` or `*`. Compared on generated commands: nothing that asked before runs without asking now.
-  Tried with tests, not in the running app.
-- **In Auto mode, a recursive deletion asks about every folder in a list, not only the first.** A command that
-  deletes a folder with everything in it asks first when it names a place outside the working folder. A place
-  written right after a comma was not looked at, and PowerShell, which runs commands on Windows, reads a comma as
-  a list: `Remove-Item -Recurse -Force dist,C:\Users\me\Documents` deleted both folders without a card. The
-  same held for `rm -rf {dist,/etc}`, for `cmd /c "rd /s /q dist;C:\x"` and for PowerShell's `-Path:C:\x`. All
-  of these ask now (the owner's decision of 2026-12-20). The gap was as old as the rule, 3.3.0 included; no case
-  of it is known. A list of places inside the working folder (`Remove-Item -Recurse a,b,c`) runs as before. One
-  more command asks than has to: a word that starts like a full path right after a comma in other text, such as
-  `sed 's,/usr,/opt,'`, beside a recursive deletion. Compared on generated commands: nothing that asked before
-  runs without asking now. Tried with tests, not in the running app.
+  `a` leads, and a command that deletes inside the folder and steps up in another statement with `;`, `)` or a
+  closing quote after the step, as in `rm -rf build; mkdir build; cd build; cmake ..; make`,
+  `rm -rf build && mkdir build && (cd build && cmake ..)` and
+  `bash -lc "rm -rf build && cd build && cmake .."` (with a space or the end after the step these asked
+  before). Still not seen: two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by
+  `$` or `*`. For work nobody watches, this entry and the two below mean a card nobody answers: a scheduled run
+  whose command now asks waits 15 minutes and stops without it, and a request to schedule a task that names such
+  a command among its allowed commands is refused. `docs/AUTONOMY.md` lists what the three cost and what still
+  runs without a card. Compared on generated commands: nothing that asked before runs without asking now. Tried
+  with tests, not in the running app.
+- **In Auto mode, a recursive deletion asks about a place outside the working folder also when it stands right
+  after a comma.** A command that deletes a folder with everything in it asks first when it names a place outside
+  the working folder. A place written right after a comma was not looked at, and PowerShell, which runs commands
+  on Windows, reads a comma as a list: `Remove-Item -Recurse -Force dist,C:\Users\me\Documents` deleted both
+  folders without a card. The same held for `rm -rf {dist,/etc}`, for `cmd /c "rd /s /q dist;C:\x"` and for
+  PowerShell's `-Path:C:\x`. All of these ask now (the owner's decision of 2026-12-20). The gap was as old as
+  the rule, 3.3.0 included; no case of it is known. A list of places inside the working folder
+  (`Remove-Item -Recurse a,b,c`) runs as before. Still not seen: the home folder written as a bare `~` right
+  before a comma, a closing brace or a quote (`dist,~,build`, `{dist,~}`, `"~"`), which runs as it did. More
+  asks than has to: a word that starts like a full path right after a comma in other text beside a recursive
+  deletion, such as `sed 's,/usr,/opt,'` or `gcc -Wl,-rpath,/usr/local/lib`. Compared on generated commands:
+  nothing that asked before runs without asking now. Tried with tests, not in the running app.
 - **In Auto mode, a recursive deletion under `${env:TEMP}` asks as one under `$env:TEMP` does.** PowerShell
   writes an environment variable either way. Only the second spelling counted as a place outside the working
   folder, so `Remove-Item -Recurse ${env:TEMP}\x` ran without a card. Both ask now (the owner's decision of
-  2026-12-20). Another variable in braces changes nothing. Tried with tests, not in the running app.
+  2026-12-20). Another variable in braces changes nothing. More asks than has to, as with `$env:` before: such
+  a variable in other text beside a recursive deletion (`Write-Host "Built by ${env:USERNAME}"`). Tried with
+  tests, not in the running app.
 
 ## Published releases
 
