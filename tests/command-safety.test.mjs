@@ -77,6 +77,39 @@ test("a step up counts as a whole segment of a path, wherever the segment stands
   }
 });
 
+// Measured on 2026-12-20, after the step up above: a target outside the working folder counted only after a space, a
+// quote, `=` or an opening bracket. Right after a comma it did not, and PowerShell, which runs the commands on
+// Windows, reads a comma as a list: `Remove-Item -Recurse -Force dist,C:\Users\me\Documents` deleted both without
+// a card. The same held inside braces (`rm -rf {dist,/etc}`), after cmd's `;` and after a parameter's colon
+// (`-Path:C:\x`). Owner's decision of that day, after asking how serious it is: asked "Mám tu mezeru zavřít?",
+// the owner answered "Ano, zavřít".
+test("an outside target counts right after a list or statement separator, an opening brace and a parameter's colon", () => {
+  const outside = [
+    // A list: PowerShell's comma, the shell's braces, cmd's comma and semicolon.
+    "Remove-Item -Recurse -Force dist,C:\\Users\\me\\Documents", "Remove-Item -Recurse dist,$env:USERPROFILE\\Documents", "Remove-Item -Recurse dist,~\\Documents",
+    "Remove-Item -Recurse dist,\\\\server\\share\\x", "Remove-Item -Recurse dist,%TEMP%\\x", "Remove-Item -Recurse dist,..\\other",
+    "rm -rf {dist,/etc}", "rm -rf {/etc,dist}", "rm -rf {~/old,dist}", "rm -rf {..,dist}",
+    "cmd /c \"rd /s /q dist;C:\\Users\\me\\x\"", "cmd /c \"rd /s /q dist,C:\\Users\\me\\x\"", "rd /s /q dist;C:\\Users\\me\\x",
+    // The end of a statement without a space after it.
+    "rm -rf dist;rm -rf x;/etc/init.d/x stop", "rm -rf dist|/etc", "rm -rf dist&/etc",
+    // PowerShell's -Name:value.
+    "Remove-Item -Recurse -Path:C:\\Users\\me\\x", "Remove-Item -Recurse -Path:~\\x", "Remove-Item -Recurse -LiteralPath:\"C:\\Users\\me\\x\"", "Remove-Item -Recurse -Path:..\\x",
+  ];
+  for (const command of outside) for (const workspace of ["", "/app", "C:\\work\\proj"]) {
+    assert.equal(destructiveCommand(command, workspace)?.kind, "deletion-outside-workspace", `${command} in ${workspace || "no working folder"}`);
+  }
+  // The same separators before something that is no outside target: a list of places in the folder, text, an address.
+  for (const command of ["Remove-Item -Recurse a,b,c", "rm -rf {build,dist}", "Remove-Item -Recurse -Path:dist", "rm -rf build; echo a,b;c|d",
+    "rm -rf build; sed -i 's,old,new,' f.txt", "rm -rf build; git log --format=%h,%s", "rm -rf build; echo '{\"a\":1}'", "rm -rf build;npm run build", "rm -rf build|cat",
+    "Get-ChildItem dist -Recurse | Remove-Item -Recurse -Force; Write-Output done;exit 0", "rm -rf \"${BUILD_DIR}/tmp\"",
+    "rm -rf node_modules && npm install --registry https://registry.npmjs.org", "rm -rf dist; curl -s http://localhost:3000/health"]) {
+    assert.equal(destructiveCommand(command), null, command);
+    assert.equal(destructiveCommand(command, "/app"), null, command);
+  }
+  // What it costs: a rooted word after a comma in other text of a command that also deletes recursively asks.
+  assert.equal(destructiveCommand("rm -rf build; sed -i 's,/usr,/opt,' f.txt")?.kind, "deletion-outside-workspace");
+});
+
 test("OS scheduled tasks and services require individual approval without blocking queries or ordinary servers", () => {
   for (const command of [
     "Register-ScheduledTask -TaskName stavspis-dev-server -Action $action -Force; Start-ScheduledTask -TaskName stavspis-dev-server",

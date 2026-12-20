@@ -124,9 +124,18 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   asks than has to: a path that steps up and comes back (`a/../b`), since the command's text does not say where
   `a` leads, and a command that deletes inside the folder and steps up in another statement with `;` after the
   step, as in `rm -rf build; mkdir build; cd build; cmake ..; make` (written with `&&` it asked before). Still
-  not seen: two dots after a colon (`C:..\x`, `-Path:..\x`), after an opening brace, glued to a word (`cd..`) or
-  followed by `$` or `*`. Compared on generated commands: nothing that asked before runs without asking now.
+  not seen: two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by `$` or `*`. Compared on generated commands: nothing that asked before runs without asking now.
   Tried with tests, not in the running app.
+- **In Auto mode, a recursive deletion asks about every folder in a list, not only the first.** A command that
+  deletes a folder with everything in it asks first when it names a place outside the working folder. A place
+  written right after a comma was not looked at, and PowerShell, which runs commands on Windows, reads a comma as
+  a list: `Remove-Item -Recurse -Force dist,C:\Users\me\Documents` deleted both folders without a card. The
+  same held for `rm -rf {dist,/etc}`, for `cmd /c "rd /s /q dist;C:\x"` and for PowerShell's `-Path:C:\x`. All
+  of these ask now (the owner's decision of 2026-12-20). The gap was as old as the rule, 3.3.0 included; no case
+  of it is known. A list of places inside the working folder (`Remove-Item -Recurse a,b,c`) runs as before. One
+  more command asks than has to: a word that starts like a full path right after a comma in other text, such as
+  `sed 's,/usr,/opt,'`, beside a recursive deletion. Compared on generated commands: nothing that asked before
+  runs without asking now. Tried with tests, not in the running app.
 
 ## Published releases
 

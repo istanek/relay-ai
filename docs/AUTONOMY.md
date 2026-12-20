@@ -317,8 +317,11 @@ tool lists.
   removing `node_modules` runs unattended. A step up (`..`) counts as a whole segment of a path wherever the segment stands (`STEP_UP` in
   `lib/security/commandSafety.ts`; the owner's decision of 2026-12-20): `rm -rf x/../../etc`, `rm -rf ./..` and
   `rm -rf ".."` ask, where until then a step counted only at the very start of a word and only before a path
-  separator, a space or the end. Two dots after a colon (`C:..\x`, `-Path:..\x`), after an opening brace, glued to a word
-  (`cd..`) or followed by `$` or `*` are not read as a step.
+  separator, a space or the end. Two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by `$`
+  or `*` are not read as a step. A place outside the working folder counts also right after a comma, a semicolon, a pipe,
+  `&`, an opening brace or a parameter's colon (`OUTSIDE_START`; the owner's decision of the same day): PowerShell
+  reads `Remove-Item -Recurse dist,C:\Users\me\Documents` as a list of two folders, and until then only the first
+  was looked at.
 - **Changes to operating-system scheduled tasks and services** (`hostPersistenceRisk`), which would keep running
   after the run ends.
 - These command checks cover `run_command`, a `verify_command` attached to a file write, the command checks
