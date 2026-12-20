@@ -1,4 +1,4 @@
-import { getBot } from "../team/bots";
+import { bots, getBot } from "../team/bots";
 import { approveBotHandoff } from "../tools/toolApprovals";
 import { assertGoogleConversationAccess, setGoogleActiveBot } from "../integrations/googleWorkspacePolicy";
 import { localModelChanging } from "../models/localModels";
@@ -41,9 +41,10 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     if (isWorker() || !speaker.bot.handoffs) throw new Error("Automatic handoffs are disabled for this bot.");
     if (round.toolCallCount !== 1) throw new Error("Handoff must be the only tool call in a round. Other calls are still handled by the current bot.");
     if (speaker.handoffs >= 4) throw new Error("Four handoffs have already been used. Complete the task with the current bot.");
-    const target = ctx.roster.find(item => item.id === id) && getBot(id);
-    if (!target || !speaker.bot.teammates.includes(id) || id === speaker.bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
-    if (!getBot(speaker.bot.id).teammates.includes(id)) throw new Error("This bot is no longer an allowed teammate. Check the team settings.");
+    // The stored profile decides, not the run's snapshot of it: a bot created or added to the team during this run
+    // (create_bot, update_bot) is allowed as soon as the settings say so, and one removed is refused at once.
+    const stored = bots(), target = stored.find(item => item.id === id), current = stored.find(item => item.id === speaker.bot.id);
+    if (!target || !current?.teammates.includes(id) || id === speaker.bot.id) throw new Error("This bot is not an allowed teammate. Check the team settings.");
     assertGoogleConversationAccess(ctx.conversationId, speaker.bot.id);
     assertGoogleConversationAccess(ctx.conversationId, target.id);
     // A connection with several addresses answers at the one that lists the teammate's model.
