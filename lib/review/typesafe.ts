@@ -21,8 +21,8 @@ import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTr
 import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
 import { LOCAL_JEV, jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
-import { managedJevAddress, managedJevAvailable } from "./jevManaged";
-import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLimit, noteLocalReading } from "./jevLocalLimit";
+import { managedJevAddress, managedJevAvailable, managedJevContext } from "./jevManaged";
+import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLargestQuestion, localJevLimit, noteLocalReading } from "./jevLocalLimit";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 type ChoiceQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> };
@@ -164,16 +164,23 @@ type AskOptions = { model: string; purpose: string; rejectedEvent: string; timeo
  * "This computer" without an address is the decision model the app runs itself (lib/review/jevLocalServer.ts): it is
  * started when it is not running and waited for within TypeSafe's time for this question, since a model's loading
  * does not follow from a question's size. Not ready by then, it is a local service that did not answer, with what
- * follows from that above.
+ * follows from that above. So is a question larger than that server's context: where the GPU had no room for the
+ * whole context the model runs with a smaller one, and a request that has a larger question is not sent to it.
  */
 async function askTypeSafe(request: Record<string, unknown>, options: AskOptions) {
   const saved = harnessSettings();
   // A wait of `ms`, cut to what the caller has left.
   const left = (ms: number) => options.until === undefined ? ms : Math.min(ms, options.until - Date.now());
-  const settings = saved.jevService === "local" && !saved.jevLocalUrl.trim()
-    ? { ...saved, jevLocalUrl: await managedJevAddress(Math.max(0, left(options.timeoutMs)), options.signal) } : saved;
+  const managed = saved.jevService === "local" && !saved.jevLocalUrl.trim();
+  const settings = managed ? { ...saved, jevLocalUrl: await managedJevAddress(Math.max(0, left(options.timeoutMs)), options.signal) } : saved;
   const local = settings.jevService === "local", started = performance.now();
   try {
+    const room = managed && settings.jevLocalUrl ? managedJevContext() : null, largest = room ? localJevLargestQuestion(request) : 0;
+    if (room && largest > room) {
+      const tokens = (count: number) => count.toLocaleString("en-US");
+      throw new Error(`${LOCAL_JEV} runs with room for ${tokens(room)} tokens in one question, and this request has one of about `
+        + `${tokens(largest)}. It was not sent.`);
+    }
     const limit = local ? localJevLimit(request, options.timeoutMs, options.localCeilingMs) : options.timeoutMs;
     const data = await sendJev(jevRequestTarget(settings), request, { ...options, timeoutMs: Math.max(1, left(limit)) }, local ? LOCAL_JEV : TYPESAFE_ASKED);
     if (local) noteLocalReading(data?.usage?.input_tokens, performance.now() - started);

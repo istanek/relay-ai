@@ -10,7 +10,8 @@ import { beginRun } from "../lib/agent/runs.ts";
 import { judgeStart, reviewAnswer } from "../lib/review/typesafe.ts";
 import { reviewSummary } from "../lib/review/reviewPresentation.ts";
 import { inspectExternalContent } from "../lib/review/jevAssistance.ts";
-import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLimit, localJevTokens, localReadingSpeed, noteLocalReading } from "../lib/review/jevLocalLimit.ts";
+import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLargestQuestion, localJevLimit, localJevTokens, localReadingSpeed, noteLocalReading }
+  from "../lib/review/jevLocalLimit.ts";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const LOCAL = "http://127.0.0.1:8091/v1", TYPESAFE = "https://typesafe.example/v1", KEY = "typesafe-key-of-the-fixture";
@@ -223,4 +224,12 @@ test("the caller's own time bounds the wait, and a question with none left is no
   assert.equal(answers, null);
   assert.ok(Date.now() - started < 1500, "not the 2.5 s of the question, nor a second wait for TypeSafe");
   assert.deepEqual(sent.map(request => request.to), ["local"]);
+});
+
+test("a request's largest question is its state and that one question: what has to fit the server's context", () => {
+  const request = { state: { text: "s".repeat(32_000) }, questions: { short: noul("Short?"), long: noul("Long? ".repeat(500)) } };
+  const largest = localJevLargestQuestion(request);
+  assert.ok(largest > 10_900 && largest < 11_100, `${largest}: 32 kB of state and 3 kB of question at 3.2 bytes a token`);
+  assert.ok(largest < localJevTokens(request), "less than the whole request, which reads the state once for each question");
+  assert.equal(localJevLargestQuestion({ state: { a: 1 }, questions: {} }), 0);
 });

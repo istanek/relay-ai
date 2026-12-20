@@ -755,6 +755,17 @@ caller that keeps time for the run's own answer passes that time (`until`), and 
 past it. A decision model that is not running is started and waited for within TypeSafe's limit for the question
 (`managedJevAddress`), not within the longer one: how long a model loads does not follow from a question's size.
 
+**Which questions the app's own decision model takes.** The model reads a question, the state and one thing asked
+about it, as one prompt in one batch, so the context it is started with is the largest question it takes. The app
+starts it with the largest context the GPU's free memory has room for: 32,768 tokens, else 16,384, else 8,192
+(`roomFor` in `lib/review/jevLocalServer.ts`; Nemotron 3.5 Decision 8B was measured to take 17.7, 10.6 and 7.5 GiB
+with them). A request whose largest question is estimated above the running server's context
+(`localJevLargestQuestion`, at 3.2 bytes a token) is not sent to it: it is a question the local service did not
+answer, so TypeSafe is asked when its key is set, and without one a start question has no answer and a review is
+"Jev: unavailable" with the two sizes in its detail. The state of a question before or during the work is at most
+8,000 bytes, which fits the smallest context; a final review's state can reach 96,000 bytes, which fits only the
+largest. A server that the user runs at an address of their own is asked every question, as before.
+
 **What the task's own work leaves the decision model.** A run's optional learning step (`startRunLearning` in
 `lib/memory/runLearning.ts`, up to 45 s on the bot's model) starts when the run ends, which for a teammate is in the
 middle of its task. When that model is on this computer and Jev's service is this computer, the step waits until no

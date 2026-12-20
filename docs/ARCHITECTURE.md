@@ -283,9 +283,10 @@ That server is the user's own, at an address they give, or one the app runs itse
 local files (`lib/review/jevLocalServer.ts`, a process apart from the chat model's server; the modules that ask Jev
 reach it through `lib/review/jevManaged.ts`, which imports nothing). TypeSafe is waited for a fixed time; a decision
 model on this computer is waited for by the size of the question (`lib/review/jevLocalLimit.ts`). The app's own
-server is started by the GPU's memory: beside the chat model whenever both have room, and not at all where the free
-memory `nvidia-smi` reports is less than the model needs at least. After a start that failed, questions begin no new
-one for five minutes.
+server is started by the GPU's memory: beside the chat model whenever both have room, with the largest context the
+free memory `nvidia-smi` reports has room for (32,768, 16,384 or 8,192 tokens), and not at all where that is less
+than the smallest needs. A request with a question larger than that context is not sent to it. After a start that
+failed, questions begin no new one for five minutes.
 
 [HARNESS.md](HARNESS.md) describes the harness end to end: the contract and its check ledger, every check kind,
 the roles, the run loop and its recoveries, completion, verification, the coding review gate and Jev. The design

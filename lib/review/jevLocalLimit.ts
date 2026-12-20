@@ -42,6 +42,16 @@ export function localJevTokens(request: { state?: unknown; questions?: unknown }
   return Math.ceil(questions.reduce<number>((sum, question) => sum + state + bytes(question), 0) / BYTES_A_TOKEN);
 }
 
+/**
+ * The tokens of a request's largest question for a decision model on this computer: the state and that question's
+ * own text, which the model reads as one prompt in one batch. It has to fit the context the server runs with.
+ */
+export function localJevLargestQuestion(request: { state?: unknown; questions?: unknown }): number {
+  const questions = request.questions && typeof request.questions === "object" ? Object.values(request.questions) : [];
+  const state = bytes(request.state);
+  return Math.ceil(questions.reduce<number>((most, question) => Math.max(most, state + bytes(question)), 0) / BYTES_A_TOKEN);
+}
+
 /** Tokens a second this computer is taken to read at: the stated speed, or the slowest of its recent answers when that is slower. */
 export function localReadingSpeed(): number {
   return Math.min(STATED_READING, ...(shared.sparkJevReadings ?? []));

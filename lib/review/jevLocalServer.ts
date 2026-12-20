@@ -22,7 +22,8 @@ import { registerManagedJev } from "./jevManaged";
  *   (lib/models/localModels.ts keeps one chat server and its port is the user's setting). It listens on a free port
  *   of this computer only. The flags are the ones the model was measured with on 2026-12-15 (28 of 30 on Jev's
  *   labelled set): every layer on the GPU, flash attention, and a context and batch of 32,768 tokens, because the
- *   model is not causal and reads a question's whole prompt in one batch.
+ *   model is not causal and reads a question's whole prompt in one batch. Where the GPU has no room for that, the
+ *   context and batch are 16,384 or 8,192 tokens (see "By the GPU's memory").
  * - **When it runs.** When the user presses Run; when Jev is on, its service is "This computer" and no address is
  *   given, once after the app starts; and when a question arrives and it is not running. It stops after ten minutes
  *   without a question, at Stop and when the app quits.
@@ -76,17 +77,26 @@ import { registerManagedJev } from "./jevManaged";
  * - **After a start that failed** a question begins no new one for five minutes (launched): it is one the local service
  *   did not answer. Run starts the model at any time.
  * - **By the GPU's memory.** The model runs beside the chat model whenever both have room. With the app's own engine
- *   for NVIDIA the GPU's free memory is asked before every start, and where it is known to be less than the model's
- *   file and what the model takes beside it, nothing is spawned and the start says how much is missing (noRoom).
- *   Nemotron 3.5 Decision 8B was measured to take 17.7 GiB with the flags above, 12.9 of them beside its file; for a
- *   type that was not measured the figure is a low guess. A start that passes may still end for memory; a server that
+ *   for NVIDIA the GPU's free memory is asked before every start, and the model is started with the largest context
+ *   and batch that memory has room for: 32,768 tokens, else 16,384, else 8,192 (roomFor; the owner's word of
+ *   2026-12-20). Nemotron 3.5 Decision 8B was measured to take 17.7, 10.6 and 7.5 GiB with them. Where there is no
+ *   room for the smallest, nothing is spawned and the start says how much is missing. The context is the largest
+ *   question the server takes, the state and one question: a request with a larger one is not sent to it
+ *   (lib/review/typesafe.ts) and is one the local service did not answer. A type that was not measured is started
+ *   with the whole context or not at all, on a low guess. A start that passes may still end for memory; a server that
  *   ended that way says so, in the words of the driver's error and not of the place where ggml gave up (lastWords).
  *
- * Not done here: how much less the model takes with a smaller context and batch is not measured, the chat model's
- * Load keeps no memory free for it, nothing remembers across restarts which of several decision models was last run,
- * and a server that does not end when told to is told again by the next Stop or Run, never ended by other means.
+ * Not done here: a server that was started with a smaller context keeps it when memory comes free, until it is
+ * stopped; the chat model's Load keeps no memory free for the decision model; nothing remembers across restarts which
+ * of several decision models was last run; and a server that does not end when told to is told again by the next
+ * Stop or Run, never ended by other means.
  */
-const FLAGS = ["-ngl", "99", "-fa", "on", "-c", "32768", "-b", "32768", "-ub", "32768", "-np", "1"];
+/**
+ * The contexts a decision model is started with, largest first. The context is also the batch, and with it the
+ * largest question the server takes: the model reads a question's whole prompt in one batch.
+ */
+const CONTEXTS = [32768, 16384, 8192];
+const flags = (context: number) => ["-ngl", "99", "-fa", "on", "-c", String(context), "-b", String(context), "-ub", String(context), "-np", "1"];
 /** How long a start may take, and how long the server stays without a question. */
 const loadMs = () => Number(process.env.JEV_LOCAL_LOAD_TIMEOUT_MS ?? 180_000), idleMs = () => Number(process.env.JEV_LOCAL_IDLE_MS ?? 600_000);
 /** How long after a start that failed a question begins no new one. */
@@ -110,22 +120,21 @@ const FREE_THE_GPU = "Unload the chat model or close another program that uses t
  */
 const NEEDS_BUILD: Record<string, number> = { "nvidia-nemotron-decision": 13335 };
 /**
- * What a decision model takes of the GPU's memory beside its file when it is started with FLAGS, by decision type,
- * where that was measured. NVIDIA Nemotron 3.5 Decision 8B Q4_K_M, a file of 4.84 GiB, took 17.72 GiB of the owner's
- * GPU at its start on 2026-12-20 (b13465, nvidia-smi before the start and after the server was ready, nothing else
- * loaded): 12.88 GiB beside the file. That part is asked for by a context and a batch of 32,768 tokens and by the
- * model's width, not by how its weights are quantized. Rounded down, so that it stays a least figure.
- *
- * Two more starts that day, with a context and batch of 16,384 and of 8,192 tokens, took 10.64 and 7.53 GiB. The
- * server's own account of the smaller two: 4,662 MiB of weights each, a key/value cache of 2,176 and 1,088 MiB, and a
- * compute buffer of 3,968 and 1,856 MiB. A smaller context is also the largest question the server takes, so FLAGS
- * are as they were; the figures are here for whoever weighs that.
+ * What a decision model takes of the GPU's memory beside its file, by decision type and by the context and batch it
+ * is started with, where that was measured. NVIDIA Nemotron 3.5 Decision 8B Q4_K_M, a file of 4.84 GiB, was started
+ * three times on the owner's GPU on 2026-12-20 (b13465, nvidia-smi before each start and after the server was ready):
+ * with 32,768 tokens it took 17.72 GiB, with 16,384 tokens 10.64 and with 8,192 tokens 7.53, which is 12.88, 5.80 and
+ * 2.69 GiB beside the file. That part is asked for by the context and the batch and by the model's width, not by how
+ * its weights are quantized. The server's own account of the smaller two: 4,662 MiB of weights each, a key/value
+ * cache of 2,176 and 1,088 MiB, and a compute buffer of 3,968 and 1,856 MiB. The figures are rounded up to a tenth
+ * of a GiB, so that a context which is chosen has room.
  *
  * Why the app asks nvidia-smi and leaves it to no check of the engine's: at each of those starts llama.cpp's own
  * fit counted 100,815 MiB on this GPU, of which nvidia-smi reports 73,728, and 100,613 of them free, also while
  * another server held 18 GiB.
  */
-const BESIDE_THE_FILE: Record<string, number> = { "nvidia-nemotron-decision": 12.5 * 1024 ** 3 };
+const BESIDE_THE_FILE: Record<string, Record<number, number>> = {
+  "nvidia-nemotron-decision": { 32768: 12.9 * 1024 ** 3, 16384: 5.8 * 1024 ** 3, 8192: 2.7 * 1024 ** 3 } };
 /** The colour codes llama-server writes into its log lines. */
 const COLOUR = /\u001b\[[0-9;]*m/g;
 
@@ -134,7 +143,8 @@ type Reason = { file: string; text: string; server?: number };
 /**
  * `pid` is the process this module spawned, kept until that process is known to have ended. `port` is set while that
  * server is meant to serve: a server that failed its start has a process id and no port until it is gone. `file` and
- * `alias` are the model that process was spawned for. `starting` is the start under way and `target` the model it
+ * `alias` are the model that process was spawned for, and `context` the tokens of context and batch it was spawned
+ * with. `starting` is the start under way and `target` the model it
  * is for, from its first moment, when it may have no process yet or the process of the server before it. `named`
  * says that one who asked for that start named its model, as Run does; a question and the warm start name none.
  * `stop` cancels the start under way and exists from before that start's first wait; `stopping` is the stop under
@@ -143,7 +153,7 @@ type Reason = { file: string; text: string; server?: number };
  * not end, until that process has ended (stopDecisionServer). `retryAt` is the time before which a question begins
  * no start, after one that failed (launched).
  */
-type DecisionState = { pid: number | null; file: string | null; port: number | null; alias: string; starting: Promise<string> | null;
+type DecisionState = { pid: number | null; file: string | null; port: number | null; alias: string; context?: number; starting: Promise<string> | null;
   target?: string; named?: boolean; reason: Reason | null; unstopped?: number; retryAt?: number; used: number; stop?: AbortController;
   stopping?: Promise<{ stopped: boolean }>; closed?: boolean; warmed?: boolean; found?: { at: number; models: LocalModel[] } };
 const shared = globalThis as typeof globalThis & { sparkDecisionServer?: DecisionState; __sparkChatStopDecisionModel?: () => Promise<unknown> };
@@ -157,10 +167,12 @@ const state = () => (shared.sparkDecisionServer ??= { pid: null, file: null, por
  * `errorFile` the model that was to run, which is not `file` while another model's server is the one that is there.
  * `stopError` says, of the server that serves, that a stop which was asked for did not end it. It is about `file`,
  * and it is apart from `error` because both may hold at once: a start that failed with that stop or after it says
- * its own, on its own row, and leaves this standing.
+ * its own, on its own row, and leaves this standing. `context` is the largest question the server that serves takes,
+ * in tokens: the context it was started with (roomFor).
  */
 export type DecisionServerState = { running: boolean; starting: boolean; stopping: boolean; file: string | null; model: string; url: string;
-  error: string | null; errorFile: string | null; stopError: string | null; models: { file: string; name: string; bytes: number }[] };
+  context: number | null; error: string | null; errorFile: string | null; stopError: string | null;
+  models: { file: string; name: string; bytes: number }[] };
 
 /**
  * Whether the process in the state serves. A server that is being stopped is not one to send a question to; when the
@@ -232,7 +244,8 @@ export function decisionServerState(fresh = false): DecisionServerState {
   // That a stop did not end the server is said while that server serves: its row then has the Stop to press again,
   // and not while it is being stopped or replaced.
   const stopError = on && current.unstopped === current.pid ? NOT_STOPPED : null;
-  return { running: on, starting, stopping, file: about, model, url: on ? address() : "", error: reason?.text ?? null,
+  return { running: on, starting, stopping, file: about, model, url: on ? address() : "", context: on ? current.context ?? null : null,
+    error: reason?.text ?? null,
     errorFile: reason?.file ?? null, stopError, models: decisionModels(fresh).map(({ file, name, bytes }) => ({ file, name, bytes })) };
 }
 
@@ -292,26 +305,31 @@ function lastWords(said: string): string | undefined {
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 /**
- * Why the GPU has no room for `model`, or null when it has room or its free memory is not known (the owner's word of
- * 2026-12-20: the model is started by memory, and beside a chat model whenever both have room).
+ * The context `model` is started with: the largest the GPU's free memory has room for, or the whole one when that
+ * memory is not known. `short` instead when there is room for none: why the model is not started (the owner's words of
+ * 2026-12-20: the model is started by memory, beside a chat model whenever both have room, and with the largest
+ * context that fits).
  *
  * The model goes into the GPU's memory whole, so it needs its file and the runtime's buffers beside it: what its
- * type was measured to take (BESIDE_THE_FILE), and for a type that was not measured the allowance a chat model's fit
- * plans with (runtimeOverhead), which is on the low side. So a start that passes may still end for memory, and then
- * says so (OUT_OF_MEMORY).
+ * type was measured to take with each context (BESIDE_THE_FILE). A type that was not measured has the allowance a chat
+ * model's fit plans with (runtimeOverhead), which is on the low side, and is started with the whole context or not at
+ * all: what a smaller one would save it is not known. A start that passes may still end for memory, and then says so
+ * (OUT_OF_MEMORY).
  *
  * A start that does not pass is not tried, although it might have run: where the GPU's own memory is short, Windows
- * lets a model take the computer's memory in its place. That is how the model ran beside a 95B chat model on
- * 2026-12-20, whose files alone left it 14 GiB of the 18 it takes, and how one start there failed after 144 s with
- * the app not responding for 37 s of them. Several GPUs count together, because llama.cpp splits a model's layers
- * across them.
+ * lets a model take the computer's memory in its place. That is how the model ran with the whole context beside a 95B
+ * chat model on 2026-12-20, whose files alone left it 14 GiB of the 18 it takes, and how one start there failed after
+ * 144 s with the app not responding for 37 s of them. Several GPUs count together, because llama.cpp splits a
+ * model's layers across them.
  */
-function noRoom(model: LocalModel, gpus: Awaited<ReturnType<typeof gpuMemoryNow>>): string | null {
-  if (!gpus.length || gpus.some(gpu => gpu.free === null)) return null;
-  const beside = Math.max(runtimeOverhead(model.bytes), BESIDE_THE_FILE[model.decision ?? ""] ?? 0);
-  const free = gpus.reduce((sum, gpu) => sum + gpu.free!, 0), wanted = model.bytes + beside;
-  return free >= wanted ? null
-    : `The decision model was not started: it needs at least ${gib(wanted)} of GPU memory and ${gib(free)} is free. ${FREE_THE_GPU}`;
+function roomFor(model: LocalModel, gpus: Awaited<ReturnType<typeof gpuMemoryNow>>): { context: number } | { short: string } {
+  const whole = CONTEXTS[0], measured = BESIDE_THE_FILE[model.decision ?? ""];
+  if (!gpus.length || gpus.some(gpu => gpu.free === null)) return { context: whole };
+  const free = gpus.reduce((sum, gpu) => sum + gpu.free!, 0), sizes = measured ? CONTEXTS : [whole];
+  const wanted = (context: number) => model.bytes + (measured?.[context] ?? runtimeOverhead(model.bytes));
+  const context = sizes.find(size => free >= wanted(size));
+  return context ? { context }
+    : { short: `The decision model was not started: it needs at least ${gib(wanted(sizes.at(-1)!))} of GPU memory and ${gib(free)} is free. ${FREE_THE_GPU}` };
 }
 
 /** Spawns the server for `model` and waits until it serves. `signal` is the start's means of stopping (startDecisionServer). */
@@ -328,25 +346,28 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
   const engine = exe === llamaExecutable() ? installedRuntime() : null, build = Number(engine?.release.replace(/^b/, "")) || 0;
   const needs = NEEDS_BUILD[model.decision ?? ""];
   if (needs && build && build < needs) throw new Error(`${OLD_BUILD} The engine in use is ${engine!.release}; this model needs b${needs} or newer.`);
-  // The app's own engine for NVIDIA puts the whole model into the GPU's memory (-ngl 99). Where that memory is known
-  // to be short nothing is spawned (noRoom). Another engine's memory is not known to be the GPU's, and is not asked.
+  // The app's own engine for NVIDIA puts the whole model into the GPU's memory (-ngl 99): the context is the largest
+  // that memory has room for, and where it is known to be short of the smallest nothing is spawned (roomFor). Another
+  // engine's memory is not known to be the GPU's, and is not asked: it is started with the whole context, as before.
+  let context = CONTEXTS[0];
   if (engine?.managed && engine.backend.startsWith("cuda")) {
-    const short = noRoom(model, await gpuMemoryNow());
+    const room = roomFor(model, await gpuMemoryNow());
     stopped();
-    if (short) throw new Error(short);
+    if ("short" in room) throw new Error(room.short);
+    context = room.context;
   }
   const port = await freePort();
   // A stop may have come during any wait above. Nothing is spawned for a start that was stopped: between this
   // look and the process id reaching the state below there is no wait in which a stop could miss the process.
   stopped();
-  const child = spawn(exe, ["--model", model.file, "--alias", model.name, "--host", "127.0.0.1", "--port", String(port), ...FLAGS],
+  const child = spawn(exe, ["--model", model.file, "--alias", model.name, "--host", "127.0.0.1", "--port", String(port), ...flags(context)],
     { detached: false, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
   let said = "", exited = false;
   child.stderr?.on("data", chunk => { said = (said + String(chunk).replace(COLOUR, "")).slice(-2000); });
   child.once("error", () => { exited = true; });
   child.once("exit", () => { exited = true; ended(child.pid); });
-  Object.assign(current, { pid: child.pid ?? null, file: model.file, port, alias: model.name });
-  log("info", "jev.local_server", { state: "starting", model: model.name, port });
+  Object.assign(current, { pid: child.pid ?? null, file: model.file, port, alias: model.name, context });
+  log("info", "jev.local_server", { state: "starting", model: model.name, port, context });
   // A server that fails its start is told to end and is not one that serves. Its process id stays in the state until
   // its end is known, by the exit above or by a stop that sees it gone, so that nothing is started beside it.
   const fail = (message: string): never => {
@@ -372,7 +393,7 @@ async function launch(model: LocalModel, signal: AbortSignal): Promise<string> {
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   current.used = Date.now();
-  log("info", "jev.local_server", { state: "running", model: model.name, port });
+  log("info", "jev.local_server", { state: "running", model: model.name, port, context });
   return address();
 }
 
@@ -578,4 +599,4 @@ shared.__sparkChatStopDecisionModel = () => {
   state().closed = true;
   return stopDecisionServer().catch(() => {});
 };
-registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor });
+registerManagedJev({ available: () => decisionModels().length > 0, address: addressFor, context: () => running() ? state().context ?? null : null });

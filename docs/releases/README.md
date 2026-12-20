@@ -35,20 +35,24 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   a real decision model beside a real chat model.
 - **The decision model is started by the GPU's memory, and a start that failed says why.** The decision model runs
   in a server of its own beside the chat model whenever the GPU has room for both. With the llama.cpp that Relay
-  installed for an NVIDIA GPU, Relay now asks how much GPU memory is free before each start. When that is less than
-  the model needs, nothing is started and the model's row says how much is missing. NVIDIA Nemotron 3.5 Decision 8B
-  needs about 17.3 GiB, measured on 20 December 2026: its file of 4.8 GiB and 12.5 GiB beside it, because it is run
-  with room for a question of 32,768 tokens. For another decision model the file and about 1 GiB are counted, a low
-  guess. **This changes what happens beside a very large chat model.** In 3.3.0 the decision model was started
-  whatever the memory, and where the GPU was short Windows gave it the computer's memory in the GPU's place: beside
-  a 95B chat model on a GPU of 72 GiB it ran that way, and one such start failed after more than two minutes in
-  which the app stopped responding. It is now not started there, and Jev's questions go to TypeSafe, or get no
-  answer without its key, until the chat model is unloaded or a smaller one is loaded. A start that runs out of
-  memory after all says **The GPU ran out of memory**, where it showed the place in llama.cpp's source at which the
-  driver gave up. After a start that failed, a question no longer starts the model again at once: for five minutes
-  it goes to TypeSafe, or gets no answer without its key, and **Run** starts the model at any time. The memory was
-  measured with one real start on a free GPU; the refusal itself was tried with a simulated engine and a simulated
-  `nvidia-smi`, not yet on a real GPU that is short of memory.
+  installed for an NVIDIA GPU, Relay now asks how much GPU memory is free before each start, and starts the model
+  with as much room for a question as that memory allows. NVIDIA Nemotron 3.5 Decision 8B takes about 17.7 GiB with
+  room for a question of 32,768 tokens, 10.6 GiB with 16,384 and 7.5 GiB with 8,192, measured by three starts on 20
+  December 2026; its file is 4.8 GiB. On a free GPU it runs with the largest, as in 3.3.0. **Beside a very large
+  chat model it now runs with a smaller one.** In 3.3.0 it was started with the largest whatever the memory, and
+  where the GPU was short Windows gave it the computer's memory in the GPU's place: beside a 95B chat model on a GPU
+  of 72 GiB it ran that way, and one such start failed after more than two minutes in which the app stopped
+  responding. A question that is larger than the room the model runs with, which is mostly the final review of a
+  long task, is not sent to it: it goes to TypeSafe, or has no answer without its key. When there is no room for the
+  smallest, nothing is started and the model's row says how much is missing. A model that was started with less
+  room keeps it until it is stopped. For another decision model the file and about 1 GiB are counted, a low guess,
+  and it is started with the largest room or not at all. A start that runs out of memory after all says **The GPU
+  ran out of memory**, where it showed the place in llama.cpp's source at which the driver gave up. After a start
+  that failed, a question no longer starts the model again at once: for five minutes it goes to TypeSafe, or gets no
+  answer without its key, and **Run** starts the model at any time. The memory was measured with real starts on a
+  GPU that was free; the choice of the room and the refusal were tried with a simulated engine and a simulated
+  `nvidia-smi`, not yet beside a real chat model, and the model's answers with a smaller room were not compared
+  with its answers with the largest.
 - **For developers: the desktop check `ui-portable-lifecycle` ends an app it could not close, once.** After a failed
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
