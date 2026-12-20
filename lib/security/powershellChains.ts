@@ -28,7 +28,8 @@ function scan(script: string): Statement[] | null {
     if (char === "@" && (next === "'" || next === "\"") && /^[ \t]*\r?\n/.test(script.slice(i + 2))) return null;
     if (SINGLE_QUOTES.includes(char)) {
       for (i++; i < script.length; i++) {
-        if (SINGLE_QUOTES.includes(script[i])) { if (SINGLE_QUOTES.includes(script[i + 1] ?? "")) { i++; continue; } break; }
+        // A doubled quote is one quote of the text. At the script's end there is no next character: not an empty one, which every text includes.
+        if (SINGLE_QUOTES.includes(script[i])) { if (i + 1 < script.length && SINGLE_QUOTES.includes(script[i + 1])) { i++; continue; } break; }
       }
       if (i >= script.length) return null;
       continue;
@@ -37,7 +38,7 @@ function scan(script: string): Statement[] | null {
       for (i++; i < script.length; i++) {
         if (script[i] === "`") { i++; continue; }
         if (script[i] === "$" && script[i + 1] === "(") return null;
-        if (DOUBLE_QUOTES.includes(script[i])) { if (DOUBLE_QUOTES.includes(script[i + 1] ?? "")) { i++; continue; } break; }
+        if (DOUBLE_QUOTES.includes(script[i])) { if (i + 1 < script.length && DOUBLE_QUOTES.includes(script[i + 1])) { i++; continue; } break; }
       }
       if (i >= script.length) return null;
       continue;
