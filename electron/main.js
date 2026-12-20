@@ -149,10 +149,13 @@ let spectreSupervisor;
 // A splash can close or time out before the local server has created the real window.
 // That auxiliary window disappearing must not terminate a cold startup.
 let startupInProgress = true;
-// Set by the first before-quit and never cleared: the handler holds a quit back only for the cleanup and then asks
-// for it again (within 12 s in the Fixer; in Relay once every hook has settled). The quit that goes through closes
+// Set by every before-quit: the handler holds a quit back only for the cleanup and then asks for it again (within
+// 12 s in the Fixer; in Relay once every hook has ended well or one has failed). The quit that goes through closes
 // the windows that exist at that moment. One opened later is a window nobody asked to close, and the process stays
-// for it; so from the request on, startup opens none (startCutShort, loadMainPage and the startup below).
+// for it. So while the note is set, a start whose server answers only then makes no app window, and a server that
+// fails or a page whose load fails (at a start or after a Dock click) opens no window that reports it (startCutShort,
+// loadMainPage and the startup below). Once the app has started, a Dock click still makes its window. The note is
+// taken back in one place: the page of the app window refused to unload (createWindow).
 let quitRequested = false;
 if (!app.requestSingleInstanceLock()) {
   reportPreviewStartup("blocked", { message: "Another Relay instance is already using this profile. The requested preview did not start. Close the installed Relay app and run the preview again. Closing Relay may stop its loaded local model; load it again in the preview." });
@@ -521,6 +524,13 @@ function createWindow(url, splash = null) {
     // Offscreen agent browser windows count as windows: without this, window-all-closed never fires.
     void globalThis.__sparkChatStopBrowser?.();
   });
+  // A page with unsaved text refuses to unload (app/CodeEditor.tsx, app/TaskEditor.tsx), and its window stays. When a
+  // quit was closing the windows, that quit is given up there. The app goes on, with the cleanup run or given up, the
+  // database handle closed and no cleanup at the next quit; a window asked for later is wanted again, and its failed
+  // load is reported instead of taken for one more start the quit cut short. The event comes for every unload the
+  // page refuses (its close button, a navigation), also while a quit is still held for its cleanup; before-quit notes
+  // that quit again before it closes anything.
+  window.webContents.on("will-prevent-unload", () => { quitRequested = false; });
 
   // macOS edit roles enable native Cmd+C/V/A and application controls.
   const menu = desktopMenu(process.platform, displayName);
@@ -608,8 +618,9 @@ function closeSplash(splash) {
 }
 
 /**
- * A start that a quit cut short (quitRequested). It is not a failed start and gets no window. The log says so,
- * because app.started and app.exit may never be written for it and the log would otherwise end at app.quit.
+ * A start, or a window opened again from the Dock, that a quit cut short (quitRequested). It is not a failed start
+ * and no window reports one; an app window already made is destroyed by the caller. The log says so, because
+ * app.started and app.exit may never be written for it (docs/HARNESS.md, app.start_cut_short).
  */
 function startCutShort(splash, error) {
   desktopLog("info", "app.start_cut_short", error === undefined ? {} : { error: String(error?.message ?? error).slice(0, 300) });

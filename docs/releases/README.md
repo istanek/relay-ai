@@ -9,7 +9,15 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.3.0. A change made after a release is listed here until the next one.
+The source is ahead of 3.3.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A quit that a page gave up no longer hides a failed load.** A page with unsaved text (the code editor, the task
+  editor) refuses to close, and a quit ends there. In 3.3.0 the shell went on as if it were quitting: a window opened
+  again from the Dock whose page failed to load was destroyed, with only `app.start_cut_short` in the log. It now
+  shows the start-failure window and logs `app.window_load_failed`. The case is rare: the app window has to be closed
+  while a hidden window still keeps the app running. Tried with the real shell over a stand-in page on Windows, the
+  Dock click driven by the `activate` event; not tried on macOS. What such a quit leaves behind is as it was: the
+  cleanup has run and the database handle is closed.
 
 ## Published releases
 
