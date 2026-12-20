@@ -41,6 +41,24 @@ test("a top-level chain becomes 5.1 statements that run left to right on success
   assert.equal(rewriteChains("a && && b"), "a && && b", "an empty segment is left for PowerShell to report");
 });
 
+// Found by an independent reading on 2026-12-20. A script that ended with a quote was returned unchanged, chain and
+// all, and PowerShell 5.1 refused it ("The token '&&' is not a valid statement separator"). The scanner asked whether
+// the character after a closing quote was another quote; at the script's end there is none, which it read as an empty
+// text, and every text includes the empty one. So the last quote was taken for a doubled one and the string for open.
+test("a chain whose script ends with a quote is rewritten like any other", () => {
+  for (const script of ["npm run build && echo \"done\"", "cd sub && Remove-Item -Recurse 'out dir'", "a || Write-Output \u201cdone\u201d",
+    "cd \"C:\\Users\\me\\Spark Workspace\\web\" && Remove-Item -Recurse -Force \"C:\\Users\\me\\Spark Workspace\\web\\dist\""]) {
+    const rewritten = rewriteChains(script);
+    assert.doesNotMatch(rewritten, /&&|\|\|/, script);
+    // The same statements as when a space follows the last quote, which was always rewritten.
+    assert.equal(rewritten.replace(/\s+/g, " ").trim(), rewriteChains(`${script} `).replace(/\s+/g, " ").trim(), script);
+  }
+  // A doubled quote is one quote of the string's text, at the script's end too; a string left open is left alone.
+  assert.doesNotMatch(rewriteChains("Write-Output 'it''s' && Write-Output 'x'''"), /&&/);
+  assert.doesNotMatch(rewriteChains("Write-Output \"a\"\"b\" && Write-Output \"x\"\"\""), /&&/);
+  for (const script of ["a && Write-Output 'open", "a && Write-Output \"open", "a && Write-Output 'x''"]) assert.equal(rewriteChains(script), script, script);
+});
+
 test("in Windows PowerShell 5.1 the rewritten chains behave like PowerShell 7's && and ||", { skip: process.platform !== "win32" }, async () => {
   const temp = tempWorkspace();
   try {
@@ -55,6 +73,9 @@ test("in Windows PowerShell 5.1 the rewritten chains behave like PowerShell 7's 
     assert.match(rescued.stdout, /rescued/); assert.equal(rescued.exitCode, 0);
     const mixed = await run("cmd /c exit 0 && cmd /c exit 4 || Write-Output second-failed && Write-Output continued");
     assert.match(mixed.stdout, /second-failed[\s\S]*continued/); assert.equal(mixed.exitCode, 0);
+    // A chain that ends the script with a quote: left unchanged until 2026-12-20, and PowerShell 5.1 refused it.
+    const quoted = await run("cd sub && Write-Output \"in sub\"");
+    assert.equal(quoted.exitCode, 0, quoted.stderr); assert.match(quoted.stdout, /in sub/);
     const literal = await run("Write-Output \"a && b\"");
     assert.match(literal.stdout, /a && b/); assert.equal(literal.exitCode, 0);
     const commented = await run("Write-Output one && Write-Output two # trailing note");
