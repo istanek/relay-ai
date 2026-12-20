@@ -22,6 +22,15 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   step the check closed the app without a time limit, a second time when the step had already ended it; it now ends
   it within 20 seconds on every path. `tests/quit-during-startup.test.mjs` compares the lines it guards with their
   indentation, so a line that is commented out or moved into a nested block fails it.
+- **A run is no longer stuck after a command named a folder as its output.** A command says which files it
+  delivers. When it named a folder it was about to make, an unpacked archive or a build tree, the name was kept,
+  and from then on the run could not finish: a folder of more than 32 files could not be listed, every other
+  declaration of outputs was refused because of it, and the only way left was to delete the tree. In
+  Terminal-Bench on 2026-12-20 a run whose task had passed ended as "Needs attention" after 75 requests. Such a
+  name is now not kept (the owner's decision of 2026-12-20): the command's result says that it is a folder, and
+  the run is asked, as after a command that named no outputs, to say which files it delivers, or none, before its
+  answer is accepted. Until now every file of a named folder had to be listed; a run may now name some of them or
+  none, as it always could by naming no outputs for the command. Tried with tests on Windows, not with a model.
 
 ## Published releases
 
