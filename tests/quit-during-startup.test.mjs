@@ -27,8 +27,10 @@ test("a quit is noted when it is first asked for, and the note is never taken ba
 test("a start the quit cut short says so in the log, closes the splash and opens no window", () => {
   const body = between("function startCutShort(splash, error) {", "\n}\n");
   assert.ok(body.length > 0, "main.js has startCutShort");
-  assert.match(body, /desktopLog\("info", "app\.start_cut_short"/, "app.started and app.exit may be missing for such a start");
-  assert.match(body, /closeSplash\(splash\);/);
+  // Whole lines, as for the three questions below: a line that is commented out is not there.
+  const logs = body.split("\n").some(line => line.trim().startsWith('desktopLog("info", "app.start_cut_short", '));
+  assert.ok(logs, "app.started and app.exit may be missing for such a start");
+  lineAt(body, "closeSplash(splash);");
   assert.doesNotMatch(body, /showFailure|createWindow|new BrowserWindow/);
 });
 
