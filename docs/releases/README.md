@@ -163,6 +163,12 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   2026-12-20). Another variable in braces changes nothing. More asks than has to, as with `$env:` before: such
   a variable in other text beside a recursive deletion (`Write-Host "Built by ${env:USERNAME}"`). Tried with
   tests, not in the running app.
+- **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
+  `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
+  `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and
+  PowerShell refused it ("The token '&&' is not a valid statement separator"): nothing ran. Such a chain is
+  rewritten like any other now. The fault was older than 3.3.0 and failed on the safe side, since the command did
+  not run at all. Tried with tests, one of them in Windows PowerShell 5.1; not in the running app.
 
 ## Published releases
 
