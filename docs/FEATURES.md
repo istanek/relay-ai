@@ -747,7 +747,11 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   request, and the note is a single task's observation, to be rechecked like any other. A run is
   learned from when it completed and Jev did not find a problem in its answer: a run Jev supported,
   one Jev reached no conclusion about, and one that had no review. A run that ended **Review
-  needed** and a repeating scheduled run teach nothing.
+  needed** and a repeating scheduled run teach nothing. The lesson check runs right after the
+  run. When the bot's model and Jev's decision model are both on this computer, a teammate's
+  lesson check waits until the whole task has ended and the checks then run one after another,
+  so that they do not slow down Jev's checks of the task on the same GPU; a new request in the
+  chat ends lesson checks that have not finished, as it always did.
   A lesson about how to work is kept with the situation it applies to (the line **Applies when:**
   in the note) and is not kept without one. A way of working of several steps is kept as a
   learned procedure, which a later task reads when its situation arises, not as one more note.

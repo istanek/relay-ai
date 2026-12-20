@@ -114,6 +114,9 @@ sequenceDiagram
 4. `executeRun` (`lib/agent/execution.ts`) is the one lifecycle for interactive, scheduled and delegated runs. Around
    `runChat` it settles processes the run started (`quiesceRunResources`), applies the final verification freshness
    check, writes the receipt (`lib/storage/receipts.ts`) and starts background learning (`lib/memory/runLearning.ts`).
+   The learning step starts at once, with one exception: when its lesson is asked of a model on this computer and
+   Jev's decision model answers on this computer too, it waits until no run of its task is at work, and such steps
+   then go one at a time, so that what the task still asks Jev is not read beside them on the same GPU.
 
 ## 3. The agent loop
 

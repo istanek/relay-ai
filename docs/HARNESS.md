@@ -755,6 +755,13 @@ caller that keeps time for the run's own answer passes that time (`until`), and 
 past it. A decision model that is not running is started and waited for within TypeSafe's limit for the question
 (`managedJevAddress`), not within the longer one: how long a model loads does not follow from a question's size.
 
+**What the task's own work leaves the decision model.** A run's optional learning step (`startRunLearning` in
+`lib/memory/runLearning.ts`, up to 45 s on the bot's model) starts when the run ends, which for a teammate is in the
+middle of its task. When that model is on this computer and Jev's service is this computer, the step waits until no
+run of the task is at work (`besideJev`, `afterTheTask`), so the task's content checks and its final review are not
+read beside it; the waiting steps then run one at a time, each with its own 45 s. Elsewhere it starts at once. A chat
+model that works for the task itself still shares the GPU with the decision model, which the limits above allow for.
+
 **What the final review is asked.** It receives the request, the candidate answer, up to 8 requirements, the last 4
 earlier messages, the text of attached documents, the run's tool calls and results within `EVIDENCE_BUDGET` (48,000
 bytes, `lib/review/reviewEvidence.ts`) and the verification results, with known secrets masked. The budget is the only
