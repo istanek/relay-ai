@@ -259,7 +259,7 @@ test("with Jev off, or its checks before the work off, a contract shows no plan 
     assert.ok(listMessages(conversation.id).some(row => row.name === "set_task_contract"), "the contract was written");
     return stages.filter(event => event.label === "Checking the plan with Jev");
   };
-  const { jev } = await setup(model);
+  const { jev, judge } = await setup(model);
   const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
   // Jev's own switch, as the benchmark had it.
   process.env.TYPESAFE_ENABLED = "false";
@@ -271,9 +271,15 @@ test("with Jev off, or its checks before the work off, a contract shows no plan 
   assert.equal(jev.requests.some(item => "acceptance_checkable" in item.questions), false, "and nobody was asked");
   // Both on: the step is there, with the reviewer's reading.
   saveHarnessSettings({ ...harnessSettings(), jevStartChecks: true });
+  judge.values = { objective_fits_request: "same_outcome", acceptance_checkable: 0.95 };
   const shown = await planSteps();
   assert.deepEqual(shown.map(event => event.state), ["active", "done"]);
+  assert.doesNotMatch(shown.at(-1).detail, /did not answer/, "a reading, not the line for a reviewer that gave none");
   assert.equal(jev.requests.filter(item => "acceptance_checkable" in item.questions).length, 1);
+  // Jev on and an answer it cannot use: reported as before, as a reviewer that did not answer.
+  judge.values = {};
+  const silent = await planSteps();
+  assert.deepEqual(silent.map(event => [event.state, event.detail]), [["active", undefined], ["done", "The reviewer did not answer; the run is unchanged."]]);
 });
 
 test("the specialist judgment fills the keyword router's silence, and only where it is silent", async () => {
