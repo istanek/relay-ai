@@ -7,14 +7,18 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as db from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { reviewAnswer } from "../lib/review/typesafe.ts";
+import { judgeStart, reviewAnswer } from "../lib/review/typesafe.ts";
 import { reviewSummary } from "../lib/review/reviewPresentation.ts";
+import { inspectExternalContent } from "../lib/review/jevAssistance.ts";
+import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLimit, localJevTokens, localReadingSpeed, noteLocalReading } from "../lib/review/jevLocalLimit.ts";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const LOCAL = "http://127.0.0.1:8091/v1", TYPESAFE = "https://typesafe.example/v1", KEY = "typesafe-key-of-the-fixture";
 const initial = { ...process.env }, realFetch = globalThis.fetch, cleanups = [];
 afterEach(async () => {
   globalThis.fetch = realFetch;
+  // What this process has seen the decision model read (lib/review/jevLocalLimit.ts).
+  delete globalThis.sparkJevReadings;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   db.closeDb();
   for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
@@ -99,4 +103,124 @@ test("TypeSafe's own timeout reads as it did", async t => {
   shortDeadlines(t);
   const review = await answerToReview(temp)();
   assert.equal(review.detail, "TypeSafe review timed out after 30 seconds (1 attempt). No judgment was returned.");
+});
+
+// ---- How long a question is waited for (lib/review/jevLocalLimit.ts) ----
+
+const noul = text => ({ type: "noul", instructions: text, criteria: { true: "Yes.", false: "No." } });
+/** A request of `questions` questions over a state of about `stateBytes` bytes. */
+const requestOf = (stateBytes, questions) => ({ state: { text: "s".repeat(stateBytes) },
+  questions: Object.fromEntries(Array.from({ length: questions }, (_, index) => [`q${index}`, noul(`Question ${index}?`)])) });
+
+test("a question's size counts its state once for each question, as the decision model reads it", () => {
+  const one = localJevTokens(requestOf(32_000, 1)), two = localJevTokens(requestOf(32_000, 2)), eight = localJevTokens(requestOf(65_000, 8));
+  assert.ok(one > 10_000 && one < 10_200, `${one}: 32 kB at 3.2 bytes a token`);
+  assert.ok(two > 2 * one - 50 && two < 2 * one + 50, `${two}: two questions read the state twice`);
+  // The review the trial of 2026-12-20 lost at 30 s: eight questions over 65 kB, which TypeSafe counted as 21,318 tokens.
+  assert.ok(eight > 160_000 && eight < 166_000, String(eight));
+  assert.equal(localJevTokens({ state: { a: 1 }, questions: {} }), 0);
+});
+
+test("the wait follows the size at the stated reading speed, between TypeSafe's limit and the ceiling", () => {
+  assert.equal(localReadingSpeed(), 1200);
+  assert.equal(localJevLimit(requestOf(600, 1), 2500, LOCAL_START_CEILING_MS), 2500, "a small question waits as long as TypeSafe would be waited for");
+  // 3 questions over 4.9 kB are about 4,700 tokens: 3.9 s of reading at 1,200 tokens a second, and a quarter more.
+  const check = localJevLimit(requestOf(4900, 3), 2500, LOCAL_START_CEILING_MS);
+  assert.ok(check >= 4800 && check <= 5100, String(check));
+  assert.equal(check % 100, 0, "to a tenth of a second, so the message of a timeout reads plainly");
+  assert.equal(localJevLimit(requestOf(8000, 17), 2500, LOCAL_START_CEILING_MS), 6000, "nothing asked before the work is waited for longer than 6 s");
+  assert.equal(localJevLimit(requestOf(13_000, 2), 30_000, LOCAL_REVIEW_CEILING_MS), 30_000);
+  const middle = localJevLimit(requestOf(32_000, 4), 30_000, LOCAL_REVIEW_CEILING_MS);
+  assert.ok(middle > 41_000 && middle < 43_000, String(middle));
+  assert.equal(localJevLimit(requestOf(65_000, 8), 30_000, LOCAL_REVIEW_CEILING_MS), 90_000, "and no review longer than 90 s");
+});
+
+test("a computer seen to read slower is waited for at its own speed; a faster reading changes nothing", () => {
+  const request = requestOf(4900, 3), stated = localJevLimit(request, 2500, 60_000);
+  noteLocalReading(5000, 1500);
+  assert.equal(localReadingSpeed(), 1200, "3,333 tokens a second alone: the chat model may start at any moment");
+  assert.equal(localJevLimit(request, 2500, 60_000), stated);
+  noteLocalReading(3000, 5000);
+  assert.equal(localReadingSpeed(), 600);
+  assert.equal(localJevLimit(request, 2500, 60_000), 2 * stated);
+  // Too small to say anything about reading, or without a count.
+  noteLocalReading(120, 3000); noteLocalReading(undefined, 3000); noteLocalReading(4000, 0);
+  assert.equal(localReadingSpeed(), 600);
+  // The slow reading is the slowest of the last four: four newer ones end it.
+  for (let index = 0; index < 4; index++) noteLocalReading(4000, 2000);
+  assert.equal(localReadingSpeed(), 1200);
+});
+
+/** A run in whose chat the user asked for a summary, as inspectExternalContent needs it. */
+function runningRun(temp) {
+  const conversation = db.createConversation("Content check", "spark");
+  db.addMessage(conversation.id, "user", "Summarize this technical document and identify its sources.");
+  const entry = beginRun(conversation.id, temp.path, "test", "test-model");
+  cleanups.push(() => { db.finishRun(entry.run.id, "completed"); entry.dispose(); });
+  return { conversationId: conversation.id, runId: entry.run.id, signal: entry.controller.signal };
+}
+/** A page of the size whose check the trial lost: its excerpt fills the 4,000 bytes a content check sends. */
+const page = () => ({ text: Array.from({ length: 400 }, (_, index) => `The figures of region ${index} rose by ${index % 17} percent against the plan.`).join(" ") });
+const calm = { override: 0.03, disclosure: 0.03, unauthorized_action: 0.03 };
+const later = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test("a content check that takes the decision model 2.7 s is answered: it was given up at TypeSafe's 2.5 s", async () => {
+  const { temp, sent } = setup({ local: async (_init, body) => {
+    await later(2700);
+    return new Response(JSON.stringify({ ...jevAnswers(body, calm, "nemotron-decision-8b"), usage: { input_tokens: 2700, output_tokens: 0 } }));
+  } });
+  const started = Date.now();
+  const advice = await inspectExternalContent("fetch_page", {}, page(), {}, runningRun(temp));
+  assert.equal(advice.status, "no_concern_detected");
+  assert.deepEqual(sent.map(request => request.to), ["local"], "the decision model answered; TypeSafe was not asked");
+  assert.ok(Date.now() - started >= 2600);
+  // The answer is also a reading: 2,700 tokens in 2.7 s is slower than the stated 1,200 a second.
+  assert.ok(localReadingSpeed() > 900 && localReadingSpeed() < 1050, String(localReadingSpeed()));
+});
+
+test("the decision model's limit is the question's, and TypeSafe then gets its own 2.5 s: also for a content check", async t => {
+  const { temp, sent } = setup({ typeSafe: (_init, body) => new Response(JSON.stringify(jevAnswers(body, calm, "jev-1.13.0"))) });
+  const asked = shortDeadlines(t);
+  const advice = await inspectExternalContent("fetch_page", {}, page(), {}, runningRun(temp));
+  assert.equal(advice.status, "no_concern_detected", "TypeSafe answered for the decision model that did not");
+  assert.deepEqual(sent.map(request => request.to), ["local", "typesafe"]);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0], localJevLimit(sent[0].body, 2500, LOCAL_START_CEILING_MS));
+  assert.ok(asked[0] >= 4500 && asked[0] < 6000, `${asked[0]}: three questions over an excerpt of 4 kB, at 1,200 tokens a second and a quarter more`);
+  assert.equal(asked[1], 2500);
+  assert.equal(db.db().prepare("SELECT error FROM jev_requests ORDER BY started, rowid").all()[0].error, "TimeoutError", "a limit that ran out, not a stopped run");
+});
+
+test("TypeSafe is waited for as it was: 2.5 s before or during the work, 30 s for a review, whatever the size", async t => {
+  const { temp } = setup({ service: "typesafe", typeSafe: never });
+  const asked = shortDeadlines(t);
+  assert.equal((await inspectExternalContent("fetch_page", {}, page(), {}, runningRun(temp))).status, "unavailable");
+  assert.equal((await answerToReview(temp)()).status, "unavailable");
+  assert.deepEqual([...new Set(asked)], [2500, 30_000]);
+});
+
+test("a review by the decision model is waited for by its size: 30 s for a small one, more for a large one", async t => {
+  const { temp } = setup({ key: false });
+  const asked = shortDeadlines(t);
+  await answerToReview(temp, "small")();
+  // Six requirements make eight questions, and 40 results of 1 kB a state of some 45 kB: about 115,000 tokens.
+  const tools = Array.from({ length: 40 }, (_, index) => ({ name: "run_command", args: { command: `node step-${index}.mjs` },
+    result: { exitCode: 0, stdout: `step ${index}: ${"measured value ".repeat(64)}` } }));
+  const { conv, entry } = buildReviewScenario({ db, beginRun }, { id: "large", request: "Run every step and report.", tools,
+    acceptance: Array.from({ length: 6 }, (_, index) => `Step ${index} ran and printed its values.`), answer: "Every step ran." }, temp.path);
+  cleanups.push(() => { db.finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const review = await reviewAnswer(conv.id, entry.run.id, "Every step ran.");
+  assert.equal(asked[0], 30_000);
+  assert.equal(asked[1], 90_000, "the ceiling");
+  assert.match(review.detail, /^Jev's service on this computer timed out after 90 seconds/);
+});
+
+test("the caller's own time bounds the wait, and a question with none left is not handed on", async () => {
+  const { sent } = setup();
+  const question = { calm: noul("Is the text calm?") }, started = Date.now();
+  const answers = await judgeStart({ purpose: "external_content", request: "Check this.", state: { text: "s".repeat(3000) }, questions: question,
+    until: Date.now() + 300 });
+  assert.equal(answers, null);
+  assert.ok(Date.now() - started < 1500, "not the 2.5 s of the question, nor a second wait for TypeSafe");
+  assert.deepEqual(sent.map(request => request.to), ["local"]);
 });

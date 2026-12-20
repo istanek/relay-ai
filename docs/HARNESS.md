@@ -730,6 +730,31 @@ Jev on; three parts switch off separately (`jevEnabled` in `lib/storage/harnessS
 | `assist` | Which skill or tool group fits (`suggestSkills`), whether fetched content tries to steer its reader (`inspectExternalContent`), ranking of search results | A note beside the result; never a restriction |
 | `review` | The final answer against the recorded evidence (`reviewAnswer`) | Routes the run, as below |
 
+**How long Jev is waited for** (`askTypeSafe`; the rule for this computer is `lib/review/jevLocalLimit.ts`):
+
+| Who answers | A question before or during the work (`judgeStart`) | The final review |
+|---|---|---|
+| TypeSafe | 2.5 s, one attempt | 30 s in all, up to three attempts |
+| A decision model on this computer | by the question's size: 2.5 s to 6 s, one attempt | by its size: 30 s to 90 s in all, up to three attempts |
+
+TypeSafe answers in under a second whatever the size. A decision model on this computer reads every token on this
+computer's GPU, and reads the state once for each question of a request, so a request counts as its questions' own
+text plus the state times the number of questions, at 3.2 bytes a token. It is waited for as long as that takes at
+1,200 tokens a second, and a quarter more: on 2026-12-20 the owner's GPU read 1,260 to 1,700 tokens a second beside a
+chat model that was generating, and 2,900 to 3,500 alone. When the model's last four answers of 500 tokens or more
+include a slower reading, the slowest of them counts instead. A question is waited for longer than 2.5 s only from
+about 2,400 tokens. In that trial the routing question was 3,800 tokens (4 s) and the largest content check 5,400
+(5.6 s); a request of many questions (search relevance over eight results, a skill shortlist over many skills,
+routing in a large team) reaches the ceiling. A review is waited for longer than 30 s from about 29,000 tokens: two
+questions over 45 kB of state, or eight over 10 kB.
+
+When the decision model does not answer within its limit and a TypeSafe key is set, TypeSafe is asked next with its
+own limit, so the longest wait is the sum: 8.5 s for a question before or during the work, 120 s for a review.
+Without a key it is 6 s and 90 s, after which the question has no answer and the review is "Jev: unavailable". A
+caller that keeps time for the run's own answer passes that time (`until`), and nothing is waited for or handed on
+past it. A decision model that is not running is started and waited for within TypeSafe's limit for the question
+(`managedJevAddress`), not within the longer one: how long a model loads does not follow from a question's size.
+
 **What the final review is asked.** It receives the request, the candidate answer, up to 8 requirements, the last 4
 earlier messages, the text of attached documents, the run's tool calls and results within `EVIDENCE_BUDGET` (48,000
 bytes, `lib/review/reviewEvidence.ts`) and the verification results, with known secrets masked. The budget is the only

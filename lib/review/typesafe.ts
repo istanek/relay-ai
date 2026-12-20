@@ -22,6 +22,7 @@ import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
 import { LOCAL_JEV, jevRequestTarget, jevService, typeSafeFallback } from "./jevService";
 import { managedJevAddress, managedJevAvailable } from "./jevManaged";
+import { LOCAL_REVIEW_CEILING_MS, LOCAL_START_CEILING_MS, localJevLimit, noteLocalReading } from "./jevLocalLimit";
 
 type NoulQuestion = { type: "noul"; instructions: string; criteria: { true: string; false: string } };
 type ChoiceQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> };
@@ -143,29 +144,47 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
  * model on this computer too.
  */
 const TYPESAFE_ASKED = "TypeSafe review";
-type AskOptions = { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string;
-  conversationId?: string; redactText: (text: string) => string; spendRound?: boolean };
+/**
+ * `timeoutMs` is how long TypeSafe is waited for. A decision model on this computer is waited for by the size of the
+ * question, from that long up to `localCeilingMs` (lib/review/jevLocalLimit.ts). `until` is when the caller stops
+ * waiting whoever answers: the time a run keeps for its own answer.
+ */
+type AskOptions = { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; localCeilingMs: number; until?: number; attempts: number;
+  signal?: AbortSignal; runId?: string; conversationId?: string; redactText: (text: string) => string; spendRound?: boolean };
 
 /**
  * The service the settings name (lib/review/jevService.ts). When that is this computer and it does not answer, and a
  * TypeSafe key is set, TypeSafe is asked the same masked request with its pinned model (the owner's choice of
  * 2026-12-16); the answer is marked `localFallback` so a review can say who judged it. A stopped run or a spent task
- * allowance is not handed on.
+ * allowance is not handed on, and neither is a question whose caller has no time left for a second answer.
+ *
+ * Each of the two is waited for by its own limit: this computer by the size of the question, TypeSafe by `timeoutMs`,
+ * as it is when the settings name it. A question that both fail to answer has therefore held its caller for the sum.
  *
  * "This computer" without an address is the decision model the app runs itself (lib/review/jevLocalServer.ts): it is
- * started when it is not running and waited for within this question's own time. Not ready by then, it is a local
- * service that did not answer, with what follows from that above.
+ * started when it is not running and waited for within TypeSafe's time for this question, since a model's loading
+ * does not follow from a question's size. Not ready by then, it is a local service that did not answer, with what
+ * follows from that above.
  */
 async function askTypeSafe(request: Record<string, unknown>, options: AskOptions) {
   const saved = harnessSettings();
+  // A wait of `ms`, cut to what the caller has left.
+  const left = (ms: number) => options.until === undefined ? ms : Math.min(ms, options.until - Date.now());
   const settings = saved.jevService === "local" && !saved.jevLocalUrl.trim()
-    ? { ...saved, jevLocalUrl: await managedJevAddress(options.timeoutMs, options.signal) } : saved;
-  try { return await sendJev(jevRequestTarget(settings), request, options, settings.jevService === "local" ? LOCAL_JEV : TYPESAFE_ASKED); } catch (error) {
-    const typeSafe = options.signal?.aborted || isTaskBudgetError(error) ? null : typeSafeFallback(settings);
+    ? { ...saved, jevLocalUrl: await managedJevAddress(Math.max(0, left(options.timeoutMs)), options.signal) } : saved;
+  const local = settings.jevService === "local", started = performance.now();
+  try {
+    const limit = local ? localJevLimit(request, options.timeoutMs, options.localCeilingMs) : options.timeoutMs;
+    const data = await sendJev(jevRequestTarget(settings), request, { ...options, timeoutMs: Math.max(1, left(limit)) }, local ? LOCAL_JEV : TYPESAFE_ASKED);
+    if (local) noteLocalReading(data?.usage?.input_tokens, performance.now() - started);
+    return data;
+  } catch (error) {
+    const typeSafe = options.signal?.aborted || isTaskBudgetError(error) || left(1) < 1 ? null : typeSafeFallback(settings);
     if (!typeSafe) throw error;
     const reason = scrub(options.redactText(error instanceof Error ? error.message : String(error)));
     log("warn", "jev.local_fallback", { runId: options.runId, purpose: options.purpose, reason });
-    const data = await sendJev(typeSafe, { ...request, model: settings.typeSafeModel }, { ...options, model: settings.typeSafeModel });
+    const data = await sendJev(typeSafe, { ...request, model: settings.typeSafeModel },
+      { ...options, model: settings.typeSafeModel, timeoutMs: Math.max(1, left(options.timeoutMs)) });
     return Object.assign(data, { localFallback: true });
   }
 }
@@ -176,7 +195,8 @@ async function askTypeSafe(request: Record<string, unknown>, options: AskOptions
  * Both callers send the same shape, but not on the same terms. The end-of-run review may wait half a minute and retry
  * a busy service or transient transport error, because its answer is the last thing standing between the run and the user. A judgment asked before
  * the run has written anything may not: the user is watching an empty reply, so it gets one short attempt and its
- * caller treats silence as no opinion.
+ * caller treats silence as no opinion. `options.timeoutMs` is the limit of the service that is asked here, which for a
+ * decision model on this computer is longer than TypeSafe's when the question is large (askTypeSafe).
  */
 async function sendJev({ endpoint, headers }: { endpoint: URL; headers: Record<string, string> }, request: unknown, options: AskOptions,
   asked = TYPESAFE_ASKED) {
@@ -265,7 +285,8 @@ export function typeSafeMask(): (text: string) => string {
  *
  * Three rules keep it honest. It never blocks: any failure, timeout, missing key or switched-off reviewer resolves
  * null and the run proceeds exactly as it did before. It waits for only one short attempt and no retry, because the
- * user is looking at an empty reply. And it never decides: the caller turns the number into a suggestion or a
+ * user is looking at an empty reply: 2.5 s for TypeSafe, and for a decision model on this computer as long as the
+ * question's size asks for, up to 6 s (lib/review/jevLocalLimit.ts). And it never decides: the caller turns the number into a suggestion or a
  * sentence in the prompt, or a route allowed by the user's saved workflow policy and code-owned access checks.
  * A judgment never authorizes tools, expands access, or bypasses action approvals.
  */
@@ -287,6 +308,12 @@ export async function judgeStart(input: {
   questions: Record<string, Question>;
   runId?: string;
   signal?: AbortSignal;
+  /**
+   * When the caller stops waiting for the answer, as a time of day in milliseconds: the time a run keeps for its own
+   * answer. How long the service is waited for within that is decided here, by who answers; a caller that cut the
+   * wait with a signal of its own at TypeSafe's 2.5 s gave a decision model on this computer no more than that.
+   */
+  until?: number;
   /** Whether to spend a shared working request. All dispatched calls also have independent usage telemetry. */
   metered?: boolean;
 }): Promise<Record<string, StartAnswer> | null> {
@@ -314,7 +341,8 @@ export async function judgeStart(input: {
     const request = JSON.parse(JSON.stringify({ state, model: service.model, questions: input.questions },
       (_key, value) => typeof value === "string" ? mask(value) : value));
     const data = await askTypeSafe(request, { model: service.label, purpose: input.purpose, timeoutMs: START_TIMEOUT_MS,
-      attempts: 1, signal: input.signal, runId: input.runId, conversationId: input.conversationId, redactText: mask, spendRound: input.metered === true, rejectedEvent: "judge.rejected" });
+      localCeilingMs: LOCAL_START_CEILING_MS, until: input.until, attempts: 1, signal: input.signal, runId: input.runId,
+      conversationId: input.conversationId, redactText: mask, spendRound: input.metered === true, rejectedEvent: "judge.rejected" });
     const answers: Record<string, StartAnswer> = {};
     for (const [id, definition] of Object.entries(input.questions)) {
       const raw = data.answers?.[id];
@@ -666,7 +694,8 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     ...(prepared.earlierRuns || prepared.earlierOmitted ? { earlierRuns: prepared.earlierRuns, earlierOmitted: prepared.earlierOmitted } : {}) };
   let result: SemanticReview;
   try {
-    const data = await askTypeSafe(request, { model: service.label, purpose: "semantic_review", rejectedEvent: "review.rejected", timeoutMs: 30000, attempts: 3, signal, runId, redactText });
+    const data = await askTypeSafe(request, { model: service.label, purpose: "semantic_review", rejectedEvent: "review.rejected", timeoutMs: 30000,
+      localCeilingMs: LOCAL_REVIEW_CEILING_MS, attempts: 3, signal, runId, redactText });
     const answers: Record<string, ReviewAnswer> = {}, probabilities: Record<string, number> = {};
     const evidenceGap = blockingGaps(gaps, Object.keys(questions)).some(gap => EVIDENCE_GAPS.has(gap));
     for (const [id, definition] of Object.entries(questions)) {

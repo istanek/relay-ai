@@ -278,7 +278,8 @@ model behind a local llama-server's `/v1/systemone`, with TypeSafe answering whe
 `lib/review/jevService.ts` is the one place that decides which, and everything else about Jev is the same for both.
 That server is the user's own, at an address they give, or one the app runs itself for a decision model among the
 local files (`lib/review/jevLocalServer.ts`, a process apart from the chat model's server; the modules that ask Jev
-reach it through `lib/review/jevManaged.ts`, which imports nothing).
+reach it through `lib/review/jevManaged.ts`, which imports nothing). TypeSafe is waited for a fixed time; a decision
+model on this computer is waited for by the size of the question (`lib/review/jevLocalLimit.ts`).
 
 [HARNESS.md](HARNESS.md) describes the harness end to end: the contract and its check ledger, every check kind,
 the roles, the run loop and its recoveries, completion, verification, the coding review gate and Jev. The design

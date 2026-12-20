@@ -957,7 +957,10 @@ all three on or off, as the single switch had them.
 model version) or **This computer**, a decision model on this computer, for example NVIDIA
 Nemotron 3.5 Decision. Leave the **Local service address** empty and Relay runs the decision model
 you have in **Local models** itself; or give the address of a llama-server you run yourself. Jev
-asks it the same questions with the same thresholds and sends it no key. **With a TypeSafe key set, a review goes to
+asks it the same questions with the same thresholds and sends it no key. A decision model on this
+computer reads each question on your GPU, beside whatever else runs there, so Jev waits longer for
+it than for TypeSafe when a question is large: up to 6 seconds for a check before or during the
+work, and up to 90 seconds for the final review. **With a TypeSafe key set, a review goes to
 TypeSafe whenever the local server does not answer**, and the review says so. To keep everything
 on this computer, remove the TypeSafe key: Jev is then unavailable for a task the local server
 does not answer.
