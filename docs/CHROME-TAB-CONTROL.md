@@ -48,10 +48,11 @@ images.
    **Connect the active tab when I ask Relay to read a page** ticked, as it is by default. Without it the browser is
    paired, but no page request connects a tab.
 6. The app's dialog closes and the app says by itself "Chrome paired. Ask about your current page in chat." in the
-   sharing bar above the chat (in Fixer, above the message box). The sentence stays until the next thing is done
-   with a source or the chat: a source dialog is opened, a tab connects, the chat or the bot is left. **Chrome** in
-   the **Add source** menu now says "Paired · idle". The popup now offers **Forget pairing** instead of the code
-   field. Close it. No later page request needs the extension to be opened.
+   sharing bar above the chat (in Fixer, above the message box). The sentence has no timer. It stays until the next
+   thing is done with a source or the chat: a source dialog is opened, a tab connects, the model is changed, the
+   task is stopped, or the chat or the bot is left. **Chrome** in the **Add source** menu now says "Paired · idle".
+   The popup now offers **Forget pairing** instead of the code field. Close it. No later page request needs the
+   extension to be opened.
 
 A browser that is already paired does not pair again: **Forget pairing** first. In the app, **Pair another browser**
 gives a code for one more browser. Another Chrome profile, and another Relay or Fixer installation, pair
