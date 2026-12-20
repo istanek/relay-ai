@@ -115,6 +115,15 @@ const NEEDS_BUILD: Record<string, number> = { "nvidia-nemotron-decision": 13335 
  * GPU at its start on 2026-12-20 (b13465, nvidia-smi before the start and after the server was ready, nothing else
  * loaded): 12.88 GiB beside the file. That part is asked for by a context and a batch of 32,768 tokens and by the
  * model's width, not by how its weights are quantized. Rounded down, so that it stays a least figure.
+ *
+ * Two more starts that day, with a context and batch of 16,384 and of 8,192 tokens, took 10.64 and 7.53 GiB. The
+ * server's own account of the smaller two: 4,662 MiB of weights each, a key/value cache of 2,176 and 1,088 MiB, and a
+ * compute buffer of 3,968 and 1,856 MiB. A smaller context is also the largest question the server takes, so FLAGS
+ * are as they were; the figures are here for whoever weighs that.
+ *
+ * Why the app asks nvidia-smi and leaves it to no check of the engine's: at each of those starts llama.cpp's own
+ * fit counted 100,815 MiB on this GPU, of which nvidia-smi reports 73,728, and 100,613 of them free, also while
+ * another server held 18 GiB.
  */
 const BESIDE_THE_FILE: Record<string, number> = { "nvidia-nemotron-decision": 12.5 * 1024 ** 3 };
 /** The colour codes llama-server writes into its log lines. */

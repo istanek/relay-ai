@@ -1099,8 +1099,8 @@ Point the app at whatever you have:
   question of 32,768 tokens (measured on one computer, 20 December 2026). For another decision
   model Relay counts the file and about 1 GiB, which is a low guess. Where the GPU's memory is
   short, Windows lets a model use the computer's memory in its place: the model then starts,
-  but both models get slower and the computer can stop responding, so Relay no longer starts it
-  that way. A start that runs out of memory after all says **The GPU ran out of memory**.
+  but it takes memory the rest of the computer needs, and one such start left the computer
+  without a response for half a minute. Relay no longer starts it that way. A start that runs out of memory after all says **The GPU ran out of memory**.
   Unload the chat model or close another
   program that uses the GPU, then press **Run**. After a start that failed, Relay does not try
   again with every question: for five minutes a question goes to TypeSafe, or without its key
