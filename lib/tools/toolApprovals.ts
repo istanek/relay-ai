@@ -357,11 +357,25 @@ export async function approveBrowserAction(preview: BrowserApprovalPreview, cont
 }
 
 /**
+ * nobodyAnswers for the two places below that would wait for an answer. When the variable holds something else than
+ * 1 the switch is off and a card will wait; that is said once in the log, for whoever set it and wonders.
+ */
+let unheededSaid = false;
+function nobodyWillAnswer(): boolean {
+  const value = process.env.AGENT_NOBODY_ANSWERS?.trim();
+  if (value && value !== "1" && !unheededSaid) {
+    unheededSaid = true;
+    log("warn", "approval.nobody_answers_unheeded", { value: value.slice(0, 16), heeded: "1" });
+  }
+  return nobodyAnswers();
+}
+
+/**
  * Consent questions: the run pauses, the user answers once, and either answer is returned to the caller. Where nobody
  * will answer (nobodyAnswers), the answer is no at once and no card is raised; the caller tells the model why.
  */
 async function askConsent(request: ToolApprovalRequest, context: ToolContext): Promise<{ approved: boolean; commands: readonly string[] }> {
-  if (nobodyAnswers()) {
+  if (nobodyWillAnswer()) {
     log("info", "approval.refused", { runId: request.runId, tool: request.tool, mode: "consent", risk: null, reason: "nobody-answers" });
     return { approved: false, commands: [] };
   }
@@ -415,7 +429,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);
   // Nobody will answer in this process (nobodyAnswers): refuse now rather than wait for an answer that cannot come.
   // An error and not a rejection: a rejected card stops the run, and here the model is to go on another way.
-  if (nobodyAnswers()) {
+  if (nobodyWillAnswer()) {
     log("info", "approval.refused", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null, reason: "nobody-answers" });
     throw new Error(`${risk ? `${risk.reason} (matched: ${risk.match})` : "This action needs the user's approval."} ${NOBODY_APPROVES}`);
   }

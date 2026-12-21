@@ -29,6 +29,13 @@ import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from 
  * dispatch site, because it must see the messages as they were actually sent
  * (a context retry rebinds them) and the size of the current tool batch.
  */
+/** What the model is told when a transfer was not confirmed: the user declined it, or nobody is there to confirm one (nobodyAnswers). */
+export function transferRefused(): string {
+  const why = nobodyAnswers() ? "Nobody is there to confirm a transfer in this run, so none was made." : "The user declined this transfer.";
+  return `${why} Continue the task with the current bot. `
+    + "Do not offer or request another handoff in this run; bounded read-only teammate consultation remains available.";
+}
+
 export type HandoffDeps = { ctx: RunContext; cfg: TurnConfig; speaker: Speaker; guard: HandoffGuard; budget: OutputBudget; ledger: RunLedger; identity: () => void };
 export type HandoffRound = { messages: Message[]; toolCallCount: number; storedId: string };
 
@@ -62,8 +69,7 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     const approved = await approveBotHandoff(handoff, { conversationId: ctx.conversationId, runId: ctx.runId, signal: ctx.signal, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model }, ctx.root);
     if (!approved) {
       speaker.bot = { ...speaker.bot, handoffs: false }; deps.identity();
-      const why = nobodyAnswers() ? "Nobody is there to confirm a transfer in this run, so none was made." : "The user declined this transfer.";
-      throw new Error(`${why} Continue the task with the current bot. Do not offer or request another handoff in this run; bounded read-only teammate consultation remains available.`);
+      throw new Error(transferRefused());
     }
     const currentProfile = getBot(speaker.bot.id), latestTarget = getBot(id);
     if (!currentProfile.handoffs || !currentProfile.teammates.includes(id)) throw new Error("The team settings changed while awaiting confirmation; no transfer was made.");

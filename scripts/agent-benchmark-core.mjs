@@ -36,6 +36,8 @@ export function benchmarkEnvironment(source, profile, config) {
   return { ...env, ELECTRON_RUN_AS_NODE: "1", HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile, TMP: profile, TEMP: profile,
     SPARK_CHAT_PROFILE: profile, SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_CHAT_DB: ":memory:", SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: join(profile, "workspace"),
     SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: "", LLAMA_MODEL_DIRS: join(profile, "no-models"), OLLAMA_LAN_DISCOVERY: "false",
+    // Nobody answers an approval card in a benchmark: the worker refuses at once instead of waiting until its time is up (lib/tools/toolApprovalPolicy.ts).
+    AGENT_NOBODY_ANSWERS: "1",
     AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", IMAGE_GENERATOR_ENDPOINT: "", LLM_ENDPOINTS: "bench", LLM_BENCH_TYPE: config.type, LLM_BENCH_URL: config.url,
     LLM_BENCH_KEY: config.key || "not-needed", LLM_MODEL: config.model, LLM_ENABLE_THINKING: reasoning === "off" ? "false" : "true",
     ...(config.cases ? { SPARK_BENCHMARK_CASES: config.cases } : {}),
