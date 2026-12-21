@@ -141,10 +141,11 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   `bash -lc "rm -rf build && cd build && cmake .."` (with a space or the end after the step these asked
   before). Still not seen: two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by
   `$` or `*`. For work nobody watches, this entry and the two below mean a card nobody answers: a scheduled run
-  whose command now asks waits 15 minutes and stops without it, and a request to schedule a task that names such
-  a command among its allowed commands is refused. `docs/AUTONOMY.md` lists what the three cost and what still
-  runs without a card. Compared on generated commands: nothing that asked before runs without asking now. Tried
-  with tests, not in the running app.
+  whose command now asks waits 15 minutes and stops without it (where the app was started with
+  `AGENT_NOBODY_ANSWERS=1`, an entry below, the command is refused at once and the run goes on), and a request to
+  schedule a task that names such a command among its allowed commands is refused. `docs/AUTONOMY.md` lists what
+  the three cost and what still runs without a card. Compared on generated commands: nothing that asked before
+  runs without asking now. Tried with tests, not in the running app.
 - **In Auto mode, a recursive deletion asks about a place outside the working folder also when it stands right
   after a comma.** A command that deletes a folder with everything in it asks first when it names a place outside
   the working folder. A place written right after a comma was not looked at, and PowerShell, which runs commands
@@ -192,8 +193,9 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   folder itself makes it ask. The owner's decisions of 2026-12-20 and 2026-12-21,
   the one exception to the rule that this review is only tightened; `docs/AUTONOMY.md` has the rule and what it
   takes as given. What still asks: a command with any other program in it, so the benchmark's own
-  `rm -rf /app/.venv; python3 -m pip install ...` asks as before and a run nobody watches still waits on it; a
-  variable, a pipe, a redirection, a wildcard, `..`; `rimraf`; the commands of `verify_task`'s checks. Such a
+  `rm -rf /app/.venv; python3 -m pip install ...` asks as before, and a run nobody watches waits on it unless the
+  app was started with `AGENT_NOBODY_ANSWERS=1` (an entry above), which refuses it at once and lets the run go
+  on; a variable, a pipe, a redirection, a wildcard, `..`; `rimraf`; the commands of `verify_task`'s checks. Such a
   cleanup may now also be offered among a schedule card's allowed commands and for a task's list on a card raised
   after outside content (the owner's decision of 2026-12-21), where it was refused as a command that asks in every
   run; the run judges it again before it starts it. Three earlier forms of this change were read independently,
@@ -201,11 +203,11 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   rounds. They found no command that the reading of the text lets out, and holes in the look at the disk, each
   closed since: a link out and a second one back in, a folder beside the working folder whose name differs only
   as Windows tells letters apart, a link to `/proc/self/cwd`, a name ending in `.asar` under Electron, and a
-  name the app cannot spell (not valid UTF-8, or half of a UTF-16 pair). Tried: generated commands against the rules before it; real junctions on Windows
-  under Node and under the Node inside Electron; real symbolic links on Linux (Ubuntu in WSL, dash, GNU rm),
-  where the commands were also run for real by a second session; bash in POSIX mode and Windows PowerShell 5.1
-  with the deletion replaced by a note. Not tried: macOS, a symbolic link on Windows (the rule for a step up in
-  its text rests on reading alone), and the running app.
+  name the app cannot spell (not valid UTF-8, or half of a UTF-16 pair). Tried: generated commands against the
+  rules before it; real junctions on Windows under Node and under the Node inside Electron; real symbolic links
+  on Linux (Ubuntu in WSL, dash, GNU rm), where the commands were also run for real by a second session; bash in
+  POSIX mode and Windows PowerShell 5.1 with the deletion replaced by a note. Not tried: macOS, a symbolic link
+  on Windows (the rule for a step up in its text rests on reading alone), and the running app.
 
 ## Published releases
 
