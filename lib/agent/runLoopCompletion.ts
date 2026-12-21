@@ -25,6 +25,7 @@ import { operationsForRun } from "../tools/toolOperations";
 import { markGuardMoment, type ModelCall } from "../models/sentRequest";
 import { usableRequests } from "../team/taskCoordinator";
 import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
+import { computerToolPermitted } from "../security/computerAccess";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
 import { closeRun, endRun, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger,
   type Speaker } from "./runLoopState";
@@ -298,6 +299,11 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   }
 
   let decision = evaluateCompletion(await completionSnapshot(deps, round));
+  // Nothing the model writes can lift a computer access boundary: asking it to try again only repeats the answer.
+  if (decision.outcome === "verify" && !computerToolPermitted("verify_task", { bot: speaker.bot, conversationId: ctx.conversationId })) {
+    return stopUnfinished(deps, round, "Not verified: this bot's computer access changed during the task and no longer allows "
+      + "verify_task. Start a new task to continue with the current permissions.");
+  }
   if (decision.outcome === "verify") {
     const before = getAgentState(ctx.conversationId).verification?.checkedAt;
     const checked = await dispatchVerification(deps, "verify", round.storedId);

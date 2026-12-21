@@ -164,3 +164,27 @@ test("a diagnostic chat finishes without discovering workspace test scripts or r
   const executed = listMessages(conv.id).filter(row => row.role === "tool").map(row => row.name);
   assert.deepEqual(executed, ["computer_info"]);
 });
+
+test("protection turned on during a run ends it once instead of asking again for a refused verification", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent") });
+  process.env.SPARK_CHAT_CONFIG_FILE = join(temp.path, "config.env");
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxRunSeconds: 180 });
+  const bot = saveBot({ ...getBot("spark"), name: "Unprotected at start" });
+  const conv = createConversation("Install a project", bot.id);
+  saveContract(conv.id, { objective: "Install the project", scope: [], constraints: [], acceptance: [],
+    checks: [{ kind: "command", target: "never execute", description: "Project lists its environments" }], decisions: [], risks: [], proposedBy: "agent" });
+  let calls = 0;
+  const provider = await fakeProvider((_body, response) => {
+    // The user enables protected computer access in Bot settings while the run is working.
+    if (++calls === 1) saveBot({ ...bot, computerAccess: { commands: "ask", readFolders: [] } });
+    reply(response, { content: "The install was interrupted; the environment is incomplete." });
+  });
+  cleanups.push(() => provider.close()); process.env.LLM_TEST_URL = provider.url;
+  addMessage(conv.id, "user", "Install it for me.");
+  const result = await runChat(conv.id, () => {}, { endpoint: "test", model: "test-model", workspace: temp.path, bot });
+  assert.equal(result.status, "needs_review");
+  assert.match(result.reason, /computer access changed/);
+  assert.equal(calls, 1);
+  assert.deepEqual(listMessages(conv.id).filter(row => row.role === "tool").map(row => row.name), []);
+});
