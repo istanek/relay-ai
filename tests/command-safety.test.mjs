@@ -340,14 +340,18 @@ const OTHER_PROGRAMS = {
 // 5.1.28000 kept such a word's text when tried (`cd 1e1` went to the folder 1e1), another build may hand on its value.
 // A command the rules read otherwise than it is written: they join a line that ends with a backslash to the next,
 // which PowerShell does not, so the reading would see statements where the rules see one.
+// And what the reading of this form (2026-12-21) named as read for nothing: rmdir under sh, which no rmdir takes
+// with a recursive option, and a word with `=`, which no place may hold.
 const NOT_READ = {
   "/app": [
     "rimraf /app/dist", "rimraf /app/self/", "cd /app && rimraf dist", "rm -rf /app/a; rimraf /app/b",
+    "rmdir -r /app/x", "rmdir /app/a -rf", "cd /app/a && rmdir -r b", "rm -rf /app/x a=b", "rm -rf '/app/a=b'", "cd ./a=b; rm -rf /app/x",
   ],
   "C:\\work\\proj": [
     "rimraf C:\\work\\proj\\dist", "cd C:\\work\\proj; cd 1e1; Remove-Item -Recurse -Force x", "cd C:\\work\\proj; Remove-Item -Recurse -Force 10",
     "Remove-Item -Recurse -Force C:\\work\\proj\\a .5", "cd C:\\work\\proj; cd 0x10; Remove-Item -Recurse x", "cd C:\\work\\proj; Remove-Item -Recurse 1kb",
     "Remove-Item -Recurse -Force C:\\work\\proj\\build\\\nRemove-Item -Recurse -Force x", "cd C:\\work\\proj\\web\\\r\nRemove-Item -Recurse dist",
+    "Remove-Item -Recurse C:\\work\\proj\\a=b", "Remove-Item -Recurse C:\\work\\proj\\x \"a=b\"",
   ],
 };
 // The disk a test stands on: every place is where its text says.
@@ -456,27 +460,35 @@ test("reading a command whole stays bounded on long commands", () => {
 // The rule's own bound: a command runs with places named by full path only if it runs, by the rules before this one,
 // with a relative word in place of each of them.
 test("a command read whole runs only where it ran before with a relative word in place of each full path", () => {
-  const places = { "/app/x": "x", "/app/x/": "x/", "/app/sub/y": "sub/y", "\"/app/my dir\"": "\"my dir\"", "/app": "." };
-  const named = [...Object.keys(places), "x", "sub/y", "./z", "\"a b\""];
-  const other = ["..", "/etc", "~", "$HOME", "*", "|", "pkill", "/app/../x", "/application", "sudo", "ssh", "popd", ">", "2>/dev/null", "rimraf", "cd", "rm", "a=b", "-x", "/app",
-    "echo", "make"];
   // Not the one-line generator other tests use: its low bits barely change, so a choice among 2, 4 or 8 is almost always the first.
   let state = 20261221;
   const random = () => { state = (state + 0x6D2B79F5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; };
   const next = max => random() % max, pick = list => list[next(list.length)];
-  const statement = kind => kind === 0 ? ["cd", pick(named)]
-    : [...pick([["rm", "-rf"], ["rm", "-r", "-f"], ["rmdir", "-r"]]), ...Array.from({ length: 1 + next(3) }, () => pick(named))];
-  let ran = 0;
-  for (let i = 0; i < 40000; i++) {
-    const words = Array.from({ length: 1 + next(4) }, () => next(3)).flatMap((kind, index) => [...(index ? [pick([";", "&&", "\n"])] : []), ...statement(kind)]);
-    // One command in three gets a word the reading does not take, somewhere.
-    if (!next(3)) words.splice(next(words.length + 1), 0, pick(other));
-    const command = words.join(" ");
-    if (destructiveCommand(command, "/app", below) !== null) continue;
-    if (destructiveCommand(command) !== null) ran++;
-    assert.equal(destructiveCommand(words.map(word => places[word] ?? word).join(" ")), null, command);
+  const shells = [
+    { workspace: "/app", places: { "/app/x": "x", "/app/x/": "x/", "/app/sub/y": "sub/y", "\"/app/my dir\"": "\"my dir\"", "/app": "." }, relative: ["x", "sub/y", "./z", "\"a b\""],
+      changes: [["cd"]], deletes: [["rm", "-rf"], ["rm", "-r", "-f"], ["rm", "-Rfv"]],
+      other: ["..", "/etc", "~", "$HOME", "*", "|", "pkill", "/app/../x", "/application", "sudo", "ssh", "popd", ">", "2>/dev/null", "rimraf", "cd", "rm", "a=b", "-x", "/app", "echo", "make", "rmdir"] },
+    { workspace: "C:\\work\\proj", places: { "C:\\work\\proj\\x": "x", "C:\\work\\proj\\x\\": "x\\", "c:/work/proj/sub/y": "sub/y", "\"C:\\work\\proj\\my dir\"": "\"my dir\"", "C:\\work\\proj": "." },
+      relative: ["x", "sub\\y", ".\\z", "\"a b\""], changes: [["cd"], ["Set-Location"], ["sl"], ["pushd"], ["Set-Location", "-Path"]],
+      deletes: [["Remove-Item", "-Recurse", "-Force"], ["rm", "-r", "-fo"], ["rd", "-Recurse"], ["del", "-Recurse", "-ErrorAction", "SilentlyContinue"]],
+      other: ["..", "C:\\Users\\me", "~", "$env:TEMP", "*", "|", "Stop-Process", "C:\\work\\proj\\..\\x", "C:\\work\\project", "popd", ">", "2>$null", "rimraf", "cd", "rm", "a=b", "-x", "C:\\work\\proj",
+        "Write-Output", "10", "C:\\WORK\\proj\\x", "\\x"] },
+  ];
+  for (const { workspace, places, relative, changes, deletes, other } of shells) {
+    const named = [...Object.keys(places), ...relative];
+    const statement = kind => kind === 0 ? [...pick(changes), pick(named)] : [...pick(deletes), ...Array.from({ length: 1 + next(3) }, () => pick(named))];
+    let ran = 0;
+    for (let i = 0; i < 40000; i++) {
+      const words = Array.from({ length: 1 + next(4) }, () => next(3)).flatMap((kind, index) => [...(index ? [pick([";", "&&", "\n"])] : []), ...statement(kind)]);
+      // One command in three gets a word the reading does not take, somewhere.
+      if (!next(3)) words.splice(next(words.length + 1), 0, pick(other));
+      const command = words.join(" ");
+      if (destructiveCommand(command, workspace, below) !== null) continue;
+      if (destructiveCommand(command) !== null) ran++;
+      assert.equal(destructiveCommand(words.map(word => places[word] ?? word).join(" ")), null, command);
+    }
+    assert.ok(ran > 2000, `only ${ran} generated commands ran because of the working folder ${workspace}`);
   }
-  assert.ok(ran > 2000, `only ${ran} generated commands ran because of the working folder`);
 });
 
 test("OS scheduled tasks and services require individual approval without blocking queries or ordinary servers", () => {
