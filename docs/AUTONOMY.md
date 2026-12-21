@@ -386,6 +386,19 @@ not ask, and typing a password or payment detail on an external site is refused 
   also switches to Auto. **Reject and stop** ends the
   run, and the coordinator's run when a coding worker asked. **Stop task** on the card is the chat's Stop.
 - Declining a handoff, a schedule or a browser request is an answer the bot continues from, not a stop.
+- **Where nobody will answer at all**, the app can be told so. Started with `AGENT_NOBODY_ANSWERS=1` in its
+  environment (a benchmark, a container, a job that runs the agent loop headless; `nobodyAnswers` in
+  `lib/tools/toolApprovalPolicy.ts`), it refuses at once what would raise a card: nothing is executed, no card is
+  raised and the run is not stopped. The tool's error tells the model the rule's reason, what the rule matched, and
+  to reach the goal in a way that needs no approval or to leave the step out and say so. A schedule and a handoff
+  are answered that nobody is there to confirm them, and a browser request is not sent. This holds for every run
+  of that process, a scheduled one too, and in Ask mode it refuses every action that asks, so it belongs with
+  Auto mode. The owner's decision of 2026-12-21, after a Terminal-Bench run without anyone to answer waited about
+  an hour on a card until the benchmark ended it (asked "Mám postavit okamžité odmítnutí schválení tam, kde nemá
+  kdo odpovědět?", the owner answered "Ano, postavit"). It lets nothing more run. What it changes is that a
+  refused model goes on and may write the command another way; what the rules of this section do not catch then
+  runs, as it would have run written so the first time. Without the variable, or with any value but `1`, every
+  card waits as described below.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
   nothing runs and the run stops (`approvalBinding`, `decideApproval`). An approval is used once.

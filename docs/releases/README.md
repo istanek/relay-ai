@@ -163,6 +163,15 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   2026-12-20). Another variable in braces changes nothing. More asks than has to, as with `$env:` before: such
   a variable in other text beside a recursive deletion (`Write-Host "Built by ${env:USERNAME}"`). Tried with
   tests, not in the running app.
+- **Where nobody can answer, an approval is refused at once instead of waiting.** A run of Relay's agent loop with
+  no person present (Terminal-Bench, 2026-12-20) raised an approval card for a command and waited on it for about
+  an hour, until the benchmark ended it; a card waits 24 hours, in a scheduled run 15 minutes. Whoever starts the
+  app where nobody will answer can now say so with `AGENT_NOBODY_ANSWERS=1` in its environment. What would raise a
+  card is then refused at once: nothing is executed, the model is told the reason and what was matched, and the
+  run goes on, so it can do the step another way or leave it out. A schedule and a handoff are answered that
+  nobody is there to confirm them. The owner's decision of 2026-12-21; `docs/AUTONOMY.md`, section 4, has the
+  rule. It lets nothing more run, and without the variable nothing changes. Use it with Auto mode: in Ask mode it
+  refuses every action that asks. Tried with tests; not in the benchmark, whose adapter has to set the variable.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
   `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
   `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and
