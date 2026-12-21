@@ -16,7 +16,7 @@ import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { getBot } from "../team/bots";
 import { resolveEndpoint } from "../models/provider";
 import { assertGoogleConversationAccess, googleAccountsForBot } from "../integrations/googleWorkspacePolicy";
-import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
+import { resolveInside, liesBelow, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
 import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "../security/commandSafety";
 import type { CommandRisk } from "../types";
 import { log } from "../platform/log";
@@ -142,6 +142,25 @@ function allowForTask(request: ToolApprovalRequest) {
   allowTaskCommand(task, request.workspace, command, JSON.stringify(offer.files), Date.now());
 }
 
+/**
+ * The look at the disk the command review gets for one command of an action: only for a command that starts in the
+ * working folder, which is run_command's own and a write's verify_command. A check of verify_task may run in its
+ * package's folder, which is not told here, so its commands are judged as they are written.
+ *
+ * What a task may be allowed in advance gets the same look: the list a card raised by outside content offers
+ * (taskAllowance), by this function, and a schedule card's offer (offeredCommands), whose commands a later run starts
+ * in the working folder. Owner's decision of 2026-12-21 under rule 3 of AGENTS.md: asked "Smí karta plánu nabízet
+ * úklid úplnou cestou mezi příkazy povolené úloze?", the owner answered "Ano, i na kartě". Before the rule on full
+ * paths such a cleanup was refused there as a command that asks in every run. The disk is looked at when the card
+ * is made, and the run judges the command again before it starts it.
+ */
+const diskFor = (tool: string, args: Record<string, unknown>, workspace: string, checks: { target: string; script?: string }[]) => {
+  const elsewhere = new Set(checks.flatMap(check => [check.target, ...(check.script ? [check.script] : [])]));
+  const here = new Set([tool === "run_command" ? args.command : undefined, args.verify_command].filter(command => typeof command === "string"));
+  const below = liesBelow(workspace);
+  return (command: string) => here.has(command) && !elsewhere.has(command) ? below : undefined;
+};
+
 /** How many commands one schedule card may offer, and how long one may be: what a run can be told (lib/team/scheduledTasks.ts). */
 export const SCHEDULE_COMMANDS = 5, SCHEDULE_COMMAND_CHARS = 300;
 type OfferedCommand = NonNullable<ScheduledTaskPreview["commands"]>[number];
@@ -168,7 +187,7 @@ export function offeredCommands(proposed: unknown, workspace: string): OfferedCo
     if (!command.trim() || command.length > SCHEDULE_COMMAND_CHARS || /[\u0000-\u001f\u007f]/.test(command)) {
       throw new Error(`A command in allowed_commands must be one line of at most ${SCHEDULE_COMMAND_CHARS} characters.`);
     }
-    const risk = destructiveCommand(command, workspace) ?? hostPersistenceRisk(command);
+    const risk = destructiveCommand(command, workspace, liesBelow(workspace)) ?? hostPersistenceRisk(command);
     const refused = (why: string) => new Error(`This command cannot be allowed in advance: ${command} (${why}) Leave it out of allowed_commands.`);
     if (risk) throw refused(`it asks the user in every run. ${risk.reason}`);
     try { return { command, files: commandFiles(command, workspace, resolveInside) }; }
@@ -389,7 +408,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
   // workspace, power, disks or registry, host tasks/services, the app's saved keys, or an encoded command; and for
   // runnable script writes that reach for keys or change host tasks/services.
-  const written = writtenText(tool, args, workspace), commands = actionCommands(tool, args, checks);
+  const written = writtenText(tool, args, workspace), commands = actionCommands(tool, args, checks), disk = diskFor(tool, args, workspace, checks);
   holdAllowedCommands(tool, args, context, written !== null);
   // After Gmail, Drive or Calendar content, or outside content in a scheduled run, some actions pause in Ask and Auto
   // mode alike, including fetch_page and the browser's open, which otherwise never ask (lib/tools/untrustedContent.ts).
@@ -399,7 +418,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   const host = commands.map(command => hostPersistenceRisk(command)).find((item): item is CommandRisk => Boolean(item))
     ?? (written ? hostPersistenceRisk(written, { script: true }) : null) ?? (server?.kind === "host-persistence" ? server : null);
   const risk: CommandRisk | null = host ?? (ask ? null
-    : commands.map(command => destructiveCommand(command, workspace)).find((item): item is CommandRisk => Boolean(item))
+    : commands.map(command => destructiveCommand(command, workspace, disk(command))).find((item): item is CommandRisk => Boolean(item))
       ?? server ?? (written ? keyStoreReach(written, { command: false, workspace }) : null)) ?? untrusted;
   if (!ask && !risk) return;
   const asked = toolSpec(tool).asksFirst || checks.length > 0;
@@ -408,7 +427,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
-  const taskAllow = untrusted && risk === untrusted && !ask && !computerAccess ? taskAllowance(tool, args, context, workspace, commands) : null;
+  const taskAllow = untrusted && risk === untrusted && !ask && !computerAccess ? taskAllowance(tool, args, context, workspace, commands, disk) : null;
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
     tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}),
     ...(taskAllow ? { taskAllow } : {}),
@@ -444,9 +463,9 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
  * for one whose files cannot be kept (too many, or one too large).
  */
 function taskAllowance(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string,
-  commands: string[]): ToolApprovalRequest["taskAllow"] | null {
+  commands: string[], disk: ReturnType<typeof diskFor>): ToolApprovalRequest["taskAllow"] | null {
   const task = taskToAllowFor(tool, args, context, workspace);
-  if (!task || commands.some(command => destructiveCommand(command, workspace) || hostPersistenceRisk(command))) return null;
+  if (!task || commands.some(command => destructiveCommand(command, workspace, disk(command)) || hostPersistenceRisk(command))) return null;
   try { return { taskId: task.id, taskName: task.name, files: commandFiles(String(args.command), workspace, resolveInside) }; } catch { return null; }
 }
 

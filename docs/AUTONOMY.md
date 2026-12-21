@@ -317,7 +317,61 @@ tool lists.
   or decoded-then-run commands. The card names the matched text and the reason. In-workspace cleanup such as
   removing `node_modules` runs unattended.
 
-  What counts as outside is read from the command's text (`OUTSIDE_WORKSPACE`). Three of its readings are the
+  Such cleanup also runs when the command names the place by its full path (`rm -rf /app/.venv` in the working
+  folder `/app`; the owner's decisions of 2026-12-20 and 2026-12-21, an exception to rule 3 of `AGENTS.md`), but
+  only in a command that is nothing but changes of folder and deletions (`readWhole` in
+  `lib/security/commandSafety.ts`, whose comment has the rule):
+  - The command is statements divided by `;`, `&&` or a line end, each made of plain words: ASCII letters, digits
+    and `_ . + @ -`, path separators, or one pair of quotes around such text, which may hold spaces and letters
+    of any script in the Basic Multilingual Plane.
+  - Every statement is `cd <folder>` or a deletion (`rm` under sh; `Remove-Item` and its aliases in PowerShell,
+    where a change of folder may also be `Set-Location`, its aliases or `pushd`) with the options the reading
+    knows. A place is a relative path of plain names or a full path below the working folder; `cd` may also name
+    the working folder itself.
+  - The disk is asked about every place such a command deletes or changes to, relative names too
+    (`liesBelow` in `lib/tools/workspace.ts`). The place is walked name by name from the working folder's real
+    path. A link on the way, or the place itself if it is one, must lead by its own text to the folder or below
+    it, and the walk must end below the folder. So a command asks when a way of it leaves the folder through a
+    link, wherever that way then ends (a second link may lead back in, and Linux leads a link to
+    `/proc/self/cwd` elsewhere for each process), and when a place is a link back to the folder itself, by which
+    `rm -rf /app/self/` would empty it. A link whose text names nothing asks as well: a name out of a link's
+    text that the walk does not find may still be there for the shell. (On Windows one such link is not seen at
+    all, a junction written as a volume path that leads to nothing; the shell can remove only that junction.)
+    Text that comes from the disk is taken only when the app can spell it: a link's text, the working folder's
+    own real path, and on Windows the real path of each name on the way. One that is not valid UTF-8, or holds
+    half of a UTF-16 pair, makes the command ask: taken as text it would name a folder that is not there, and
+    nothing would be found below it. On Windows a link whose text holds a step up (`..`) asks too: Windows takes
+    such a step out of the text, the walk takes it on disk, and the two differ once a link stands before the
+    step. The disk is asked itself, not through the file system of Electron, on which the
+    app runs and which keeps what it first saw of a name that ends in `.asar`.
+
+  A full path below the working folder is then left out of the question whether the command reaches outside, and
+  every rule judges the command as before. Anything else asks as it did. Above all a command with any other
+  program in it, before or after the cleanup: `rm -rf /app/.venv; python3 -m pip install -r requirements.txt`,
+  the command the Terminal-Bench run of 2026-12-20 waited on, still asks, since what a program does with the words
+  it is given is not in the text. An earlier form read such programs, and its independent reading found twenty
+  commands that reached outside the folder through them or through a link. Also asking as before: a variable, a
+  substitution, a pipe, a redirection (`2>/dev/null`), `|| true`, a wildcard, `~`, `..`, an option the reading
+  does not know, `=`, a letter that is not ASCII outside quotes, the working folder itself as a deletion's
+  target, `rimraf`, `rmdir` under sh, `rd /s /q`, `rm -rf` in PowerShell, a name in another case than the
+  working folder's, under sh a relative `cd` not written `./name`, in PowerShell an unquoted relative word of one
+  name that begins like a number, more than 16 places, and the commands of `verify_task`'s checks, which may run
+  in their package's folder.
+
+  What this takes as given, each of it so for the same place named relative, which ran before:
+  - that `cd` is the shell's own and `rm` under sh the system's program (sh finds `rm` on PATH, where the
+    working folder's `.venv/bin` stands first);
+  - what a deletion does below the folder it is given: `rm` removes a link there and leaves what it leads to, and
+    so did Windows PowerShell 5.1.28000 when tried with a junction on 2026-12-20; an older build may go through it;
+  - what the operating system does not show as a link: a mount point in the folder (a procfs mounted there
+    among them), a link on a network share's own machine;
+  - that the working folder itself is one place for the app and for the shell. Whoever sets it through a path
+    that differs for each process (`/proc/self/cwd`) gives the walk another folder than the command stands in;
+  - that the disk stays as it was looked at. The look is taken when the command is judged, and a run may then
+    wait up to a minute, or as long as it is set to, while another chat changes files in the folder.
+
+  What counts as outside is read from the command's text (`OUTSIDE_WORKSPACE`); only for the cleanup above is
+  the disk asked as well. Three of its readings are the
   owner's decisions of 2026-12-20, each of which asks about more:
   - A step up (`..`) counts as a whole segment of a path wherever the segment stands (`STEP_UP`):
     `rm -rf x/../../etc`, `rm -rf ./..` and `rm -rf ".."` ask, where until then a step counted only at the very
@@ -342,6 +396,9 @@ tool lists.
   check reads text and is no containment):
   - what a variable or a substitution holds: `rm -rf $TMPDIR/x`, `rm -rf "${TMPDIR:-/tmp}/x"`,
     `rm -rf $(dirname $PWD)`;
+  - a relative path that goes through a link, in a command with no full path in it (`rm -rf link/x`,
+    `cd link && rm -rf x`): the disk is asked only about a command that names a full path below the working
+    folder;
   - the home folder as a bare `~` before a comma, a closing brace or a quote (`dist,~,build`, `{dist,~}`,
     `"~"`), and another user's home (`~bob/x`);
   - two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`), or followed by `$` or `*` (`..$X/y`,
@@ -536,9 +593,14 @@ lists them with the files each stays bound to, ticked. **Create task** allows no
 N commands** allows those left ticked, and only then are they written to the new task's list (`offeredCommands` and
 `allowOfferedCommands` in `lib/tools/toolApprovals.ts`). What a bot may ask for is what the other card may offer:
 a command that asks in every run, or one whose files cannot be kept, is refused before the user is asked, with the
-reason for the model. The fingerprints are taken when the card is raised; a file that changes while it waits refuses
-the answer and nothing is scheduled. When the chat had read outside content before the bot asked, the card says so
-and what it was. The tool's result tells the model which commands were allowed and which will wait.
+reason for the model. A cleanup that names the working folder's own places by full path (section 4) counts on both
+cards as it does in a run: it is no command that asks when the disk agrees (owner's decision, 2026-12-21: asked
+"Smí karta plánu nabízet úklid úplnou cestou mezi příkazy povolené úloze?", the owner answered "Ano, i na kartě").
+Before the rule on full paths it was refused on both. The disk is looked at when the card is made, and the run
+judges the command again before it starts it. The fingerprints are taken when the card is raised; a file that
+changes while it waits refuses the answer and nothing is scheduled. When the chat had read outside content before
+the bot asked, the card says so and what it was. The tool's result tells the model which commands were allowed and
+which will wait.
 
 A consultation or a specialist is refused instead of asked and told to hand the address back to its parent. A coding
 worker's request is shown in the coordinator's chat. Rejecting stops the run, as for any other action.

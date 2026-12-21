@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
+import nodeFs, { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
@@ -87,6 +87,113 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
   }
   return target;
 }
+
+/**
+ * The command review's look at the disk (lib/security/commandSafety.ts, READ; asked by lib/tools/toolApprovals.ts):
+ * whether a place a command names lies below the working folder there too. The place is walked name by name from the
+ * folder's real path, and the walk may never leave the folder:
+ * - a name that is no link is an entry of the folder the walk stands in, which is then entered;
+ * - a link must lead, by its own text, to the working folder or below it, and its text is walked in turn: a step up
+ *   in it is a step to the parent of the folder the walk stands in, never above the working folder. On Windows a
+ *   text that holds a step up is refused instead: Windows takes such steps out of the text (`jin\..` is nothing
+ *   to it, whatever `jin` leads to), which is another place than the walk's as soon as `jin` is a link;
+ * - a name that is not there ends the walk. For a name the command wrote that is a yes: nothing of the rest is
+ *   there either, and it would be below. For a name out of a link's text it is a no: the walk reads the disk
+ *   through Node and the shell through the operating system, and where the two differ about a name the system may
+ *   find what Node does not. A link that leads to nothing therefore asks. (One such link the walk does not see at
+ *   all: on Windows a junction written as a volume path that leads to nothing is "not there" to lstat. The shell
+ *   can remove only that junction, which sits in the folder.);
+ * - text that comes from the disk is taken only when Node can spell it: the working folder's real path, a link's
+ *   text, and on Windows a name's real path. Each is read as bytes; one that is not valid UTF-8, or that Node
+ *   could only write with a replacement character (a name with half of a UTF-16 pair), is refused. Taken as
+ *   text it would name a folder that is not there, below which every name the command wrote is "not found";
+ * - the walk must end below the working folder, not on it.
+ * So a place counts only when its own name sits below the folder (a deletion with no separator after the name
+ * removes that entry, which for a link is not where the link leads), what it leads to lies below the folder (a
+ * deletion with a separator after the name, and a `cd`, go there; a link back to the folder itself would empty it),
+ * and no name on the way leads out, wherever the way ends.
+ *
+ * Why the walk and not the operating system's real path of the place. A real path says where a way ends for the
+ * process that asks. A link out and a second one back in (`out -> elsewhere`, `elsewhere/back -> sub`) end in the
+ * folder while `out/back` is an entry of another; and Linux leads a link to /proc/self/cwd to the app's folder for
+ * the app and to the command's folder for rm. A link's own text is the same for every process.
+ *
+ * What the names are compared with. On Windows a name that lstat calls a folder may be a junction to a volume path
+ * (lib/platform/removeTree.ts), so each name's real path must be an entry of the folder the walk stands in. Paths
+ * are compared to the letter: path.relative folds case on Windows by JavaScript's table, in which the Kelvin sign
+ * is a `k`, and to Windows a folder named with it is another folder. A link whose text spells the working folder
+ * otherwise than its real path does therefore asks.
+ *
+ * The disk is asked itself, not through Electron's own fs, on which the app's server runs. That fs takes a name
+ * that ends in .asar for an archive and keeps what it first saw of such a name: a file the app has looked at and a
+ * link then replaced stayed "not there" to it (shown by Main on Electron 44.4.1, 2026-12-21). lib/platform/
+ * removeTree.ts reaches the disk the same way.
+ *
+ * Undefined, and so nothing is read that way, for a working folder that is not written as the platform's own shell
+ * takes it: the review picks sh's reading or PowerShell's by the shape of that path. False for every place of a
+ * working folder that is a whole disk in fact (a link to its root), and for a path that is not that folder as it was
+ * given, a separator and names. The disk is asked as it is when the command is judged, which is before it runs. A
+ * working folder that is not there is not made for the question.
+ *
+ * What a look costs. It runs on the server's own thread, as the approval does. A place is at most LOOK_STEPS names,
+ * each one lstat and on Windows one real path; the review puts at most 16 places of one command (READ_PLACES,
+ * lib/security/commandSafety.ts). That is some 2,000 calls for the largest command it reads, which only links
+ * that lead to each other reach; a cleanup of a few folders costs a few.
+ */
+const LOOK_STEPS = 64;
+const diskFs: typeof nodeFs = process.versions.electron ? process.getBuiltinModule("original-fs") as typeof nodeFs : nodeFs;
+export const liesBelow = (workspace: string): ((path: string) => boolean) | undefined => {
+  const windows = process.platform === "win32";
+  if (windows ? !/^[a-z]:[\\/]/i.test(workspace) : !workspace.startsWith("/")) return undefined;
+  // A drive's letter counts in either case, the one thing Windows itself does not tell apart in a path's text.
+  const spelled = (path: string) => windows && /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
+  // The names of a path's text. Under sh a backslash is a character of a name.
+  const written = workspace.replace(/[\\/]+$/, ""), named = (text: string) => text.split(windows ? /[\\/]/ : "/").filter(Boolean);
+  // What Node makes of a path's bytes, when those bytes are that text again and hold no replacement character; else nothing.
+  const text = (bytes: Buffer) => {
+    const made = bytes.toString("utf8");
+    return Buffer.from(made, "utf8").equals(bytes) && !made.includes("\uFFFD") ? made : "";
+  };
+  let root = "";
+  return path => {
+    try {
+      if (!root) root = spelled(text(diskFs.realpathSync.native(workspace, { encoding: "buffer" })));
+      const below = path.slice(written.length);
+      if (!root || dirname(root) === root || !path.startsWith(written) || (below && !(windows ? /^[\\/]/ : /^\//).test(below))) return false;
+      const names = named(below);
+      // linked: how many names at the front of the list came out of a link's text.
+      let folder = root, linked = 0;
+      for (let steps = 0; names.length; steps++) {
+        if (steps >= LOOK_STEPS) return false;
+        const name = names.shift()!, ofLink = linked > 0;
+        if (ofLink) linked--;
+        if (name === ".") continue;
+        if (name === "..") {
+          if (folder === root) return false;
+          folder = dirname(folder);
+          continue;
+        }
+        const entry = join(folder, name), info = diskFs.lstatSync(entry, { throwIfNoEntry: false });
+        if (!info) return !ofLink;
+        if (info.isSymbolicLink()) {
+          const leads = spelled(text(diskFs.readlinkSync(entry, { encoding: "buffer" })));
+          if (!leads || (isAbsolute(leads) && leads !== root && !leads.startsWith(root + sep))) return false;
+          const rest = named(isAbsolute(leads) ? leads.slice(root.length) : leads);
+          // On Windows a step up in the text is taken out of the text, and a colon in a name is no part of a name.
+          if (windows && rest.some(part => part === ".." || part.includes(":"))) return false;
+          if (isAbsolute(leads)) folder = root;
+          names.unshift(...rest);
+          linked += rest.length;
+          continue;
+        }
+        const real = windows ? text(diskFs.realpathSync.native(entry, { encoding: "buffer" })) : entry;
+        if (!real || dirname(real) !== folder) return false;
+        folder = real;
+      }
+      return folder !== root;
+    } catch { return false; }
+  };
+};
 
 export const displayPath = (absolute: string, root = workspaceRoot()) => relative(root, absolute) || ".";
 

@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun, setSetting } from "../lib/storage/db.ts";
@@ -215,6 +215,32 @@ test("what no list lifts: Ask mode, a chat with Google content, and a command th
   assert.equal(forceCard.risk.kind, "history-destroying-git", "and lib/security/commandSafety.ts still asks about it");
   assert.equal(forceCard.taskAllow, undefined); assert.equal(canAllowForTask(forceCard), false);
   decideApproval(forceCard.id, run.entry.run.id, false); await thirdRejection;
+});
+
+// A cleanup named by full paths inside the workspace no longer asks by itself in a run (lib/security/commandSafety.ts,
+// READ), so after outside content its card is raised by the content alone, and that card may offer the command for
+// the task's list like any other. Owner's decision of 2026-12-21 under rule 3 of AGENTS.md: asked "Smí karta plánu
+// nabízet úklid úplnou cestou mezi příkazy povolené úloze?", the owner answered "Ano, i na kartě". One whose way
+// leaves the workspace through a link raises its own card, which offers no list.
+test("a cleanup named by full paths may be allowed for a task on the card outside content raises, and not one that leaves through a link", async t => {
+  const state = setup(), run = scheduled(state), root = state.temp.path;
+  if (!/^(?:[a-z]:)?(?:[\\/][\p{L}\p{N}\p{M}_.+@ -]+)+$/iu.test(root) || /\.\.|[\\/] | [\\/]| $|\.[\\/]|\.$/.test(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  const remove = path => WINDOWS ? `Remove-Item -Recurse -Force "${path}"` : `rm -rf "${path}"`;
+  mkdirSync(join(root, "build"));
+  const action = run.run("run_command", { command: remove(join(root, "build")) }), rejection = assert.rejects(action, /Stopped|rejected/), card = await pending(run.conv.id);
+  assert.equal(card.risk.kind, "untrusted-content", "the deletion itself raises no card");
+  assert.deepEqual({ taskId: card.taskAllow?.taskId, taskName: card.taskAllow?.taskName }, { taskId: state.task.id, taskName: "Nightly digest" });
+  decideApproval(card.id, run.entry.run.id, false); await rejection;
+
+  const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
+  mkdirSync(join(elsewhere.path, "kept"));
+  symlinkSync(elsewhere.path, join(root, "link"), "junction");
+  cleanups.push(() => { try { unlinkSync(join(root, "link")); } catch { rmdirSync(join(root, "link")); } });
+  const again = scheduled(state), through = again.run("run_command", { command: remove(join(root, "link", "kept")) });
+  const second = assert.rejects(through, /Stopped|rejected/), own = await pending(again.conv.id);
+  assert.equal(own.risk.kind, "deletion-outside-workspace");
+  assert.equal(own.taskAllow, undefined);
+  decideApproval(own.id, again.entry.run.id, false); await second;
 });
 
 test("a command that asks in every run is never offered for a list, even where the card is raised by outside content", async () => {

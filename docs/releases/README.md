@@ -169,6 +169,30 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   PowerShell refused it ("The token '&&' is not a valid statement separator"): nothing ran. Such a chain is
   rewritten like any other now. The fault was older than 3.3.0 and failed on the safe side, since the command did
   not run at all. Tried with tests, one of them in Windows PowerShell 5.1; not in the running app.
+- **In Auto mode, a cleanup of the working folder named by its full path no longer asks.** In the working folder
+  `/app`, `rm -rf .venv` ran and `rm -rf /app/.venv` raised the card for a deletion outside the working folder:
+  every full path counted as outside, the folder's own places included. A Terminal-Bench run of 2026-12-20, with
+  nobody to answer, waited on such a card until it was killed. A command that is nothing but changes of folder and
+  deletions, written in plain words (`rm -rf /app/build /app/dist`, `cd /app && rm -rf .venv`,
+  `Remove-Item -Recurse -Force C:\work\proj\build`), now runs when every place it names lies below the working
+  folder on disk too: a way that leaves the folder through a link, wherever it then ends, or a link back to the
+  folder itself makes it ask. The owner's decisions of 2026-12-20 and 2026-12-21,
+  the one exception to the rule that this review is only tightened; `docs/AUTONOMY.md` has the rule and what it
+  takes as given. What still asks: a command with any other program in it, so the benchmark's own
+  `rm -rf /app/.venv; python3 -m pip install ...` asks as before and a run nobody watches still waits on it; a
+  variable, a pipe, a redirection, a wildcard, `..`; `rimraf`; the commands of `verify_task`'s checks. Such a
+  cleanup may now also be offered among a schedule card's allowed commands and for a task's list on a card raised
+  after outside content (the owner's decision of 2026-12-21), where it was refused as a command that asks in every
+  run; the run judges it again before it starts it. Three earlier forms of this change were read independently,
+  found to let commands reach outside the folder, and are not merged. This one was read independently in several
+  rounds. They found no command that the reading of the text lets out, and holes in the look at the disk, each
+  closed since: a link out and a second one back in, a folder beside the working folder whose name differs only
+  as Windows tells letters apart, a link to `/proc/self/cwd`, a name ending in `.asar` under Electron, and a
+  name the app cannot spell (not valid UTF-8, or half of a UTF-16 pair). Tried: generated commands against the rules before it; real junctions on Windows
+  under Node and under the Node inside Electron; real symbolic links on Linux (Ubuntu in WSL, dash, GNU rm),
+  where the commands were also run for real by a second session; bash in POSIX mode and Windows PowerShell 5.1
+  with the deletion replaced by a note. Not tried: macOS, a symbolic link on Windows (the rule for a step up in
+  its text rests on reading alone), and the running app.
 
 ## Published releases
 
