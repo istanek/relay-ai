@@ -175,8 +175,9 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   scheduled one after 15 minutes, now goes on, told what was matched. It lets nothing more run, and without the
   variable nothing changes. Use it with Auto mode: in Ask mode it refuses every action that asks. The variable
   belongs to the app's server process and only the value `1` counts. The repository's own headless benchmark
-  sets it for its worker. Tried with tests on Windows and on Linux; not in Terminal-Bench, whose adapter has to
-  set the variable, and not in the running app.
+  sets it for the workers of its tasks, team and recorded suites; the reliability suite's worker answers the
+  cards its cases raise and runs without it. Tried with tests on Windows and on Linux; not in Terminal-Bench,
+  whose adapter has to set the variable, and not in the running app.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
   `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
   `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and

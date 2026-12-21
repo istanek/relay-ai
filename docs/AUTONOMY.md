@@ -457,8 +457,9 @@ not ask, and typing a password or payment detail on an external site is refused 
   The variable belongs to the process that runs the agent loop, the app's server: under `npm run app:dev` that is
   not the shell Electron was started from. Only the value `1` counts, a blank around it aside; any other value
   leaves the switch off, which the log says once (`approval.nobody_answers_unheeded`). The repository's own
-  headless benchmark sets it for its worker (`scripts/agent-benchmark-core.mjs`), and the test suite does not
-  hand it on from the shell.
+  headless benchmark sets it for the workers of the suites in which nobody answers, tasks, team and recorded
+  (`scripts/agent-benchmark-core.mjs`); the worker of the reliability suite answers the cards its cases raise
+  and is started without it. The test suite does not hand it on from the shell.
 
   It lets nothing more run, and it changes what happens next. Without it an unanswered card ends the run: after
   24 hours, in a scheduled run after 15 minutes. With it the run goes on at once, and the model has been told

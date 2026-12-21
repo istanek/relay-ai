@@ -306,6 +306,12 @@ language check is a narrow fixture assertion, not general semantic evaluation.
 Stop covers an actual read-only delegated worker; coding-worker cancellation has
 its own tests.
 
+The reliability worker answers the approval cards its cases raise. In the tasks,
+team and recorded suites nobody answers, so their workers are started with
+`AGENT_NOBODY_ANSWERS=1` and what would raise a card is refused at once
+([AUTONOMY.md](AUTONOMY.md), section 4); the reliability worker is started
+without it.
+
 Defaults: 45 seconds and 24 rounds per turn, 80 shared requests per task.
 `--seconds` and `--rounds` may lower/raise their respective bounded limits;
 `--repeat`, `--only` and `--out` work as for task benchmarks. These are short
