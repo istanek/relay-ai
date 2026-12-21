@@ -4,7 +4,7 @@ import { AsyncResource } from "node:async_hooks";
 import { db, delegatedParentRun, getAgentState, getRun } from "../storage/db";
 import { ALLOWED_TASK_COMMANDS, allowTaskCommand, allowedTaskCommands, holdTaskCommands, scheduledTaskOf, taskCommandHold } from "../storage/db";
 import { harnessSettings, saveHarnessSettings } from "../storage/harnessSettings";
-import { canAllowForTask, canStopAskingForApproval } from "./toolApprovalPolicy";
+import { canAllowForTask, canStopAskingForApproval, nobodyAnswers } from "./toolApprovalPolicy";
 import { toolSpec } from "./toolRegistry";
 import { pauseRunForApproval, stopRun } from "../agent/runs";
 import type { ToolContext } from "./tools";
@@ -375,8 +375,29 @@ export async function approveBrowserAction(preview: BrowserApprovalPreview, cont
     browser: structuredClone(preview), created: Date.now() }, context)).approved;
 }
 
-/** Consent questions: the run pauses, the user answers once, and either answer is returned to the caller. */
+/**
+ * nobodyAnswers for the two places below that would wait for an answer. When the variable holds something else than
+ * 1 the switch is off and a card will wait; that is said once in the log, for whoever set it and wonders.
+ */
+let unheededSaid = false;
+function nobodyWillAnswer(): boolean {
+  const value = process.env.AGENT_NOBODY_ANSWERS?.trim();
+  if (value && value !== "1" && !unheededSaid) {
+    unheededSaid = true;
+    log("warn", "approval.nobody_answers_unheeded", { value: value.slice(0, 16), heeded: "1" });
+  }
+  return nobodyAnswers();
+}
+
+/**
+ * Consent questions: the run pauses, the user answers once, and either answer is returned to the caller. Where nobody
+ * will answer (nobodyAnswers), the answer is no at once and no card is raised; the caller tells the model why.
+ */
 async function askConsent(request: ToolApprovalRequest, context: ToolContext): Promise<{ approved: boolean; commands: readonly string[] }> {
+  if (nobodyWillAnswer()) {
+    log("info", "approval.refused", { runId: request.runId, tool: request.tool, mode: "consent", risk: null, reason: "nobody-answers" });
+    return { approved: false, commands: [] };
+  }
   const { signal, resume } = pauseRunForApproval(request.runId);
   log("info", "approval.requested", { runId: request.runId, tool: request.tool, mode: "consent", risk: null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
@@ -425,6 +446,12 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   if (!asked && !untrusted) return;
   // A read-only research worker's approvals reach no card in the parent chat: refuse rather than wait unseen.
   if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);
+  // Nobody will answer in this process (nobodyAnswers): refuse now rather than wait for an answer that cannot come.
+  // An error and not a rejection: a rejected card stops the run, and here the model is to go on another way.
+  if (nobodyWillAnswer()) {
+    log("info", "approval.refused", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null, reason: "nobody-answers" });
+    throw new Error(`${risk ? `${risk.reason} (matched: ${risk.match})` : "This action needs the user's approval."} ${NOBODY_APPROVES}`);
+  }
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
   const taskAllow = untrusted && risk === untrusted && !ask && !computerAccess ? taskAllowance(tool, args, context, workspace, commands, disk) : null;
@@ -454,6 +481,10 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
     assertComputerToolAccess(tool, context);
   } finally { clearTimeout(unanswered); pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
 }
+
+/** What the model is told when an action is refused because nobody can approve it (nobodyAnswers). */
+const NOBODY_APPROVES = "Nobody is there to approve it in this run, so it was refused and nothing was executed. "
+  + "Reach the goal in a way that needs no approval, or leave this step out and say so in your answer.";
 
 /**
  * What a card carries when its command can be allowed for the scheduled task (lib/tools/toolApprovalPolicy.ts): the

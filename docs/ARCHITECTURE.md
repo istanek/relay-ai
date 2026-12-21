@@ -180,7 +180,9 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   paused; the destructive-command checks still apply to it. [AUTONOMY.md](AUTONOMY.md) has the full rule.
 - **Approvals.** `approveCodingAction` (`lib/tools/toolApprovals.ts`) asks in Ask mode for the tools whose entry says
   `asksFirst` (file writes, commands, MCP calls, installs, bot changes); Auto mode runs them but still asks for
-  anything beyond the task (`lib/security/commandSafety.ts`, `lib/tools/toolApprovalPolicy.ts`).
+  anything beyond the task (`lib/security/commandSafety.ts`, `lib/tools/toolApprovalPolicy.ts`). Where the
+  server was started with `AGENT_NOBODY_ANSWERS=1`, what would ask is refused at once and the run goes on
+  (`nobodyAnswers`).
 
 Known debt: some evidence rules still name the tools whose results they read (see section 13).
 

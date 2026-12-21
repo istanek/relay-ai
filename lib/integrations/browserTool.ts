@@ -20,6 +20,7 @@ import { log } from "../platform/log";
 import { modelContext } from "../models/modelContext";
 import { contextLimit, readConfig, resolveEndpoint } from "../models/provider";
 import { approveBrowserAction, decideApproval, pendingApprovals } from "../tools/toolApprovals";
+import { nobodyAnswers } from "../tools/toolApprovalPolicy";
 import type { ToolContext, ToolOutcome } from "../tools/tools";
 import { ensureWorkspace } from "../tools/workspace";
 import { assertOperationMayCommit } from "../tools/operationEffects";
@@ -830,7 +831,8 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
               reason: requestReason({ request: held, element: action.element, pageScope, count: items.length }), bot };
             doing(state, "waiting", `Waiting for your approval: ${label}`);
             const approved = await approveBrowserAction(preview, context, context.workspace ?? root);
-            doing(state, "acting", approved ? `Sending ${label}` : `Not sending ${label}: declined`);
+            const unsent = nobodyAnswers() ? "nobody is there to approve it" : "declined";
+            doing(state, "acting", approved ? `Sending ${label}` : `Not sending ${label}: ${unsent}`);
             if (!approved) state.declined.add(declineKey);
             Object.assign(outcome, { result: approved ? "sent" : "declined", asked: true });
           }
@@ -869,8 +871,9 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
 }
 
 const NOT_SENT: Record<Exclude<RequestOutcome["result"], "sent">, (outcome: RequestOutcome) => string> = {
-  declined: () => "declined by the user",
-  "not asked": () => "declined earlier in this run; cancelled without asking",
+  // Where nobody will answer (lib/tools/toolApprovalPolicy.ts) no user declined anything: the request was not approved.
+  declined: () => nobodyAnswers() ? "nobody is there to approve it" : "declined by the user",
+  "not asked": () => `${nobodyAnswers() ? "not approved" : "declined"} earlier in this run; cancelled without asking`,
   refused: outcome => `refused: ${outcome.reason}`,
   gone: outcome => `not sent: ${outcome.reason}`,
   cancelled: outcome => `cancelled: ${outcome.reason}`,
@@ -901,8 +904,18 @@ function requestReport({ requests, refused, sentMore = 0 }: { requests: RequestO
     error: `Refused ${password.method} ${password.url} after ${phrase}: it carries a password to an external site, so it was cancelled. Login and payment on external sites are out of scope; this browser has no accounts.` };
   if (declined) {
     const many = declined.ids.length > 1, label = many ? `${declined.label} (${declined.ids.length} requests)` : declined.label, it = many ? "them" : "it";
+    if (nobodyAnswers()) {
+      return { parts: [], fields, outcome: "declined", head: `Not approved, nobody is there: ${label} after ${phrase}`,
+        error: `Nobody is there to approve ${label} after ${phrase} in this run; the page did not send ${it}. `
+          + `Do not retry ${it}; continue without ${it} and say so in your answer.` };
+    }
     return { parts: [], fields, outcome: "declined", head: `Declined by the user: ${label} after ${phrase}`,
       error: `The user declined ${label} after ${phrase}; the page did not send ${it}. Do not retry ${it}; continue without ${it} or ask the user.` };
+  }
+  if (again && nobodyAnswers()) {
+    return { parts: [], fields, outcome: "declined", head: `Not asked again: ${again.label} was not approved earlier in this run`,
+      error: `${again.label} was not approved earlier in this run, and nobody is there to approve it; it was cancelled again. `
+        + "Do not retry it; continue without it and say so in your answer." };
   }
   if (again) return { parts: [], fields, outcome: "declined", head: `Not asked again: the user declined ${again.label} earlier in this run`,
     error: `The user already declined ${again.label} in this run; it was cancelled again without asking. Do not retry it; continue without it or ask the user.` };

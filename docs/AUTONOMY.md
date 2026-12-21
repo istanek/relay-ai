@@ -443,6 +443,29 @@ not ask, and typing a password or payment detail on an external site is refused 
   also switches to Auto. **Reject and stop** ends the
   run, and the coordinator's run when a coding worker asked. **Stop task** on the card is the chat's Stop.
 - Declining a handoff, a schedule or a browser request is an answer the bot continues from, not a stop.
+- **Where nobody will answer at all**, the app can be told so. Started with `AGENT_NOBODY_ANSWERS=1` in its
+  environment (a benchmark, a container, a job that runs the agent loop headless; `nobodyAnswers` in
+  `lib/tools/toolApprovalPolicy.ts`), it refuses at once what would raise a card: nothing is executed, no card is
+  raised and the run is not stopped. The tool's error tells the model the rule's reason, what the rule matched, and
+  to reach the goal in a way that needs no approval or to leave the step out and say so. A schedule and a handoff
+  are answered that nobody is there to confirm them; a browser request is not sent, and the tool says that nobody
+  was there to approve it. This holds for every run of that process, a scheduled one too, and in Ask mode it
+  refuses every action that asks, so it belongs with Auto mode. The owner's decision of 2026-12-21, after a
+  Terminal-Bench run without anyone to answer waited about an hour on a card until the benchmark ended it (asked
+  "Mám postavit okamžité odmítnutí schválení tam, kde nemá kdo odpovědět?", the owner answered "Ano, postavit").
+
+  The variable belongs to the process that runs the agent loop, the app's server: under `npm run app:dev` that is
+  not the shell Electron was started from. Only the value `1` counts, a blank around it aside; any other value
+  leaves the switch off, which the log says once (`approval.nobody_answers_unheeded`). The repository's own
+  headless benchmark sets it for its worker (`scripts/agent-benchmark-core.mjs`), and the test suite does not
+  hand it on from the shell.
+
+  It lets nothing more run, and it changes what happens next. Without it an unanswered card ends the run: after
+  24 hours, in a scheduled run after 15 minutes. With it the run goes on at once, and the model has been told
+  what was matched and to find another way. What the rules of this section do not catch written another way
+  then runs, as it would have run written so the first time. That holds after outside content too (section 5),
+  where the card stood between what a page asked for and the command: a run that had stopped there now goes on.
+  Without the variable every card waits as described below.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
   nothing runs and the run stops (`approvalBinding`, `decideApproval`). An approval is used once.
@@ -961,6 +984,7 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 | Changes the app makes by itself | `lib/review/selfAdjust.ts`, `lib/storage/selfAdjustments.ts` ([SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)) |
 
 `tests/autonomy.test.mjs` covers schedules and delegation, `tests/specialist-delegation.test.mjs` the specialist role,
-`tests/task-routing.test.mjs` routing, and `tests/approvals.test.mjs`, `tests/approvals-auto-mode.test.mjs` and
+`tests/task-routing.test.mjs` routing, and `tests/approvals.test.mjs`, `tests/approvals-auto-mode.test.mjs`,
+`tests/approvals-nobody-answers.test.mjs` and
 `tests/untrusted-approvals.test.mjs` the approval rules. Validation records and notes of earlier versions are in
 [reports/AUTONOMY-VALIDATION-2026-10-28.md](reports/AUTONOMY-VALIDATION-2026-10-28.md).
