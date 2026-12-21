@@ -510,7 +510,7 @@ export function keyStoreReach(text: string, { command = true, workspace = "" }: 
  * folder is under the server's folder, which defaults to the task's workspace.
  */
 export function mcpServerReach(command: string, args: readonly string[], cwd = "", workspace = ""): CommandRisk | null {
-  const risk = destructiveCommand([...(cwd ? [`cd "${cwd}";`] : []), command, ...args].join(" "), workspace);
+  const risk = commandRisk([...(cwd ? [`cd "${cwd}";`] : []), command, ...args].join(" "), workspace);
   if (risk) return risk;
   const base = cwd ? folderOf(cwd, workspace).path : workspace;
   for (const arg of args) {
@@ -525,17 +525,24 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 
 /** The first rule a command trips, or null when Auto mode may run it. */
 export function destructiveCommand(command: string, workspace = ""): CommandRisk | null {
+  return commandRisk(command, workspace);
+}
+
+/** The same for the callers in this module, which hand it a command line they put together. */
+function commandRisk(command: string, workspace: string): CommandRisk | null {
   const host = hostPersistenceRisk(command);
   if (host) return host;
   const joined = unescape(command);
-  const outside = OUTSIDE_WORKSPACE.test(joined.replace(REDIRECTION, " "));
+  // Whether the command reaches outside the working folder is asked once, when a rule first needs it.
+  let outside: boolean | undefined;
+  const reachesOutside = () => outside ??= OUTSIDE_WORKSPACE.test(joined.replace(REDIRECTION, " "));
   for (const statement of joined.split(STATEMENT)) {
     const text = statement.trim();
     if (!text) continue;
     for (const rule of RULES) {
       const match = rule.pattern.exec(text);
       if (!match) continue;
-      if (rule.outsideOnly && !outside) continue;
+      if (rule.outsideOnly && !reachesOutside()) continue;
       // Show the verb, not the pipe or call operator that put it in command position.
       return { kind: rule.kind, match: match[0].replace(/^[|(&]\s*/, "").trim().slice(0, 120), reason: rule.reason };
     }
