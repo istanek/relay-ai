@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
 import { getSetting, recentRunWorkspaces, setSetting } from "../storage/db";
@@ -89,45 +89,76 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
 }
 
 /**
- * The command review's look at the disk (lib/security/commandSafety.ts, READ; asked by lib/tools/toolApprovals.ts): whether a place a command names lies
- * below the working folder there too. Two things are asked of a place that is there, and both must be the folder's
- * real path with further names after it:
- * - where its own name sits: its parent's real path and that name. A deletion with no separator after the name
- *   removes this entry, which for a link is not where the link leads (`out -> elsewhere`, `elsewhere/back -> sub`:
- *   `out/back` leads into the folder and is an entry of another);
- * - what it leads to: its own real path. A deletion with a separator after the name, and a `cd`, go there. A link
- *   back to the folder itself fails this: `rm -rf self/` would empty the folder.
- * For a place that is not there, the real path of the deepest name that is, with the rest after it. A name that is
- * there but cannot be followed, such as a link whose target is missing, is no place below the folder.
+ * The command review's look at the disk (lib/security/commandSafety.ts, READ; asked by lib/tools/toolApprovals.ts):
+ * whether a place a command names lies below the working folder there too. The place is walked name by name from the
+ * folder's real path, and the walk may never leave the folder:
+ * - a name that is no link is an entry of the folder the walk stands in, which is then entered;
+ * - a link must lead, by its own text, to the working folder or below it, and its text is walked in turn: a step up
+ *   in it is a step to the parent of the folder the walk stands in, never above the working folder;
+ * - a name that is not there ends the walk: nothing of the rest is there either, and it would be below;
+ * - the walk must end below the working folder, not on it.
+ * So a place counts only when its own name sits below the folder (a deletion with no separator after the name
+ * removes that entry, which for a link is not where the link leads), what it leads to lies below the folder (a
+ * deletion with a separator after the name, and a `cd`, go there; a link back to the folder itself would empty it),
+ * and no name on the way leads out, wherever the way ends.
  *
- * Real paths are the operating system's (realpathSync.native): Node's own walk, which resolveInside uses, follows
- * only what lstat reports as a link and does not see a junction to a volume path (lib/platform/removeTree.ts). They
- * are compared to the letter. path.relative folds case on Windows by JavaScript's table, in which the Kelvin sign
- * is a `k`; to Windows a folder named with it is another folder.
+ * Why the walk and not the operating system's real path of the place. A real path says where a way ends for the
+ * process that asks. A link out and a second one back in (`out -> elsewhere`, `elsewhere/back -> sub`) end in the
+ * folder while `out/back` is an entry of another; and Linux leads a link to /proc/self/cwd to the app's folder for
+ * the app and to the command's folder for rm. A link's own text is the same for every process.
+ *
+ * What the names are compared with. On Windows a name that lstat calls a folder may be a junction to a volume path
+ * (lib/platform/removeTree.ts), so each name's real path must be an entry of the folder the walk stands in. Paths
+ * are compared to the letter: path.relative folds case on Windows by JavaScript's table, in which the Kelvin sign
+ * is a `k`, and to Windows a folder named with it is another folder. A link whose text spells the working folder
+ * otherwise than its real path does therefore asks.
  *
  * Undefined, and so nothing is read that way, for a working folder that is not written as the platform's own shell
- * takes it: the review picks sh's reading or PowerShell's by the shape of that path. The disk is asked as it is when
- * the command is judged: before it runs, and for a command a schedule card offers when the card is made; the run
- * judges it again. A working folder that is not there is not made for the question.
+ * takes it: the review picks sh's reading or PowerShell's by the shape of that path. False for every place of a
+ * working folder that is a whole disk in fact (a link to its root). The disk is asked as it is when the command is
+ * judged, which is before it runs. A working folder that is not there is not made for the question.
  */
+const LOOK_STEPS = 128;
 export const liesBelow = (workspace: string): ((path: string) => boolean) | undefined => {
-  if (process.platform === "win32" ? !/^[a-z]:[\\/]/i.test(workspace) : !workspace.startsWith("/")) return undefined;
+  const windows = process.platform === "win32";
+  if (windows ? !/^[a-z]:[\\/]/i.test(workspace) : !workspace.startsWith("/")) return undefined;
+  // A drive's letter counts in either case, the one thing Windows itself does not tell apart in a path's text.
+  const spelled = (path: string) => windows && /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
+  // The names of a path's text. Under sh a backslash is a character of a name.
+  const written = workspace.replace(/[\\/]+$/, ""), named = (text: string) => text.split(windows ? /[\\/]/ : "/").filter(Boolean);
   let root = "";
-  const below = (real: string) => real.length > root.length && real.startsWith(root);
   return path => {
     try {
-      // The folder's real path, ending with a separator: what a real path below it begins with.
-      if (!root) root = realpathSync.native(workspace).replace(/[\\/]*$/, sep);
-      let there = path;
-      const missing: string[] = [];
-      while (!lstatSync(there, { throwIfNoEntry: false })) {
-        const parent = dirname(there);
-        if (parent === there) return false;
-        missing.unshift(basename(there));
-        there = parent;
+      if (!root) root = spelled(realpathSync.native(workspace));
+      if (dirname(root) === root || !path.startsWith(written)) return false;
+      const names = named(path.slice(written.length));
+      let folder = root;
+      for (let steps = 0; names.length; steps++) {
+        if (steps >= LOOK_STEPS) return false;
+        const name = names.shift()!;
+        if (name === ".") continue;
+        if (name === "..") {
+          if (folder === root) return false;
+          folder = dirname(folder);
+          continue;
+        }
+        const entry = join(folder, name), info = lstatSync(entry, { throwIfNoEntry: false });
+        if (!info) return true;
+        if (info.isSymbolicLink()) {
+          const text = spelled(readlinkSync(entry));
+          if (isAbsolute(text)) {
+            if (text !== root && !text.startsWith(root + sep)) return false;
+            folder = root;
+            names.unshift(...named(text.slice(root.length)));
+          }
+          else names.unshift(...named(text));
+          continue;
+        }
+        const real = windows ? realpathSync.native(entry) : entry;
+        if (dirname(real) !== folder) return false;
+        folder = real;
       }
-      if (missing.length) return below(join(realpathSync.native(there), ...missing));
-      return below(join(realpathSync.native(dirname(there)), basename(there))) && below(realpathSync.native(there));
+      return folder !== root;
     } catch { return false; }
   };
 };

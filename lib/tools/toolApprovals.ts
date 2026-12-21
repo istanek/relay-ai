@@ -146,6 +146,13 @@ function allowForTask(request: ToolApprovalRequest) {
  * The look at the disk the command review gets for one command of an action: only for a command that starts in the
  * working folder, which is run_command's own and a write's verify_command. A check of verify_task may run in its
  * package's folder, which is not told here, so its commands are judged as they are written.
+ *
+ * What a task may be allowed in advance gets the same look: the list a card raised by outside content offers
+ * (taskAllowance), by this function, and a schedule card's offer (offeredCommands), whose commands a later run starts
+ * in the working folder. Owner's decision of 2026-12-21 under rule 3 of AGENTS.md: asked "Smí karta plánu nabízet
+ * úklid úplnou cestou mezi příkazy povolené úloze?", the owner answered "Ano, i na kartě". Before the rule on full
+ * paths such a cleanup was refused there as a command that asks in every run. The disk is looked at when the card
+ * is made, and the run judges the command again before it starts it.
  */
 const diskFor = (tool: string, args: Record<string, unknown>, workspace: string, checks: { target: string; script?: string }[]) => {
   const elsewhere = new Set(checks.flatMap(check => [check.target, ...(check.script ? [check.script] : [])]));

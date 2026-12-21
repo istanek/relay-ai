@@ -538,9 +538,9 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 // "ok, Ano postav to" (2026-12-20). That form also read other programs after the cleanup, and its reading found 20
 // commands that reached outside through them or through the disk. Asked "Mám nález 1 předělat na přísnou podobu
 // (jen cd a mazání, nic po nich)?", the owner answered "Ano, předělat" (2026-12-21). This is that form: it names
-// what is allowed, and anything else asks as before. Two readers without the author's context read it that day and
-// found no command the reading of the text lets out; each found one place the look at the disk took for below the
-// folder that is not, and both are closed in that look (lib/tools/toolApprovals.ts).
+// what is allowed, and anything else asks as before. Two readers without the author's context and then Main's four
+// read it that day and found no command the reading of the text lets out. They found three places the look at the
+// disk took for below the folder that are not; all are closed in that look (liesBelow, lib/tools/workspace.ts).
 //
 // What is read. The command is statements divided by `;`, `&&` or a line end, each of words divided by spaces or
 // tabs. A word is ASCII letters, digits and `_ . + @ -`, with `/` between the names of a path (`\` too and a
@@ -556,8 +556,8 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 //   working folder itself, by a full path or as the folder the command stands in.
 // Nothing else: no other program before, between or after them, whatever words it is given. rimraf is no part of
 // either shell and is not read; nor is rmdir under sh, which no rmdir takes with a recursive option. Under
-// PowerShell a relative word of one name that begins like a number is not read: a build of the shell may hand on
-// its value in place of its text (5.1.28000 kept the text when tried).
+// PowerShell an unquoted relative word of one name that begins like a number is not read: a build of the shell may
+// hand on its value in place of its text (5.1.28000 kept the text when tried).
 //
 // What reading changes. Each full path below the working folder is replaced by a relative word and the question
 // whether the command reaches outside is asked of that text; every rule then reads the command as it is written.
@@ -566,10 +566,12 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 //
 // The disk. The text cannot tell where a name leads: a link in the working folder may lead out of it, or back to the
 // folder itself (`rm -rf /app/self/` then empties /app). So every place such a command deletes or changes to,
-// except the working folder itself, is put to the caller (`below`: lib/tools/toolApprovals.ts asks whether the
-// place's own name sits below the folder and whether what it leads to lies below it), a relative name in each
-// folder the command may stand in by then: a `cd` may fail, so the folder before it stays possible. A caller that
-// gives no such look gets nothing read: the text alone lets no full path count as inside. The places are put once
+// except the working folder itself, is put to the caller (`below`: liesBelow in lib/tools/workspace.ts walks the
+// place name by name and lets no name on the way lead out of the folder, wherever the way ends), a relative name
+// in each folder the command may stand in by then: a `cd` may fail, so the folder before it stays possible. A
+// caller that gives no such look gets nothing read: the text alone lets no full path count as inside. The approval
+// gives the look where an action's card is decided and, by the owner's decision of 2026-12-21 ("Ano, i na kartě"),
+// where a task's list of commands allowed in advance is made (lib/tools/toolApprovals.ts). The places are put once
 // the whole command is read, when it is judged. That is before it runs, and not always right before: a run may
 // then wait while another chat changes files in the folder (lib/tools/toolOperations.ts), and what that chat does
 // meanwhile is not seen.
@@ -580,7 +582,7 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 // - what a deletion does below the folder it is given: rm removes a link there and leaves what it leads to, and so
 //   did Windows PowerShell 5.1.28000 when tried on 2026-12-20 with a junction; an older build may go through it;
 // - what the operating system does not show as a link: a mount point in the folder, a link on a network share's
-//   own machine, a link that leads elsewhere for each process (/proc/self/cwd).
+//   own machine.
 //
 // Limits, each on the asking side: READ_SPAN characters, READ_PATH in a word, READ_PLACES places put to the disk,
 // READ_FOLDERS folders the command may stand in, READ_DEPTH names in a place counted from the working folder. A
