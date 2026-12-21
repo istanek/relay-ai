@@ -183,6 +183,47 @@ test("Auto mode pauses a recursive deletion whose way leaves the workspace, also
   assert.equal(existsSync(join(elsewhere.path, "back")), true); assert.equal(existsSync(join(root, "sub", "deep")), true);
 });
 
+// Found by Main on 26b28869 (2026-12-21) and shown there for real. The app's server runs on Electron's Node, whose own
+// fs takes a name that ends in .asar for an archive and keeps what it first saw of such a name: a file of that name
+// which a link then replaces stays "not there" to it, and a name that is not there ended the look with yes. The look
+// asks the disk itself (original-fs), as lib/platform/removeTree.ts does. Only a run on Electron's Node tells
+// (npm test -- --electron-node): plain Node always saw the link.
+test("Auto mode pauses a recursive deletion through a link that took the place of a file named like an archive", async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
+  mkdirSync(join(elsewhere.path, "Data"));
+  const named = join(root, "Q.asar"), windows = process.platform === "win32";
+  writeFileSync(named, "no archive");
+  // The app sees the name while it is a file, as a read of it or a listing would.
+  assert.equal(lstatSync(named, { throwIfNoEntry: false })?.isSymbolicLink() ?? false, false);
+  // Another program puts a link in its place, as a command of the run would.
+  if (windows) { execFileSync("cmd.exe", ["/d", "/c", "del", named], { windowsHide: true }); execFileSync("cmd.exe", ["/d", "/c", "mklink", "/J", named, elsewhere.path], { windowsHide: true, stdio: "ignore" }); }
+  else { execFileSync("rm", [named]); execFileSync("ln", ["-s", elsewhere.path, named]); }
+  cleanups.push(() => windows ? execFileSync("cmd.exe", ["/d", "/c", "rmdir", named], { windowsHide: true }) : execFileSync("rm", [named]));
+  const after = windows ? `cd "${named}"; Remove-Item -Recurse -Force Data` : `cd "${named}" && rm -rf Data`;
+  for (const [index, command] of [remove(join(named, "Data")), after, remove(named)].entries()) {
+    assert.equal((await asked("run_command", { command }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", command);
+  }
+  assert.equal(existsSync(join(elsewhere.path, "Data")), true);
+});
+
+// A name the walk does not find ends it. For a name the command wrote that is a yes: nothing is there to delete. For
+// a name out of a link's text it is a no: the walk reads the disk through Node, the shell through the system, and
+// where the two differ about a name (above; or a text that is not valid UTF-8, which Node cannot spell) the system
+// may find what Node does not. A link that leads to nothing therefore asks, also one that leads into the workspace.
+test("Auto mode pauses a recursive deletion through a link whose text names nothing", async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  mkdirSync(join(root, "sub"));
+  link(join(root, "sub", "not-there"), join(root, "dangling"));
+  for (const [index, path] of [join(root, "dangling"), join(root, "dangling", "x")].entries()) {
+    assert.equal((await asked("run_command", { command: remove(path) }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", remove(path));
+  }
+  // The same place by the names the command writes is nothing to delete, and runs.
+  assert.equal(await asked("run_command", { command: remove(join(root, "sub", "not-there", "x")) }, runIn(root), root), null);
+});
+
 // Links that lead to each other never end. The walk gives up after a fixed number of names, and the command asks.
 test("Auto mode pauses a recursive deletion through links that lead to each other", async t => {
   const { root, context } = setup();
@@ -206,11 +247,14 @@ test("Auto mode follows the steps up in a relative link's text on disk", { skip:
   const relative = (text, path) => { symlinkSync(text, path); cleanups.push(() => unlinkSync(path)); };
   relative("../sub", join(root, "a", "side")); relative("..", join(root, "a", "up")); relative("../..", join(root, "a", "above"));
   relative(join(elsewhere.path, "dir"), join(root, "b")); relative("b/../c", join(root, "trick"));
+  // A text that is not valid UTF-8: the system follows its bytes, and Node cannot spell them.
+  relative(Buffer.concat([Buffer.from(`${root}/sub/`), Buffer.from([0xff, 0xfe])]), join(root, "bytes"));
   for (const command of [`rm -rf "${root}/a/side/kept"`, `rm -rf "${root}/a/up/sub/kept"`]) {
     assert.equal(await asked("run_command", { command }, runIn(root), root), null, command);
   }
   // The workspace itself, a place above it, and a text that by its letters stays in the workspace and on disk does not.
-  const asks = [`rm -rf "${root}/a/up/"`, `rm -rf "${root}/a/up"`, `rm -rf "${root}/a/above/x"`, `rm -rf "${root}/trick"`, `rm -rf "${root}/trick/x"`];
+  const asks = [`rm -rf "${root}/a/up/"`, `rm -rf "${root}/a/up"`, `rm -rf "${root}/a/above/x"`, `rm -rf "${root}/trick"`, `rm -rf "${root}/trick/x"`,
+    `rm -rf "${root}/bytes"`, `rm -rf "${root}/bytes/x"`];
   for (const [index, command] of asks.entries()) {
     assert.equal((await asked("run_command", { command }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", command);
   }
