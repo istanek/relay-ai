@@ -337,7 +337,9 @@ tool lists.
     `rm -rf /app/self/` would empty it. A link whose text names nothing asks as well: a name out of a link's
     text that the walk does not find may still be there for the shell. So does a link whose text is not valid
     UTF-8, and every place of a working folder whose own real path is not: the app cannot spell such a name and
-    would find nothing below it. The disk is asked itself, not through the file system of Electron, on which the
+    would find nothing below it. On Windows a link whose text holds a step up (`..`) asks too: Windows takes
+    such a step out of the text, the walk takes it on disk, and the two differ once a link stands before the
+    step. The disk is asked itself, not through the file system of Electron, on which the
     app runs and which keeps what it first saw of a name that ends in `.asar`.
 
   A full path below the working folder is then left out of the question whether the command reaches outside, and
@@ -358,8 +360,10 @@ tool lists.
     stands first);
   - what a deletion does below the folder it is given: `rm` removes a link there and leaves what it leads to, and
     so did Windows PowerShell 5.1.28000 when tried with a junction on 2026-12-20; an older build may go through it;
-  - what the operating system does not show as a link: a mount point in the folder, a link on a network share's
-    own machine;
+  - what the operating system does not show as a link: a mount point in the folder (a procfs mounted there
+    among them), a link on a network share's own machine;
+  - that the working folder itself is one place for the app and for the shell. Whoever sets it through a path
+    that differs for each process (`/proc/self/cwd`) gives the walk another folder than the command stands in;
   - that the disk stays as it was looked at. The look is taken when the command is judged, and a run may then
     wait up to a minute, or as long as it is set to, while another chat changes files in the folder.
 

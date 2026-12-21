@@ -184,11 +184,15 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   cleanup may now also be offered among a schedule card's allowed commands and for a task's list on a card raised
   after outside content (the owner's decision of 2026-12-21), where it was refused as a command that asks in every
   run; the run judges it again before it starts it. Three earlier forms of this change were read independently,
-  found to let commands reach outside the folder, and are not merged; this one was read independently in three
-  rounds, which found nothing in the reading of the text and four holes in the look at the disk, all closed. Tried
-  with tests on real links and junctions, also on the Node inside Electron, on generated commands against the
-  rules before it, and in bash in POSIX mode and Windows PowerShell 5.1 on Windows with the deletion replaced by a
-  note or run as `-WhatIf`; not under `/bin/sh` on Linux or macOS, and not in the running app.
+  found to let commands reach outside the folder, and are not merged. This one was read independently in several
+  rounds. They found no command that the reading of the text lets out, and holes in the look at the disk, each
+  closed since: a link out and a second one back in, a folder beside the working folder whose name differs only
+  as Windows tells letters apart, a link to `/proc/self/cwd`, a name ending in `.asar` under Electron, and a
+  name that is not valid UTF-8. Tried: generated commands against the rules before it; real junctions on Windows
+  under Node and under the Node inside Electron; real symbolic links on Linux (Ubuntu in WSL, dash, GNU rm),
+  where the commands were also run for real by a second session; bash in POSIX mode and Windows PowerShell 5.1
+  with the deletion replaced by a note. Not tried: macOS, a symbolic link on Windows (the rule for a step up in
+  its text rests on reading alone), and the running app.
 
 ## Published releases
 

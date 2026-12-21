@@ -410,6 +410,7 @@ Default deny; these modules may be moved, but changing what they allow needs the
 | `lib/security/httpPerimeter.ts` (via `proxy.ts`) | Only the app's own loopback origin and session reach pages and APIs |
 | `lib/security/commandSafety.ts`, `lib/security/powershellChains.ts` | Which commands run without asking, and which always ask |
 | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts` | Approval requests and their scope |
+| `liesBelow` in `lib/tools/workspace.ts` | The command review's look at the disk: whether a place a cleanup names by its full path lies below the working folder, no name on the way leading out |
 | `lib/security/secretStore.ts`, `lib/security/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
 | `lib/tools/untrustedContent.ts` | After Google content, or outside text in a scheduled run, calls that run a command or reach a new address ask first |
 | `lib/tools/taskCommands.ts` | What is kept with a command the user allowed a scheduled task: the files it names and their fingerprints |
