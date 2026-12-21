@@ -10,6 +10,7 @@ import { getBot } from "../lib/team/bots.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { approveBotHandoff, approveBrowserAction, decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { scheduledTasks, stopScheduler, settleTasks } from "../lib/team/scheduledTasks.ts";
+import { transferRefused } from "../lib/agent/runLoopHandoff.ts";
 
 /**
  * A run nobody can answer. Terminal-Bench, 2026-12-20: Relay's agent loop ran headless in a task container, a command
@@ -57,7 +58,10 @@ async function outcome(action, context) {
   decideApproval(first.card.id, context.runId, false);
   return { ...(await settled), card: first.card };
 }
-const dangerous = { command: "Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force" };
+// What the rules ask about by its text, and what does nothing if a refusal ever let it through: no process and no
+// folder of these names is there.
+const dangerous = { command: "Stop-Process -Name relay-test-no-such-process -Force" };
+const outside = "Remove-Item -Recurse -Force $env:TEMP\\relay-test-no-such-folder";
 const ordinary = { command: WINDOWS ? "Write-Output ok" : "echo ok" };
 
 test("where nobody answers, a command Auto mode would ask about is refused at once and the run goes on", async () => {
@@ -72,7 +76,7 @@ test("where nobody answers, a command Auto mode would ask about is refused at on
   assert.equal(entry.controller.signal.aborted, false, "a refusal is an answer to the model, not a stop");
   assert.equal(getRun(entry.run.id).status, "running");
   // A command another call would run with it is judged before anything is written.
-  const written = await outcome(executeTool("write_file", { path: "note.txt", content: "hello", verify_command: "Remove-Item -Recurse -Force $env:USERPROFILE\\Desktop\\old" }, context), context);
+  const written = await outcome(executeTool("write_file", { path: "note.txt", content: "hello", verify_command: outside }, context), context);
   assert.equal(written.card, undefined);
   assert.match(written.error?.message ?? "", /Recursively deletes a location outside the working folder.*Nobody is there to approve/s);
   assert.equal(existsSync(join(root, "note.txt")), false, "nothing is written");
@@ -100,10 +104,25 @@ test("where nobody answers, a schedule, a transfer and a browser request are not
   assert.equal(scheduledTasks().length, 0); assert.equal(entry.controller.signal.aborted, false);
   const spark = { id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa" };
   assert.equal(await approveBotHandoff({ from: spark, to: { ...spark, id: "researcher", name: "Scout" }, reason: "It knows the sources." }, context, root), false);
+  // What the run loop tells the model when the transfer was not confirmed (lib/agent/runLoopHandoff.ts).
+  assert.match(transferRefused(), /^Nobody is there to confirm a transfer in this run, so none was made\. Continue the task with the current bot\./);
+  assert.doesNotMatch(transferRefused(), /user declined/);
   const preview = { site: "https://forms.example", page: "https://forms.example/contact", action: "click", element: { role: "button", name: "Send" },
     request: { method: "POST", target: "https://forms.example/send", via: "form" }, reason: "The page sends a form.", bot: spark };
   assert.equal(await approveBrowserAction(preview, context, root), false);
   assert.equal(pendingApprovals(conv.id).length, 0);
+});
+
+// `set AGENT_NOBODY_ANSWERS=1 && node ...` in cmd stores the value with the blank before `&&`.
+test("a blank around the value does not turn it off", async () => {
+  for (const nobody of ["1 ", " 1", "1\t"]) {
+    const { conv, context } = setup({ nobody });
+    const refused = await outcome(executeTool("run_command", dangerous, context), context);
+    assert.equal(refused.card, undefined, JSON.stringify(nobody));
+    assert.match(refused.error?.message ?? "", /Nobody is there to approve/);
+    assert.equal(pendingApprovals(conv.id).length, 0);
+    closeDb(); delete globalThis.sparkToolApprovals;
+  }
 });
 
 test("without the variable, or with another value, a card is raised and waits as before", async () => {
@@ -113,6 +132,7 @@ test("without the variable, or with another value, a card is raised and waits as
     assert.equal(asked.card?.risk.kind, "process-termination", `AGENT_NOBODY_ANSWERS=${nobody}`);
     assert.match(asked.error?.message ?? "", /Stopped|rejected/);
     assert.equal(pendingApprovals(conv.id).length, 0);
+    assert.match(transferRefused(), /^The user declined this transfer\./);
     closeDb(); delete globalThis.sparkToolApprovals;
   }
 });

@@ -103,6 +103,25 @@ test("Auto mode: a request the click causes goes without a prompt, once, and the
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), [`POST ${SHOP}/order`, `POST ${SHOP}/api/like`]);
 });
 
+// Where nobody will answer (AGENT_NOBODY_ANSWERS=1, lib/tools/toolApprovalPolicy.ts) the held request is not sent and
+// no card is raised. The tool says that nobody was there to approve it: "the user declined" would be untrue, and
+// "ask the user" no advice in such a run.
+test("Ask mode where nobody answers: a held request is not sent, and the tool says nobody was there to approve it", async () => {
+  const { entry, conv, browse, sentTo } = setup("ask");
+  process.env.AGENT_NOBODY_ANSWERS = "1";
+  await browse({ action: "open", url: ITEM });
+  const outcome = await browse({ action: "click", ref: "e1" }), result = outcome.result;
+  assert.equal(pendingApprovals(conv.id).length, 0, "no card is raised");
+  assert.equal(result.declined, true);
+  assert.equal(result.error, `Nobody is there to approve POST ${SHOP}/order after clicking 'Place order' in this run; the page did not send it. Do not retry it; continue without it and say so in your answer.`);
+  assert.equal(outcome.detail.startsWith(`Not approved, nobody is there: POST ${SHOP}/order after clicking 'Place order'`), true, outcome.detail);
+  assert.deepEqual(result.notSent, [`POST ${SHOP}/order (nobody is there to approve it)`]);
+  assert.deepEqual(sentTo(), []); assert.equal(entry.controller.signal.aborted, false);
+  // The same request again is not asked about again, and is not said to have been declined by the user either.
+  const again = (await browse({ action: "click", ref: "e1" })).result;
+  assert.doesNotMatch(again.error ?? "", /user/i); assert.deepEqual(sentTo(), []);
+});
+
 test("Ask mode: a request the click causes is held and asked about with its preview; a decline cancels it, the run goes on, and it is not asked again", async () => {
   const { entry, conv, browse, browser, sentTo, run } = setup("ask");
   await browse({ action: "open", url: ITEM });
