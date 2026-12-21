@@ -175,14 +175,17 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   nobody to answer, waited on such a card until it was killed. A command that is nothing but changes of folder and
   deletions, written in plain words (`rm -rf /app/build /app/dist`, `cd /app && rm -rf .venv`,
   `Remove-Item -Recurse -Force C:\work\proj\build`), now runs when every place it names lies below the working
-  folder on disk too: a place that ends outside the folder through a link, a link that sits outside and leads
-  back in, or a link back to the folder itself makes it ask. The owner's decisions of 2026-12-20 and 2026-12-21,
+  folder on disk too: a way that leaves the folder through a link, wherever it then ends, or a link back to the
+  folder itself makes it ask. The owner's decisions of 2026-12-20 and 2026-12-21,
   the one exception to the rule that this review is only tightened; `docs/AUTONOMY.md` has the rule and what it
   takes as given. What still asks: a command with any other program in it, so the benchmark's own
   `rm -rf /app/.venv; python3 -m pip install ...` asks as before and a run nobody watches still waits on it; a
-  variable, a pipe, a redirection, a wildcard, `..`; `rimraf`; the commands of `verify_task`'s checks. Three
-  earlier forms of this change were read independently, found to let commands reach outside the folder, and are
-  not merged; this one was read by two readers, whose two findings in the look at the disk are closed. Tried with
+  variable, a pipe, a redirection, a wildcard, `..`; `rimraf`; the commands of `verify_task`'s checks. Such a
+  cleanup may now also be offered among a schedule card's allowed commands and for a task's list on a card raised
+  after outside content (the owner's decision of 2026-12-21), where it was refused as a command that asks in every
+  run; the run judges it again before it starts it. Three earlier forms of this change were read independently,
+  found to let commands reach outside the folder, and are not merged; this one was read by six readers, who found
+  nothing in the reading of the text and three holes in the look at the disk, which are closed. Tried with
   tests on real links and junctions, on generated commands against the rules before it, and in bash in POSIX mode
   and Windows PowerShell 5.1 on Windows with the deletion replaced by a note or run as `-WhatIf`; not under
   `/bin/sh` on Linux or macOS, and not in the running app.

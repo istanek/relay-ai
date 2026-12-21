@@ -329,11 +329,12 @@ tool lists.
     knows. A place is a relative path of plain names or a full path below the working folder; `cd` may also name
     the working folder itself.
   - The disk is asked about every place such a command deletes or changes to, relative names too
-    (`liesBelow` in `lib/tools/toolApprovals.ts`): where the place's own name sits and what it leads to, links and
-    junctions followed by the operating system, must both lie below the working folder's real path. So a place
-    that ends outside the folder asks: through a link that leads out, as a link that sits outside and leads back
-    in (`rm` would remove that link), or through a link back to the folder itself, by which `rm -rf /app/self/`
-    would empty it.
+    (`liesBelow` in `lib/tools/workspace.ts`). The place is walked name by name from the working folder's real
+    path. A link on the way, or the place itself if it is one, must lead by its own text to the folder or below
+    it, and the walk must end below the folder. So a command asks when a way of it leaves the folder through a
+    link, wherever that way then ends (a second link may lead back in, and Linux leads a link to
+    `/proc/self/cwd` elsewhere for each process), and when a place is a link back to the folder itself, by which
+    `rm -rf /app/self/` would empty it.
 
   A full path below the working folder is then left out of the question whether the command reaches outside, and
   every rule judges the command as before. Anything else asks as it did. Above all a command with any other
@@ -344,9 +345,9 @@ tool lists.
   substitution, a pipe, a redirection (`2>/dev/null`), `|| true`, a wildcard, `~`, `..`, an option the reading
   does not know, `=`, a letter that is not ASCII outside quotes, the working folder itself as a deletion's
   target, `rimraf`, `rmdir` under sh, `rd /s /q`, `rm -rf` in PowerShell, a name in another case than the
-  working folder's, under sh a relative `cd` not written `./name`, in PowerShell a relative word that begins
-  like a number, more than 16 places, and the commands of `verify_task`'s checks, which may run in their
-  package's folder.
+  working folder's, under sh a relative `cd` not written `./name`, in PowerShell an unquoted relative word of one
+  name that begins like a number, more than 16 places, and the commands of `verify_task`'s checks, which may run
+  in their package's folder.
 
   What this takes as given, each of it so for the same place named relative, which ran before:
   - that `rm` under sh is the system's program (sh finds it on PATH, where the working folder's `.venv/bin`
@@ -354,7 +355,7 @@ tool lists.
   - what a deletion does below the folder it is given: `rm` removes a link there and leaves what it leads to, and
     so did Windows PowerShell 5.1.28000 when tried with a junction on 2026-12-20; an older build may go through it;
   - what the operating system does not show as a link: a mount point in the folder, a link on a network share's
-    own machine, a link that leads elsewhere for each process (`/proc/self/cwd`);
+    own machine;
   - that the disk stays as it was looked at. The look is taken when the command is judged, and a run may then
     wait up to a minute, or as long as it is set to, while another chat changes files in the folder.
 
@@ -581,9 +582,14 @@ lists them with the files each stays bound to, ticked. **Create task** allows no
 N commands** allows those left ticked, and only then are they written to the new task's list (`offeredCommands` and
 `allowOfferedCommands` in `lib/tools/toolApprovals.ts`). What a bot may ask for is what the other card may offer:
 a command that asks in every run, or one whose files cannot be kept, is refused before the user is asked, with the
-reason for the model. The fingerprints are taken when the card is raised; a file that changes while it waits refuses
-the answer and nothing is scheduled. When the chat had read outside content before the bot asked, the card says so
-and what it was. The tool's result tells the model which commands were allowed and which will wait.
+reason for the model. A cleanup that names the working folder's own places by full path (section 4) counts on both
+cards as it does in a run: it is no command that asks when the disk agrees (owner's decision, 2026-12-21: asked
+"Smí karta plánu nabízet úklid úplnou cestou mezi příkazy povolené úloze?", the owner answered "Ano, i na kartě").
+Before the rule on full paths it was refused on both. The disk is looked at when the card is made, and the run
+judges the command again before it starts it. The fingerprints are taken when the card is raised; a file that
+changes while it waits refuses the answer and nothing is scheduled. When the chat had read outside content before
+the bot asked, the card says so and what it was. The tool's result tells the model which commands were allowed and
+which will wait.
 
 A consultation or a specialist is refused instead of asked and told to hand the address back to its parent. A coding
 worker's request is shown in the coordinator's chat. Rejecting stops the run, as for any other action.
