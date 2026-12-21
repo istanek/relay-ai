@@ -94,7 +94,9 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
  * folder's real path, and the walk may never leave the folder:
  * - a name that is no link is an entry of the folder the walk stands in, which is then entered;
  * - a link must lead, by its own text, to the working folder or below it, and its text is walked in turn: a step up
- *   in it is a step to the parent of the folder the walk stands in, never above the working folder;
+ *   in it is a step to the parent of the folder the walk stands in, never above the working folder. On Windows a
+ *   text that holds a step up is refused instead: Windows takes such steps out of the text (`jin\..` is nothing
+ *   to it, whatever `jin` leads to), which is another place than the walk's as soon as `jin` is a link;
  * - a name that is not there ends the walk. For a name the command wrote that is a yes: nothing of the rest is
  *   there either, and it would be below. For a name out of a link's text it is a no, and so is a text that is not
  *   valid UTF-8: the walk reads the disk through Node and the shell through the operating system, and where the two
@@ -124,10 +126,16 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
  *
  * Undefined, and so nothing is read that way, for a working folder that is not written as the platform's own shell
  * takes it: the review picks sh's reading or PowerShell's by the shape of that path. False for every place of a
- * working folder that is a whole disk in fact (a link to its root). The disk is asked as it is when the command is
- * judged, which is before it runs. A working folder that is not there is not made for the question.
+ * working folder that is a whole disk in fact (a link to its root), and for a path that is not that folder as it was
+ * given, a separator and names. The disk is asked as it is when the command is judged, which is before it runs. A
+ * working folder that is not there is not made for the question.
+ *
+ * What a look costs. It runs on the server's own thread, as the approval does. A place is at most LOOK_STEPS names,
+ * each one lstat and on Windows one real path; the review puts at most 16 places of one command (READ_PLACES,
+ * lib/security/commandSafety.ts). That is some 2,000 calls for the largest command it reads, which only links
+ * that lead to each other reach; a cleanup of a few folders costs a few.
  */
-const LOOK_STEPS = 128;
+const LOOK_STEPS = 64;
 const diskFs: typeof nodeFs = process.versions.electron ? process.getBuiltinModule("original-fs") as typeof nodeFs : nodeFs;
 export const liesBelow = (workspace: string): ((path: string) => boolean) | undefined => {
   const windows = process.platform === "win32";
@@ -142,8 +150,9 @@ export const liesBelow = (workspace: string): ((path: string) => boolean) | unde
   return path => {
     try {
       if (!root) root = spelled(text(diskFs.realpathSync.native(workspace, { encoding: "buffer" })));
-      if (!root || dirname(root) === root || !path.startsWith(written)) return false;
-      const names = named(path.slice(written.length));
+      const below = path.slice(written.length);
+      if (!root || dirname(root) === root || !path.startsWith(written) || (below && !(windows ? /^[\\/]/ : /^\//).test(below))) return false;
+      const names = named(below);
       // linked: how many names at the front of the list came out of a link's text.
       let folder = root, linked = 0;
       for (let steps = 0; names.length; steps++) {
@@ -162,6 +171,7 @@ export const liesBelow = (workspace: string): ((path: string) => boolean) | unde
           const leads = spelled(text(diskFs.readlinkSync(entry, { encoding: "buffer" })));
           if (!leads || (isAbsolute(leads) && leads !== root && !leads.startsWith(root + sep))) return false;
           const rest = named(isAbsolute(leads) ? leads.slice(root.length) : leads);
+          if (windows && rest.includes("..")) return false;
           if (isAbsolute(leads)) folder = root;
           names.unshift(...rest);
           linked += rest.length;
