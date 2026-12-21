@@ -1,7 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { createConversation, closeDb, finishRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
@@ -26,6 +27,12 @@ function setup() {
   const conv = createConversation("Auto mode"), entry = beginRun(conv.id, temp.path, "test", "test-model");
   cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
   return { root: temp.path, entry, conv, context: { conversationId: conv.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal } };
+}
+/** A run of its own in a new conversation over the same workspace: rejecting a card stops its run. */
+function runIn(root) {
+  const conv = createConversation("Auto mode"), entry = beginRun(conv.id, root, "test", "test-model");
+  cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  return { conversationId: conv.id, runId: entry.run.id, workspace: root, signal: entry.controller.signal };
 }
 async function pending(id) { for (let i = 0; i < 200; i++) { const result = pendingApprovals(id)[0]; if (result) return result; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error("No approval requested"); }
 
@@ -60,6 +67,120 @@ test("Auto mode does not pause in-workspace cleanup or a fused test command", as
   const cleanup = await executeTool("run_command", { command: process.platform === "win32" ? "Remove-Item -Recurse -Force .\\nothing -ErrorAction SilentlyContinue; Write-Output done" : "rm -rf ./nothing; echo done", timeout_seconds: 60 }, context);
   assert.match(cleanup.result.stdout, /done/); assert.equal(pendingApprovals(conv.id).length, 0);
   assert.equal(existsSync(join(root, "note.txt")), true);
+});
+
+/** The card an action waits on, or null when it went through without one. A card is rejected here, so the action settles. */
+async function asked(tool, args, context, root) {
+  const action = approveCodingAction(tool, args, context, root).then(() => null, error => error);
+  const card = await Promise.race([action, pending(context.conversationId)]);
+  if (!card || card instanceof Error) { if (card) throw card; return null; }
+  decideApproval(card.id, context.runId, false); await action;
+  return card;
+}
+const remove = path => process.platform === "win32" ? `Remove-Item -Recurse -Force "${path}"` : `rm -rf "${path}"`;
+// A full path counts as inside only when it is made of plain names (lib/security/commandSafety.ts). In a workspace
+// whose path is not plain, such a deletion asks as before, which is the safe side and not what these tests are about.
+const plain = root => /^(?:[a-z]:)?(?:[\\/][\p{L}\p{N}\p{M}_.+@ -]+)+$/iu.test(root) && !/\.\.|[\\/] | [\\/]| $|\.[\\/]|\.$/.test(root);
+/** A link to a folder, taken away again before the workspace is: a junction needs no privilege on Windows; elsewhere the type is ignored. */
+function link(target, path) {
+  symlinkSync(target, path, "junction");
+  cleanups.push(() => { try { unlinkSync(path); } catch { rmdirSync(path); } });
+}
+
+// Terminal-Bench, 2026-12-20: `rm -rf /app/.venv` in the workspace /app raised this card, and a run with nobody to
+// answer waited on it until it was killed (lib/security/commandSafety.ts).
+test("Auto mode does not pause a recursive deletion named by its absolute path inside the workspace", async t => {
+  const { root, conv, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  mkdirSync(join(root, "build", "cache"), { recursive: true });
+  for (const path of [join(root, "build"), join(root, "build", "cache"), join(root, "not-there-yet"), join(root, "not-there", "nor-this")]) {
+    assert.equal(await asked("run_command", { command: remove(path) }, context, root), null, remove(path));
+  }
+  // After a change to the workspace by its full path, and as a write's verify_command, which starts in the workspace too.
+  const after = process.platform === "win32" ? `cd "${root}"; Remove-Item -Recurse -Force build` : `cd "${root}" && rm -rf build`;
+  assert.equal(await asked("run_command", { command: after }, context, root), null, after);
+  assert.equal(await asked("write_file", { path: "note.txt", content: "x", verify_command: remove(join(root, "build")) }, context, root), null);
+  assert.equal(pendingApprovals(conv.id).length, 0);
+  assert.equal(existsSync(join(root, "build", "cache")), true, "approval was asked about, nothing ran");
+});
+
+test("Auto mode still pauses a recursive deletion that leaves the workspace by a path or through a link", async () => {
+  const { root, context } = setup();
+  const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
+  mkdirSync(join(elsewhere.path, "kept"));
+  link(elsewhere.path, join(root, "link"));
+  // Rejecting a card stops its run (as in Ask mode), so each case after the first gets a run of its own.
+  const paths = [join(elsewhere.path, "kept"), join(root, "link", "kept"), join(root, "link"), join(root, "link", "not-there"), `${root}${sep}..${sep}sibling`];
+  for (const [index, path] of paths.entries()) {
+    const card = await asked("run_command", { command: remove(path) }, index ? runIn(root) : context, root);
+    assert.equal(card?.risk.kind, "deletion-outside-workspace", remove(path));
+  }
+  // A relative name that goes through the link, after the command changed to the working folder by its full path.
+  const through = process.platform === "win32" ? `cd "${root}"; Remove-Item -Recurse -Force link\\kept` : `cd "${root}" && rm -rf link/kept`;
+  assert.equal((await asked("run_command", { command: through }, runIn(root), root))?.risk.kind, "deletion-outside-workspace", through);
+  assert.equal(existsSync(join(elsewhere.path, "kept")), true);
+});
+
+// Found by the fourth reading of an earlier form (2026-12-20): a link in the workspace that leads back to the
+// workspace itself (`include/<project> -> ..`, a GOPATH link). With a separator after its name rm goes through it and
+// empties the workspace. The disk is asked whether a place lies below the workspace, not whether it is in it.
+test("Auto mode pauses a recursive deletion of the workspace itself through a link inside it", async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  mkdirSync(join(root, "tools", "src"), { recursive: true }); mkdirSync(join(root, "docs"));
+  link(root, join(root, "self")); link(root, join(root, "tools", "src", "proj"));
+  const self = join(root, "self"), tools = join(root, "tools");
+  const commands = process.platform === "win32"
+    ? [`Remove-Item -Recurse -Force "${self}\\"`, `Remove-Item -Recurse -Force "${self}"`, `cd "${tools}"; Remove-Item -Recurse -Force src\\proj\\`, `cd "${self}"; Remove-Item -Recurse -Force docs`]
+    : [`rm -rf "${self}/"`, `rm -rf "${self}"`, `cd "${tools}" && rm -rf src/proj/`, `cd "${self}" && rm -rf docs`];
+  for (const [index, command] of commands.entries()) {
+    assert.equal((await asked("run_command", { command }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", command);
+  }
+  // A place below such a link lies below the workspace on disk too.
+  assert.equal(await asked("run_command", { command: remove(join(self, "docs")) }, runIn(root), root), null);
+  assert.equal(existsSync(join(root, "docs")), true);
+});
+
+// The same reading: a junction whose target is a volume path, \\?\Volume{...}\folder, reads as a plain directory to
+// lstat (tests/remove-tree.test.mjs), and the real path Node walks to by itself does not leave it. The operating
+// system's own real path does.
+test("Auto mode pauses a recursive deletion through a junction that lstat reports as a directory", { skip: process.platform !== "win32" }, async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
+  mkdirSync(join(elsewhere.path, "kept"));
+  const volume = execFileSync("mountvol", [elsewhere.path.slice(0, 3), "/L"], { encoding: "utf8", windowsHide: true }).trim();
+  const disguised = join(root, "vl");
+  execFileSync("cmd.exe", ["/d", "/c", "mklink", "/J", disguised, join(volume, elsewhere.path.slice(3))], { windowsHide: true, stdio: "ignore" });
+  cleanups.push(() => rmdirSync(disguised));
+  assert.equal(lstatSync(disguised).isDirectory(), true, "the premise: lstat does not see the link");
+  for (const [index, path] of [join(disguised, "kept"), disguised, join(disguised, "not-there")].entries()) {
+    assert.equal((await asked("run_command", { command: remove(path) }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", remove(path));
+  }
+  assert.equal(existsSync(join(elsewhere.path, "kept")), true);
+});
+
+test("a deletion by full path is read only in a command that starts in the workspace, and only in a workspace that is there", async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  mkdirSync(join(root, "build"));
+  // A check of verify_task may run in its package's folder, which the approval is not told: its commands are judged as they are written.
+  for (const [index, check] of [{ target: "npm run clean", script: remove(join(root, "build")) }, { target: remove(join(root, "build")) }].entries()) {
+    const card = await asked("verify_task", { checks: [check] }, index ? runIn(root) : context, root);
+    assert.equal(card?.risk.kind, "deletion-outside-workspace", JSON.stringify(check));
+  }
+  // A workspace that is not there is not made for the question, and nothing counts as inside it.
+  const missing = join(root, "gone");
+  assert.equal((await asked("run_command", { command: remove(join(missing, "build")) }, runIn(root), missing))?.risk.kind, "deletion-outside-workspace");
+  assert.equal(existsSync(missing), false, "the question made no folder");
+  // The review reads a command as sh or as PowerShell by the shape of the workspace's path. One written otherwise than
+  // this platform's shell takes it gets no look at the disk, so nothing in it counts as inside.
+  if (process.platform === "win32") {
+    const rooted = root.slice(2).replaceAll("\\", "/"), command = `rm -r "${rooted}/build"`;
+    assert.equal(existsSync(`${rooted}/build`), true, "the premise: the same folder by a path without its drive");
+    assert.equal((await asked("run_command", { command }, runIn(root), rooted))?.risk.kind, "deletion-outside-workspace", command);
+  }
+  assert.equal(existsSync(join(root, "build")), true);
 });
 
 test("the observed host-task command waits for individual approval before any command executes", async () => {
