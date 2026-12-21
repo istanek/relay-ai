@@ -335,9 +335,10 @@ tool lists.
     link, wherever that way then ends (a second link may lead back in, and Linux leads a link to
     `/proc/self/cwd` elsewhere for each process), and when a place is a link back to the folder itself, by which
     `rm -rf /app/self/` would empty it. A link whose text names nothing asks as well: a name out of a link's
-    text that the walk does not find may still be there for the shell. The disk is asked itself, not through the
-    file system of Electron, on which the app runs and which keeps what it first saw of a name that ends in
-    `.asar`.
+    text that the walk does not find may still be there for the shell. So does a link whose text is not valid
+    UTF-8, and every place of a working folder whose own real path is not: the app cannot spell such a name and
+    would find nothing below it. The disk is asked itself, not through the file system of Electron, on which the
+    app runs and which keeps what it first saw of a name that ends in `.asar`.
 
   A full path below the working folder is then left out of the question whether the command reaches outside, and
   every rule judges the command as before. Anything else asks as it did. Above all a command with any other
