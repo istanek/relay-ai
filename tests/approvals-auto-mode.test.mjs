@@ -257,6 +257,36 @@ test("the look at the disk takes only a place written below the working folder",
   assert.equal(look(join(root, "..", "elsewhere")), false);
 });
 
+// Found by Main on 9cb092bd and shown there for real (2026-12-21): a file outside the workspace went. Windows keeps a
+// name that holds half of a UTF-16 pair. Node cannot spell it and puts replacement characters in its place. A
+// junction written as a volume path, which lstat calls a folder, led to a folder of such a name; its real path, taken
+// as text, named a folder that is not there, the command's next name was "not found" below it, and that counted as
+// nothing to delete, while the shell went on through a link out. A name's real path is read as bytes now, as the
+// workspace's own and a link's text are: the three ways text comes from the disk into the walk.
+test("Auto mode pauses a recursive deletion below a folder whose name the app cannot spell", { skip: process.platform !== "win32" }, async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
+  mkdirSync(join(elsewhere.path, "outside", "docs"), { recursive: true });
+  // Node can neither make nor remove a folder of such a name. .NET does both, and removes the links first, each as a link.
+  const script = join(elsewhere.path, "state.ps1"), outside = join(elsewhere.path, "outside");
+  writeFileSync(script, ["param([string]$w, [string]$outside, [string]$step)", "$ErrorActionPreference = 'Stop'", "$odd = Join-Path $w ('X' + [char]0xD800)",
+    "if ($step -eq 'make') {", "  [IO.Directory]::CreateDirectory($odd) | Out-Null", "  $volume = (mountvol ($w.Substring(0, 3)) /L).Trim()",
+    "  cmd /d /c mklink /J (Join-Path $odd 'y') $outside | Out-Null", "  cmd /d /c mklink /J (Join-Path $w 'vj') ($volume + $odd.Substring(3)) | Out-Null", "} else {",
+    "  foreach ($link in @((Join-Path $w 'vj'), (Join-Path $odd 'y'))) { if ([IO.Directory]::Exists($link)) { [IO.Directory]::Delete($link, $false) } }",
+    "  if ([IO.Directory]::Exists($odd)) { [IO.Directory]::Delete($odd, $false) }", "}"].join("\r\n"));
+  const state = step => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-w", root, "-outside", outside, "-step", step],
+    { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+  cleanups.push(() => state("remove"));
+  state("make");
+  assert.equal(existsSync(join(root, "vj", "y", "docs")), true, "the premise: through the junction and the link the shell reaches the folder outside");
+  const after = `cd "${join(root, "vj", "y")}"; Remove-Item -Recurse -Force docs`;
+  for (const [index, command] of [remove(join(root, "vj", "y", "docs")), after, remove(join(root, "vj", "y"))].entries()) {
+    assert.equal((await asked("run_command", { command }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", command);
+  }
+  assert.equal(existsSync(join(outside, "docs")), true);
+});
+
 // Links that lead to each other never end. The walk gives up after a fixed number of names, and the command asks.
 test("Auto mode pauses a recursive deletion through links that lead to each other", async t => {
   const { root, context } = setup();
