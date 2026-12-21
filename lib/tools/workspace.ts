@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
+import nodeFs, { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
@@ -95,7 +95,10 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
  * - a name that is no link is an entry of the folder the walk stands in, which is then entered;
  * - a link must lead, by its own text, to the working folder or below it, and its text is walked in turn: a step up
  *   in it is a step to the parent of the folder the walk stands in, never above the working folder;
- * - a name that is not there ends the walk: nothing of the rest is there either, and it would be below;
+ * - a name that is not there ends the walk. For a name the command wrote that is a yes: nothing of the rest is
+ *   there either, and it would be below. For a name out of a link's text it is a no, and so is a text that is not
+ *   valid UTF-8: the walk reads the disk through Node and the shell through the operating system, and where the two
+ *   differ about a name the system may find what Node does not. A link that leads to nothing therefore asks;
  * - the walk must end below the working folder, not on it.
  * So a place counts only when its own name sits below the folder (a deletion with no separator after the name
  * removes that entry, which for a link is not where the link leads), what it leads to lies below the folder (a
@@ -113,12 +116,18 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
  * is a `k`, and to Windows a folder named with it is another folder. A link whose text spells the working folder
  * otherwise than its real path does therefore asks.
  *
+ * The disk is asked itself, not through Electron's own fs, on which the app's server runs. That fs takes a name
+ * that ends in .asar for an archive and keeps what it first saw of such a name: a file the app has looked at and a
+ * link then replaced stayed "not there" to it (shown by Main on Electron 44.4.1, 2026-12-21). lib/platform/
+ * removeTree.ts reaches the disk the same way.
+ *
  * Undefined, and so nothing is read that way, for a working folder that is not written as the platform's own shell
  * takes it: the review picks sh's reading or PowerShell's by the shape of that path. False for every place of a
  * working folder that is a whole disk in fact (a link to its root). The disk is asked as it is when the command is
  * judged, which is before it runs. A working folder that is not there is not made for the question.
  */
 const LOOK_STEPS = 128;
+const diskFs: typeof nodeFs = process.versions.electron ? process.getBuiltinModule("original-fs") as typeof nodeFs : nodeFs;
 export const liesBelow = (workspace: string): ((path: string) => boolean) | undefined => {
   const windows = process.platform === "win32";
   if (windows ? !/^[a-z]:[\\/]/i.test(workspace) : !workspace.startsWith("/")) return undefined;
@@ -129,32 +138,34 @@ export const liesBelow = (workspace: string): ((path: string) => boolean) | unde
   let root = "";
   return path => {
     try {
-      if (!root) root = spelled(realpathSync.native(workspace));
+      if (!root) root = spelled(diskFs.realpathSync.native(workspace));
       if (dirname(root) === root || !path.startsWith(written)) return false;
       const names = named(path.slice(written.length));
-      let folder = root;
+      // linked: how many names at the front of the list came out of a link's text.
+      let folder = root, linked = 0;
       for (let steps = 0; names.length; steps++) {
         if (steps >= LOOK_STEPS) return false;
-        const name = names.shift()!;
+        const name = names.shift()!, ofLink = linked > 0;
+        if (ofLink) linked--;
         if (name === ".") continue;
         if (name === "..") {
           if (folder === root) return false;
           folder = dirname(folder);
           continue;
         }
-        const entry = join(folder, name), info = lstatSync(entry, { throwIfNoEntry: false });
-        if (!info) return true;
+        const entry = join(folder, name), info = diskFs.lstatSync(entry, { throwIfNoEntry: false });
+        if (!info) return !ofLink;
         if (info.isSymbolicLink()) {
-          const text = spelled(readlinkSync(entry));
-          if (isAbsolute(text)) {
-            if (text !== root && !text.startsWith(root + sep)) return false;
-            folder = root;
-            names.unshift(...named(text.slice(root.length)));
-          }
-          else names.unshift(...named(text));
+          const bytes = diskFs.readlinkSync(entry, { encoding: "buffer" }), text = spelled(bytes.toString("utf8"));
+          if (!Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes)) return false;
+          if (isAbsolute(text) && text !== root && !text.startsWith(root + sep)) return false;
+          const rest = named(isAbsolute(text) ? text.slice(root.length) : text);
+          if (isAbsolute(text)) folder = root;
+          names.unshift(...rest);
+          linked += rest.length;
           continue;
         }
-        const real = windows ? realpathSync.native(entry) : entry;
+        const real = windows ? diskFs.realpathSync.native(entry) : entry;
         if (dirname(real) !== folder) return false;
         folder = real;
       }
