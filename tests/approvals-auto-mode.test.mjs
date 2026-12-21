@@ -10,7 +10,7 @@ import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSett
 import { executeTool } from "../lib/tools/tools.ts";
 import { pendingApprovals, decideApproval, approveCodingAction, offeredCommands } from "../lib/tools/toolApprovals.ts";
 import { canStopAskingForApproval } from "../lib/tools/toolApprovalPolicy.ts";
-import { readWorkspaceFile, editWorkspaceFile } from "../lib/tools/workspace.ts";
+import { readWorkspaceFile, editWorkspaceFile, liesBelow } from "../lib/tools/workspace.ts";
 import { GET } from "../app/api/tool-approvals/route.ts";
 
 const initial = { ...process.env }, cleanups = [];
@@ -128,7 +128,10 @@ test("Auto mode pauses a recursive deletion of the workspace itself through a li
   const { root, context } = setup();
   if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
   mkdirSync(join(root, "tools", "src"), { recursive: true }); mkdirSync(join(root, "docs"));
-  link(root, join(root, "self")); link(root, join(root, "tools", "src", "proj"));
+  // A link's text is compared with the workspace's real path to the letter: the links are made with that path, so
+  // that the test holds in a checkout whose path is written otherwise than it is on disk.
+  const real = realpathSync.native(root);
+  link(real, join(root, "self")); link(real, join(root, "tools", "src", "proj"));
   const self = join(root, "self"), tools = join(root, "tools");
   const commands = process.platform === "win32"
     ? [`Remove-Item -Recurse -Force "${self}\\"`, `Remove-Item -Recurse -Force "${self}"`, `cd "${tools}"; Remove-Item -Recurse -Force src\\proj\\`, `cd "${self}"; Remove-Item -Recurse -Force docs`]
@@ -222,6 +225,36 @@ test("Auto mode pauses a recursive deletion through a link whose text names noth
   }
   // The same place by the names the command writes is nothing to delete, and runs.
   assert.equal(await asked("run_command", { command: remove(join(root, "sub", "not-there", "x")) }, runIn(root), root), null);
+});
+
+// Found by reading (Main's readers of 26b28869, 2026-12-21), not run by anyone: an account here cannot make a symbolic
+// link. Windows takes the steps up in a link's text out of the text: `jin\..` is nothing to it, whatever jin leads
+// to. The walk takes a step up on disk, from where jin leads. With `jin -> a\b` the text `jin\..\..\out` is the
+// workspace's own `out` to the walk and a folder beside the workspace to Windows. On Windows such a text asks.
+test("on Windows a link whose text holds a step up asks", { skip: process.platform !== "win32" }, async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  mkdirSync(join(root, "a", "b"), { recursive: true }); mkdirSync(join(root, "out", "x"), { recursive: true });
+  link(realpathSync.native(join(root, "a", "b")), join(root, "jin"));
+  try { symlinkSync("jin\\..\\..\\out", join(root, "L"), "dir"); }
+  catch (error) { if (error.code === "EPERM") return t.skip("this account cannot create symbolic links"); throw error; }
+  cleanups.push(() => rmdirSync(join(root, "L")));
+  for (const [index, path] of [join(root, "L", "x"), join(root, "L")].entries()) {
+    assert.equal((await asked("run_command", { command: remove(path) }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", remove(path));
+  }
+});
+
+// The look is exported, so that a trial can ask it directly. It takes a place only as the review writes one: the
+// working folder as it was given, a separator, and names.
+test("the look at the disk takes only a place written below the working folder", () => {
+  const { root } = setup();
+  mkdirSync(join(root, "lication", "x"), { recursive: true });
+  const look = liesBelow(root);
+  assert.equal(look(join(root, "lication", "x")), true);
+  assert.equal(look(`${root}lication${sep}x`), false, "a path that only begins with the folder's letters");
+  assert.equal(look(root), false, "the folder itself");
+  assert.equal(look(`${root}${sep}`), false);
+  assert.equal(look(join(root, "..", "elsewhere")), false);
 });
 
 // Links that lead to each other never end. The walk gives up after a fixed number of names, and the command asks.
