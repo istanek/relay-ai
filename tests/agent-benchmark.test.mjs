@@ -26,6 +26,15 @@ test("benchmark defaults to mocks and explicitly configured real providers canno
   assert.throws(() => benchmarkConfig(["--reall"], {}), /Unknown benchmark option/);
 });
 
+// The reliability suite's cases are the cards: its worker answers them through the app's own endpoint
+// (scripts/harness-regression-worker.mjs). Told that nobody answers, it would be refused what it is there to approve.
+test("the worker of the reliability suite, whose script answers approval cards, is not told that nobody answers", () => {
+  const env = args => benchmarkEnvironment({ PATH: "safe-path" }, "C:/isolated", benchmarkConfig(args, {}));
+  assert.equal("AGENT_NOBODY_ANSWERS" in env(["--suite", "reliability"]), false);
+  for (const suite of ["tasks", "team"]) assert.equal(env(["--suite", suite]).AGENT_NOBODY_ANSWERS, "1", suite);
+  assert.equal(env(["--suite", "recorded", "--cases", "C:/cases"]).AGENT_NOBODY_ANSWERS, "1", "recorded");
+});
+
 test("independent grading catches wrong artifacts even when an answer or run claims completion", async () => {
   const temp = tempWorkspace();
   try {
