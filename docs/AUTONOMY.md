@@ -317,6 +317,39 @@ tool lists.
   or decoded-then-run commands. The card names the matched text and the reason. In-workspace cleanup such as
   removing `node_modules` runs unattended.
 
+  Such cleanup also runs when the command names the place by its full path (`rm -rf /app/.venv` in the working
+  folder `/app`; the owner's decisions of 2026-12-20 and 2026-12-21, an exception to rule 3 of `AGENTS.md`), but
+  only in a command that is nothing but changes of folder and deletions (`readWhole` in
+  `lib/security/commandSafety.ts`, whose comment has the rule):
+  - The command is statements divided by `;`, `&&` or a line end, each made of plain words: ASCII letters, digits
+    and `_ . + @ - =`, path separators, or one pair of quotes around such text, which may hold spaces and letters
+    of any script.
+  - Every statement is `cd <folder>` or a deletion (`rm`, `rmdir` under sh; `Remove-Item` and its aliases in
+    PowerShell, where `cd` may also be `Set-Location` and its aliases) with the options the reading knows. A place
+    is a relative path of plain names or a full path below the working folder; `cd` may also name the working
+    folder itself.
+  - The disk is asked about every place such a command deletes or changes to, relative names too
+    (`liesBelow` in `lib/tools/toolApprovals.ts`): the place's real path, links and junctions followed, must lie
+    below the working folder's. A link that leads out of the folder makes the command ask, and so does one that
+    leads back to the folder itself, through which `rm -rf /app/self/` would empty it.
+
+  A full path below the working folder is then left out of the question whether the command reaches outside, and
+  every rule judges the command as before. Anything else asks as it did. Above all a command with any other
+  program in it, before or after the cleanup: `rm -rf /app/.venv; python3 -m pip install -r requirements.txt`,
+  the command the Terminal-Bench run of 2026-12-20 waited on, still asks, since what a program does with the words
+  it is given is not in the text. An earlier form read such programs, and its independent reading found twenty
+  commands that reached outside the folder through them or through a link. Also asking as before: a variable, a
+  substitution, a pipe, a redirection (`2>/dev/null`), `|| true`, a wildcard, `~`, `..`, an option the reading
+  does not know, a letter that is not ASCII outside quotes, the working folder itself as a deletion's target,
+  `rimraf`, `rd /s /q`, `rm -rf` in PowerShell, a name in another case than the working folder's, under sh a
+  relative `cd` not written `./name`, in PowerShell a relative word that begins like a number, more than 16
+  places, and the commands of `verify_task`'s checks, which may run in their package's folder.
+
+  What this takes as given: that `rm` and `rmdir` under sh are the system's programs (sh finds them on PATH,
+  where the working folder's `.venv/bin` stands first), and what a deletion does below the folder it is given:
+  `rm` removes a link there and leaves what it leads to, and so did Windows PowerShell 5.1.28000 when tried with a
+  junction on 2026-12-20; an older build may go through it. Both are so for the same folder named relative.
+
   What counts as outside is read from the command's text (`OUTSIDE_WORKSPACE`). Three of its readings are the
   owner's decisions of 2026-12-20, each of which asks about more:
   - A step up (`..`) counts as a whole segment of a path wherever the segment stands (`STEP_UP`):
