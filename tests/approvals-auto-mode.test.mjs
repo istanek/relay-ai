@@ -160,11 +160,12 @@ test("Auto mode pauses a recursive deletion through a junction that lstat report
   assert.equal(existsSync(join(elsewhere.path, "kept")), true);
 });
 
-// Found by the reading of this form (2026-12-21): a place that leaves the workspace through one link and comes back
+// Found by the readings of this form (2026-12-21): a place that leaves the workspace through one link and comes back
 // through a second one, which lies outside. What that second link leads to is in the workspace, but the link itself
-// is an entry of a folder that is not: rm, given no separator after the name, takes that entry away. The disk is
-// asked about both, where a place's own name sits and what it leads to.
-test("Auto mode pauses a recursive deletion of a link that sits outside the workspace and leads back into it", async t => {
+// is an entry of a folder that is not: rm, given no separator after the name, takes that entry away. And a way that
+// leaves the workspace may lead elsewhere for the shell than for the app (a link to /proc/self/cwd). So no name on
+// the way to a place may lead out of the workspace, wherever the way ends.
+test("Auto mode pauses a recursive deletion whose way leaves the workspace, also when it leads back into it", async t => {
   const { root, context } = setup();
   if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
   const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
@@ -175,9 +176,60 @@ test("Auto mode pauses a recursive deletion of a link that sits outside the work
   for (const [index, command] of [remove(back), after].entries()) {
     assert.equal((await asked("run_command", { command }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", command);
   }
-  // What lies below that link is the workspace's own.
-  assert.equal(await asked("run_command", { command: remove(join(back, "deep")) }, runIn(root), root), null);
+  // What lies below that link is the workspace's own, and the way to it still left the workspace.
+  assert.equal((await asked("run_command", { command: remove(join(back, "deep")) }, runIn(root), root))?.risk.kind, "deletion-outside-workspace");
+  // The same folder by a way that stays in the workspace.
+  assert.equal(await asked("run_command", { command: remove(join(root, "sub", "deep")) }, runIn(root), root), null);
   assert.equal(existsSync(join(elsewhere.path, "back")), true); assert.equal(existsSync(join(root, "sub", "deep")), true);
+});
+
+// Links that lead to each other never end. The walk gives up after a fixed number of names, and the command asks.
+test("Auto mode pauses a recursive deletion through links that lead to each other", async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  link(join(root, "b"), join(root, "a")); link(join(root, "a"), join(root, "b"));
+  const started = performance.now();
+  for (const [index, path] of [join(root, "a", "x"), join(root, "a")].entries()) {
+    assert.equal((await asked("run_command", { command: remove(path) }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", remove(path));
+  }
+  assert.ok(performance.now() - started < 5000, `took ${Math.round(performance.now() - started)} ms`);
+});
+
+// A relative link's text may step up. Each step is taken on disk, to the parent of the folder the walk stands in and
+// never above the workspace; it is not taken out of the text, where `b/..` would be nothing although `b` is a link
+// that leads elsewhere. Not run on Windows, where a relative link needs a privilege.
+test("Auto mode follows the steps up in a relative link's text on disk", { skip: process.platform === "win32" }, async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
+  mkdirSync(join(root, "a")); mkdirSync(join(root, "sub", "kept"), { recursive: true }); mkdirSync(join(elsewhere.path, "dir"));
+  const relative = (text, path) => { symlinkSync(text, path); cleanups.push(() => unlinkSync(path)); };
+  relative("../sub", join(root, "a", "side")); relative("..", join(root, "a", "up")); relative("../..", join(root, "a", "above"));
+  relative(join(elsewhere.path, "dir"), join(root, "b")); relative("b/../c", join(root, "trick"));
+  for (const command of [`rm -rf "${root}/a/side/kept"`, `rm -rf "${root}/a/up/sub/kept"`]) {
+    assert.equal(await asked("run_command", { command }, runIn(root), root), null, command);
+  }
+  // The workspace itself, a place above it, and a text that by its letters stays in the workspace and on disk does not.
+  const asks = [`rm -rf "${root}/a/up/"`, `rm -rf "${root}/a/up"`, `rm -rf "${root}/a/above/x"`, `rm -rf "${root}/trick"`, `rm -rf "${root}/trick/x"`];
+  for (const [index, command] of asks.entries()) {
+    assert.equal((await asked("run_command", { command }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", command);
+  }
+});
+
+// Linux hands each process its own answer for /proc/self/cwd: to the app it is the app's folder, to rm the folder the
+// command runs in. With the app standing below the workspace, the app's real path of such a link is in the workspace
+// and rm's is the workspace itself, which `rm -rf <link>/` would empty. The link's own text leads out, and that asks.
+test("Auto mode pauses a recursive deletion through a link that leads elsewhere for each process", { skip: !existsSync("/proc/self/cwd") }, async t => {
+  const { root, context } = setup();
+  if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  mkdirSync(join(root, "server", "data"), { recursive: true });
+  symlinkSync("/proc/self/cwd", join(root, "m")); cleanups.push(() => unlinkSync(join(root, "m")));
+  symlinkSync("/proc/self/cwd/..", join(root, "up")); cleanups.push(() => unlinkSync(join(root, "up")));
+  const here = process.cwd(); process.chdir(join(root, "server", "data")); cleanups.push(() => process.chdir(here));
+  const commands = [`rm -rf "${root}/m/"`, `rm -rf "${root}/up/"`, `cd "${root}/m" && rm -rf data`, `rm -rf "${root}/m/data"`];
+  for (const [index, command] of commands.entries()) {
+    assert.equal((await asked("run_command", { command }, index ? runIn(root) : context, root))?.risk.kind, "deletion-outside-workspace", command);
+  }
 });
 
 // The same reading: Windows tells names apart by its own table, in which the Kelvin sign (U+212A) is no `k`, while
@@ -216,9 +268,11 @@ test("Auto mode pauses a recursive deletion through a link that leads to nothing
   assert.equal(existsSync(join(root, "build")), true);
 });
 
-// A schedule card may offer what does not ask in every run. The disk is looked at when the card is made, and again
-// in the run.
-test("a schedule card may offer a cleanup named by full paths, and not one that leaves the workspace through a link", async t => {
+// What a task may be allowed in advance. Owner's decision of 2026-12-21 under rule 3 of AGENTS.md: asked "Smí karta
+// plánu nabízet úklid úplnou cestou mezi příkazy povolené úloze?", the owner answered "Ano, i na kartě". Before the
+// rule on full paths such a command was refused there as one that asks in every run. The disk is looked at when the
+// card is made, and the run judges the command again before it starts it.
+test("a schedule card may offer a cleanup named by full paths, and not one whose way leaves the workspace or that holds another program", async t => {
   const { root } = setup();
   if (!plain(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
   const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
@@ -226,6 +280,8 @@ test("a schedule card may offer a cleanup named by full paths, and not one that 
   assert.deepEqual(offeredCommands([remove(join(root, "build"))], root).map(offer => offer.command), [remove(join(root, "build"))]);
   assert.throws(() => offeredCommands([remove(join(root, "link", "kept"))], root), /asks the user in every run/);
   assert.throws(() => offeredCommands([`${remove(join(root, "build"))}; npm test`], root), /asks the user in every run/);
+  // In a workspace that is not there nothing counts as inside, as in a run.
+  assert.throws(() => offeredCommands([remove(join(root, "gone", "build"))], join(root, "gone")), /asks the user in every run/);
 });
 
 test("a deletion by full path is read only in a command that starts in the workspace, and only in a workspace that is there", async t => {
