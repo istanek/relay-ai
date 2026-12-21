@@ -538,9 +538,10 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 // "ok, Ano postav to" (2026-12-20). That form also read other programs after the cleanup, and its reading found 20
 // commands that reached outside through them or through the disk. Asked "Mám nález 1 předělat na přísnou podobu
 // (jen cd a mazání, nic po nich)?", the owner answered "Ano, předělat" (2026-12-21). This is that form: it names
-// what is allowed, and anything else asks as before. Two readers without the author's context and then Main's four
-// read it that day and found no command the reading of the text lets out. They found three places the look at the
-// disk took for below the folder that are not; all are closed in that look (liesBelow, lib/tools/workspace.ts).
+// what is allowed, and anything else asks as before. It was read that day by readers without the author's context,
+// in several rounds, and tried by Main on real links on Windows and on Linux. No command was found that the reading
+// of the text lets out. The look at the disk was found to take places for below the folder that are not, some of
+// them shown for real; each is closed in that look, whose comment names them (liesBelow, lib/tools/workspace.ts).
 //
 // What is read. The command is statements divided by `;`, `&&` or a line end, each of words divided by spaces or
 // tabs. A word is ASCII letters, digits and `_ . + @ -`, with `/` between the names of a path (`\` too and a
@@ -576,13 +577,17 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 // then wait while another chat changes files in the folder (lib/tools/toolOperations.ts), and what that chat does
 // meanwhile is not seen.
 //
-// What this reading takes as given, each of it so for the same place named relative, which ran before this rule:
+// What this reading takes as given, each of it so for the same place named relative, which ran before this rule
+// (docs/AUTONOMY.md has the same list):
 // - that `cd` is the shell's own and `rm` under sh the system's program. sh finds `rm` on PATH, where the working
 //   folder's .venv/bin stands first (lib/tools/runtimePaths.ts);
 // - what a deletion does below the folder it is given: rm removes a link there and leaves what it leads to, and so
 //   did Windows PowerShell 5.1.28000 when tried on 2026-12-20 with a junction; an older build may go through it;
-// - what the operating system does not show as a link: a mount point in the folder, a link on a network share's
-//   own machine.
+// - what the operating system does not show as a link: a mount point in the folder (a procfs mounted there among
+//   them), a link on a network share's own machine;
+// - that the working folder itself is one place for the app and for the shell: whoever sets it through a path
+//   that differs for each process (/proc/self/cwd) gives the walk another folder than the command stands in;
+// - that the disk stays as it was looked at, between the look and the run (above).
 //
 // Limits, each on the asking side: READ_SPAN characters, READ_PATH in a word, READ_PLACES places put to the disk,
 // READ_FOLDERS folders the command may stand in, READ_DEPTH names in a place counted from the working folder. A

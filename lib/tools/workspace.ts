@@ -98,10 +98,15 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
  *   text that holds a step up is refused instead: Windows takes such steps out of the text (`jin\..` is nothing
  *   to it, whatever `jin` leads to), which is another place than the walk's as soon as `jin` is a link;
  * - a name that is not there ends the walk. For a name the command wrote that is a yes: nothing of the rest is
- *   there either, and it would be below. For a name out of a link's text it is a no, and so is a text that is not
- *   valid UTF-8: the walk reads the disk through Node and the shell through the operating system, and where the two
- *   differ about a name the system may find what Node does not. A link that leads to nothing therefore asks. So
- *   does every place of a working folder whose own real path Node cannot spell: no name below it would be found;
+ *   there either, and it would be below. For a name out of a link's text it is a no: the walk reads the disk
+ *   through Node and the shell through the operating system, and where the two differ about a name the system may
+ *   find what Node does not. A link that leads to nothing therefore asks. (One such link the walk does not see at
+ *   all: on Windows a junction written as a volume path that leads to nothing is "not there" to lstat. The shell
+ *   can remove only that junction, which sits in the folder.);
+ * - text that comes from the disk is taken only when Node can spell it: the working folder's real path, a link's
+ *   text, and on Windows a name's real path. Each is read as bytes; one that is not valid UTF-8, or that Node
+ *   could only write with a replacement character (a name with half of a UTF-16 pair), is refused. Taken as
+ *   text it would name a folder that is not there, below which every name the command wrote is "not found";
  * - the walk must end below the working folder, not on it.
  * So a place counts only when its own name sits below the folder (a deletion with no separator after the name
  * removes that entry, which for a link is not where the link leads), what it leads to lies below the folder (a
@@ -144,8 +149,11 @@ export const liesBelow = (workspace: string): ((path: string) => boolean) | unde
   const spelled = (path: string) => windows && /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
   // The names of a path's text. Under sh a backslash is a character of a name.
   const written = workspace.replace(/[\\/]+$/, ""), named = (text: string) => text.split(windows ? /[\\/]/ : "/").filter(Boolean);
-  // What Node makes of a path's bytes, when those bytes are that text again; else nothing.
-  const text = (bytes: Buffer) => Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes) ? bytes.toString("utf8") : "";
+  // What Node makes of a path's bytes, when those bytes are that text again and hold no replacement character; else nothing.
+  const text = (bytes: Buffer) => {
+    const made = bytes.toString("utf8");
+    return Buffer.from(made, "utf8").equals(bytes) && !made.includes("\uFFFD") ? made : "";
+  };
   let root = "";
   return path => {
     try {
@@ -171,14 +179,15 @@ export const liesBelow = (workspace: string): ((path: string) => boolean) | unde
           const leads = spelled(text(diskFs.readlinkSync(entry, { encoding: "buffer" })));
           if (!leads || (isAbsolute(leads) && leads !== root && !leads.startsWith(root + sep))) return false;
           const rest = named(isAbsolute(leads) ? leads.slice(root.length) : leads);
-          if (windows && rest.includes("..")) return false;
+          // On Windows a step up in the text is taken out of the text, and a colon in a name is no part of a name.
+          if (windows && rest.some(part => part === ".." || part.includes(":"))) return false;
           if (isAbsolute(leads)) folder = root;
           names.unshift(...rest);
           linked += rest.length;
           continue;
         }
-        const real = windows ? diskFs.realpathSync.native(entry) : entry;
-        if (dirname(real) !== folder) return false;
+        const real = windows ? text(diskFs.realpathSync.native(entry, { encoding: "buffer" })) : entry;
+        if (!real || dirname(real) !== folder) return false;
         folder = real;
       }
       return folder !== root;
