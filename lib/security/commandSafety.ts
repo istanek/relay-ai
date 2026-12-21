@@ -12,6 +12,9 @@ import type { CommandRisk } from "../types";
  * target of a deletion is judged over the whole command, because the path usually sits in another statement
  * (`Get-ChildItem C:\x | Remove-Item -Recurse`, `cd ~/old; rm -rf .`, `$p = "C:\x"; Remove-Item $p -Recurse`).
  *
+ * One rule looks beyond the text: a cleanup that names the working folder's own places by full path counts as inside
+ * only when the caller's look at the disk agrees (READ below).
+ *
  * The key-store rule (keyStoreReach) is judged over the whole text and the decoded body of an -EncodedCommand,
  * also for a stdio MCP server's command and folders (mcpServerReach) and a script a model writes (lib/tools/toolApprovals.ts);
  * what passes it is listed below.
@@ -535,22 +538,26 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 // "ok, Ano postav to" (2026-12-20). That form also read other programs after the cleanup, and its reading found 20
 // commands that reached outside through them or through the disk. Asked "Mám nález 1 předělat na přísnou podobu
 // (jen cd a mazání, nic po nich)?", the owner answered "Ano, předělat" (2026-12-21). This is that form: it names
-// what is allowed, and anything else asks as before.
+// what is allowed, and anything else asks as before. Two readers without the author's context read it that day and
+// found no command the reading of the text lets out; each found one place the look at the disk took for below the
+// folder that is not, and both are closed in that look (lib/tools/toolApprovals.ts).
 //
 // What is read. The command is statements divided by `;`, `&&` or a line end, each of words divided by spaces or
-// tabs. A word is ASCII letters, digits and `_ . + @ - =`, with `/` between the names of a path (`\` too and a
+// tabs. A word is ASCII letters, digits and `_ . + @ -`, with `/` between the names of a path (`\` too and a
 // drive's colon where the working folder is a Windows path), or one pair of quotes around such text, which may then
-// hold spaces and letters, digits and marks of any script. No variable, substitution, pipe, redirection, bracket,
-// wildcard, `~`, `%`, escape, comment or `..` anywhere. Every statement is one of two:
+// hold spaces and letters, digits and marks of any script in the Basic Multilingual Plane. No variable,
+// substitution, pipe, redirection, bracket, wildcard, `=`, `~`, `%`, escape, comment or `..` anywhere. Every
+// statement is one of two:
 // - `cd <folder>`, by the names the shell has for it (SH where the working folder is a POSIX path, POWERSHELL where
 //   it is a Windows one). The folder is the working folder itself, a full path below it or a relative path of plain
 //   names; under sh a relative one is read only as `./name`, since any other is looked for in CDPATH first.
-// - a deletion: `rm` or `rmdir` under sh, Remove-Item and its aliases under PowerShell, with the options this
-//   reading knows and one or more places, each a full path below the working folder or a relative path of plain
-//   names. Never the working folder itself, by a full path or as the folder the command stands in.
+// - a deletion: `rm` under sh, Remove-Item and its aliases under PowerShell, with the options this reading knows
+//   and one or more places, each a full path below the working folder or a relative path of plain names. Never the
+//   working folder itself, by a full path or as the folder the command stands in.
 // Nothing else: no other program before, between or after them, whatever words it is given. rimraf is no part of
-// either shell and is not read. Under PowerShell a relative word of one name that begins like a number is not read:
-// a build of the shell may hand on its value in place of its text (5.1.28000 kept the text when tried).
+// either shell and is not read; nor is rmdir under sh, which no rmdir takes with a recursive option. Under
+// PowerShell a relative word of one name that begins like a number is not read: a build of the shell may hand on
+// its value in place of its text (5.1.28000 kept the text when tried).
 //
 // What reading changes. Each full path below the working folder is replaced by a relative word and the question
 // whether the command reaches outside is asked of that text; every rule then reads the command as it is written.
@@ -560,16 +567,20 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 // The disk. The text cannot tell where a name leads: a link in the working folder may lead out of it, or back to the
 // folder itself (`rm -rf /app/self/` then empties /app). So every place such a command deletes or changes to,
 // except the working folder itself, is put to the caller (`below`: lib/tools/toolApprovals.ts asks whether the
-// place's real path lies below the folder's), a relative name in each folder the command may stand in by then: a
-// `cd` may fail, so the folder before it stays possible. A caller that gives no such look gets nothing read: the
-// text alone lets no full path count as inside. The places are put once the whole command is read, before it runs.
-// What lies below a deleted folder is not looked at: rm removes a link there and leaves what it leads to, and so
-// did Windows PowerShell 5.1.28000 when tried on 2026-12-20 with a junction; an older build may go through it, as
-// it would for the same folder named relative.
+// place's own name sits below the folder and whether what it leads to lies below it), a relative name in each
+// folder the command may stand in by then: a `cd` may fail, so the folder before it stays possible. A caller that
+// gives no such look gets nothing read: the text alone lets no full path count as inside. The places are put once
+// the whole command is read, when it is judged. That is before it runs, and not always right before: a run may
+// then wait while another chat changes files in the folder (lib/tools/toolOperations.ts), and what that chat does
+// meanwhile is not seen.
 //
-// What this reading takes as given: that `cd` is the shell's own, and that `rm` and `rmdir` under sh are the
-// system's programs. sh finds those two on PATH, where the working folder's .venv/bin stands first
-// (lib/tools/runtimePaths.ts); a program of that name there runs for `rm -rf build` as well.
+// What this reading takes as given, each of it so for the same place named relative, which ran before this rule:
+// - that `cd` is the shell's own and `rm` under sh the system's program. sh finds `rm` on PATH, where the working
+//   folder's .venv/bin stands first (lib/tools/runtimePaths.ts);
+// - what a deletion does below the folder it is given: rm removes a link there and leaves what it leads to, and so
+//   did Windows PowerShell 5.1.28000 when tried on 2026-12-20 with a junction; an older build may go through it;
+// - what the operating system does not show as a link: a mount point in the folder, a link on a network share's
+//   own machine, a link that leads elsewhere for each process (/proc/self/cwd).
 //
 // Limits, each on the asking side: READ_SPAN characters, READ_PATH in a word, READ_PLACES places put to the disk,
 // READ_FOLDERS folders the command may stand in, READ_DEPTH names in a place counted from the working folder. A
@@ -580,13 +591,13 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 const READ_SPAN = 4096, READ_PLACES = 16, READ_FOLDERS = 4, READ_DEPTH = 32, READ_PATH = 1024;
 const BARE = "A-Za-z0-9_.+@-", NAME = String.raw`\p{L}\p{N}\p{M}_.+@-`;
 // Outside quotes only ASCII: where a shell reads bytes under a one-byte locale, a byte of another letter may be a blank to it.
-const WORD_CHAR = { posix: new RegExp(`[=/${BARE}]`), windows: new RegExp(String.raw`[=/\\:${BARE}]`) };
-const QUOTED_CHAR = { posix: new RegExp(`[ =/${NAME}]`, "u"), windows: new RegExp(String.raw`[ =/\\:${NAME}]`, "u") };
+const WORD_CHAR = { posix: new RegExp(`[/${BARE}]`), windows: new RegExp(String.raw`[/\\:${BARE}]`) };
+const QUOTED_CHAR = { posix: new RegExp(`[ /${NAME}]`, "u"), windows: new RegExp(String.raw`[ /\\:${NAME}]`, "u") };
 const PLACE_NAME = new RegExp(`^[ ${NAME}]+$`, "u");
 type ReadShell = { changes: Set<string>; deletes: Set<string>; option: RegExp; named: boolean };
 // The names are compared as the shell compares them: `del`, `RM` or `rm.cmd` under sh is whatever program of that
 // name is on PATH, and is not read.
-const SH: ReadShell = { changes: new Set(["cd"]), deletes: new Set(["rm", "rmdir"]), named: false,
+const SH: ReadShell = { changes: new Set(["cd"]), deletes: new Set(["rm"]), named: false,
   option: /^(?:-[rRfvd]+|--(?:recursive|force|verbose|dir))$/ };
 const POWERSHELL: ReadShell = { changes: new Set(["cd", "chdir", "sl", "set-location", "pushd"]), named: true,
   deletes: new Set(["remove-item", "ri", "rm", "rmdir", "rd", "del", "erase"]),
@@ -645,7 +656,7 @@ function folderNames(workspace: string, windows: boolean): string[] | null {
 /** A word that is a path of plain names: its names below the working folder (a full path) or from where the command stands. */
 function plainPlace(word: ReadWord, root: string[], windows: boolean): ReadPlace | null {
   const { text } = word, drive = windows && /^[a-z]:[\\/]/i.test(text), full = drive || (!windows && text.startsWith("/"));
-  if (text.length > READ_PATH || /^[-+@=]/.test(text) || (windows && /^[\\/]/.test(text))) return null;
+  if (text.length > READ_PATH || /^[-+@]/.test(text) || (windows && /^[\\/]/.test(text))) return null;
   const rest = text.slice(drive ? 3 : full ? 1 : 0);
   if (rest.includes(":")) return null;
   const names = rest.split(windows ? /[\\/]/ : "/");

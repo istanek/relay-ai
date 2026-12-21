@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { AsyncResource } from "node:async_hooks";
 import { db, delegatedParentRun, getAgentState, getRun } from "../storage/db";
 import { ALLOWED_TASK_COMMANDS, allowTaskCommand, allowedTaskCommands, holdTaskCommands, scheduledTaskOf, taskCommandHold } from "../storage/db";
@@ -145,13 +145,20 @@ function allowForTask(request: ToolApprovalRequest) {
 
 /**
  * The command review's look at the disk (lib/security/commandSafety.ts, READ): whether a place a command names lies
- * below the working folder there too. The place's real path, every link and junction on the way followed by the
- * operating system, must be the folder's real path with further names after it; for a place that is not there yet,
- * the real path of the deepest name that is, with the rest after it. A link that leads out of the folder fails this,
- * and so does one that leads back to the folder itself: with a separator after its name a deletion goes through it
- * and empties the folder. Node's own walk (realpathSync without .native, which resolveInside uses) follows only what
- * lstat reports as a link and does not see a junction to a volume path (lib/platform/removeTree.ts). A name that is
+ * below the working folder there too. Two things are asked of a place that is there, and both must be the folder's
+ * real path with further names after it:
+ * - where its own name sits: its parent's real path and that name. A deletion with no separator after the name
+ *   removes this entry, which for a link is not where the link leads (`out -> elsewhere`, `elsewhere/back -> sub`:
+ *   `out/back` leads into the folder and is an entry of another);
+ * - what it leads to: its own real path. A deletion with a separator after the name, and a `cd`, go there. A link
+ *   back to the folder itself fails this: `rm -rf self/` would empty the folder.
+ * For a place that is not there, the real path of the deepest name that is, with the rest after it. A name that is
  * there but cannot be followed, such as a link whose target is missing, is no place below the folder.
+ *
+ * Real paths are the operating system's (realpathSync.native): Node's own walk, which resolveInside uses, follows
+ * only what lstat reports as a link and does not see a junction to a volume path (lib/platform/removeTree.ts). They
+ * are compared to the letter. path.relative folds case on Windows by JavaScript's table, in which the Kelvin sign
+ * is a `k`; to Windows a folder named with it is another folder.
  *
  * Undefined, and so nothing is read that way, for a working folder that is not written as the platform's own shell
  * takes it: the review picks sh's reading or PowerShell's by the shape of that path. The disk is asked as it is when
@@ -160,20 +167,22 @@ function allowForTask(request: ToolApprovalRequest) {
  */
 const liesBelow = (workspace: string): ((path: string) => boolean) | undefined => {
   if (process.platform === "win32" ? !/^[a-z]:[\\/]/i.test(workspace) : !workspace.startsWith("/")) return undefined;
-  let root: string | undefined;
+  let root = "";
+  const below = (real: string) => real.length > root.length && real.startsWith(root);
   return path => {
     try {
-      root ??= realpathSync.native(workspace);
+      // The folder's real path, ending with a separator: what a real path below it begins with.
+      if (!root) root = realpathSync.native(workspace).replace(/[\\/]*$/, sep);
       let there = path;
-      const rest: string[] = [];
+      const missing: string[] = [];
       while (!lstatSync(there, { throwIfNoEntry: false })) {
         const parent = dirname(there);
         if (parent === there) return false;
-        rest.unshift(basename(there));
+        missing.unshift(basename(there));
         there = parent;
       }
-      const real = relative(root, join(realpathSync.native(there), ...rest));
-      return real !== "" && real !== ".." && !real.startsWith(`..${sep}`) && !isAbsolute(real);
+      if (missing.length) return below(join(realpathSync.native(there), ...missing));
+      return below(join(realpathSync.native(dirname(there)), basename(there))) && below(realpathSync.native(there));
     } catch { return false; }
   };
 };
