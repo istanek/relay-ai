@@ -169,9 +169,13 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   app where nobody will answer can now say so with `AGENT_NOBODY_ANSWERS=1` in its environment. What would raise a
   card is then refused at once: nothing is executed, the model is told the reason and what was matched, and the
   run goes on, so it can do the step another way or leave it out. A schedule and a handoff are answered that
-  nobody is there to confirm them. The owner's decision of 2026-12-21; `docs/AUTONOMY.md`, section 4, has the
-  rule. It lets nothing more run, and without the variable nothing changes. Use it with Auto mode: in Ask mode it
-  refuses every action that asks. Tried with tests; not in the benchmark, whose adapter has to set the variable.
+  nobody is there to confirm them, and a browser request is not sent. The owner's decision of 2026-12-21;
+  `docs/AUTONOMY.md`, section 4, has the rule and what it costs: a run that an unanswered card used to end, a
+  scheduled one after 15 minutes, now goes on, told what was matched. It lets nothing more run, and without the
+  variable nothing changes. Use it with Auto mode: in Ask mode it refuses every action that asks. The variable
+  belongs to the app's server process and only the value `1` counts. The repository's own headless benchmark
+  sets it for its worker. Tried with tests on Windows and on Linux; not in Terminal-Bench, whose adapter has to
+  set the variable, and not in the running app.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
   `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
   `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and
