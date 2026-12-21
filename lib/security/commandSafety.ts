@@ -523,19 +523,230 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
   return null;
 }
 
-/** The first rule a command trips, or null when Auto mode may run it. */
-export function destructiveCommand(command: string, workspace = ""): CommandRisk | null {
-  return commandRisk(command, workspace);
+// ---- A cleanup read whole (READ). A place a command names by its full path counts as inside the working folder only
+// in a command that is nothing but changes of folder and deletions, read entirely, word by word, and only when the
+// caller's look at the disk finds every place of it below the working folder.
+//
+// Owner's decisions, an exception to rule 3 of AGENTS.md. Until then every full path counted as outside
+// (OUTSIDE_WORKSPACE), the working folder's own places included: in /app, `rm -rf .venv` ran and `rm -rf /app/.venv`
+// asked, and a Terminal-Bench run with nobody to answer waited on that card until it was killed (2026-12-20). Two
+// repairs that named what a command must not hold were read independently and let 15 and then 48 deletions outside
+// the folder run. Asked "Mám nález 1 postavit znovu jako úzkou gramatiku povolených příkazů?", the owner answered
+// "ok, Ano postav to" (2026-12-20). That form also read other programs after the cleanup, and its reading found 20
+// commands that reached outside through them or through the disk. Asked "Mám nález 1 předělat na přísnou podobu
+// (jen cd a mazání, nic po nich)?", the owner answered "Ano, předělat" (2026-12-21). This is that form: it names
+// what is allowed, and anything else asks as before.
+//
+// What is read. The command is statements divided by `;`, `&&` or a line end, each of words divided by spaces or
+// tabs. A word is ASCII letters, digits and `_ . + @ - =`, with `/` between the names of a path (`\` too and a
+// drive's colon where the working folder is a Windows path), or one pair of quotes around such text, which may then
+// hold spaces and letters, digits and marks of any script. No variable, substitution, pipe, redirection, bracket,
+// wildcard, `~`, `%`, escape, comment or `..` anywhere. Every statement is one of two:
+// - `cd <folder>`, by the names the shell has for it (SH where the working folder is a POSIX path, POWERSHELL where
+//   it is a Windows one). The folder is the working folder itself, a full path below it or a relative path of plain
+//   names; under sh a relative one is read only as `./name`, since any other is looked for in CDPATH first.
+// - a deletion: `rm` or `rmdir` under sh, Remove-Item and its aliases under PowerShell, with the options this
+//   reading knows and one or more places, each a full path below the working folder or a relative path of plain
+//   names. Never the working folder itself, by a full path or as the folder the command stands in.
+// Nothing else: no other program before, between or after them, whatever words it is given. rimraf is no part of
+// either shell and is not read. Under PowerShell a relative word of one name that begins like a number is not read:
+// a build of the shell may hand on its value in place of its text (5.1.28000 kept the text when tried).
+//
+// What reading changes. Each full path below the working folder is replaced by a relative word and the question
+// whether the command reaches outside is asked of that text; every rule then reads the command as it is written.
+// So a command read whole runs only where it ran before this rule with a relative word in place of each such path.
+// A command the rules read otherwise than it is written is not read whole (commandRisk).
+//
+// The disk. The text cannot tell where a name leads: a link in the working folder may lead out of it, or back to the
+// folder itself (`rm -rf /app/self/` then empties /app). So every place such a command deletes or changes to,
+// except the working folder itself, is put to the caller (`below`: lib/tools/toolApprovals.ts asks whether the
+// place's real path lies below the folder's), a relative name in each folder the command may stand in by then: a
+// `cd` may fail, so the folder before it stays possible. A caller that gives no such look gets nothing read: the
+// text alone lets no full path count as inside. The places are put once the whole command is read, before it runs.
+// What lies below a deleted folder is not looked at: rm removes a link there and leaves what it leads to, and so
+// did Windows PowerShell 5.1.28000 when tried on 2026-12-20 with a junction; an older build may go through it, as
+// it would for the same folder named relative.
+//
+// What this reading takes as given: that `cd` is the shell's own, and that `rm` and `rmdir` under sh are the
+// system's programs. sh finds those two on PATH, where the working folder's .venv/bin stands first
+// (lib/tools/runtimePaths.ts); a program of that name there runs for `rm -rf build` as well.
+//
+// Limits, each on the asking side: READ_SPAN characters, READ_PATH in a word, READ_PLACES places put to the disk,
+// READ_FOLDERS folders the command may stand in, READ_DEPTH names in a place counted from the working folder. A
+// working folder that is a root or a drive is not compared. On Windows the drive's letter counts in either case and
+// every name as it is written; a name that ends with a dot or a space is not read. The command is taken to start in
+// the working folder and to be run by the shell its path stands for: for any other the caller gives no look at the
+// disk.
+const READ_SPAN = 4096, READ_PLACES = 16, READ_FOLDERS = 4, READ_DEPTH = 32, READ_PATH = 1024;
+const BARE = "A-Za-z0-9_.+@-", NAME = String.raw`\p{L}\p{N}\p{M}_.+@-`;
+// Outside quotes only ASCII: where a shell reads bytes under a one-byte locale, a byte of another letter may be a blank to it.
+const WORD_CHAR = { posix: new RegExp(`[=/${BARE}]`), windows: new RegExp(String.raw`[=/\\:${BARE}]`) };
+const QUOTED_CHAR = { posix: new RegExp(`[ =/${NAME}]`, "u"), windows: new RegExp(String.raw`[ =/\\:${NAME}]`, "u") };
+const PLACE_NAME = new RegExp(`^[ ${NAME}]+$`, "u");
+type ReadShell = { changes: Set<string>; deletes: Set<string>; option: RegExp; named: boolean };
+// The names are compared as the shell compares them: `del`, `RM` or `rm.cmd` under sh is whatever program of that
+// name is on PATH, and is not read.
+const SH: ReadShell = { changes: new Set(["cd"]), deletes: new Set(["rm", "rmdir"]), named: false,
+  option: /^(?:-[rRfvd]+|--(?:recursive|force|verbose|dir))$/ };
+const POWERSHELL: ReadShell = { changes: new Set(["cd", "chdir", "sl", "set-location", "pushd"]), named: true,
+  deletes: new Set(["remove-item", "ri", "rm", "rmdir", "rd", "del", "erase"]),
+  option: /^-(?:recurse|r|force|fo|verbose|path|literalpath|whatif)$/i };
+const ERROR_ACTION = /^-(?:erroraction|ea)$/i, ERROR_ACTIONS = /^(?:silentlycontinue|ignore|continue|stop)$/i, FOLDER_OPTION = /^-(?:path|literalpath)$/i;
+// How a number begins to PowerShell (10, 1e1, 0x10, 1kb, .5); a sign is no start of a place anyway.
+const NUMBER_START = /^\.?\d/;
+type ReadWord = { text: string; quoted: boolean };
+type ReadStatement = { words: ReadWord[]; end: ";" | "&&" | "\n" | "" };
+type ReadPlace = { full: boolean; names: string[] };
+/** What a command read so far has: its shell, how a word is placed, the places to put to the disk, where it may stand, the words that are full paths. */
+type Reading = {
+  shell: ReadShell; place: (word: ReadWord) => ReadPlace | null; onDisk: (names: string[]) => boolean; folders: string[][]; full: Set<ReadWord>;
+};
+
+/** The command as statements of plain words, or null when it holds anything else. */
+function plainStatements(command: string, windows: boolean): ReadStatement[] | null {
+  const bare = windows ? WORD_CHAR.windows : WORD_CHAR.posix, inQuotes = windows ? QUOTED_CHAR.windows : QUOTED_CHAR.posix, statements: ReadStatement[] = [];
+  let words: ReadWord[] = [], text = "", quote = "", closed = false;
+  const word = () => { if (text) words.push({ text, quoted: false }); text = ""; closed = false; };
+  const statement = (end: ReadStatement["end"]) => { word(); statements.push({ words, end }); words = []; };
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index];
+    if (quote) {
+      if (char === quote) { if (!text) return null; words.push({ text, quoted: true }); text = ""; quote = ""; closed = true; }
+      else if (inQuotes.test(char)) text += char;
+      else return null;
+    }
+    else if (char === " " || char === "\t") word();
+    else if (char === ";") statement(";");
+    else if (char === "\n") statement("\n");
+    else if (char === "\r" && windows && command[index + 1] === "\n") { statement("\n"); index++; }
+    else if (char === "&" && command[index + 1] === "&") { statement("&&"); index++; }
+    // A quote ends its word and begins one: text glued to it is another word to the shell, or none.
+    else if (closed) return null;
+    else if (char === "\"" || char === "'") { if (text) return null; quote = char; }
+    else if (bare.test(char)) text += char;
+    else return null;
+  }
+  if (quote) return null;
+  statement("");
+  // An empty statement is a line with nothing on it or the end after a last `;`. Elsewhere the shells differ on it.
+  const odd = statements.some((item, index) => !item.words.length && (item.end === ";" || item.end === "&&" || statements[index - 1]?.end === "&&"));
+  return odd ? null : statements.filter(item => item.words.length);
 }
 
-/** The same for the callers in this module, which hand it a command line they put together. */
-function commandRisk(command: string, workspace: string): CommandRisk | null {
+/** The working folder's names from its root, or null for one that full paths are not compared with. */
+function folderNames(workspace: string, windows: boolean): string[] | null {
+  if (!windows && (!workspace.startsWith("/") || workspace.includes("\\"))) return null;
+  const names = workspace.slice(windows ? 3 : 1).split(windows ? /[\\/]/ : "/");
+  if (names.at(-1) === "") names.pop();
+  if (!names.length || names.some(name => !name || /^\.+$|^ | $/.test(name) || (windows && name.endsWith(".")))) return null;
+  return windows ? [`${workspace[0].toLowerCase()}:`, ...names] : names;
+}
+
+/** A word that is a path of plain names: its names below the working folder (a full path) or from where the command stands. */
+function plainPlace(word: ReadWord, root: string[], windows: boolean): ReadPlace | null {
+  const { text } = word, drive = windows && /^[a-z]:[\\/]/i.test(text), full = drive || (!windows && text.startsWith("/"));
+  if (text.length > READ_PATH || /^[-+@=]/.test(text) || (windows && /^[\\/]/.test(text))) return null;
+  const rest = text.slice(drive ? 3 : full ? 1 : 0);
+  if (rest.includes(":")) return null;
+  const names = rest.split(windows ? /[\\/]/ : "/");
+  if (names.length > 1 && names.at(-1) === "") names.pop();
+  const odd = (name: string) => !PLACE_NAME.test(name) || /^ | $/.test(name) || (windows && name !== "." && name.endsWith("."));
+  if (names.some(odd) || (windows && !word.quoted && names.length === 1 && NUMBER_START.test(text))) return null;
+  const kept = names.filter(name => name !== ".");
+  if (!full) return { full, names: kept };
+  // The drive's letter in either case, every name as it is written: a folder on Windows may tell `Proj` from `proj`.
+  const from = windows ? [`${text[0].toLowerCase()}:`, ...kept] : kept, lead = windows ? 1 : 0;
+  if (from.length < root.length || !root.every((name, index) => name === from[index])) return null;
+  return { full, names: kept.slice(root.length - lead) };
+}
+
+/** The places a word names: itself for a full path, and for a relative one that path in every folder the command may stand in. */
+function targets(word: ReadWord, reading: Reading): string[][] | null {
+  const place = reading.place(word);
+  if (!place) return null;
+  if (place.full) reading.full.add(word);
+  return place.full ? [place.names] : reading.folders.map(folder => [...folder, ...place.names]);
+}
+
+/** `cd <folder>`: where the command may stand afterwards. The change may fail, so the folders before it stay possible. */
+function changedFolders(rest: ReadWord[], reading: Reading): string[][] | null {
+  const words = reading.shell.named && rest.length === 2 && !rest[0].quoted && FOLDER_OPTION.test(rest[0].text) ? rest.slice(1) : rest;
+  // sh looks for a relative name in the folders of CDPATH first, unless it is written ./name. This reading does not know CDPATH.
+  if (!reading.shell.named && !/^\.?\//.test(words[0]?.text ?? "")) return null;
+  const places = words.length === 1 ? targets(words[0], reading) : null;
+  // The working folder itself is where the command starts; any other folder is put to the disk.
+  if (!places?.every(names => !names.length || reading.onDisk(names))) return null;
+  const folders = [...new Map([...places, ...reading.folders].map(names => [names.join("/"), names])).values()];
+  return folders.length > READ_FOLDERS ? null : folders;
+}
+
+/** A deletion: options this reading knows, and places that all lie below the working folder. */
+function deletesInside(rest: ReadWord[], reading: Reading): boolean {
+  let named = 0;
+  for (let index = 0; index < rest.length; index++) {
+    const word = rest[index], next = rest[index + 1];
+    if (!word.quoted && word.text.startsWith("-")) {
+      if (reading.shell.named && ERROR_ACTION.test(word.text) && next && !next.quoted && ERROR_ACTIONS.test(next.text)) index++;
+      else if (!reading.shell.option.test(word.text)) return false;
+      continue;
+    }
+    // Not the working folder itself, by a full path or as the folder the command stands in.
+    if (!targets(word, reading)?.every(names => names.length > 0 && reading.onDisk(names))) return false;
+    named++;
+  }
+  return named > 0;
+}
+
+/**
+ * The command with its full paths below the working folder replaced by a relative word, when it is read whole and
+ * the disk has every place of it below the working folder; else null.
+ */
+function readWhole(command: string, workspace: string, below: (path: string) => boolean): string | null {
+  const windows = /^[a-z]:[\\/]/i.test(workspace), root = folderNames(workspace, windows);
+  if (!root || command.length > READ_SPAN || command.includes("..")) return null;
+  const statements = plainStatements(command, windows);
+  if (!statements) return null;
+  // The places are gathered while the command is read and put to the disk once all of it is: no more than READ_PLACES.
+  const base = workspace.replace(/[\\/]+$/, ""), places = new Set<string>();
+  const onDisk = (names: string[]) => names.length <= READ_DEPTH && places.add([base, ...names].join(windows ? "\\" : "/")).size <= READ_PLACES;
+  const reading: Reading = { shell: windows ? POWERSHELL : SH, place: word => plainPlace(word, root, windows), onDisk, folders: [[]], full: new Set() };
+  for (const { words } of statements) {
+    const [first, ...rest] = words, verb = first.quoted ? "" : windows ? first.text.toLowerCase() : first.text;
+    if (reading.shell.changes.has(verb)) {
+      const folders = changedFolders(rest, reading);
+      if (!folders) return null;
+      reading.folders = folders;
+    }
+    // Anything but a change of folder or a deletion: another program, which is not read.
+    else if (!reading.shell.deletes.has(verb) || !deletesInside(rest, reading)) return null;
+  }
+  if (![...places].every(below)) return null;
+  const written = (word: ReadWord) => reading.full.has(word) ? "./inside" : word.quoted ? `"${word.text}"` : word.text;
+  return statements.map(({ words }) => words.map(written).join(" ")).join("; ");
+}
+
+/**
+ * The first rule a command trips, or null when Auto mode may run it. With the working folder and a look at the disk
+ * given, a command that is only changes of folder and deletions (READ above) counts as reaching outside by what is
+ * left once its places in that folder are taken out. `below` says of a place whether it lies below the working
+ * folder on disk. Without it nothing is read that way: so for a command that does not start in the working folder.
+ */
+export function destructiveCommand(command: string, workspace = "", below?: (path: string) => boolean): CommandRisk | null {
+  return commandRisk(command, workspace, workspace && below ? () => readWhole(command, workspace, below) : undefined);
+}
+
+/** The same for the callers in this module, which hand it a command line they put together; that one is not read whole. */
+function commandRisk(command: string, workspace: string, read?: () => string | null): CommandRisk | null {
   const host = hostPersistenceRisk(command);
   if (host) return host;
-  const joined = unescape(command);
-  // Whether the command reaches outside the working folder is asked once, when a rule first needs it.
+  const joined = unescape(command), reaches = (text: string) => OUTSIDE_WORKSPACE.test(text.replace(REDIRECTION, " "));
+  // Whether the command reaches outside the working folder is asked once, when a rule first needs it. It is read
+  // whole only when it reaches outside as it stands: then what is left of that once it is read decides. Not a
+  // command the rules below read otherwise than it is written (unescape joins a line that ends with `\` to the
+  // next, which PowerShell does not): its second line would be a statement to the reading and none to the rules.
   let outside: boolean | undefined;
-  const reachesOutside = () => outside ??= OUTSIDE_WORKSPACE.test(joined.replace(REDIRECTION, " "));
+  const whole = () => (joined === command ? read?.() : null) ?? null;
+  const reachesOutside = () => outside ??= reaches(joined) && reaches(whole() ?? joined);
   for (const statement of joined.split(STATEMENT)) {
     const text = statement.trim();
     if (!text) continue;
