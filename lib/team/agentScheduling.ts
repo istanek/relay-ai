@@ -3,6 +3,7 @@ import { botIdentity, type BotProfile } from "./botTypes";
 import { nextCron } from "./cronSchedule";
 import { createTask, startScheduler } from "./scheduledTasks";
 import { allowOfferedCommands, approveScheduledTask, offeredCommands } from "../tools/toolApprovals";
+import { nobodyAnswers } from "../tools/toolApprovalPolicy";
 import { outsideContentBefore } from "../tools/untrustedContent";
 import type { ToolContext, ToolOutcome } from "../tools/tools";
 import type { ScheduledTaskPreview } from "../types";
@@ -74,6 +75,10 @@ export async function scheduleTaskFromAgent(args: Record<string, unknown>, conte
   const preview: ScheduledTaskPreview = { bot: botIdentity(target, false), requestedBy: botIdentity(requester, false), name: String(args.name), prompt: String(args.prompt), timing: describeTiming(interval, cron, timezone), firstRun, model, endpoint,
     ...(here ? { sameChat: true as const } : {}), ...(commands.length ? { commands, ...(after ? { commandsAfter: after } : {}) } : {}) };
   const { approved, allowed } = await approveScheduledTask(preview, context, workspace);
+  if (!approved && nobodyAnswers()) {
+    throw new Error("Nobody is there to confirm a schedule in this run, so none was created. "
+      + "Do not create it another way; continue without it and say so in your answer.");
+  }
   if (!approved) throw new Error("The user declined this schedule. Do not create it another way; ask what to change, or continue without it.");
   const task = createTask({ name: preview.name, prompt: preview.prompt, model, endpoint, cron, timezone, interval_minutes: interval, bot_id: target.id, ...(cron ? {} : { next_run: firstRun }) },
     here ? context.conversationId : undefined);

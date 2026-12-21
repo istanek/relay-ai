@@ -25,6 +25,26 @@ export function canAllowForTask(request: ToolApprovalRequest): boolean {
 }
 
 /**
+ * Nobody will answer an approval in this process. Whoever starts the app where no person watches it says so with
+ * AGENT_NOBODY_ANSWERS=1: a benchmark, a container, a job that runs the agent loop headless. What would raise a card
+ * is then refused at once (lib/tools/toolApprovals.ts): nothing is executed, the model is told why, and the run goes
+ * on. Any other value, or none, leaves every card waiting as before. It holds for every run of the process, a
+ * scheduled one too, and is read each time a card would be raised.
+ *
+ * Owner's decision of 2026-12-21, a tightening under rule 3 of AGENTS.md. Terminal-Bench, 2026-12-20: Relay's loop
+ * ran headless in a task container, and a run waited about an hour on a card until the benchmark ended it. A card
+ * waits 24 hours, in a scheduled run 15 minutes, and the app cannot tell that nobody will come. Asked "Mám postavit
+ * okamžité odmítnutí schválení tam, kde nemá kdo odpovědět?", the owner answered "Ano, postavit".
+ *
+ * It lets nothing more run: an action that waited for an answer does not happen. What changes for the model is
+ * that it learns the reason and may go on another way, where before the run stood still. A command written another
+ * way that the rules do not catch runs then, as it would have run written so the first time.
+ */
+export function nobodyAnswers(): boolean {
+  return process.env.AGENT_NOBODY_ANSWERS === "1";
+}
+
+/**
  * A command that fetches what it then runs or installs brings something else on every run. The card says so before
  * the user allows such a command for a task. Words on the card only: nothing is decided by this.
  */
