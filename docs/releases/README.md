@@ -188,7 +188,7 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   rounds. They found no command that the reading of the text lets out, and holes in the look at the disk, each
   closed since: a link out and a second one back in, a folder beside the working folder whose name differs only
   as Windows tells letters apart, a link to `/proc/self/cwd`, a name ending in `.asar` under Electron, and a
-  name that is not valid UTF-8. Tried: generated commands against the rules before it; real junctions on Windows
+  name the app cannot spell (not valid UTF-8, or half of a UTF-16 pair). Tried: generated commands against the rules before it; real junctions on Windows
   under Node and under the Node inside Electron; real symbolic links on Linux (Ubuntu in WSL, dash, GNU rm),
   where the commands were also run for real by a second session; bash in POSIX mode and Windows PowerShell 5.1
   with the deletion replaced by a note. Not tried: macOS, a symbolic link on Windows (the rule for a step up in

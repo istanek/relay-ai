@@ -335,9 +335,12 @@ tool lists.
     link, wherever that way then ends (a second link may lead back in, and Linux leads a link to
     `/proc/self/cwd` elsewhere for each process), and when a place is a link back to the folder itself, by which
     `rm -rf /app/self/` would empty it. A link whose text names nothing asks as well: a name out of a link's
-    text that the walk does not find may still be there for the shell. So does a link whose text is not valid
-    UTF-8, and every place of a working folder whose own real path is not: the app cannot spell such a name and
-    would find nothing below it. On Windows a link whose text holds a step up (`..`) asks too: Windows takes
+    text that the walk does not find may still be there for the shell. (On Windows one such link is not seen at
+    all, a junction written as a volume path that leads to nothing; the shell can remove only that junction.)
+    Text that comes from the disk is taken only when the app can spell it: a link's text, the working folder's
+    own real path, and on Windows the real path of each name on the way. One that is not valid UTF-8, or holds
+    half of a UTF-16 pair, makes the command ask: taken as text it would name a folder that is not there, and
+    nothing would be found below it. On Windows a link whose text holds a step up (`..`) asks too: Windows takes
     such a step out of the text, the walk takes it on disk, and the two differ once a link stands before the
     step. The disk is asked itself, not through the file system of Electron, on which the
     app runs and which keeps what it first saw of a name that ends in `.asar`.
@@ -356,8 +359,8 @@ tool lists.
   in their package's folder.
 
   What this takes as given, each of it so for the same place named relative, which ran before:
-  - that `rm` under sh is the system's program (sh finds it on PATH, where the working folder's `.venv/bin`
-    stands first);
+  - that `cd` is the shell's own and `rm` under sh the system's program (sh finds `rm` on PATH, where the
+    working folder's `.venv/bin` stands first);
   - what a deletion does below the folder it is given: `rm` removes a link there and leaves what it leads to, and
     so did Windows PowerShell 5.1.28000 when tried with a junction on 2026-12-20; an older build may go through it;
   - what the operating system does not show as a link: a mount point in the folder (a procfs mounted there
