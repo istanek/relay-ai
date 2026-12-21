@@ -98,7 +98,8 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
  * - a name that is not there ends the walk. For a name the command wrote that is a yes: nothing of the rest is
  *   there either, and it would be below. For a name out of a link's text it is a no, and so is a text that is not
  *   valid UTF-8: the walk reads the disk through Node and the shell through the operating system, and where the two
- *   differ about a name the system may find what Node does not. A link that leads to nothing therefore asks;
+ *   differ about a name the system may find what Node does not. A link that leads to nothing therefore asks. So
+ *   does every place of a working folder whose own real path Node cannot spell: no name below it would be found;
  * - the walk must end below the working folder, not on it.
  * So a place counts only when its own name sits below the folder (a deletion with no separator after the name
  * removes that entry, which for a link is not where the link leads), what it leads to lies below the folder (a
@@ -135,11 +136,13 @@ export const liesBelow = (workspace: string): ((path: string) => boolean) | unde
   const spelled = (path: string) => windows && /^[a-z]:/.test(path) ? path[0].toUpperCase() + path.slice(1) : path;
   // The names of a path's text. Under sh a backslash is a character of a name.
   const written = workspace.replace(/[\\/]+$/, ""), named = (text: string) => text.split(windows ? /[\\/]/ : "/").filter(Boolean);
+  // What Node makes of a path's bytes, when those bytes are that text again; else nothing.
+  const text = (bytes: Buffer) => Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes) ? bytes.toString("utf8") : "";
   let root = "";
   return path => {
     try {
-      if (!root) root = spelled(diskFs.realpathSync.native(workspace));
-      if (dirname(root) === root || !path.startsWith(written)) return false;
+      if (!root) root = spelled(text(diskFs.realpathSync.native(workspace, { encoding: "buffer" })));
+      if (!root || dirname(root) === root || !path.startsWith(written)) return false;
       const names = named(path.slice(written.length));
       // linked: how many names at the front of the list came out of a link's text.
       let folder = root, linked = 0;
@@ -156,11 +159,10 @@ export const liesBelow = (workspace: string): ((path: string) => boolean) | unde
         const entry = join(folder, name), info = diskFs.lstatSync(entry, { throwIfNoEntry: false });
         if (!info) return !ofLink;
         if (info.isSymbolicLink()) {
-          const bytes = diskFs.readlinkSync(entry, { encoding: "buffer" }), text = spelled(bytes.toString("utf8"));
-          if (!Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes)) return false;
-          if (isAbsolute(text) && text !== root && !text.startsWith(root + sep)) return false;
-          const rest = named(isAbsolute(text) ? text.slice(root.length) : text);
-          if (isAbsolute(text)) folder = root;
+          const leads = spelled(text(diskFs.readlinkSync(entry, { encoding: "buffer" })));
+          if (!leads || (isAbsolute(leads) && leads !== root && !leads.startsWith(root + sep))) return false;
+          const rest = named(isAbsolute(leads) ? leads.slice(root.length) : leads);
+          if (isAbsolute(leads)) folder = root;
           names.unshift(...rest);
           linked += rest.length;
           continue;
