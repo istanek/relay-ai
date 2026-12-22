@@ -176,8 +176,12 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   variable nothing changes. Use it with Auto mode: in Ask mode it refuses every action that asks. The variable
   belongs to the app's server process and only the value `1` counts. The repository's own headless benchmark
   sets it for the workers of its tasks, team and recorded suites; the reliability suite's worker answers the
-  cards its cases raise and runs without it. Tried with tests on Windows and on Linux; not in Terminal-Bench,
-  whose adapter has to set the variable, and not in the running app.
+  cards its cases raise and runs without it. The advice the model gets beside such a refusal now agrees with it:
+  not to ask the user, not to repeat the action unchanged, to go on as the error says. It was chosen by the words
+  of the refusing rule's reason, so the benchmark's own `rm -rf /app/.venv; python3 -m pip install ...` was
+  answered "Use an authorized path or ask the user" beside "Nobody is there to approve it" (the owner's decision
+  of 2026-12-22; what the model does with it was not tried). Tried with tests on Windows and on Linux; not in
+  Terminal-Bench, whose adapter has to set the variable, and not in the running app.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
   `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
   `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and

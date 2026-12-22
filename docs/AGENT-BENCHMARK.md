@@ -80,6 +80,14 @@ with the launching user's OS permissions: disposable workspaces and tool lists
 are **not an OS sandbox**. Use an appropriate disposable machine for untrusted
 models or adversarial cases.
 
+Nobody answers an approval card in a benchmark. The workers of the tasks, team
+and recorded suites are started with `AGENT_NOBODY_ANSWERS=1`, in mock and real
+mode alike: an action that would raise a card is refused at once, the model is
+told why and the run goes on ([AUTONOMY.md](AUTONOMY.md), section 4). A case in
+which the model reaches for such an action therefore ends with its own outcome
+and not as a worker that ran out of time. The reliability suite is the
+exception, described with it below.
+
 Defaults are 90 seconds and 12 rounds per turn, one repetition. `--seconds` allows
 10–900, `--rounds` 2–64, and `--repeat` 1–5. A parent process enforces a further
 bounded worker deadline; on Windows it terminates that worker's process tree if
