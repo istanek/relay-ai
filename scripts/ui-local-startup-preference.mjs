@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { appWindow, buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
@@ -16,12 +17,20 @@ const provider = await fakeProvider((_body, response, _index, request) => {
   assert.equal(request.method, "GET", "This check must not run inference");
   response.end(JSON.stringify({ data: [{ id: "fixture-model" }] }));
 }, { metadata: true });
+// The app's own model server gets a port of its own, one nothing listens on. On the default 8080 another program's
+// server (PAIR on the owner's computer, with a model loaded) counted as a model that runs, and the assertion that no
+// local model starts during this fixture then spoke of that program and failed whenever it was up.
+const idlePort = await new Promise(resolve => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete env[name];
 Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: build, SPARK_CHAT_PROFILE: join(temp.path, "profile"),
   SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"),
   AGENT_WORKSPACE: temp.path, LLAMA_MODEL_DIRS: join(temp.path, "no-models"), OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
-  LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model" });
+  LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model",
+  LLAMA_PORT: String(idlePort) });
 delete env.ELECTRON_RUN_AS_NODE;
 const launcher = join(temp.path, "local-startup-launcher.cjs");
 writeFileSync(launcher, `import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
