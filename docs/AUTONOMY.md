@@ -502,36 +502,38 @@ not ask, and typing a password or payment detail on an external site is refused 
   2026-12-22, a tightening (asked "Má se běh zastavit, když je akce odmítnuta po obsahu zvenčí?", the owner
   answered "Ano, zastavit").
 
-  The chat says "Stopped after outside content", why, and what Continue then does
-  (`stoppedAfterOutsideContent` in `lib/review/reviewPresentation.ts`). Continue starts a run the user started,
-  which the hold of a scheduled run does not cover: in Auto mode the action the run was stopped at then goes
-  ahead, with the page still in the chat. A continued run also runs its saved checks again before the model's
-  first turn, so in Auto mode their commands run at once. In a chat with Gmail, Drive or Calendar content the
-  action is held again. A run whose checks had failed before it was stopped is led by "Checks failed" instead,
-  and has the reason under Run details.
+  The chat says "Stopped after outside content", why, and what Continue then does (`stoppedAfterOutsideContent` in
+  `lib/review/reviewPresentation.ts`). Continue starts a run the user started, which the hold of a scheduled run
+  does not cover: in Auto mode the action the run was stopped at then goes ahead, with the page still in the chat,
+  and where it asks it is refused for as long as the app runs with the variable. A continued run also runs its saved
+  checks again before the model's first turn, so in Auto mode their commands run at once. In a chat with Gmail,
+  Drive or Calendar content the action is held again. A run whose checks had failed before it was stopped is led by
+  "Checks failed" instead, and has the reason under Run details.
 
-  A teammate asked for a consultation or a specialist's task cannot raise a card, with the variable or without:
-  its held action is refused before this point with a message of its own, and neither its run nor the run that
-  asked it ends. Where another rule's reason is the one a card would show, only that teammate's run ends; the
-  run that asked it is told why and goes on, and what it then asks for itself is held as above.
+  A teammate asked for a consultation or a specialist's task cannot raise the card of this rule, with the variable
+  or without: an action that outside content alone holds is refused before this point with a message of its own, and
+  neither its run nor the run that asked it ends. Where another rule's reason is the one a card would show, with the
+  variable only that teammate's run ends; the run that asked it is told why and goes on, and what it then asks for
+  itself is held as above.
 
-  It holds wherever the rule holds the action, also where the run's own task read nothing from outside and was
-  only handed an earlier run's words: the previous run's report, an excerpt from the bot's memory. The rule
-  counts those words as outside content when it holds a command, and where somebody could answer such a run
-  ends at the same place after 15 minutes without an answer. Built first without those two, as the narrower
-  reading; the owner's second decision of 2026-12-22 (asked "Má běh skončit i tehdy, když obsah zvenčí dostal
-  jen ze slov dřívějšího běhu?", the owner answered "Ano, i tehdy"). What it costs: where nobody answers, a
-  scheduled task whose previous report or memory once took in outside content ends at its first held command
-  in every later run, until the command is on the task's list or the task is exempted (section 5). A scheduled
-  run in a chat where an earlier run read outside content was never among those two: that chat's earlier tool
-  results stand in its context, the page among them. It ends, and with it the scheduler's continuation of an
-  interrupted occurrence and the next occurrence of a task that keeps to one chat. Where the chat holds Gmail,
-  Drive or Calendar content, that rule is asked first and the run ends whatever the task itself read. What the
-  rule does not hold is not touched either: a run a person started that has read a page is not held by it, so
-  a command that asks there for another reason is refused and that run goes on. A benchmark's run is such a
-  run. So is, in a scheduled run, an action that the rule lets through, a command on the task's list for one:
-  asked about for another reason, it is refused and the run goes on. Without the variable every card waits as
-  described below.
+  It holds wherever the rule holds the action, also where the run's own task read nothing from outside and was only
+  handed an earlier run's words: the previous run's report, an excerpt from the bot's memory. The rule counts those
+  words as outside content when it holds a command, and where somebody could answer such a run ends at the same
+  place after 15 minutes without an answer. Built first without those two, as the narrower reading; the owner's
+  second decision of 2026-12-22 (asked "Má běh skončit i tehdy, když obsah zvenčí dostal jen ze slov dřívějšího
+  běhu?", the owner answered "Ano, i tehdy"). What it costs: where nobody answers, a scheduled task whose previous
+  report took in outside content, or whose chat holds an excerpt of such a run from the bot's memory, ends at its
+  first held command in every later run, and the schedule pauses itself: a recurring task after three such runs in a
+  row, a one-time task at once. The ways out need a person: the task's switch that exempts it (section 5), or the
+  command on the task's list, which only an answered card puts there and which never covers the run's own checks. A
+  scheduled run in a chat where an earlier run read outside content was never among those two: that chat's earlier
+  tool results stand in its context, the page among them. It ends, and with it the scheduler's continuation of an
+  interrupted occurrence and the next occurrence of a task that keeps to one chat. Where the chat holds Gmail, Drive
+  or Calendar content, that rule is asked first and the run ends whatever the task itself read. What the rule does
+  not hold is not touched either: a run a person started that has read a page is not held by it, so a command that
+  asks there for another reason is refused and that run goes on. A benchmark's run is such a run. So is, in a
+  scheduled run, an action that the rule lets through, a command on the task's list for one: asked about for another
+  reason, it is refused and the run goes on. Without the variable every card waits as described below.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
   nothing runs and the run stops (`approvalBinding`, `decideApproval`). An approval is used once.
