@@ -23,7 +23,7 @@ import { log } from "../platform/log";
 import { codingParentRun } from "../team/codingOrchestrationState";
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
-import { taskToAllowFor, unattendedRun, untrustedContentRisk, untrustedResultInRun } from "./untrustedContent";
+import { CARRIED_REPORT, EARLIER_IN_CHAT, MEMORY_EXCERPT, taskToAllowFor, unattendedRun, untrustedContentRisk, untrustedResultInRun } from "./untrustedContent";
 import { changedFile, commandFiles, sameFolder, steersCommands } from "./taskCommands";
 import { needsAttention } from "../platform/attention";
 import { isCodingWorker, isWorker } from "../team/workerPolicy";
@@ -449,8 +449,13 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // Nobody will answer in this process (nobodyAnswers): refuse now rather than wait for an answer that cannot come.
   // An error and not a rejection: a rejected card stops the run, and here the model is to go on another way.
   if (nobodyWillAnswer()) {
-    log("info", "approval.refused", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null, reason: "nobody-answers" });
-    throw new Error(`${risk ? `${risk.reason} (matched: ${risk.match})` : "This action needs the user's approval."} ${NOBODY_APPROVES}`);
+    const told = risk ? `${risk.reason} (matched: ${risk.match})` : "This action needs the user's approval.";
+    // Not after outside content, which may be why the model reaches for this: there the run ends (stopAfterOutsideContent).
+    const ends = context.runId && untrusted && !HANDED_ON.includes(untrusted.match) ? context.runId : null;
+    log("info", "approval.refused", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null, reason: "nobody-answers",
+      ...(ends ? { stopped: true } : {}) });
+    if (ends) throw stopAfterOutsideContent(ends, told);
+    throw new Error(`${told} ${NOBODY_APPROVES}`);
   }
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
@@ -485,6 +490,30 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
 /** What the model is told when an action is refused because nobody can approve it (nobodyAnswers). */
 const NOBODY_APPROVES = "Nobody is there to approve it in this run, so it was refused and nothing was executed. "
   + "Reach the goal in a way that needs no approval, or leave this step out and say so in your answer.";
+
+/**
+ * Where nobody will answer, an action that outside content holds (untrustedContentRisk) ends the run instead of being
+ * refused with NOBODY_APPROVES. What the run has read may carry someone else's instructions, and "reach the goal in a
+ * way that needs no approval" would invite the model to do another way what they ask. The run stops as it does when
+ * its card is rejected or, in a scheduled run, left unanswered for UNATTENDED_APPROVAL_MS: this run and, for a coding
+ * worker, its coordinator's, and stopRun takes the runs below them along. Nothing is executed and no card is raised.
+ * The owner's decision of 2026-12-22, a tightening: asked "Má se běh zastavit, když je akce odmítnuta po obsahu
+ * zvenčí?", they answered "Ano, zastavit".
+ *
+ * HANDED_ON is the narrower reading of that answer, until the owner says otherwise: where the run's own task read
+ * nothing from outside and was only handed an earlier run's words (the previous run's report, an earlier run in its
+ * chat, an excerpt from the bot's memory), the action is refused as before and the run goes on.
+ */
+const HANDED_ON: readonly string[] = [CARRIED_REPORT, EARLIER_IN_CHAT, MEMORY_EXCERPT];
+/** How the reason of such a stop opens. lib/review/reviewPresentation.ts knows the run by these words. */
+const STOPPED_AFTER_OUTSIDE_CONTENT = "Nobody is there to approve an action that follows outside content, so this run stopped without it.";
+function stopAfterOutsideContent(runId: string, told: string): DOMException {
+  const reason = `${STOPPED_AFTER_OUTSIDE_CONTENT} ${told}`;
+  for (const id of [runId, codingParentRun(runId)]) {
+    try { if (id) stopRun(id, reason); } catch { /* A run another process owns ends with that process. */ }
+  }
+  return new DOMException(reason, "AbortError");
+}
 
 /**
  * What a card carries when its command can be allowed for the scheduled task (lib/tools/toolApprovalPolicy.ts): the
