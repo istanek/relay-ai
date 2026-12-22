@@ -23,7 +23,7 @@ import { log } from "../platform/log";
 import { codingParentRun } from "../team/codingOrchestrationState";
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
-import { CARRIED_REPORT, EARLIER_IN_CHAT, MEMORY_EXCERPT, taskToAllowFor, unattendedRun, untrustedContentRisk, untrustedResultInRun } from "./untrustedContent";
+import { CARRIED_REPORT, MEMORY_EXCERPT, taskToAllowFor, unattendedRun, untrustedContentRisk, untrustedResultInRun } from "./untrustedContent";
 import { changedFile, commandFiles, sameFolder, steersCommands } from "./taskCommands";
 import { needsAttention } from "../platform/attention";
 import { isCodingWorker, isWorker } from "../team/workerPolicy";
@@ -501,10 +501,12 @@ const NOBODY_APPROVES = "Nobody is there to approve it in this run, so it was re
  * zvenčí?", they answered "Ano, zastavit".
  *
  * HANDED_ON is the narrower reading of that answer, until the owner says otherwise: where the run's own task read
- * nothing from outside and was only handed an earlier run's words (the previous run's report, an earlier run in its
- * chat, an excerpt from the bot's memory), the action is refused as before and the run goes on.
+ * nothing from outside and was only handed an earlier run's words (the previous run's report, an excerpt from the
+ * bot's memory), the action is refused as before and the run goes on. A scheduled run in a chat where an earlier run
+ * read outside content is not among them (it was until an independent reading of 2026-12-22): that chat's earlier
+ * tool results stand in the run's context, the page itself among them, so the run ends like one that read it.
  */
-const HANDED_ON: readonly string[] = [CARRIED_REPORT, EARLIER_IN_CHAT, MEMORY_EXCERPT];
+const HANDED_ON: readonly string[] = [CARRIED_REPORT, MEMORY_EXCERPT];
 /** How the reason of such a stop opens. lib/review/reviewPresentation.ts knows the run by these words. */
 const STOPPED_AFTER_OUTSIDE_CONTENT = "Nobody is there to approve an action that follows outside content, so this run stopped without it.";
 function stopAfterOutsideContent(runId: string, told: string): DOMException {

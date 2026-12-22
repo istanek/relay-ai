@@ -28,10 +28,11 @@ export function canAllowForTask(request: ToolApprovalRequest): boolean {
  * Nobody will answer an approval in this process. Whoever starts the app where no person watches it says so with
  * AGENT_NOBODY_ANSWERS=1: a benchmark, a container, a job that runs the agent loop headless. What would raise a card
  * is then refused at once (lib/tools/toolApprovals.ts): nothing is executed, the model is told why, and the run goes
- * on. Any other value, or none, leaves every card waiting as before; a blank around the 1 does not count (cmd's
- * `set X=1 && ...` stores one), and another value is said once in the log, since it leaves the switch off without a
- * sign (lib/tools/toolApprovals.ts). It holds for every run of the process, a scheduled one too, and is read each
- * time a card would be raised. The process is the one that runs the agent loop: the app's server.
+ * on; an action that outside content holds ends the run instead (stopAfterOutsideContent there). Any other value, or
+ * none, leaves every card waiting as before; a blank around the 1 does not count (cmd's `set X=1 && ...` stores one),
+ * and another value is said once in the log, since it leaves the switch off without a sign
+ * (lib/tools/toolApprovals.ts). It holds for every run of the process, a scheduled one too, and is read each time a
+ * card would be raised. The process is the one that runs the agent loop: the app's server.
  *
  * Owner's decision of 2026-12-21, a tightening under rule 3 of AGENTS.md. Terminal-Bench, 2026-12-20: Relay's loop
  * ran headless in a task container, and a run waited about an hour on a card until the benchmark ended it. A card
