@@ -31,6 +31,14 @@ export function classifyFailure(message: string): { class: FailureClass; recover
   // text). Where a person is there, such a text is not answered "do not ask the user". For the same reason the advice
   // does not point at the error: the app's own refusal says how to go on and the model reads it, and beside someone
   // else's text "go on as the error says" would be the app sending the model to their instructions.
+  // First the run that ended at an action held after outside content (stopAfterOutsideContent in
+  // lib/tools/toolApprovals.ts). Its reason opens like a refusal's, but there is nothing to do another way: the run is
+  // over. The row, and the rows of the calls after it in the same turn, stay in the chat for a run that continues the
+  // task, and the chat tells the user that the action then follows the approval mode.
+  if (nobodyAnswersHere() && /^Nobody is there to approve an action that follows outside content, so this run stopped without it\./.test(message)) {
+    return { class: "policy", recovery: "This run was stopped at this action and nothing was executed. It is not a refusal to work around: "
+      + "if the task is continued, the app decides again whether the action may run." };
+  }
   if (nobodyAnswersHere() && /\bNobody is there to (?:approve|confirm) /.test(message)) return { class: "policy",
     recovery: "Nobody can approve it in this run: do not ask the user and do not repeat the action unchanged. Do not bypass the check." };
   // A Chrome tab read that did not complete (lib/integrations/chromeReadEnd.ts). Only the user's own cancellation is "cancelled";
