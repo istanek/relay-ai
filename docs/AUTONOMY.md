@@ -491,12 +491,17 @@ not ask, and typing a password or payment detail on an external site is refused 
   after a page. The owner's decision of 2026-12-22, a tightening (asked "Má se běh zastavit, když je akce
   odmítnuta po obsahu zvenčí?", the owner answered "Ano, zastavit").
 
-  Built to the narrower reading in one place, until the owner says otherwise: where the run's own task read
-  nothing from outside and was only handed an earlier run's words (the previous run's report, an earlier run in
-  its chat, an excerpt from the bot's memory), the action is refused and the run goes on, as before. What the
-  rule does not hold is not touched either: a run a person started that has read a page is not held by it, so a
-  command that asks there for another reason is refused and that run goes on. A benchmark's run is such a run.
-  Without the variable every card waits as described below.
+  It holds wherever the rule holds the action, also where the run's own task read nothing from outside and was
+  only handed an earlier run's words (the previous run's report, an earlier run in its chat, an excerpt from the
+  bot's memory). The rule counts those words as outside content when it holds a command, and where somebody
+  could answer such a run ends at the same place after 15 minutes without an answer. Built first without the
+  report and the excerpt, as the narrower reading; the owner's second decision of 2026-12-22 (asked "Má běh
+  skončit i tehdy, když obsah zvenčí dostal jen ze slov dřívějšího běhu?", the owner answered "Ano, i tehdy").
+  What it costs: where nobody answers, a scheduled task whose chat or memory once took in outside content ends
+  at its first held command in every later run, until the command is on the task's list or the task is exempted
+  (section 5). What the rule does not hold is not touched: a run a person started that has read a page is not
+  held by it, so a command that asks there for another reason is refused and that run goes on. A benchmark's
+  run is such a run. Without the variable every card waits as described below.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
   nothing runs and the run stops (`approvalBinding`, `decideApproval`). An approval is used once.

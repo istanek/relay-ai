@@ -185,9 +185,11 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   with Gmail, Drive or Calendar content a command, an MCP call or a request to an address you did not name) ends
   the run at once, as a rejected card does, instead of telling the model to find another way to do what a page
   may have asked for. The chat says "Stopped after outside content" and why; a scheduled task records a run that
-  did not deliver. The owner's decision of 2026-12-22, a tightening. Not included, until the owner says so: a
-  run that was only handed an earlier run's words (its report, an earlier run in the chat, an excerpt from
-  memory) is refused and goes on. A run a person started that read a page is not held by that rule, so nothing
+  did not deliver. The owner's decision of 2026-12-22, a tightening. It holds as well for a run that was only
+  handed an earlier run's words about such content (its report, an earlier run in the chat, an excerpt from
+  memory), the owner's second decision of that day: where nobody answers, a scheduled task whose chat or memory
+  once took in outside content ends at its first held command until that command is on the task's list or the
+  task is exempted. A run a person started that read a page is not held by that rule, so nothing
   changes for it, a benchmark's run included. Tried with tests on Windows and on Linux; not in Terminal-Bench,
   whose adapter has to set the variable, and not in the running app.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
