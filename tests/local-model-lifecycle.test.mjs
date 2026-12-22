@@ -284,6 +284,21 @@ test("a server that ends while its state is being read is not reported as still 
   assert.deepEqual([read.running, read.ours, read.occupied, read.model, read.pid], [false, false, false, null, null]);
 });
 
+test("a server found gone before its exit was delivered still gets the reason its exit records", llamaOnly, async () => {
+  const h = setup();
+  await local.loadLocalModel(h.first);
+  const child = h.children[0];
+  child.stderr.emit("data", Buffer.from("CUDA error: out of memory\n"));
+  // On Windows a request to a server that has just ended fails before Node delivers the child's exit, while
+  // process.kill(pid, 0) already says the process is gone (measured with a real child on 22 Dec 2026: 25 of 25). A read
+  // that reported the failure itself at that moment wrote the general sentence, and the exit, which knows the exit
+  // code and what the server printed, found nothing left to report.
+  h.afterProbe = () => { h.afterProbe = undefined; child.alive = false; setTimeout(() => h.exit(child, 1), 20); };
+  const read = await local.localServerState();
+  assert.match(read.error, /qwen-fixture stopped unexpectedly \(exit code 1\)/); assert.match(read.error, /out of memory/);
+  assert.deepEqual([read.running, read.ours, read.occupied, read.model, read.pid], [false, false, false, null, null]);
+});
+
 test("late exit and error callbacks from an old process cannot erase a replacement model", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
