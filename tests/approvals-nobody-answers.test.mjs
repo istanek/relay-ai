@@ -7,6 +7,7 @@ import { addMessage, createConversation, closeDb, finishRun, getRun } from "../l
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { runChat } from "../lib/agent/llm.ts";
 import { classifyFailure } from "../lib/tools/failures.ts";
+import { nobodyAnswers } from "../lib/tools/toolApprovalPolicy.ts";
 import { destructiveCommand, hostPersistenceRisk } from "../lib/security/commandSafety.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { getBot } from "../lib/team/bots.ts";
@@ -254,6 +255,14 @@ test("where nobody answers, the advice does not send the model to the error's ow
   agrees(advice, QUOTED);
   assert.doesNotMatch(advice.recovery, /\b(?:as|what) (?:it|the error) says\b/i);
   assert.match(advice.recovery, /do not bypass the check/i);
+});
+// lib/tools/failures.ts reads the variable itself (an import would grow the import cycle the architecture baseline
+// counts). The two readings must not part: whatever the value, the advice is given exactly where approvals are refused.
+test("the advice and the refusal read AGENT_NOBODY_ANSWERS alike", () => {
+  for (const value of [undefined, "", "1", " 1", "1 ", "1\t", "\t1\n", "true", "0", "11", "yes", "1,", "01"]) {
+    if (value === undefined) delete process.env.AGENT_NOBODY_ANSWERS; else process.env.AGENT_NOBODY_ANSWERS = value;
+    assert.equal(classifyFailure(QUOTED).recovery.startsWith("Nobody can approve it in this run"), nobodyAnswers(), JSON.stringify(value));
+  }
 });
 
 // `set AGENT_NOBODY_ANSWERS=1 && node ...` in cmd stores the value with the blank before `&&`.
