@@ -292,6 +292,9 @@ export async function localServerState(): Promise<LocalServerState> {
       } else await response.body?.cancel();
     } catch { /* Older/custom servers may not advertise modalities. */ }
   }
+  // The answers above came over several requests. When the app's own server ended meanwhile they describe a process
+  // that is gone, beside the failure its exit has recorded: the state is read once more, now without that server.
+  if (ours && !isAlive(current.pid)) return localServerState();
   const launch = ours ? localLaunch() : null;
   if (launch && contextTokens) { launch.reported = contextTokens; launch.slots = slots ?? null; }
 
