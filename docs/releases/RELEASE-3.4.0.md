@@ -348,6 +348,13 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
   does; the assertion is unchanged. `tests/local-model-lifecycle.test.mjs` also tries the bound of the wait for a
   server's exit.
 
+- **`tests/workspace.test.mjs` runs one command before it times the cancellation of a process tree.** The first
+  command of a process compiles the Windows command host into a new DLL, and Microsoft Defender may hold that DLL's
+  first load for a cloud lookup: in 13 fresh processes the test's worker started after 1.7 to 3.2 seconds, and once
+  after 9.2, past the 8 seconds the test allowed, and the test failed in two whole runs of this release's suite. Its
+  8 seconds now begin after that first command. For the app it means that the first command after a start can take
+  that long on such a computer, as in 3.3.0.
+
 - [ARCHITECTURE.md](../ARCHITECTURE.md) has the module map, and the [component
   diagram](../images/relay-ai-architecture-2026-12.md) shows this release. [AUTONOMY.md](../AUTONOMY.md), section 4,
   has the rules of work where nobody answers, and [HARNESS.md](../HARNESS.md) the waits of a decision model on this
