@@ -87,10 +87,18 @@ test("a pinned workspace remains independent of later default-folder changes", (
   assert.equal(existsSync(join(root, "pinned.txt")), true);
 });
 
-test("command cancellation terminates the spawned process tree before resolving", { timeout: 20000 }, async () => {
+test("command cancellation terminates the spawned process tree before resolving", { timeout: 40000 }, async () => {
   const root = temp();
   const worker = join(root, "worker.cjs");
   const parent = join(root, "parent.cjs");
+  // The first command of a process compiles the Windows command host (lib/platform/windowsJob.ts) into a new DLL,
+  // and Microsoft Defender may hold that DLL's first load for a cloud lookup: on 22 Dec 2026 one fresh process in
+  // thirteen reached the worker below after 9.2 s, the others after 1.7 to 3.2 s, and this test failed in two whole
+  // runs of the suite. That cost is not what this test is about, so one command is run before the 8 seconds in which
+  // the worker has to start.
+  const first = join(root, "first.cjs");
+  writeFileSync(first, "process.exit(0);");
+  assert.equal((await runWorkspaceCommand(runNode(first), 30000, root)).exitCode, 0);
   writeFileSync(worker, `require('node:fs').writeFileSync('worker.pid', String(process.pid)); setInterval(() => {}, 1000);`);
   writeFileSync(parent, `require('node:fs').writeFileSync('parent.pid', String(process.pid)); require('node:child_process').spawn(process.execPath, [${JSON.stringify(worker)}], { stdio: 'inherit', windowsHide: true }); setInterval(() => {}, 1000);`);
   const controller = new AbortController();
