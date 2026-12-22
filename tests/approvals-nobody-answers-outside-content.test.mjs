@@ -150,6 +150,10 @@ test("where nobody answers, a scheduled run that read a page ends at the command
   assert.match(notice.message, / Continue starts it again from the saved progress as a run you started\./);
   assert.match(notice.message, /follows your approval mode.*goes ahead in Auto/);
   assert.match(notice.message, /Gmail, Drive or Calendar content.*held again/);
+  // Not "it asks in Ask": the notice stands for a run that stopped where nobody answers, and while the app runs so,
+  // what asks is refused (a third independent reading, 2026-12-22).
+  assert.doesNotMatch(notice.message, /asks in Ask/);
+  assert.match(notice.message, /where it asks it is refused while this app runs with nobody to answer/);
   assert.equal(runNotice({ ...ended, error: "Stopped by the user." }).title, "Stopped");
 });
 
@@ -298,6 +302,10 @@ test("where nobody answers, a scheduled run that read a page ends at the model's
   assert.equal(row.state, "stopped");
   const told = JSON.parse(row.content);
   assert.match(told.error, STOPPED); assert.equal(told.cancelled, true); assert.equal(told.class, "policy");
+  // The row stays in the chat for a run that continues the task. Its advice is not the one of a refusal the run goes on
+  // from ("do not repeat the action unchanged"): this run is over, and the continued run is judged anew.
+  assert.equal(told.recovery, "This run was stopped at this action and nothing was executed. It is not a refusal to work around: "
+    + "if the task is continued, the app decides again whether the action may run.");
   assert.doesNotMatch(row.content, /(?<!do not )ask the user|Reach the goal in a way that needs no approval/);
   assert.equal(pendingApprovals(conv.id).length, 0);
   assert.equal(runNotice(ended.run).title, "Stopped after outside content");

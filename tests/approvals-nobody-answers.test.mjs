@@ -254,6 +254,7 @@ test("where nobody answers, the advice does not send the model to the error's ow
   const advice = classifyFailure(QUOTED);
   agrees(advice, QUOTED);
   assert.doesNotMatch(advice.recovery, /\b(?:as|what) (?:it|the error) says\b/i);
+  assert.equal(advice.recovery, "Nobody can approve it in this run: do not ask the user and do not repeat the action unchanged. Do not bypass the check.");
   assert.match(advice.recovery, /do not bypass the check/i);
 });
 // lib/tools/failures.ts reads the variable itself (an import would grow the import cycle the architecture baseline
