@@ -193,11 +193,13 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   after outside content", why, and what Continue then does: it starts a run you started, where an action that a
   scheduled run was held at follows your approval mode. A scheduled task records a run that did not deliver.
   The owner's decision of 2026-12-22, a tightening. A scheduled run in a chat where an earlier run read a page
-  ends too, the continuation of an interrupted occurrence among them. Not included, until the owner says so: a
-  run that was only handed an earlier run's words (its task's previous report, an excerpt from memory) is
-  refused and goes on. A run a person started that read a page is not held by that rule, so nothing changes for
-  it, a benchmark's run included. Tried with tests on Windows; the tests of the first form also on Linux. Not in
-  Terminal-Bench, whose adapter has to set the variable, and not in the running app.
+  ends too, the continuation of an interrupted occurrence among them. So does a run that was only handed an
+  earlier run's words about such content (its task's previous report, an excerpt from memory), the owner's
+  second decision of that day: where nobody answers, a scheduled task whose report or memory once took in
+  outside content ends at its first held command until that command is on the task's list or the task is
+  exempted. A run a person started that read a page is not held by that rule, so nothing changes for it, a
+  benchmark's run included. Tried with tests on Windows and on Linux. Not in Terminal-Bench, whose adapter has
+  to set the variable, and not in the running app.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
   `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
   `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and

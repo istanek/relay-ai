@@ -514,12 +514,17 @@ not ask, and typing a password or payment detail on an external site is refused 
   asked it ends. Where another rule's reason is the one a card would show, only that teammate's run ends; the
   run that asked it is told why and goes on, and what it then asks for itself is held as above.
 
-  Built to the narrower reading in one place, until the owner says otherwise: where the run's own task read
-  nothing from outside and was only handed an earlier run's words (the previous run's report, an excerpt from
-  the bot's memory), the action is refused and the run goes on, as before. A scheduled run in a chat where an
-  earlier run read outside content is not such a run: that chat's earlier tool results stand in its context,
-  the page among them. It ends, and with it the scheduler's continuation of an interrupted occurrence and the
-  next occurrence of a task that keeps to one chat. Where the chat holds Gmail, Drive or Calendar content, that
+  It holds wherever the rule holds the action, also where the run's own task read nothing from outside and was
+  only handed an earlier run's words: the previous run's report, an excerpt from the bot's memory. The rule
+  counts those words as outside content when it holds a command, and where somebody could answer such a run
+  ends at the same place after 15 minutes without an answer. Built first without those two, as the narrower
+  reading; the owner's second decision of 2026-12-22 (asked "Má běh skončit i tehdy, když obsah zvenčí dostal
+  jen ze slov dřívějšího běhu?", the owner answered "Ano, i tehdy"). What it costs: where nobody answers, a
+  scheduled task whose previous report or memory once took in outside content ends at its first held command
+  in every later run, until the command is on the task's list or the task is exempted (section 5). A scheduled
+  run in a chat where an earlier run read outside content was never among those two: that chat's earlier tool
+  results stand in its context, the page among them. It ends, and with it the scheduler's continuation of an
+  interrupted occurrence and the next occurrence of a task that keeps to one chat. Where the chat holds Gmail, Drive or Calendar content, that
   rule is asked first and the run ends whatever the task itself read. What the rule does not hold is not touched
   either: a run a person started that has read a page is not held by it, so a command that asks there for
   another reason is refused and that run goes on. A benchmark's run is such a run. Without the variable every

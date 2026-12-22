@@ -23,7 +23,7 @@ import { log } from "../platform/log";
 import { codingParentRun } from "../team/codingOrchestrationState";
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
-import { CARRIED_REPORT, MEMORY_EXCERPT, taskToAllowFor, unattendedRun, untrustedContentRisk, untrustedResultInRun } from "./untrustedContent";
+import { taskToAllowFor, unattendedRun, untrustedContentRisk, untrustedResultInRun } from "./untrustedContent";
 import { changedFile, commandFiles, sameFolder, steersCommands } from "./taskCommands";
 import { needsAttention } from "../platform/attention";
 import { isCodingWorker, isWorker } from "../team/workerPolicy";
@@ -451,7 +451,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   if (nobodyWillAnswer()) {
     const told = risk ? `${risk.reason} (matched: ${risk.match})` : "This action needs the user's approval.";
     // Not after outside content, which may be why the model reaches for this: there the run ends (stopAfterOutsideContent).
-    const ends = context.runId && untrusted && !HANDED_ON.includes(untrusted.match) ? context.runId : null;
+    const ends = context.runId && untrusted ? context.runId : null;
     log("info", "approval.refused", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null, reason: "nobody-answers",
       ...(ends ? { stopped: true } : {}) });
     if (ends) throw stopAfterOutsideContent(ends, told);
@@ -487,6 +487,8 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   } finally { clearTimeout(unanswered); pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
 }
 
+/** How the reason of a stop after outside content opens (below). lib/review/reviewPresentation.ts knows the run by these words. */
+const STOPPED_AFTER_OUTSIDE_CONTENT = "Nobody is there to approve an action that follows outside content, so this run stopped without it.";
 /** What the model is told when an action is refused because nobody can approve it (nobodyAnswers). */
 const NOBODY_APPROVES = "Nobody is there to approve it in this run, so it was refused and nothing was executed. "
   + "Reach the goal in a way that needs no approval, or leave this step out and say so in your answer.";
@@ -500,15 +502,13 @@ const NOBODY_APPROVES = "Nobody is there to approve it in this run, so it was re
  * The owner's decision of 2026-12-22, a tightening: asked "Má se běh zastavit, když je akce odmítnuta po obsahu
  * zvenčí?", they answered "Ano, zastavit".
  *
- * HANDED_ON is the narrower reading of that answer, until the owner says otherwise: where the run's own task read
- * nothing from outside and was only handed an earlier run's words (the previous run's report, an excerpt from the
- * bot's memory), the action is refused as before and the run goes on. A scheduled run in a chat where an earlier run
- * read outside content is not among them (it was until an independent reading of 2026-12-22): that chat's earlier
- * tool results stand in the run's context, the page itself among them, so the run ends like one that read it.
+ * It holds wherever the rule holds the action, also where the run's own task read nothing from outside and was only
+ * handed an earlier run's words (the previous run's report, an excerpt from the bot's memory). Built first without
+ * those two, as the narrower reading; the owner's second decision of 2026-12-22: asked "Má běh skončit i tehdy, když
+ * obsah zvenčí dostal jen ze slov dřívějšího běhu?", they answered "Ano, i tehdy". A scheduled run in a chat where an
+ * earlier run read outside content was among them only until an independent reading of that day: that chat's earlier
+ * tool results stand in the run's context, the page itself among them.
  */
-const HANDED_ON: readonly string[] = [CARRIED_REPORT, MEMORY_EXCERPT];
-/** How the reason of such a stop opens. lib/review/reviewPresentation.ts knows the run by these words. */
-const STOPPED_AFTER_OUTSIDE_CONTENT = "Nobody is there to approve an action that follows outside content, so this run stopped without it.";
 function stopAfterOutsideContent(runId: string, told: string): DOMException {
   const reason = `${STOPPED_AFTER_OUTSIDE_CONTENT} ${told}`;
   for (const id of [runId, codingParentRun(runId)]) {
