@@ -16,29 +16,33 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
   separator, a space or the end: `rm -rf ../other` asked, and `rm -rf x/../../etc`, `rm -rf ./..`, `rm -rf ".."` and
   `rm -rf ..;echo done` ran without a card. They ask now (the owner's decision of 2026-12-20). Two dots that are no
   step, as in `1..40`, `main..feature` or an ellipsis, change nothing. More asks than has to: a path that steps up
-  and comes back (`a/../b`), since the command's text does not say where `a` leads, and a command that deletes
-  inside the folder and steps up in another statement with `;`, `)` or a closing quote after the step, as in `rm -rf
-  build; mkdir build; cd build; cmake ..; make`, `rm -rf build && mkdir build && (cd build && cmake ..)` and `bash
-  -lc "rm -rf build && cd build && cmake .."` (with a space or the end after the step these asked before). Still not
-  seen: two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by `$` or `*`. For work
-  nobody watches, this entry and the two below mean a card nobody answers: a scheduled run whose command now asks
-  waits 15 minutes and stops without it (where the app was started with `AGENT_NOBODY_ANSWERS=1`, under **Work
-  without you** below, the command is refused at once and the run goes on, or ends where outside content holds its
-  actions), and a request to schedule a task that names such a command among its allowed commands is refused.
-  `docs/AUTONOMY.md` lists what the three cost and what still runs without a card. Compared on generated commands:
-  nothing that asked before runs without asking now. Tried with tests, not in the running app.
-- **In Auto mode, a recursive deletion asks about a place outside the working folder also when it stands right
-  after a comma.** A command that deletes a folder with everything in it asks first when it names a place outside
-  the working folder. A place written right after a comma was not looked at, and PowerShell, which runs commands
-  on Windows, reads a comma as a list: `Remove-Item -Recurse -Force dist,C:\Users\me\Documents` deleted both
-  folders without a card. The same held for `rm -rf {dist,/etc}`, for `cmd /c "rd /s /q dist;C:\x"` and for
-  PowerShell's `-Path:C:\x`. All of these ask now (the owner's decision of 2026-12-20). The gap was as old as
-  the rule, 3.3.0 included; no case of it is known. A list of places inside the working folder
-  (`Remove-Item -Recurse a,b,c`) runs as before. Still not seen: the home folder written as a bare `~` right
-  before a comma, a closing brace or a quote (`dist,~,build`, `{dist,~}`, `"~"`), which runs as it did. More
-  asks than has to: a word that starts like a full path right after a comma in other text beside a recursive
-  deletion, such as `sed 's,/usr,/opt,'` or `gcc -Wl,-rpath,/usr/local/lib`. Compared on generated commands:
-  nothing that asked before runs without asking now. Tried with tests, not in the running app.
+  and comes back (`a/../b`), since the command's text does not say where `a` leads, and a command that deletes inside
+  the folder and steps up in another statement with `;`, `)` or a closing quote after the step, as in `rm -rf build;
+  mkdir build; cd build; cmake ..; make`, `rm -rf build && mkdir build && (cd build && cmake ..)` and `bash -lc "rm
+  -rf build && cd build && cmake .."` (with a space or the end after the step these asked before). Also two dots that
+  stand between quotes or separators in other text of a command that deletes recursively, as in `sed 's/../x/'` or
+  `'a'..'z'`. Where a command's deletion now counts as reaching outside and a later statement of it trips another
+  rule, the card names the deletion, which comes first (`rm -rf x/..; pkill node`); until now it named the later
+  rule. Still not seen: two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by `$` or
+  `*`. For work nobody watches, this entry and the two below mean a card nobody answers: a scheduled run whose
+  command now asks waits 15 minutes and stops without it (where the app was started with `AGENT_NOBODY_ANSWERS=1`,
+  under **Work without you** below, the command is refused at once and the run goes on, or ends where outside content
+  holds its actions), and a request to schedule a task that names such a command among its allowed commands is
+  refused. `docs/AUTONOMY.md` lists what the three cost and what still runs without a card. Compared on generated
+  commands: nothing that asked before runs without asking now. Tried with tests, not in the running app.
+- **In Auto mode, a recursive deletion asks about a place outside the working folder also when it stands right after
+  a comma.** A command that deletes a folder with everything in it asks first when it names a place outside the
+  working folder. A place written right after a comma was not looked at, and PowerShell, which runs commands on
+  Windows, reads a comma as a list: `Remove-Item -Recurse -Force dist,C:\Users\me\Documents` deleted both folders
+  without a card. The same held for `rm -rf {dist,/etc}`, for `cmd /c "rd /s /q dist;C:\x"` and for PowerShell's
+  `-Path:C:\x`. All of these ask now (the owner's decision of 2026-12-20). The gap was as old as the rule, 3.3.0
+  included; no case of it is known. A list of places inside the working folder (`Remove-Item -Recurse a,b,c`) runs as
+  before. Still not seen: the home folder written as a bare `~` right before a comma, a closing brace or a quote
+  (`dist,~,build`, `{dist,~}`, `"~"`), which runs as it did. A place counts the same way right after a pipe or `&`.
+  More asks than has to: a word that starts like a full path right after a comma, a semicolon, a pipe, `&`, an
+  opening brace or a parameter's colon in other text beside a recursive deletion, such as `sed 's,/usr,/opt,'` or
+  `gcc -Wl,-rpath,/usr/local/lib`. Compared on generated commands: nothing that asked before runs without asking now.
+  Tried with tests, not in the running app.
 - **In Auto mode, a recursive deletion under `${env:TEMP}` asks as one under `$env:TEMP` does.** PowerShell
   writes an environment variable either way. Only the second spelling counted as a place outside the working
   folder, so `Remove-Item -Recurse ${env:TEMP}\x` ran without a card. Both ask now (the owner's decision of
@@ -79,41 +83,53 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
 
 ## Work without you
 
-- **Where nobody can answer, an approval is refused at once instead of waiting.** A run of Relay's agent loop with
-  no person present (Terminal-Bench, 2026-12-20) raised an approval card for a command and waited on it for about an
+- **Where nobody can answer, an approval is refused at once instead of waiting.** A run of Relay's agent loop with no
+  person present (Terminal-Bench, 2026-12-20) raised an approval card for a command and waited on it for about an
   hour, until the benchmark ended it; a card waits 24 hours, in a scheduled run 15 minutes. Whoever starts the app
   where nobody will answer can now say so with `AGENT_NOBODY_ANSWERS=1` in its environment. What would raise a card
   is then refused at once: nothing is executed, the model is told the reason and what was matched, and the run goes
   on, so it can do the step another way or leave it out. A schedule and a handoff are answered that nobody is there
-  to confirm them, and a browser request is not sent. The owner's decision of 2026-12-21; `docs/AUTONOMY.md`,
-  section 4, has the rule and what it costs: a run that an unanswered card used to end, a scheduled one after 15
-  minutes, now goes on, told what was matched. It lets nothing more run, and without the variable nothing changes.
-  Use it with Auto mode: in Ask mode it refuses every action that asks. The variable belongs to the app's server
-  process and only the value `1` counts. The repository's own headless benchmark sets it for the workers of its
-  tasks, team and recorded suites; the reliability suite's worker answers the cards its cases raise and runs without
-  it. Beside the refusal of a command, a write, a schedule or a handoff the model gets an advice that agrees with
-  it: not to ask the user, not to repeat the action unchanged, not to bypass the check. The app chooses such an
-  advice by an error's words, and the words of the refusing rule's reason would have chosen "Use an authorized path
-  or ask the user" for a command like Terminal-Bench's `rm -rf /app/.venv; python3 -m pip install ...` (the owner's
-  decision of 2026-12-22; what a model does with the advice was not tried). It is given only where the app runs with
-  the variable, and it does not point at the error's text, which can hold words someone else wrote, an MCP server's
-  for one. In the chat, a run that waits for review with an answer that explains what blocked it is led by "Blocked
-  by a boundary" and the text of its last such refusal. After outside content the run does not go on: an action that
-  is held because of what the run has read (a command in a scheduled run that read a page; in a chat with Gmail,
-  Drive or Calendar content a command, an MCP call or a request to an address you did not name) ends the run at
-  once, as a rejected card does, instead of telling the model to find another way to do what a page may have asked
-  for. So do the commands of the run's own checks, which the app runs when the run is about to finish. The chat says
-  "Stopped after outside content", why, and what Continue then does: it starts a run you started, where an action
-  that a scheduled run was held at follows your approval mode, and is refused where it asks while the app still runs
-  with the variable. A scheduled task records a run that did not deliver. The owner's decision of 2026-12-22, a
-  tightening. A scheduled run in a chat where an earlier run read a page ends too, the continuation of an
-  interrupted occurrence among them. So does a run that was only handed an earlier run's words about such content
-  (its task's previous report, an excerpt from memory), the owner's second decision of that day: where nobody
-  answers, a scheduled task whose previous report took in outside content, or whose chat holds an excerpt of such a
-  run from memory, ends at its first held command in every later run and pauses itself, a recurring task after three
-  such runs in a row, until a person exempts the task or allows the command on a card. A run a person started that
-  read a page is not held by that rule, so nothing changes for it, a benchmark's run included. Tried with tests on
-  Windows and on Linux. Not in Terminal-Bench, whose adapter has to set the variable, and not in the running app.
+  to confirm them, and a browser request is not sent. The owner's decision of 2026-12-21; `docs/AUTONOMY.md`, section
+  4, has the rule and what it costs: a run that an unanswered card used to end, a scheduled one after 15 minutes, now
+  goes on, told what was matched. It lets nothing more run, and without the variable nothing changes. Use it with
+  Auto mode: in Ask mode it refuses every action that asks. The variable belongs to the app's server process. Only
+  the value `1` counts, a blank around it aside (cmd's `set AGENT_NOBODY_ANSWERS=1 && ...` stores one). Any other
+  value leaves the switch off, and the log says so once, when the first card is raised
+  (`approval.nobody_answers_unheeded`). Each refusal is in the log as `approval.refused` with the reason
+  `nobody-answers`, and with `stopped` where the run ended. The repository's own headless benchmark sets it for the
+  workers of its tasks, team and recorded suites; the reliability suite's worker answers the cards its cases raise
+  and runs without it. Beside the refusal of a command, a write, a schedule or a handoff the model gets an advice
+  that agrees with it: not to ask the user, not to repeat the action unchanged, not to bypass the check. The app
+  chooses such an advice by an error's words, and the words of the refusing rule's reason would have chosen "Use an
+  authorized path or ask the user" for a command like Terminal-Bench's `rm -rf /app/.venv; python3 -m pip install
+  ...` (the owner's decision of 2026-12-22; what a model does with the advice was not tried). It is given only where
+  the app runs with the variable, and it does not point at the error's text, which can hold words someone else wrote,
+  an MCP server's for one. In the chat, a run that waits for review with an answer that explains what blocked it is
+  led by "Blocked by a boundary" and the text of its last such refusal. After outside content the run does not go on:
+  an action that is held because of what the run has read (a command in a scheduled run that read a page; in a chat
+  with Gmail, Drive or Calendar content a command, an MCP call or a request to an address you did not name) ends the
+  run at once, as a rejected card does, instead of telling the model to find another way to do what a page may have
+  asked for. So do the commands of the run's own checks, which the app runs when the run is about to finish. A
+  teammate asked for a consultation or a specialist's task is the exception: an action of its own that outside
+  content alone holds is refused with a message of its own, as in 3.3.0, and no run ends. Where another rule's reason
+  is the one a card would show, a deletion outside the folder after a page, that teammate's run ends and the run that
+  asked it does not. The chat says "Stopped after outside content", why, and what Continue then does: it starts a run
+  you started, where an action that a scheduled run was held at follows your approval mode, and is refused where it
+  asks while the app still runs with the variable; in a chat with Gmail, Drive or Calendar content the action is held
+  again. A run whose checks had failed before it was stopped is led by "Checks failed" instead. A scheduled task
+  records a run that did not deliver. The owner's decision of 2026-12-22, a tightening. A scheduled run in a chat
+  where an earlier run read a page ends too, the continuation of an interrupted occurrence among them. So does a run
+  that was only handed an earlier run's words about such content (its task's previous report, an excerpt from
+  memory), the owner's second decision of that day: where nobody answers, a scheduled task whose previous report took
+  in outside content, or whose chat holds an excerpt of such a run from memory, ends at its first held command in
+  every later run and pauses itself, a recurring task after three such runs in a row, until a person exempts the task
+  or allows the command on a card. A run a person started that read a page is not held by that rule, so nothing
+  changes for it, a benchmark's run included. Tried with tests on Windows and on Linux. Not in Terminal-Bench, whose
+  adapter has to set the variable, and not in the running app. The row of the action the run was stopped at, and the
+  rows of the calls after it in the same turn, stay in the chat for a run that continues the task, and carry an
+  advice of their own: the run was stopped at this action, nothing was executed, and it is not a refusal to work
+  around, since the app decides again whether the action may run when the task is continued. Like the advice beside a
+  refusal, it is given only where the app runs with the variable. Tried with a test, not with a model.
 
 ## The team at work
 
@@ -167,10 +183,10 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
 - **A local model that stopped is no longer shown as running beside its failure.** When the app's own llama.cpp
   server ended while Settings → Local models was reading its state, one answer said that the server was running, and
   the page showed "Running" and "Serving" with the model's name next to "stopped unexpectedly" until its next check
-  of the server, up to ten seconds later. The state is now read once more when the server has ended during the
-  read. The desktop check of the local model connection found it on this release's build, three times in a row;
-  the code was the same in 3.3.0, where the check happened to pass. Tried with a test and with that desktop
-  check, not with a real model.
+  of the server, up to ten seconds later. The state is now read once more when the server has ended during the read.
+  The desktop check of the local model connection found it on an earlier build of this release, three times in a row;
+  the code was the same in 3.3.0, where the check happened to pass. Tried with tests, with that desktop check and
+  with a stand-in server process on Windows; not with a real model.
 
 ## Jev and the decision model
 
@@ -180,49 +196,68 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
   runs, all with Jev off. The step is no longer shown when Jev or its checks before the work are switched off.
   With Jev on it is shown as before, also where the reviewer is not asked (a chat with content from a connected
   account, for one), and reads "did not answer" there. It never changed a run, and does not now.
-- **Jev's decision model on this computer gets the time its questions need, beside a chat model on the same GPU.**
-  In 3.3.0 it was waited for as long as TypeSafe: 2.5 seconds for a check before or during the work and 30 seconds
-  for the final review. TypeSafe answers in under a second whatever the size; a decision model reads every token on
-  your GPU, and reads the task's evidence once for each question of a review. Beside a large chat model it lost
-  content checks of a few thousand tokens at 2.5 seconds and every larger review at 30. It is now waited for by the
-  size of the question, at the speed it read beside a generating chat model (1,200 tokens a second, or its own
-  recent speed when that was slower): up to 6 seconds for a check and up to 90 seconds for a review. TypeSafe's
-  limits are unchanged, and with a TypeSafe key it still answers when the decision model does not, so one question
-  is waited for at most 8.5 seconds and a review 2 minutes (11 seconds and 2.5 minutes when the model has to be
-  started first), and a review never past its run's time limit: a run whose answer is written now completes with
-  "Jev: unavailable" where the limit used to stop the review and the run with it. Suggestions, content checks and
-  the ranking of search results, which gave up by a timer of their own without asking TypeSafe, now follow the same
-  rule. A teammate's lesson check on a model on this computer no longer runs in the middle of the task, where it
-  took the GPU from Jev's checks and from the review of the task's answer: it waits until the task has ended, and
-  such checks then run one after another. What that costs: a lesson check that was still waiting is not made when
-  the task is stopped, when the next request comes or when Relay is closed. A review that ran out of time now says
-  who did not answer: "Jev's service on this computer timed out", where it said "TypeSafe review timed out" of
-  both. Tried with stand-ins for both models; not yet with a real decision model beside a real chat model.
-- **The decision model is started by the GPU's memory, and a start that failed says why.** The decision model runs
-  in a server of its own beside the chat model whenever the GPU has room for both. With the llama.cpp that Relay
+- **Jev's decision model on this computer gets the time its questions need, beside a chat model on the same GPU.** In
+  3.3.0 it was waited for as long as TypeSafe: 2.5 seconds for a check before or during the work and 30 seconds for
+  the final review. TypeSafe answers in under a second whatever the size; a decision model reads every token on your
+  GPU, and reads the task's evidence once for each question of a review. Beside a large chat model it lost content
+  checks of a few thousand tokens at 2.5 seconds and every larger review at 30. It is now waited for by the size of
+  the question, at the speed it read beside a generating chat model (1,200 tokens a second, or its own recent speed
+  when that was slower): up to 6 seconds for a check and up to 90 seconds for a review. TypeSafe's limits are
+  unchanged, and with a TypeSafe key it still answers when the decision model does not, so one question is waited for
+  at most 8.5 seconds and a review 2 minutes (11 seconds and 2.5 minutes when the model has to be started first), and
+  a review never past its run's time limit: a run whose answer is written now completes with "Jev: unavailable" where
+  the limit used to stop the review and the run with it. This holds with TypeSafe alone too, on every run that has a
+  time limit: the wait for a review ends three seconds before the limit, and for a teammate's run before the earliest
+  limit among its own and those of the runs that delegated it. What that costs: a review whose answer would have come
+  in the run's last three seconds is given up, and one that would be asked in its last three and a half is not asked,
+  where 3.3.0 asked and TypeSafe usually answered in under a second. A run without a time limit is waited for as
+  before. Tried with a test that runs a whole run of six seconds whose review never answers; not with a real service.
+  Suggestions, content checks and the ranking of search results, which gave up by a timer of their own without asking
+  TypeSafe, now follow the same rule. What that costs: with a TypeSafe key, such a question that the decision model
+  does not answer in time takes two requests of the task's allowance where it took one, the second being TypeSafe's,
+  and its content then goes to TypeSafe: for a content check a masked excerpt of at most 4,000 bytes of a page or a
+  file. With Jev on and its decision model set to this computer, a teammate's lesson check on a model on this
+  computer no longer runs in the middle of the task, where it took the GPU from Jev's checks and from the review of
+  the task's answer: it waits until the task has ended, and such checks then run one after another. With Jev answered
+  by TypeSafe, or a lesson asked of a model elsewhere, it starts at once as before. What that costs: a lesson check
+  that was still waiting is not made when the task is stopped, when the next request comes or when Relay is closed. A
+  review that ran out of time now says who did not answer: "Jev's service on this computer timed out", where it said
+  "TypeSafe review timed out" of both. Tried with stand-ins for both models; not yet with a real decision model
+  beside a real chat model.
+- **The decision model is started by the GPU's memory, and a start that failed says why.** The decision model runs in
+  a server of its own beside the chat model whenever the GPU has room for both. With the llama.cpp that Relay
   installed for an NVIDIA GPU, Relay now asks how much GPU memory is free before each start, and starts the model
   with as much room for a question as that memory allows. NVIDIA Nemotron 3.5 Decision 8B takes about 17.7 GiB with
   room for a question of 32,768 tokens, 10.6 GiB with 16,384 and 7.5 GiB with 8,192, measured by three starts on 20
-  December 2026; its file is 4.8 GiB. With about 17.7 GiB of GPU memory free it runs with the largest, as in
-  3.3.0. **With less it now runs with a smaller one**: beside a very large chat model, and also alone on a GPU of 12
-  or 16 GiB. In 3.3.0 it was started with the largest whatever the memory, and
-  where the GPU was short Windows gave it the computer's memory in the GPU's place: beside a 95B chat model on a GPU
-  of 72 GiB it ran that way, and one such start failed after more than two minutes in which the app stopped
-  responding. A question that is larger than the room the model runs with is not sent to it: it goes to TypeSafe, or
-  has no answer without its key. With the largest room that is none; with 16,384 or 8,192 tokens it is most final
-  reviews of real tasks, and the routing question of a team of eleven or more. When there is no room for the
+  December 2026; its file is 4.8 GiB. With about 17.7 GiB of GPU memory free it runs with the largest, as in 3.3.0.
+  **With less it now runs with a smaller one**: beside a very large chat model, and also alone on a GPU of 12 or 16
+  GiB. In 3.3.0 it was started with the largest whatever the memory, and where the GPU was short Windows gave it the
+  computer's memory in the GPU's place: beside a 95B chat model on a GPU of 72 GiB it ran that way, and one such
+  start failed after more than two minutes in which the app stopped responding. A question that is larger than the
+  room the model runs with is not sent to it: it goes to TypeSafe, or has no answer without its key. With the largest
+  room that is none. With 16,384 or 8,192 tokens it is most final reviews of real tasks; the checks before and during
+  the work fit the smallest, except the routing question of a team of eleven or more. When there is no room for the
   smallest, nothing is started by itself and the model's row says how much is missing; **Run** starts it all the
   same, with the smallest, for that one start: after ten idle minutes or a restart of Relay it has to be pressed
   again. A model that was started with less room keeps it until it is stopped. For another decision model the file
-  and about 1 GiB are counted, a low guess, and only the largest room is known for it: where that does not fit,
-  nothing is started by itself and **Run** starts it with the largest. A start that runs out of memory after all
-  says **The GPU ran out of memory**, where it showed the place in llama.cpp's source at which the driver gave up.
-  After a start
-  that failed, a question no longer starts the model again at once: for five minutes it goes to TypeSafe, or gets no
-  answer without its key, and **Run** starts the model at any time. The memory was measured with real starts on a
-  GPU that was free; the choice of the room and the refusal were tried with a simulated engine and a simulated
-  `nvidia-smi`, not yet beside a real chat model, and the model's answers with a smaller room were not compared
-  with its answers with the largest.
+  and 1 GiB are counted, or a fifth of the file where that is more, a low guess, and only the largest room is known
+  for it: where that does not fit, nothing is started by itself and **Run** starts it with the largest. A start that
+  runs out of memory after all says **The GPU ran out of memory**, where it showed the place in llama.cpp's source at
+  which the driver gave up. After a start that failed, a question no longer starts the model again at once: for five
+  minutes it goes to TypeSafe, or gets no answer without its key, and **Run** starts the model at any time. The
+  memory was measured with real starts on a GPU that was free; the choice of the room and the refusal were tried with
+  a simulated engine and a simulated `nvidia-smi`, not yet beside a real chat model, and the model's answers with a
+  smaller room were not compared with its answers with the largest.
+
+- **A review asked while the decision model is not running says so.** In 3.3.0 a review that found Relay's own
+  decision model installed and not running, because it was not ready in time or its start had failed, recorded "Jev's
+  local service is not set." although the service was set: without a TypeSafe key as the review's detail in Run
+  details, with one as the reason in the log line of the fallback to TypeSafe. It now reads "Jev's service on this
+  computer is not running." and says of which kind the failure was: the GPU has no room for the decision model, the
+  model could not be started, or it was not ready in time for the question. The start's own reason is not repeated
+  there, because it can hold a path of this computer and a review's detail travels to the chat's model with later
+  requests; it stays on the model's row and in the log. With no decision model installed the detail says that the
+  local service is not set, as before. Tried with tests, not with a real model.
 
 ## Quitting the app
 
@@ -264,17 +299,59 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
   so a line that is commented out or moved into a nested block fails it.
 - **`AGENT_NOBODY_ANSWERS` in the repository's own runners.** `scripts/agent-benchmark-core.mjs` sets it for the
   workers of the tasks, team and recorded suites and not for the reliability suite, whose worker answers the cards
-  its cases raise. `scripts/test.mjs` and `scripts/ui-checks.mjs` do not hand it on from the shell, since their
-  tests answer cards; a test or a check started by itself takes the shell's value. `lib/tools/failures.ts` reads
-  the variable a second time, because importing `lib/tools/toolApprovalPolicy.ts` would add it to the largest
-  import cycle, which the architecture baseline does not let grow; `tests/approvals-nobody-answers.test.mjs`
-  holds the two readings together.
-- **Where the rules are.** `readWhole` in `lib/security/commandSafety.ts` reads a cleanup written in plain words,
-  and `liesBelow` in `lib/tools/workspace.ts` looks at the disk for it. The refusal where nobody answers and the
-  stop after outside content are in `approveCodingAction` in `lib/tools/toolApprovals.ts`; the advice beside a
-  refusal is in `classifyFailure` in `lib/tools/failures.ts`; what the chat says of a stopped run is in
-  `lib/review/reviewPresentation.ts`. `docs/AUTONOMY.md`, section 4, has each rule, the owner's decision behind
-  it and what it costs.
+  its cases raise. In those suites a case whose model reaches for an action that asks now gets the refusal and goes
+  on, where its worker waited on the card until the scenario's time was up, so such a case can end otherwise than it
+  did in 3.3.0; `docs/AGENT-BENCHMARK.md` says so. `scripts/test.mjs` and `scripts/ui-checks.mjs` do not hand it on
+  from the shell, since their tests answer cards; a test or a check started by itself takes the shell's value.
+  `lib/tools/failures.ts` reads the variable a second time, because importing `lib/tools/toolApprovalPolicy.ts` would
+  add it to the largest import cycle, which the architecture baseline does not let grow;
+  `tests/approvals-nobody-answers.test.mjs` holds the two readings together.
+- **Where the rules are.** `readWhole` in `lib/security/commandSafety.ts` reads a cleanup written in plain words, and
+  `liesBelow` in `lib/tools/workspace.ts` looks at the disk for it. The refusal where nobody answers is in
+  `lib/tools/toolApprovals.ts`: in `approveCodingAction` for an action that asks, where the stop after outside
+  content is called too (`stopAfterOutsideContent`), and in `askConsent` for a schedule, a handoff and a browser
+  request, whose words for the model are in `lib/team/agentScheduling.ts`, in `transferRefused` in
+  `lib/agent/runLoopHandoff.ts` and in `lib/integrations/browserTool.ts`; the advice beside a refusal is in
+  `classifyFailure` in `lib/tools/failures.ts`; what the chat says of a stopped run is in
+  `lib/review/reviewPresentation.ts`. `docs/AUTONOMY.md`, section 4, has each rule, the owner's decision behind it
+  and what it costs.
+
+- **Where the decision model's rules are.** `lib/review/jevLocalLimit.ts`, a new module, has how long a decision
+  model on this computer is waited for (`localJevLimit`) and the size of a request's largest question
+  (`localJevLargestQuestion`); `askTypeSafe` in `lib/review/typesafe.ts` applies both, and `reviewDeadline` in
+  `lib/agent/runLoopState.ts` ends the wait for a review. `roomFor` in `lib/review/jevLocalServer.ts` chooses the
+  context by `gpuMemoryNow` in `lib/models/modelHardware.ts`; the log line `jev.local_server` carries the `context`
+  at `starting` and `running` and has a new state `no_room`, written when **Run** starts the model where the GPU has
+  no room. `JEV_LOCAL_RETRY_MS` sets the pause after a failed start, 300,000 ms unless set, beside
+  `JEV_LOCAL_IDLE_MS` and `JEV_LOCAL_LOAD_TIMEOUT_MS`. `besideJev` in `lib/memory/runLearning.ts` holds a learning
+  step for its task, and `run.learning_finished` says how long it waited (`waitedMs`). The watch of a request sent
+  with thinking off is in `streamCompatible` in `lib/models/provider.ts` (log line `provider.off_ignored`), and
+  `withdrawFolderOutputs` in `lib/review/artifactRegistry.ts` takes back a folder named as an output.
+  `docs/HARNESS.md` has the waits and which questions the decision model takes.
+
+- **Under a debugger a page that does not answer still holds a quit, now with nothing stopped, and the log says so.**
+  As the app is run, Chromium closes such a page after about a second and the quit goes on. With a debugger attached,
+  as Playwright and the desktop checks have, the page held the quit in 3.3.0 after the cleanup had run; it holds it
+  now before anything is stopped. Electron usually reports it after five seconds: the log gets `app.quit_unanswered`,
+  the window comes to the front and the quit still waits, since the page may answer. `afterCleanup` on that line or
+  on `app.quit_refused` marks a window that a Dock click opened while the cleanup ran; `docs/HARNESS.md` has both
+  rows. The desktop check `ui-quit-unsaved` drives the refusal and the quit after it, not a page that does not
+  answer, and is run by name, not with the suite (`BY_NAME` in `scripts/ui-checks.mjs`);
+  `tests/quit-asks-the-window.test.mjs` reads `electron/main.js` as text and fails when the order in the
+  `before-quit` handler changes. Tried on Windows over a stand-in page, where the line came at five seconds in 4 of
+  4, and on the check's fixture in 2 of 3; not on macOS.
+
+- **The desktop check `ui-local-startup-preference` gives its app a model-server port of its own.** It asserts at its
+  end that no local model started during its fixture, and its app looked for its model server on the default port
+  8080, where another program's llama.cpp server with a model loaded counted as a model that runs: the check failed
+  whenever one was up, also in this release's desktop suite. It now takes a free port, as `ui-local-model-connection`
+  does; the assertion is unchanged. `tests/local-model-lifecycle.test.mjs` also tries the bound of the wait for a
+  server's exit.
+
+- [ARCHITECTURE.md](../ARCHITECTURE.md) has the module map, and the [component
+  diagram](../images/relay-ai-architecture-2026-12.md) shows this release. [AUTONOMY.md](../AUTONOMY.md), section 4,
+  has the rules of work where nobody answers, and [HARNESS.md](../HARNESS.md) the waits of a decision model on this
+  computer.
 - **Known and left open.** The reason of a run that ended after outside content carries what the rule matched,
   which for some command rules holds words of the command; as the run's error it reaches the log, the task's last
   error and a notification, where a command's text was kept out of the log before. A call of the stopped turn is
@@ -287,16 +364,18 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
 ## Models and platforms
 
 Model quality still matters. Most changes of this release are in what the app allows and in what it tells a model,
-and were checked with unit tests that run the app's own tools and its run loop with a scripted model. The changes
-to the command review were also compared on generated commands against the rules before them, and the cleanup by
-full paths was tried on real links on Windows, under Node and under the Node inside Electron, and on Linux. The
-refusal where nobody answers, its advice and the stop after outside content were each read by independent readers
-whose findings a second reader checked, and what they found was repaired before the release. The desktop checks
-of the suite, the checks that take a release stage and the smoke test of the unpacked ARM64 program passed on this
-release's build, with a scripted model. In the running app with a real model none of these changes was tried
-before the release; the entries above say so one by one, and the tester guide marks each such place. Not tried
-at all: the decision model beside a real chat model on one GPU, the server that ignores the thinking switch
-itself, Terminal-Bench with `AGENT_NOBODY_ANSWERS=1`, a symbolic link on Windows, and macOS, the quit included.
+and were checked with unit tests that run the app's own tools and its run loop with a scripted model. The changes to
+the command review were also compared on generated commands against the rules before them, and the cleanup by full
+paths was tried on real links on Windows, under Node and under the Node inside Electron, and on Linux. The refusal
+where nobody answers, its advice and the stop after outside content were each read by independent readers whose
+findings a second reader checked, and what they found was repaired before the release. The desktop checks of the
+suite, the checks that take a release stage and the smoke test of the unpacked ARM64 program passed on this release's
+build, with a scripted model; on an earlier build of this release the check of the local model connection failed
+three times in a row, and its repair is under **Runs and models**. In the running app with a real model none of these
+changes was tried before the release; the entries above say so one by one, and the tester guide marks each such
+place. Not tried at all: the decision model beside a real chat model on one GPU, the server that ignores the thinking
+switch itself, Terminal-Bench with `AGENT_NOBODY_ANSWERS=1`, a symbolic link on Windows, and macOS, the quit
+included.
 
 This release provides Windows installers for ARM64 and x64 (Intel/AMD), built on a Windows ARM64 computer. The
 desktop checks ran on the ARM64 build. The x64 installer is cross-built and checked for its architecture there;

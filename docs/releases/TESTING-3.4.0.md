@@ -284,14 +284,15 @@ runtime only on Windows. Tried with a stand-in runtime on Windows, not on Linux 
 
 ## What this guide leaves out
 
-Some changes show nothing in the app on demand, because they are in what a model is told, need a fault that
-cannot be staged or are for developers: the advice a model gets beside a refusal where nobody answers, a scheduled
-run whose command now asks and stops after 15 minutes without an answer, the start-failure window for a window
-opened again from the Dock after a quit that a page gave up, a review that ends at its run's time limit, the
-decision model of a type that was not measured, a rate limit on the request that is asked again without
-thinking, and the repaired desktop check `ui-portable-lifecycle`. The release notes also list what the command
-review still does not see, such as `C:..\x`, `cd..` or a bare `~` before a comma: do not try those on real
-folders. Tests cover the rest, and the release notes say what was tried and how.
+Some changes show nothing in the app on demand, because they are in what a model is told, need a fault that cannot
+be staged or are for developers: the advice a model gets beside a refusal where nobody answers, a scheduled run
+whose command now asks and stops after 15 minutes without an answer, the start-failure window for a window opened
+again from the Dock after a quit that a page gave up, a review that ends at its run's time limit, a local model
+whose server ends at the very moment Settings → Local models reads its state, the decision model of a type that was
+not measured, a rate limit on the request that is asked again without thinking, and the repaired desktop check
+`ui-portable-lifecycle`. The release notes also list what the command review still does not see, such as `C:..\x`,
+`cd..` or a bare `~` before a comma: do not try those on real folders. Tests cover the rest, and the release notes
+say what was tried and how.
 
 ## Reporting a failure
 
