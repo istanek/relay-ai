@@ -531,14 +531,16 @@ function unansweredApproval(reason: string): string | null {
  * run with; the rule's own reason follows them, as a card would have given it. Without this the chat said "Stopped" and
  * that the run could be continued, as for a run the user stopped. Continue is offered beside it, so the last sentence
  * says what it does before the button is pressed, as unansweredApproval does: it starts a run the user started, which
- * the hold of a scheduled run does not cover, while the hold of a chat with Google content meets it again.
+ * the hold of a scheduled run does not cover, while the hold of a chat with Google content meets it again. No sentence
+ * says that the run read the content: it may only have been handed an earlier run's words about it, and the rule's
+ * reason says which.
  */
 function stoppedAfterOutsideContent(reason: string): string | null {
   const held = /^Nobody is there to approve an action that follows outside content, so this run stopped without it\.\s*(.*)$/s.exec(reason);
-  return held ? "This run had read outside content and then asked for an action that needs approval. Nobody can approve it where this app runs,"
+  return held ? "After outside content this run asked for an action that needs approval. Nobody can approve it where this app runs,"
     + ` so the run stopped without that action instead of looking for another way.${held[1] ? ` ${held[1]}` : ""}`
-    + " Continue starts it again from the saved progress as a run you started. An action that was held because a scheduled run had read"
-    + " outside content then follows your approval mode: it asks in Ask and goes ahead in Auto unless it is one that always asks."
+    + " Continue starts it again from the saved progress as a run you started. An action that was held in a scheduled run after outside"
+    + " content then follows your approval mode: it asks in Ask and goes ahead in Auto unless it is one that always asks."
     + " In a chat with Gmail, Drive or Calendar content it is held again." : null;
 }
 
