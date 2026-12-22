@@ -164,6 +164,13 @@ chat model on the same GPU. A quit over unsaved text no longer leaves a dead app
   asks for (Python 3.10 or newer with the venv and ensurepip modules; Node.js 22.20 or newer with npm) and the last
   line of what the check said; with none on PATH it says that first. The step still ends as an error, since no
   environment was prepared. Tried with a stand-in runtime on Windows, not in a Linux container.
+- **A local model that stopped is no longer shown as running beside its failure.** When the app's own llama.cpp
+  server ended while Settings → Local models was reading its state, one answer said that the server was running, and
+  the page showed "Running" and "Serving" with the model's name next to "stopped unexpectedly" until its next check
+  of the server, up to ten seconds later. The state is now read once more when the server has ended during the
+  read. The desktop check of the local model connection found it on this release's build, three times in a row;
+  the code was the same in 3.3.0, where the check happened to pass. Tried with a test and with that desktop
+  check, not with a real model.
 
 ## Jev and the decision model
 
