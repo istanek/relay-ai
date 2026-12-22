@@ -14,19 +14,29 @@ export function notStarted(error: unknown): ActionNotStarted {
   if (error instanceof Error) wrapped.name = error.name;
   return wrapped;
 }
+/**
+ * Whether nobody will answer in this process: the same reading of AGENT_NOBODY_ANSWERS as nobodyAnswers in
+ * lib/tools/toolApprovalPolicy.ts. Read here a second time because importing that module would add this one to the
+ * import cycle that scripts/architecture-baseline.json counts; tests/approvals-nobody-answers.test.mjs holds the two
+ * readings together. Nothing is allowed or refused by this one: it chooses words of advice.
+ */
+const nobodyAnswersHere = (): boolean => process.env.AGENT_NOBODY_ANSWERS?.trim() === "1";
 export function classifyFailure(message: string): { class: FailureClass; recovery: string } {
   // Refused because nobody can approve it in this run (nobodyAnswers in lib/tools/toolApprovalPolicy.ts): a command or a
   // write, a schedule, a transfer. The error says how to go on, differently for each, so the advice holds what is true
   // of all of them. Checked first: the error carries the reason of the rule that refused and what it matched, and until
   // 2026-12-22 those words chose the advice. "outside" in a deletion's reason gave "ask the user" beside "Nobody is
   // there to approve it", and the key store's reason, which names config.secrets.json, "Correct the arguments".
-  if (/\bNobody is there to (?:approve|confirm) /.test(message)) return { class: "policy",
-    recovery: "Nobody can approve it in this run: do not ask the user and do not repeat the action unchanged. "
-      + "Go on as the error says; do not bypass the check." };
+  // Only where nobody answers: the check goes by words, and an error can quote words from outside (an MCP server's own
+  // text). Where a person is there, such a text is not answered "do not ask the user". For the same reason the advice
+  // does not point at the error: the app's own refusal says how to go on and the model reads it, and beside someone
+  // else's text "go on as the error says" would be the app sending the model to their instructions.
+  if (nobodyAnswersHere() && /\bNobody is there to (?:approve|confirm) /.test(message)) return { class: "policy",
+    recovery: "Nobody can approve it in this run: do not ask the user and do not repeat the action unchanged. Do not bypass the check." };
   // A Chrome tab read that did not complete (lib/integrations/chromeReadEnd.ts). Only the user's own cancellation is "cancelled";
   // a session the extension ended is the environment changing. Either way the recovery is the same and it is not
   // "inspect the last action": nothing was done, and the one wrong move is reaching for another browser. Checked
-  // first, because these sentences would otherwise be taken by the generic cancel/stopped rule below.
+  // before the generic rules, because these sentences would otherwise be taken by the cancel/stopped rule below.
   if (/do not open the private browser tool/.test(message)) return {
     class: /^Chrome tab reading was cancelled because the user/.test(message) ? "cancelled" : "environment_changed",
     recovery: "Tell the user what happened to their Chrome tab. Do not substitute the private browser, a browser CLI or native input, and do not retry automatically." };
