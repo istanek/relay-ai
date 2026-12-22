@@ -31,11 +31,15 @@ import { runNotice } from "../lib/review/reviewPresentation.ts";
  *
  * Owner's decision of 2026-12-22, a tightening under rule 3 of AGENTS.md: asked "Má se běh zastavit, když je akce
  * odmítnuta po obsahu zvenčí?", the owner answered "Ano, zastavit". Such a run now ends at once, as a scheduled run's
- * unanswered card ends it after 15 minutes. Every other refusal where nobody answers goes on as before, and so does
- * the one case built to the narrower reading: outside content that reached the run only in an earlier run's words
- * (the previous run's report, an excerpt from the bot's memory). Whether that stops too is the owner's to say. A
- * scheduled run in a chat where an earlier run read a page is not such a case, as an independent reading of
- * 2026-12-22 found: the chat's earlier tool results, the page among them, stand in its context. It ends too.
+ * unanswered card ends it after 15 minutes. Every other refusal where nobody answers goes on as before.
+ *
+ * It was first built to a narrower reading: outside content that reached the run only in an earlier run's words (the
+ * previous run's report, an excerpt from the bot's memory) was refused and the run went on. The owner's second
+ * decision of 2026-12-22: asked "Má běh skončit i tehdy, když obsah zvenčí dostal jen ze slov dřívějšího běhu?", the
+ * owner answered "Ano, i tehdy". The rule counts those words as outside content when it holds an action, and where
+ * somebody could answer such a run ends at the same place after 15 minutes without an answer. A scheduled run in a
+ * chat where an earlier run read a page was never such a case, as an independent reading of 2026-12-22 found: the
+ * chat's earlier tool results, the page among them, stand in its context.
  */
 const initial = { ...process.env }, cleanups = [], WINDOWS = process.platform === "win32";
 afterEach(async () => {
@@ -139,7 +143,7 @@ test("where nobody answers, a scheduled run that read a page ends at the command
   const notice = runNotice(ended);
   assert.equal(notice.title, "Stopped after outside content"); assert.equal(notice.tone, "warning");
   assert.match(notice.message,
-    /^This run had read outside content and then asked for an action that needs approval\. Nobody can approve it where this app runs/);
+    /^After outside content this run asked for an action that needs approval\. Nobody can approve it where this app runs/);
   assert.match(notice.message, /This scheduled run has read outside content/, "with the rule's reason, as a card would give it");
   // Continue is offered beside it. What it does is said before the button is pressed, as for an unanswered card: it
   // starts a run a person started, which a scheduled run's hold does not cover.
@@ -183,22 +187,30 @@ test("where nobody answers, a coding worker's held action ends its run and its c
   assert.equal(parent.entry.controller.signal.reason?.message, held.error.message);
 });
 
-// The narrower reading, kept until the owner says otherwise: the run was only handed an earlier run's words.
-test("where nobody answers, outside content that reached the run only in an earlier run's words is refused as before", async () => {
+// The owner's second decision of 2026-12-22 ("Ano, i tehdy"): the run was only handed an earlier run's words, and it
+// ends all the same. Until then this test held the narrower reading: both were refused and their runs went on.
+test("where nobody answers, a run that was only handed an earlier run's words about outside content ends at the held command too", async () => {
   const excerpt = setup(); scheduled(excerpt.entry.run);
   db().prepare("INSERT INTO memory_excerpts (run_id, outside) VALUES (?, 1)").run(excerpt.entry.run.id);
   const fromMemory = await excerpt.act("run_command", ordinary);
-  refusedAndGoesOn(fromMemory, excerpt.entry);
-  assert.match(fromMemory.error.message, /given an excerpt of an earlier run from the bot's memory.*\(matched: an excerpt of an earlier run in the bot's memory\)/);
+  stoppedBy(fromMemory, excerpt.entry);
+  assert.match(fromMemory.error.message, /given an excerpt of an earlier run from the bot's memory.*\(matched: an excerpt of an earlier run in the bot's memory\)$/);
   closeDb(); delete globalThis.sparkToolApprovals;
   const report = setup(); scheduled(report.entry.run);
   db().prepare("INSERT INTO carried_reports (run_id, from_run, outside) VALUES (?,?,1)").run(report.entry.run.id, report.entry.run.id);
   const fromReport = await report.act("run_command", ordinary);
-  refusedAndGoesOn(fromReport, report.entry);
-  assert.match(fromReport.error.message, /told what the task's previous run reported.*\(matched: the previous run's report\)/);
+  stoppedBy(fromReport, report.entry);
+  assert.match(fromReport.error.message, /told what the task's previous run reported.*\(matched: the previous run's report\)$/);
+  // The chat does not say that this run read outside content, which it did not; the rule's reason says whose words it had.
+  finishRun(report.entry.run.id, "completed");
+  const notice = runNotice(getRun(report.entry.run.id));
+  assert.equal(notice.title, "Stopped after outside content");
+  assert.match(notice.message, /^After outside content this run asked for an action that needs approval\./);
+  assert.match(notice.message, /This scheduled run was told what the task's previous run reported, and that run had read outside content/);
+  assert.doesNotMatch(notice.message, /This run had read|scheduled run had read outside content then/);
 });
 
-// Not the narrower reading: the earlier run's tool results are this chat's rows and stand in the later run's context,
+// Never a matter of handed-on words: the earlier run's tool results are this chat's rows and stand in the later run's context,
 // the page among them. The scheduler's continuation of an interrupted occurrence and the next occurrence of a task
 // that keeps to one chat are such runs. Until 2026-12-22 this was refused with the invitation to find another way.
 test("where nobody answers, a scheduled run in a chat where an earlier run read a page ends at its command", async () => {
