@@ -447,7 +447,7 @@ not ask, and typing a password or payment detail on an external site is refused 
 - **Where nobody will answer at all**, the app can be told so. Started with `AGENT_NOBODY_ANSWERS=1` in its
   environment (a benchmark, a container, a job that runs the agent loop headless; `nobodyAnswers` in
   `lib/tools/toolApprovalPolicy.ts`), it refuses at once what would raise a card: nothing is executed, no card is
-  raised and the run is not stopped. The tool's error tells the model the rule's reason, what the rule matched, and
+  raised and the run is not stopped, except after outside content (below). The tool's error tells the model the rule's reason, what the rule matched, and
   to reach the goal in a way that needs no approval or to leave the step out and say so. A schedule and a handoff
   are answered that nobody is there to confirm them; a browser request is not sent, and the tool says that nobody
   was there to approve it. Beside a tool's error the model also gets a class and an advice, which the app derives
@@ -473,8 +473,29 @@ not ask, and typing a password or payment detail on an external site is refused 
   It lets nothing more run, and it changes what happens next. Without it an unanswered card ends the run: after
   24 hours, in a scheduled run after 15 minutes. With it the run goes on at once, and the model has been told
   what was matched and to find another way. What the rules of this section do not catch written another way
-  then runs, as it would have run written so the first time. That holds after outside content too (section 5),
-  where the card stood between what a page asked for and the command: a run that had stopped there now goes on.
+  then runs, as it would have run written so the first time.
+
+  **After outside content the run does not go on.** An action that outside content holds (section 5: in a chat
+  with Gmail, Drive or Calendar content a request to an address the user did not name, an MCP call and anything
+  that runs code; in a scheduled run whose task read outside text, anything that runs code and is not on the
+  task's list) is one where the card stood between what a page asked for and the command. Told to find another
+  way, the model would be invited to do another way what the page asked for. Such an action ends the run at
+  once, as its rejected card would, or its unanswered card after 15 minutes: nothing is executed, the run and,
+  for a coding worker, its coordinator's run stop with the runs below them, the model gets no further turn, and
+  the run's reason opens "Nobody is there to approve an action that follows outside content, so this run stopped
+  without it." with the rule's reason and match after it (`stopAfterOutsideContent` in
+  `lib/tools/toolApprovals.ts`). The chat says "Stopped after outside content" and why
+  (`stoppedAfterOutsideContent` in `lib/review/reviewPresentation.ts`). A scheduled task records it like any
+  run that did not deliver an answer: a recurring task pauses after three such runs in a row, a one-time task
+  at once. It holds also when another rule's reason is the one a card would show, a deletion outside the folder
+  after a page. The owner's decision of 2026-12-22, a tightening (asked "Má se běh zastavit, když je akce
+  odmítnuta po obsahu zvenčí?", the owner answered "Ano, zastavit").
+
+  Built to the narrower reading in one place, until the owner says otherwise: where the run's own task read
+  nothing from outside and was only handed an earlier run's words (the previous run's report, an earlier run in
+  its chat, an excerpt from the bot's memory), the action is refused and the run goes on, as before. What the
+  rule does not hold is not touched either: a run a person started that has read a page is not held by it, so a
+  command that asks there for another reason is refused and that run goes on. A benchmark's run is such a run.
   Without the variable every card waits as described below.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
@@ -689,7 +710,8 @@ state its assumptions and cover the time since the previous run (`scheduledRunIn
 a card waits 15 minutes, then the run stops, so that one unanswered question does not hold every other task; the
 desktop shell notifies the user that it waits (`needsAttention` in `lib/platform/attention.ts`). After
 outside content a scheduled run asks before commands and installs even in Auto mode, unless the task is exempted in
-its editor (section 5). A recurring run does not add lessons to the bot's memory.
+its editor (section 5); where the app was told that nobody answers at all, the run ends at that action instead
+(section 4). A recurring run does not add lessons to the bot's memory.
 
 **A task that tells each run what the last one reported.** Every occurrence starts in a chat of its own with the
 task's instructions, so a daily summary does not know what it reported the day before. The bot's memory can put an
@@ -995,6 +1017,6 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 
 `tests/autonomy.test.mjs` covers schedules and delegation, `tests/specialist-delegation.test.mjs` the specialist role,
 `tests/task-routing.test.mjs` routing, and `tests/approvals.test.mjs`, `tests/approvals-auto-mode.test.mjs`,
-`tests/approvals-nobody-answers.test.mjs` and
+`tests/approvals-nobody-answers.test.mjs`, `tests/approvals-nobody-answers-outside-content.test.mjs` and
 `tests/untrusted-approvals.test.mjs` the approval rules. Validation records and notes of earlier versions are in
 [reports/AUTONOMY-VALIDATION-2026-10-28.md](reports/AUTONOMY-VALIDATION-2026-10-28.md).
