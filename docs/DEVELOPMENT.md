@@ -48,6 +48,9 @@ Setup, commands, tests and the engineering rules for working on Relay AI. How th
 - Before handing work back: `npm run typecheck`, `npm run lint`, `npm test` and `npm run test:harness` pass.
 - `scripts/test.mjs` sets `SPARK_CHAT_DB=:memory:`, the preset team and hidden built-in MCP servers. Running
   `node --test` directly, set `SPARK_CHAT_DB=:memory:` yourself, or a test may write into `data/spark-chat.db`.
+- `scripts/test.mjs` and `scripts/ui-checks.mjs` clear `AGENT_NOBODY_ANSWERS`, with which the app refuses the
+  approval cards their tests answer ([AUTONOMY.md](AUTONOMY.md), section 4). A test or a check started by itself
+  from a shell that sets it gets refusals instead of cards.
 - Tests use isolated storage and mock providers. They prove that the rules work as written, not how a real model
   behaves under them: a change to prompts, tools or completion rules also needs a live run with a real model.
 - Run the UI checks and the real-Chrome `scripts/check-chrome-*.mjs` outside a coding agent's sandbox: sandboxed

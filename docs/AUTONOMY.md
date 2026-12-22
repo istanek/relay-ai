@@ -390,7 +390,8 @@ tool lists.
   (`gcc -Wl,-rpath,/usr/local/lib`, `sed 's,/usr,/opt,'`) and an environment variable in braces in other text
   (`Write-Host "Built by ${env:USERNAME}"`). In a run nobody watches the card is not answered: a scheduled run
   waits 15 minutes and stops without the action, and a request to schedule a task that names such a command
-  among its allowed commands is refused.
+  among its allowed commands is refused. Where the app was started with `AGENT_NOBODY_ANSWERS=1` (below, under
+  "The card and its answers"), the command is refused at once instead and the run goes on.
 
   What still runs without a card although it leaves the working folder, as it did before these decisions (the
   check reads text and is no containment):
@@ -459,7 +460,9 @@ not ask, and typing a password or payment detail on an external site is refused 
   leaves the switch off, which the log says once (`approval.nobody_answers_unheeded`). The repository's own
   headless benchmark sets it for the workers of the suites in which nobody answers, tasks, team and recorded
   (`scripts/agent-benchmark-core.mjs`); the worker of the reliability suite answers the cards its cases raise
-  and is started without it. The test suite does not hand it on from the shell.
+  and is started without it. Neither the unit suite's runner (`scripts/test.mjs`) nor the runner of the desktop
+  checks (`scripts/ui-checks.mjs`) hands it on from the shell, since their tests answer cards; a test or a check
+  started by itself takes the shell's value.
 
   It lets nothing more run, and it changes what happens next. Without it an unanswered card ends the run: after
   24 hours, in a scheduled run after 15 minutes. With it the run goes on at once, and the model has been told
