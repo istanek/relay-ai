@@ -272,6 +272,18 @@ test("a crash after readiness records stderr and the exit reason across an app r
   assert.equal(h.children.length, 1);
 });
 
+test("a server that ends while its state is being read is not reported as still serving beside its failure", llamaOnly, async () => {
+  const h = setup();
+  await local.loadLocalModel(h.first);
+  // What ui-local-model-connection met on the 3.4.0 release build: the process ended after /v1/models had answered and
+  // before the read finished, and one answer said "ours, running, the model" beside "stopped unexpectedly". The
+  // Local models page showed Running and Serving next to the failure until its next status poll, up to ten seconds.
+  h.afterProbe = child => { h.afterProbe = undefined; h.exit(child, 1); };
+  const read = await local.localServerState();
+  assert.match(read.error, /qwen-fixture stopped unexpectedly/);
+  assert.deepEqual([read.running, read.ours, read.occupied, read.model, read.pid], [false, false, false, null, null]);
+});
+
 test("late exit and error callbacks from an old process cannot erase a replacement model", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
