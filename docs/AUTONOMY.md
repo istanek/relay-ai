@@ -391,7 +391,8 @@ tool lists.
   (`Write-Host "Built by ${env:USERNAME}"`). In a run nobody watches the card is not answered: a scheduled run
   waits 15 minutes and stops without the action, and a request to schedule a task that names such a command
   among its allowed commands is refused. Where the app was started with `AGENT_NOBODY_ANSWERS=1` (below, under
-  "The card and its answers"), the command is refused at once instead and the run goes on.
+  "The card and its answers"), the command is refused at once instead and the run goes on, unless outside content
+  holds the run's actions: there the same command ends the run.
 
   What still runs without a card although it leaves the working folder, as it did before these decisions (the
   check reads text and is no containment):
@@ -447,19 +448,27 @@ not ask, and typing a password or payment detail on an external site is refused 
 - **Where nobody will answer at all**, the app can be told so. Started with `AGENT_NOBODY_ANSWERS=1` in its
   environment (a benchmark, a container, a job that runs the agent loop headless; `nobodyAnswers` in
   `lib/tools/toolApprovalPolicy.ts`), it refuses at once what would raise a card: nothing is executed, no card is
-  raised and the run is not stopped, except after outside content (below). The tool's error tells the model the rule's reason, what the rule matched, and
-  to reach the goal in a way that needs no approval or to leave the step out and say so. A schedule and a handoff
-  are answered that nobody is there to confirm them; a browser request is not sent, and the tool says that nobody
-  was there to approve it. Beside a tool's error the model also gets a class and an advice, which the app derives
-  from the error's words (`classifyFailure` in `lib/tools/failures.ts`). Such a refusal has its own: class
-  `policy`, and not to ask the user, not to repeat the action unchanged, to go on as the error says and not to
-  bypass the check. Until 2026-12-22 the words of the refusing rule's reason chose it, so a recursive deletion and
-  a system task or service were answered "ask the user" beside "Nobody is there to approve it" (asked "Mám opravit
-  radu, kterou model dostane při odmítnutí tam, kde nikdo neodpovídá?", the owner answered "Ano, opravit"; not
-  tried with a real model). This holds for every run of that process, a scheduled one too, and in Ask mode it
-  refuses every action that asks, so it belongs with Auto mode. The owner's decision of 2026-12-21, after a
-  Terminal-Bench run without anyone to answer waited about an hour on a card until the benchmark ended it (asked
-  "Mám postavit okamžité odmítnutí schválení tam, kde nemá kdo odpovědět?", the owner answered "Ano, postavit").
+  raised and the run is not stopped, except after outside content (below). The tool's error tells the model the
+  rule's reason, what the rule matched, and to reach the goal in a way that needs no approval or to leave the step
+  out and say so. A schedule and a handoff are answered that nobody is there to confirm them; a browser request
+  is not sent, and the tool says that nobody was there to approve it. This holds for every run of that process, a
+  scheduled one too, and in Ask mode it refuses every action that asks, so it belongs with Auto mode. The owner's
+  decision of 2026-12-21, after a Terminal-Bench run without anyone to answer waited about an hour on a card
+  until the benchmark ended it (asked "Mám postavit okamžité odmítnutí schválení tam, kde nemá kdo odpovědět?",
+  the owner answered "Ano, postavit").
+
+  Beside a tool's error the model also gets a class and an advice, which the app derives from the error's words
+  (`classifyFailure` in `lib/tools/failures.ts`). A command, a write, a schedule or a handoff refused where
+  nobody answers has its own: class `policy`, and not to ask the user, not to repeat the action unchanged and
+  not to bypass the check. As first built, the words of the refusing rule's reason and of what it matched chose
+  the advice, so a recursive deletion and a system task or service were answered "ask the user" beside "Nobody is
+  there to approve it" (the owner's decision of 2026-12-22; not tried with a real model). The advice is given
+  only in a process started with the variable: the check goes by the error's words, and an error can quote words
+  that someone else wrote, an MCP server's own error text for one. For the same reason it does not point the
+  model at the error's text. A browser request refused this way gets neither class nor advice: its refusal is
+  part of the tool's result, which carries its own instruction. One thing shows in the chat: a run that waits
+  for review with an answer that explains what blocked it is led by "Blocked by a boundary" and the text of its
+  last such refusal, as a refused deletion already was.
 
   The variable belongs to the process that runs the agent loop, the app's server: under `npm run app:dev` that is
   not the shell Electron was started from. Only the value `1` counts, a blank around it aside; any other value
@@ -480,23 +489,41 @@ not ask, and typing a password or payment detail on an external site is refused 
   that runs code; in a scheduled run whose task read outside text, anything that runs code and is not on the
   task's list) is one where the card stood between what a page asked for and the command. Told to find another
   way, the model would be invited to do another way what the page asked for. Such an action ends the run at
-  once, as its rejected card would, or its unanswered card after 15 minutes: nothing is executed, the run and,
-  for a coding worker, its coordinator's run stop with the runs below them, the model gets no further turn, and
-  the run's reason opens "Nobody is there to approve an action that follows outside content, so this run stopped
-  without it." with the rule's reason and match after it (`stopAfterOutsideContent` in
-  `lib/tools/toolApprovals.ts`). The chat says "Stopped after outside content" and why
-  (`stoppedAfterOutsideContent` in `lib/review/reviewPresentation.ts`). A scheduled task records it like any
-  run that did not deliver an answer: a recurring task pauses after three such runs in a row, a one-time task
-  at once. It holds also when another rule's reason is the one a card would show, a deletion outside the folder
-  after a page. The owner's decision of 2026-12-22, a tightening (asked "Má se běh zastavit, když je akce
-  odmítnuta po obsahu zvenčí?", the owner answered "Ano, zastavit").
+  once, as its rejected card would, or in a scheduled run its card left unanswered for 15 minutes: nothing is
+  executed, the run and, for a coding worker, its coordinator's run stop with the runs below them, the model
+  gets no further turn, and the run's reason opens "Nobody is there to approve an action that follows outside
+  content, so this run stopped without it." with the rule's reason and match after it
+  (`stopAfterOutsideContent` in `lib/tools/toolApprovals.ts`). The calls after it in the same turn of the
+  model are recorded as stopped and do not run. It holds also when another rule's reason is the one a card
+  would show, a deletion outside the folder after a page, and for the commands of the run's own checks, which
+  the app runs when the run is about to finish: a scheduled run that read a page and has such checks ends
+  there, after its answer was written. A scheduled task records it like any run that did not deliver an answer:
+  a recurring task pauses after three such runs in a row, a one-time task at once. The owner's decision of
+  2026-12-22, a tightening (asked "Má se běh zastavit, když je akce odmítnuta po obsahu zvenčí?", the owner
+  answered "Ano, zastavit").
+
+  The chat says "Stopped after outside content", why, and what Continue then does
+  (`stoppedAfterOutsideContent` in `lib/review/reviewPresentation.ts`). Continue starts a run the user started,
+  which the hold of a scheduled run does not cover: in Auto mode the action the run was stopped at then goes
+  ahead, with the page still in the chat. In a chat with Gmail, Drive or Calendar content it is held again. A
+  run whose checks had failed before it was stopped is led by "Checks failed" instead, and has the reason under
+  Run details.
+
+  A teammate asked for a consultation or a specialist's task cannot raise a card, with the variable or without:
+  its held action is refused before this point with a message of its own, and neither its run nor the run that
+  asked it ends. Where another rule's reason is the one a card would show, only that teammate's run ends; the
+  run that asked it is told why and goes on, and what it then asks for itself is held as above.
 
   Built to the narrower reading in one place, until the owner says otherwise: where the run's own task read
-  nothing from outside and was only handed an earlier run's words (the previous run's report, an earlier run in
-  its chat, an excerpt from the bot's memory), the action is refused and the run goes on, as before. What the
-  rule does not hold is not touched either: a run a person started that has read a page is not held by it, so a
-  command that asks there for another reason is refused and that run goes on. A benchmark's run is such a run.
-  Without the variable every card waits as described below.
+  nothing from outside and was only handed an earlier run's words (the previous run's report, an excerpt from
+  the bot's memory), the action is refused and the run goes on, as before. A scheduled run in a chat where an
+  earlier run read outside content is not such a run: that chat's earlier tool results stand in its context,
+  the page among them. It ends, and with it the scheduler's continuation of an interrupted occurrence and the
+  next occurrence of a task that keeps to one chat. Where the chat holds Gmail, Drive or Calendar content, that
+  rule is asked first and the run ends whatever the task itself read. What the rule does not hold is not touched
+  either: a run a person started that has read a page is not held by it, so a command that asks there for
+  another reason is refused and that run goes on. A benchmark's run is such a run. Without the variable every
+  card waits as described below.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
   nothing runs and the run stops (`approvalBinding`, `decideApproval`). An approval is used once.

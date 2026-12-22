@@ -1155,7 +1155,9 @@ export function decideRequest({ mode, canAsk, declined }: { mode: string; canAsk
   remembers a decline by the request's method, origin and path together with
   the control that caused it (the action and the element's fingerprint), so
   the same button sending it again is not asked about, and another control
-  that posts to the same address is. A decline wins in either mode.
+  that posts to the same address is. A decline wins in either mode. A request
+  that nobody was there to approve (`AGENT_NOBODY_ANSWERS=1`) is remembered
+  the same way, and the result names it so in place of "declined by the user".
 - `mode`: only `auto` sends without asking. Any other mode asks, so the
   function fails closed.
 - `canAsk`: whether the call belongs to a run. Without one nobody can answer

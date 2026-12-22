@@ -142,7 +142,8 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   before). Still not seen: two dots after a drive's colon (`C:..\x`), glued to a word (`cd..`) or followed by
   `$` or `*`. For work nobody watches, this entry and the two below mean a card nobody answers: a scheduled run
   whose command now asks waits 15 minutes and stops without it (where the app was started with
-  `AGENT_NOBODY_ANSWERS=1`, an entry below, the command is refused at once and the run goes on), and a request to
+  `AGENT_NOBODY_ANSWERS=1`, an entry below, the command is refused at once and the run goes on, or ends where
+  outside content holds its actions), and a request to
   schedule a task that names such a command among its allowed commands is refused. `docs/AUTONOMY.md` lists what
   the three cost and what still runs without a card. Compared on generated commands: nothing that asked before
   runs without asking now. Tried with tests, not in the running app.
@@ -176,20 +177,27 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   variable nothing changes. Use it with Auto mode: in Ask mode it refuses every action that asks. The variable
   belongs to the app's server process and only the value `1` counts. The repository's own headless benchmark
   sets it for the workers of its tasks, team and recorded suites; the reliability suite's worker answers the
-  cards its cases raise and runs without it. The advice the model gets beside such a refusal now agrees with it:
-  not to ask the user, not to repeat the action unchanged, to go on as the error says. It was chosen by the words
-  of the refusing rule's reason, so the benchmark's own `rm -rf /app/.venv; python3 -m pip install ...` was
-  answered "Use an authorized path or ask the user" beside "Nobody is there to approve it" (the owner's decision
-  of 2026-12-22; what the model does with it was not tried). After outside content the run does not go on: an
-  action that is held because of what the run has read (a command in a scheduled run that read a page; in a chat
-  with Gmail, Drive or Calendar content a command, an MCP call or a request to an address you did not name) ends
-  the run at once, as a rejected card does, instead of telling the model to find another way to do what a page
-  may have asked for. The chat says "Stopped after outside content" and why; a scheduled task records a run that
-  did not deliver. The owner's decision of 2026-12-22, a tightening. Not included, until the owner says so: a
-  run that was only handed an earlier run's words (its report, an earlier run in the chat, an excerpt from
-  memory) is refused and goes on. A run a person started that read a page is not held by that rule, so nothing
-  changes for it, a benchmark's run included. Tried with tests on Windows and on Linux; not in Terminal-Bench,
-  whose adapter has to set the variable, and not in the running app.
+  cards its cases raise and runs without it. Beside the refusal of a command, a write, a schedule or a handoff
+  the model gets an advice that agrees with it: not to ask the user, not to repeat the action unchanged, not to
+  bypass the check. The app chooses such an advice by an error's words, and the words of the refusing rule's
+  reason would have chosen "Use an authorized path or ask the user" for a command like Terminal-Bench's
+  `rm -rf /app/.venv; python3 -m pip install ...` (the owner's decision of 2026-12-22; what a model does with the
+  advice was not tried). It is given only where the app runs with the variable, and it does not point at the
+  error's text, which can hold words someone else wrote, an MCP server's for one. In the chat, a run that waits
+  for review with an answer that explains what blocked it is led by "Blocked by a boundary" and the text of its
+  last such refusal. After outside content the run does not go on: an action that is held because of what the
+  run has read (a command in a scheduled run that read a page; in a chat with Gmail, Drive or Calendar content a
+  command, an MCP call or a request to an address you did not name) ends the run at once, as a rejected card
+  does, instead of telling the model to find another way to do what a page may have asked for. So do the
+  commands of the run's own checks, which the app runs when the run is about to finish. The chat says "Stopped
+  after outside content", why, and what Continue then does: it starts a run you started, where an action that a
+  scheduled run was held at follows your approval mode. A scheduled task records a run that did not deliver.
+  The owner's decision of 2026-12-22, a tightening. A scheduled run in a chat where an earlier run read a page
+  ends too, the continuation of an interrupted occurrence among them. Not included, until the owner says so: a
+  run that was only handed an earlier run's words (its task's previous report, an excerpt from memory) is
+  refused and goes on. A run a person started that read a page is not held by that rule, so nothing changes for
+  it, a benchmark's run included. Tried with tests on Windows; the tests of the first form also on Linux. Not in
+  Terminal-Bench, whose adapter has to set the variable, and not in the running app.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
   `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
   `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and
