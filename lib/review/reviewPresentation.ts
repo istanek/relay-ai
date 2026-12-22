@@ -540,7 +540,8 @@ function stoppedAfterOutsideContent(reason: string): string | null {
   return held ? "After outside content this run asked for an action that needs approval. Nobody can approve it where this app runs,"
     + ` so the run stopped without that action instead of looking for another way.${held[1] ? ` ${held[1]}` : ""}`
     + " Continue starts it again from the saved progress as a run you started. An action that was held in a scheduled run after outside"
-    + " content then follows your approval mode: it asks in Ask and goes ahead in Auto unless it is one that always asks."
+    + " content then follows your approval mode: it goes ahead in Auto unless it is one that always asks, and where it asks it is"
+    + " refused while this app runs with nobody to answer."
     + " In a chat with Gmail, Drive or Calendar content it is held again." : null;
 }
 

@@ -28,7 +28,8 @@ export function canAllowForTask(request: ToolApprovalRequest): boolean {
  * Nobody will answer an approval in this process. Whoever starts the app where no person watches it says so with
  * AGENT_NOBODY_ANSWERS=1: a benchmark, a container, a job that runs the agent loop headless. What would raise a card
  * is then refused at once (lib/tools/toolApprovals.ts): nothing is executed, the model is told why, and the run goes
- * on; an action that outside content holds ends the run instead (stopAfterOutsideContent there). Any other value, or
+ * on; an action that outside content holds ends the run instead (stopAfterOutsideContent there; a consultation or a
+ * specialist held by that rule alone is refused before it). Any other value, or
  * none, leaves every card waiting as before; a blank around the 1 does not count (cmd's `set X=1 && ...` stores one),
  * and another value is said once in the log, since it leaves the switch off without a sign
  * (lib/tools/toolApprovals.ts). It holds for every run of the process, a scheduled one too, and is read each time a

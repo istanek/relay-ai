@@ -502,12 +502,13 @@ const NOBODY_APPROVES = "Nobody is there to approve it in this run, so it was re
  * The owner's decision of 2026-12-22, a tightening: asked "Má se běh zastavit, když je akce odmítnuta po obsahu
  * zvenčí?", they answered "Ano, zastavit".
  *
- * It holds wherever the rule holds the action, also where the run's own task read nothing from outside and was only
+ * It holds wherever the rule holds the action and this point is reached (a consultation or a specialist held by that
+ * rule alone is refused above, and no run ends), also where the run's own task read nothing from outside and was only
  * handed an earlier run's words (the previous run's report, an excerpt from the bot's memory). Built first without
  * those two, as the narrower reading; the owner's second decision of 2026-12-22: asked "Má běh skončit i tehdy, když
  * obsah zvenčí dostal jen ze slov dřívějšího běhu?", they answered "Ano, i tehdy". A scheduled run in a chat where an
- * earlier run read outside content was among them only until an independent reading of that day: that chat's earlier
- * tool results stand in the run's context, the page itself among them.
+ * earlier run read outside content was among them only until an independent reading of that day: as a rule that
+ * chat's earlier tool results stand in the run's context, the page itself among them.
  */
 function stopAfterOutsideContent(runId: string, told: string): DOMException {
   const reason = `${STOPPED_AFTER_OUTSIDE_CONTENT} ${told}`;
