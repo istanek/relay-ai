@@ -15,6 +15,14 @@ export function notStarted(error: unknown): ActionNotStarted {
   return wrapped;
 }
 export function classifyFailure(message: string): { class: FailureClass; recovery: string } {
+  // Refused because nobody can approve it in this run (nobodyAnswers in lib/tools/toolApprovalPolicy.ts): a command or a
+  // write, a schedule, a transfer. The error says how to go on, differently for each, so the advice holds what is true
+  // of all of them. Checked first: the error carries the reason of the rule that refused and what it matched, and until
+  // 2026-12-22 those words chose the advice. "outside" in a deletion's reason gave "ask the user" beside "Nobody is
+  // there to approve it", and the key store's reason, which names config.secrets.json, "Correct the arguments".
+  if (/\bNobody is there to (?:approve|confirm) /.test(message)) return { class: "policy",
+    recovery: "Nobody can approve it in this run: do not ask the user and do not repeat the action unchanged. "
+      + "Go on as the error says; do not bypass the check." };
   // A Chrome tab read that did not complete (lib/integrations/chromeReadEnd.ts). Only the user's own cancellation is "cancelled";
   // a session the extension ended is the environment changing. Either way the recovery is the same and it is not
   // "inspect the last action": nothing was done, and the one wrong move is reaching for another browser. Checked

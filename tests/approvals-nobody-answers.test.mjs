@@ -2,9 +2,12 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { createConversation, closeDb, finishRun, getRun } from "../lib/storage/db.ts";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { addMessage, createConversation, closeDb, finishRun, getRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { runChat } from "../lib/agent/llm.ts";
+import { classifyFailure } from "../lib/tools/failures.ts";
+import { destructiveCommand, hostPersistenceRisk } from "../lib/security/commandSafety.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { executeTool } from "../lib/tools/tools.ts";
@@ -140,6 +143,90 @@ test("where nobody answers, a schedule, a transfer and a browser request are not
   const preview = { site: "https://forms.example", page: "https://forms.example/contact", action: "click", element: { role: "button", name: "Send" },
     request: { method: "POST", target: "https://forms.example/send", via: "form" }, reason: "The page sends a form.", bot: spark };
   assert.equal(await approveBrowserAction(preview, context, root), false);
+  assert.equal(pendingApprovals(conv.id).length, 0);
+});
+
+/**
+ * Beside the error the model gets a class and an advice, which the app derives from the error's words (classifyFailure
+ * in lib/tools/failures.ts; lib/agent/runLoopDispatch.ts sends all three). Until 2026-12-22 a refusal where nobody
+ * answers was classified by whatever words its rule's reason held. "outside" in the reason of a deletion and of a
+ * system task or service gave "Use an authorized path or ask the user" beside "Nobody is there to approve it"; the key
+ * store's reason names config.secrets.json and gave "Correct the arguments"; the others gave "Inspect the error and
+ * change the relevant condition before trying again". Owner's decision of 2026-12-22: asked "Mám opravit radu, kterou
+ * model dostane při odmítnutí tam, kde nikdo neodpovídá?", the owner answered "Ano, opravit". What is allowed does not
+ * change.
+ */
+const agrees = (advice, text) => {
+  assert.equal(advice.class, "policy", text);
+  assert.match(advice.recovery, /^Nobody can approve it in this run/, text);
+  assert.doesNotMatch(advice.recovery, /(?<!do not )ask the user/i, text);
+};
+// A command of every kind the rules ask about (lib/security/commandSafety.ts). They are read here, never run.
+const ASKED_ABOUT = ["Stop-Service -Name relay-test-no-such-service", "crontab -r", "cat ~/.config/spark-chat/config.env", "shutdown /s",
+  "reg delete HKCU\\Software\\relay-test-no-such-key /f", "powershell -EncodedCommand ZQBjAGgAbwA=", "rm -rf /tmp/relay-test-no-such-folder", "pkill node"];
+const KINDS = ["deletion-outside-workspace", "disk-or-registry", "host-persistence", "key-store-access", "obfuscated-command", "process-termination",
+  "system-power"];
+test("where nobody answers, the advice beside a refusal agrees with it, whichever rule refused and whatever it matched", async () => {
+  const refusals = [];
+  const refused = async (context, tool, args, holds = /./) => {
+    const got = await outcome(executeTool(tool, args, context), context);
+    assert.equal(got.card, undefined, "no card is raised");
+    assert.match(got.error?.message ?? "", /Nobody is there to (?:approve|confirm)/); assert.match(got.error.message, holds);
+    refusals.push(got.error.message);
+  };
+  const { context } = setup();
+  await refused(context, "run_command", dangerous, /^Ends processes this task did not start/);
+  await refused(context, "write_file", { path: "note.txt", content: "hello", verify_command: outside }, /outside the working folder/);
+  await refused(context, "schedule_task", { name: "Hourly check", prompt: "Check the build and summarize what changed.", every_minutes: 60 });
+  refusals.push(transferRefused());
+  closeDb(); delete globalThis.sparkToolApprovals;
+  await refused(setup({ mode: "ask" }).context, "run_command", ordinary, /needs the user's approval/);
+  // The other rules by their text, with the refusal's own words after the rule's reason, as approveCodingAction puts them.
+  const reason = refusals[0].slice(0, refusals[0].indexOf(" (matched: ")), said = refusals[0].slice(refusals[0].indexOf(" Nobody is there to approve it"));
+  const kinds = new Set();
+  for (const command of ASKED_ABOUT) {
+    const risk = hostPersistenceRisk(command) ?? destructiveCommand(command, "");
+    assert.ok(risk, command); kinds.add(risk.kind);
+    refusals.push(`${risk.reason} (matched: ${risk.match})${said}`);
+  }
+  assert.deepEqual([...kinds].sort(), KINDS);
+  // For a command the matched text is the rule's own word. After outside content it is a host, or the names of an MCP
+  // server and its tool (lib/tools/untrustedContent.ts), and can hold a word classifyFailure knows another failure by.
+  for (const matched of ["timeout.example", "orders / cancel_order", "abort", "interrupt", "not found", "permission", "context7 / resolve", "429",
+    "do not open the private browser tool", "Workspace busy: ", "rejected the API key"]) refusals.push(`${reason} (matched: ${matched})${said}`);
+  assert.equal(refusals.length, 5 + ASKED_ABOUT.length + 11);
+  for (const text of refusals) agrees(classifyFailure(text), text);
+  // Other refusals keep their advice: where a person is there, asking them is the way on.
+  assert.equal(classifyFailure("C:\\elsewhere\\notes.txt is outside the workspace C:\\work.").recovery,
+    "Use an authorized path or ask the user; do not bypass the boundary.");
+  const declined = "The user declined this schedule. Do not create it another way; ask what to change, or continue without it.";
+  assert.equal(classifyFailure(declined).class, "tool_error");
+});
+
+// Terminal-Bench, 2026-12-20: `rm -rf /app/.venv; python3 -m pip install ...` in /app. A cleanup with another command
+// after it is not read as a cleanup (lib/security/commandSafety.ts), so it asks. What the model then reads, whole.
+test("where nobody answers, the model reads the refusal of a cleanup followed by a command with an advice that agrees with it", async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  mkdirSync(join(temp.path, ".venv"));
+  const command = `${remove(join(temp.path, ".venv"))}; echo done`;
+  const provider = await fakeProvider((body, response, count) => count === 1
+    ? reply(response, { calls: [{ name: "run_command", args: { command } }] })
+    : reply(response, { content: "The cleanup needs an approval that nobody can give in this run, so I left it out." }));
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_NOBODY_ANSWERS: "1" });
+  Object.assign(process.env, { SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxRunSeconds: 180 });
+  const conv = createConversation("Nobody answers a run", "spark");
+  addMessage(conv.id, "user", "Remove the virtual environment, then say done.");
+  await runChat(conv.id, () => {}, { endpoint: "test", model: "test-model", workspace: temp.path });
+  const told = provider.requests[1]?.messages.findLast(row => row.role === "tool");
+  assert.ok(told, "the refusal went back to the model and the run went on");
+  const value = JSON.parse(told.content);
+  assert.match(value.error, /^Recursively deletes a location outside the working folder\. \(matched: .*\) Nobody is there to approve it in this run/);
+  assert.equal(value.cancelled, false);
+  agrees(value, told.content);
+  assert.doesNotMatch(told.content, /(?<!do not )ask the user/i, "nothing the model reads sends it to a user who is not there");
+  assert.equal(existsSync(join(temp.path, ".venv")), true, "nothing was executed");
   assert.equal(pendingApprovals(conv.id).length, 0);
 });
 

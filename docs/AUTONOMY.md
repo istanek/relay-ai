@@ -450,7 +450,13 @@ not ask, and typing a password or payment detail on an external site is refused 
   raised and the run is not stopped. The tool's error tells the model the rule's reason, what the rule matched, and
   to reach the goal in a way that needs no approval or to leave the step out and say so. A schedule and a handoff
   are answered that nobody is there to confirm them; a browser request is not sent, and the tool says that nobody
-  was there to approve it. This holds for every run of that process, a scheduled one too, and in Ask mode it
+  was there to approve it. Beside a tool's error the model also gets a class and an advice, which the app derives
+  from the error's words (`classifyFailure` in `lib/tools/failures.ts`). Such a refusal has its own: class
+  `policy`, and not to ask the user, not to repeat the action unchanged, to go on as the error says and not to
+  bypass the check. Until 2026-12-22 the words of the refusing rule's reason chose it, so a recursive deletion and
+  a system task or service were answered "ask the user" beside "Nobody is there to approve it" (asked "Mám opravit
+  radu, kterou model dostane při odmítnutí tam, kde nikdo neodpovídá?", the owner answered "Ano, opravit"; not
+  tried with a real model). This holds for every run of that process, a scheduled one too, and in Ask mode it
   refuses every action that asks, so it belongs with Auto mode. The owner's decision of 2026-12-21, after a
   Terminal-Bench run without anyone to answer waited about an hour on a card until the benchmark ended it (asked
   "Mám postavit okamžité odmítnutí schválení tam, kde nemá kdo odpovědět?", the owner answered "Ano, postavit").

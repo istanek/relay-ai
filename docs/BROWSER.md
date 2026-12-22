@@ -520,7 +520,10 @@ The server's side (`interact` and `settleHeld` in `lib/integrations/browserTool.
    digests), `decideRequest` in `lib/integrations/browserPolicy.ts` answers:
    one the user declined in this run, from the same control, is cancelled
    again without asking; without a run nobody can answer, so it is cancelled;
-   otherwise the user is asked once for all of them.
+   otherwise the user is asked once for all of them. Where the app was started
+   with `AGENT_NOBODY_ANSWERS=1` ([AUTONOMY.md](AUTONOMY.md), section 4) the
+   question is answered no at once and no card is raised: the request is
+   cancelled as a declined one is, and it is not asked about again in that run.
 3. It tells main (`decide`): approved ones go, the rest are cancelled. The
    agent's action goes on: what the page sends next, and what it sent while
    the user decided, is held and asked about in turn, for at most five
@@ -776,7 +779,14 @@ server never acts on a page except through main.
   path) from the same control is not asked about again in that run: it is
   cancelled again, also after a switch to Auto mode. Another control that
   posts to the same endpoint asks. An allowed request asks again the next
-  time.
+  time. Where nobody will answer (`AGENT_NOBODY_ANSWERS=1`) the result has the
+  same shape and says what happened: `notSent: ["POST
+  https://shop.example.com/order (nobody is there to approve it)"]` and
+  `error: "Nobody is there to approve POST https://shop.example.com/order
+  after clicking 'Place order' in this run; the page did not send it. Do not
+  retry it; continue without it and say so in your answer."`. The same request
+  again is reported as not approved earlier in this run, not as declined by
+  the user.
 - **Sent** requests are listed in `sent`, at most five addresses, counted
   when one address got several
   (`POST https://shop.example.com/api (2 requests)`). The summary says `sent
