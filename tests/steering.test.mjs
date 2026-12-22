@@ -9,6 +9,7 @@ import { claimLeftovers, queueMessage, queuedMessages, removeQueuedMessage, take
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
 import { toTurns } from "../lib/client/chatTurns.ts";
 import { GET, POST } from "../app/api/chat/queue/route.ts";
+import { runWorkspaceCommand } from "../lib/tools/workspace.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -169,6 +170,11 @@ test("Send now stops a running tool; every call of the round gets an interrupted
     }
     reply(response, { content: "Dobře, bez čekání." });
   });
+  // Send now comes 1.5 s after the request, and the command has to have started by then. The first command of a
+  // process compiles the Windows command host into a new DLL, and Microsoft Defender may hold that DLL's first load
+  // for a cloud lookup (tests/workspace.test.mjs has the measurement): alone this test failed 3 times in 12 on
+  // 22 Dec 2026, twice after about 9 s. One command is run first, so that the timed one is not the process's first.
+  assert.equal((await runWorkspaceCommand(process.platform === "win32" ? "exit 0" : "true", 30000, temp.path)).exitCode, 0);
   ({ conv, entry } = running(temp));
   addMessage(conv.id, "user", "Spusť dlouhý příkaz a pak vypiš soubory.", { runId: entry.run.id });
   const started = Date.now();
