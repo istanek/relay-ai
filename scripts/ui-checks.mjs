@@ -157,7 +157,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const buildId = readFileSync(join(root, buildDir, "BUILD_ID"), "utf8").trim();
   console.log(`${checks.length} UI check${checks.length === 1 ? "" : "s"} against ${buildDir} (BUILD_ID ${buildId})\n`);
   const timeoutMs = Number(process.env.SPARK_UI_TIMEOUT_MS) || undefined;
-  const results = await runChecks({ checks, env: { ...process.env, SPARK_BUILD_DIR: buildDir, SPARK_PLAYWRIGHT_MODULE: playwright }, timeoutMs });
+  // AGENT_NOBODY_ANSWERS is not handed on from the shell, as scripts/test.mjs does not: with it the app refuses the cards these checks answer.
+  const env = { ...process.env, AGENT_NOBODY_ANSWERS: "", SPARK_BUILD_DIR: buildDir, SPARK_PLAYWRIGHT_MODULE: playwright };
+  const results = await runChecks({ checks, env, timeoutMs });
   const failed = results.filter(result => !result.passed);
   writeFileSync(join(root, "tests", ".tmp", "ui-checks", "summary.json"), JSON.stringify({ buildDir, buildId, at: new Date().toISOString(), results }, null, 2));
   console.log(`\n${results.length - failed.length} of ${results.length} passed.${failed.length ? ` Failed: ${failed.map(result => result.name).join(", ")}` : ""}`);
