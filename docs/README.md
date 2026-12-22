@@ -54,7 +54,7 @@ The current release is **3.4.0**: [release notes](releases/RELEASE-3.4.0.md) and
 | [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark: task, reliability (`npm run test:harness`) and team suites. |
 
 [images/](images/) holds the pictures the documents use: the component diagram shown in the root README, as of
-release 3.3.0 (19 December 2026) with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
+release 3.4.0 (22 December 2026) with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
 the [architecture overview of 1.0.6](images/architecture-overview-1.0.6.svg), kept as history.
 
 ## Dated documents
