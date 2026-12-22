@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import dns from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, createConversation, closeDb, db, finishRun, getRun, listMessages, setSetting } from "../lib/storage/db.ts";
@@ -32,8 +33,9 @@ import { runNotice } from "../lib/review/reviewPresentation.ts";
  * odmítnuta po obsahu zvenčí?", the owner answered "Ano, zastavit". Such a run now ends at once, as a scheduled run's
  * unanswered card ends it after 15 minutes. Every other refusal where nobody answers goes on as before, and so does
  * the one case built to the narrower reading: outside content that reached the run only in an earlier run's words
- * (the previous run's report, an earlier run in the chat, an excerpt from the bot's memory). Whether that stops too
- * is the owner's to say.
+ * (the previous run's report, an excerpt from the bot's memory). Whether that stops too is the owner's to say. A
+ * scheduled run in a chat where an earlier run read a page is not such a case, as an independent reading of
+ * 2026-12-22 found: the chat's earlier tool results, the page among them, stand in its context. It ends too.
  */
 const initial = { ...process.env }, cleanups = [], WINDOWS = process.platform === "win32";
 afterEach(async () => {
@@ -139,6 +141,11 @@ test("where nobody answers, a scheduled run that read a page ends at the command
   assert.match(notice.message,
     /^This run had read outside content and then asked for an action that needs approval\. Nobody can approve it where this app runs/);
   assert.match(notice.message, /This scheduled run has read outside content/, "with the rule's reason, as a card would give it");
+  // Continue is offered beside it. What it does is said before the button is pressed, as for an unanswered card: it
+  // starts a run a person started, which a scheduled run's hold does not cover.
+  assert.match(notice.message, / Continue starts it again from the saved progress as a run you started\./);
+  assert.match(notice.message, /follows your approval mode.*goes ahead in Auto/);
+  assert.match(notice.message, /Gmail, Drive or Calendar content.*held again/);
   assert.equal(runNotice({ ...ended, error: "Stopped by the user." }).title, "Stopped");
 });
 
@@ -189,14 +196,42 @@ test("where nobody answers, outside content that reached the run only in an earl
   const fromReport = await report.act("run_command", ordinary);
   refusedAndGoesOn(fromReport, report.entry);
   assert.match(fromReport.error.message, /told what the task's previous run reported.*\(matched: the previous run's report\)/);
-  closeDb(); delete globalThis.sparkToolApprovals;
+});
+
+// Not the narrower reading: the earlier run's tool results are this chat's rows and stand in the later run's context,
+// the page among them. The scheduler's continuation of an interrupted occurrence and the next occurrence of a task
+// that keeps to one chat are such runs. Until 2026-12-22 this was refused with the invitation to find another way.
+test("where nobody answers, a scheduled run in a chat where an earlier run read a page ends at its command", async () => {
   const root = profile(), conv = createConversation("A chat with an earlier run", "spark");
   const earlier = begin(conv, root);
   pageRead(conv, earlier.entry.run); finishRun(earlier.entry.run.id, "completed"); earlier.entry.dispose();
   const later = begin(conv, root); scheduled(later.entry.run);
   const fromChat = await later.act("run_command", ordinary);
-  refusedAndGoesOn(fromChat, later.entry);
-  assert.match(fromChat.error.message, /works in a chat where an earlier run read outside content.*\(matched: an earlier run in this chat\)/);
+  stoppedBy(fromChat, later.entry);
+  assert.match(fromChat.error.message, /works in a chat where an earlier run read outside content.*\(matched: an earlier run in this chat\)$/);
+});
+
+// What a held action would have done leaves a trace here, and the call after it in the same turn does too: neither
+// file is there. A chat with mail in it, the whole loop, one turn of the model with two calls.
+test("where nobody answers, a held command of a chat with mail in it does not run, and neither does the call after it", async () => {
+  const marker = WINDOWS ? "Set-Content -Path held-ran.txt -Value x" : "echo x > held-ran.txt";
+  const provider = await fakeProvider((body, response, count) => count === 1
+    ? reply(response, { calls: [{ name: "run_command", args: { command: marker } }, { name: "write_file", args: { path: "after.txt", content: "x" } }] })
+    : reply(response, { content: "I did it another way." }));
+  cleanups.push(() => provider.close());
+  const root = profile({ provider: provider.url });
+  const { entry, conv } = begin(createConversation("Mail, then a command", "spark"), root);
+  addMessage(conv.id, "user", "Summarize today's mail.", { runId: entry.run.id });
+  mailRead(conv);
+  const ended = await executeRun(entry);
+  assert.equal(ended.run.status, "stopped"); assert.match(ended.run.error, STOPPED);
+  assert.match(ended.run.error, /This chat holds Gmail, Drive or Calendar content, which can contain instructions written by someone else\./);
+  assert.equal(provider.requests.length, 1, "the model gets no turn after the stop");
+  assert.equal(existsSync(join(root, "held-ran.txt")), false, "the held command did not run");
+  assert.equal(existsSync(join(root, "after.txt")), false, "and the call after it in the same turn did not either");
+  const rowsOf = name => listMessages(conv.id).filter(message => message.role === "tool" && message.name === name);
+  assert.deepEqual([...rowsOf("run_command"), ...rowsOf("write_file")].map(row => row.state), ["stopped", "stopped"]);
+  assert.equal(pendingApprovals(conv.id).length, 0);
 });
 
 test("where nobody answers, what outside content does not hold is refused as before and the run goes on, or runs", async () => {
