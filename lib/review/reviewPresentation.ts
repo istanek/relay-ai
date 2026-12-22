@@ -525,6 +525,18 @@ function unansweredApproval(reason: string): string | null {
     ? `This run asked for your approval and stopped after 24 hours without that action. ${next}` : null;
 }
 
+/**
+ * What the chat says of a run that ended because an action held after outside content had nobody to approve it, or null
+ * for any other stop. The reason opens with the words stopAfterOutsideContent in lib/tools/toolApprovals.ts ends such a
+ * run with; the rule's own reason follows them, as a card would have given it. Without this the chat said "Stopped" and
+ * that the run could be continued, as for a run the user stopped.
+ */
+function stoppedAfterOutsideContent(reason: string): string | null {
+  const held = /^Nobody is there to approve an action that follows outside content, so this run stopped without it\.\s*(.*)$/s.exec(reason);
+  return held ? "This run had read outside content and then asked for an action that needs approval. Nobody can approve it where this app runs,"
+    + ` so the run stopped without that action instead of looking for another way.${held[1] ? ` ${held[1]}` : ""}` : null;
+}
+
 /** Presentation only: keep inconclusive review distinct from an execution failure. canContinue false: Continue would meet the same failure. */
 /** `connections`: where this app keeps its model connections - Fixer has its own dialog (app/portable/page.tsx). */
 export function runNotice(run?: AgentRun, error?: string | null, connections?: string): { tone: "error" | "warning" | "neutral"; title: string; message: string; canContinue?: boolean } | null {
@@ -566,6 +578,8 @@ export function runNotice(run?: AgentRun, error?: string | null, connections?: s
   if (run?.status === "stopped") {
     const unanswered = unansweredApproval(run.error);
     if (unanswered) return { tone: "warning", title: "Nobody answered its approval", message: unanswered };
+    const held = stoppedAfterOutsideContent(run.error);
+    if (held) return { tone: "warning", title: "Stopped after outside content", message: held };
     return { tone: "neutral", title: "Stopped", message: "You can continue from the saved progress." };
   }
   if (run?.status === "interrupted") return { tone: "neutral", title: "Interrupted", message: "The last run ended before it finished." };

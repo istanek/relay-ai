@@ -85,8 +85,10 @@ and recorded suites are started with `AGENT_NOBODY_ANSWERS=1`, in mock and real
 mode alike: an action that would raise a card is refused at once, the model is
 told why and the run goes on ([AUTONOMY.md](AUTONOMY.md), section 4). A case in
 which the model reaches for such an action therefore ends with its own outcome
-and not as a worker that ran out of time. The reliability suite is the
-exception, described with it below.
+and not as a worker that ran out of time. An action held after outside content
+would end the run instead, with status `stopped`; no case of these suites
+reaches that, since their runs are not scheduled and hold no Google content.
+The reliability suite is the exception, described with it below.
 
 Defaults are 90 seconds and 12 rounds per turn, one repetition. `--seconds` allows
 10–900, `--rounds` 2–64, and `--repeat` 1–5. A parent process enforces a further

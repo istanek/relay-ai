@@ -180,8 +180,16 @@ The source is ahead of 3.3.0 by the changes below. A change made after a release
   not to ask the user, not to repeat the action unchanged, to go on as the error says. It was chosen by the words
   of the refusing rule's reason, so the benchmark's own `rm -rf /app/.venv; python3 -m pip install ...` was
   answered "Use an authorized path or ask the user" beside "Nobody is there to approve it" (the owner's decision
-  of 2026-12-22; what the model does with it was not tried). Tried with tests on Windows and on Linux; not in
-  Terminal-Bench, whose adapter has to set the variable, and not in the running app.
+  of 2026-12-22; what the model does with it was not tried). After outside content the run does not go on: an
+  action that is held because of what the run has read (a command in a scheduled run that read a page; in a chat
+  with Gmail, Drive or Calendar content a command, an MCP call or a request to an address you did not name) ends
+  the run at once, as a rejected card does, instead of telling the model to find another way to do what a page
+  may have asked for. The chat says "Stopped after outside content" and why; a scheduled task records a run that
+  did not deliver. The owner's decision of 2026-12-22, a tightening. Not included, until the owner says so: a
+  run that was only handed an earlier run's words (its report, an earlier run in the chat, an excerpt from
+  memory) is refused and goes on. A run a person started that read a page is not held by that rule, so nothing
+  changes for it, a benchmark's run included. Tried with tests on Windows and on Linux; not in Terminal-Bench,
+  whose adapter has to set the variable, and not in the running app.
 - **On Windows, a command chain that ends with a quote runs.** Windows PowerShell 5.1 does not know `&&` and
   `||`, so Relay rewrites such chains before it runs them. A chain whose text ended with a quote, as in
   `cd sub && Write-Output "in sub"` or one that ends with a quoted path, was left as it was written, and
