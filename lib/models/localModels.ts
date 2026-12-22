@@ -293,8 +293,13 @@ export async function localServerState(): Promise<LocalServerState> {
     } catch { /* Older/custom servers may not advertise modalities. */ }
   }
   // The answers above came over several requests. When the app's own server ended meanwhile they describe a process
-  // that is gone, beside the failure its exit has recorded: the state is read once more, now without that server.
-  if (ours && !isAlive(current.pid)) return localServerState();
+  // that is gone: the state is read once more, now without that server. A request to a server that has just ended
+  // fails before the child's exit is delivered (measured on Windows), and the exit is what records why it ended, so
+  // the second read waits for it first, at most half a second.
+  if (ours && !isAlive(current.pid)) {
+    for (let waited = 0; waited < 500 && current.pid && !isAlive(current.pid); waited += 25) await new Promise(resolve => setTimeout(resolve, 25));
+    return localServerState();
+  }
   const launch = ours ? localLaunch() : null;
   if (launch && contextTokens) { launch.reported = contextTokens; launch.slots = slots ?? null; }
 
