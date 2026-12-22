@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { createConversation, closeDb, finishRun, getRun } from "../lib/storage/db.ts";
@@ -83,6 +83,36 @@ test("where nobody answers, a command Auto mode would ask about is refused at on
   // The run goes on, and what needs no approval runs as ever.
   const plain = await outcome(executeTool("run_command", ordinary, context), context);
   assert.equal(plain.card, undefined); assert.equal(plain.result?.result.exitCode, 0); assert.match(plain.result.result.stdout, /ok/);
+});
+
+// Where this rule meets the cleanup by full paths (lib/security/commandSafety.ts, the owner's decision of 2026-12-21).
+// Each was built and read without the other. Such a cleanup needs no approval, so it runs where nobody answers; the
+// same words through a link that leaves the folder still ask, so they are refused and nothing outside is removed; and
+// offered for a schedule's list, the cleanup is not accepted without a person.
+const remove = path => WINDOWS ? `Remove-Item -Recurse -Force "${path}"` : `rm -rf "${path}"`;
+// A full path counts as inside only when it is made of plain names; elsewhere the cleanup asks, which is the safe side.
+const plainPath = root => /^(?:[a-z]:)?(?:[\\/][\p{L}\p{N}\p{M}_.+@ -]+)+$/iu.test(root) && !/\.\.|[\\/] | [\\/]| $|\.[\\/]|\.$/.test(root);
+test("where nobody answers, a cleanup by full paths inside the working folder runs and one that leaves it through a link is refused", async t => {
+  const { root, entry, conv, context } = setup();
+  if (!plainPath(root)) return t.skip(`the test workspace's path is not plain: ${root}`);
+  mkdirSync(join(root, "build", "cache"), { recursive: true });
+  const ran = await outcome(executeTool("run_command", { command: remove(join(root, "build")) }, context), context);
+  assert.equal(ran.card, undefined, "no card is raised"); assert.equal(ran.error, undefined, "and nothing is refused");
+  assert.equal(ran.result?.result.exitCode, 0); assert.equal(existsSync(join(root, "build")), false, "the cleanup ran");
+  const elsewhere = tempWorkspace(); cleanups.push(() => elsewhere.cleanup());
+  mkdirSync(join(elsewhere.path, "kept"));
+  // A junction needs no privilege on Windows; elsewhere the type is ignored. It is taken away before the workspace is.
+  const link = join(root, "out"); symlinkSync(elsewhere.path, link, "junction");
+  cleanups.push(() => { try { unlinkSync(link); } catch { rmdirSync(link); } });
+  const refused = await outcome(executeTool("run_command", { command: remove(join(root, "out", "kept")) }, context), context);
+  assert.equal(refused.card, undefined, "no card is raised");
+  assert.match(refused.error?.message ?? "", /outside the working folder.*Nobody is there to approve/s);
+  assert.equal(existsSync(join(elsewhere.path, "kept")), true, "nothing outside is removed");
+  assert.equal(entry.controller.signal.aborted, false); assert.equal(pendingApprovals(conv.id).length, 0);
+  const nightly = { name: "Nightly cleanup", prompt: "Remove the build folder.", every_minutes: 60, allowed_commands: [remove(join(root, "build"))] };
+  const schedule = await outcome(executeTool("schedule_task", nightly, context), context);
+  assert.equal(schedule.card, undefined); assert.match(schedule.error?.message ?? "", /Nobody is there to confirm a schedule/);
+  assert.equal(scheduledTasks().length, 0, "no task and no list without a person");
 });
 
 test("where nobody answers, Ask mode refuses every action it would ask about", async () => {
