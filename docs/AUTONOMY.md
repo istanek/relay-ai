@@ -505,9 +505,10 @@ not ask, and typing a password or payment detail on an external site is refused 
   The chat says "Stopped after outside content", why, and what Continue then does
   (`stoppedAfterOutsideContent` in `lib/review/reviewPresentation.ts`). Continue starts a run the user started,
   which the hold of a scheduled run does not cover: in Auto mode the action the run was stopped at then goes
-  ahead, with the page still in the chat. In a chat with Gmail, Drive or Calendar content it is held again. A
-  run whose checks had failed before it was stopped is led by "Checks failed" instead, and has the reason under
-  Run details.
+  ahead, with the page still in the chat. A continued run also runs its saved checks again before the model's
+  first turn, so in Auto mode their commands run at once. In a chat with Gmail, Drive or Calendar content the
+  action is held again. A run whose checks had failed before it was stopped is led by "Checks failed" instead,
+  and has the reason under Run details.
 
   A teammate asked for a consultation or a specialist's task cannot raise a card, with the variable or without:
   its held action is refused before this point with a message of its own, and neither its run nor the run that
@@ -524,11 +525,13 @@ not ask, and typing a password or payment detail on an external site is refused 
   in every later run, until the command is on the task's list or the task is exempted (section 5). A scheduled
   run in a chat where an earlier run read outside content was never among those two: that chat's earlier tool
   results stand in its context, the page among them. It ends, and with it the scheduler's continuation of an
-  interrupted occurrence and the next occurrence of a task that keeps to one chat. Where the chat holds Gmail, Drive or Calendar content, that
-  rule is asked first and the run ends whatever the task itself read. What the rule does not hold is not touched
-  either: a run a person started that has read a page is not held by it, so a command that asks there for
-  another reason is refused and that run goes on. A benchmark's run is such a run. Without the variable every
-  card waits as described below.
+  interrupted occurrence and the next occurrence of a task that keeps to one chat. Where the chat holds Gmail,
+  Drive or Calendar content, that rule is asked first and the run ends whatever the task itself read. What the
+  rule does not hold is not touched either: a run a person started that has read a page is not held by it, so
+  a command that asks there for another reason is refused and that run goes on. A benchmark's run is such a
+  run. So is, in a scheduled run, an action that the rule lets through, a command on the task's list for one:
+  asked about for another reason, it is refused and the run goes on. Without the variable every card waits as
+  described below.
 - An approval covers the exact request that was shown. It is bound to the run, the bot, its connection and model,
   its account grants and, for a file write, the file's current content; if any of these changed before the answer,
   nothing runs and the run stops (`approvalBinding`, `decideApproval`). An approval is used once.
