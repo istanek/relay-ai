@@ -10,7 +10,10 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.4.0. A change made after a release is listed here until the next one.
+The source is at 3.4.0. A change made after a release is listed here until the next one.
+
+- On Windows, a command no longer makes PowerShell look through the installed modules before it starts. That was slow
+  on a computer with many modules where PowerShell had not yet made its module cache.
 
 ## Published releases
 

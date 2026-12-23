@@ -91,6 +91,17 @@ test("Windows shell honors explicitly selected file encoding", { skip: !windows,
   } finally { dir.cleanup(); }
 });
 
+// Finding a cmdlet makes PowerShell read the installed modules when the profile has no module analysis cache, so what
+// Relay puts before a command must not need one. Get-Module itself is built into the engine and loads nothing.
+test("Relay's own text before a command loads no PowerShell module", { skip: !windows, timeout: 30000 }, async () => {
+  const dir = tempWorkspace();
+  try {
+    const result = await runWorkspaceCommand("[Console]::Write('loaded:' + ((Get-Module).Name -join ','))", 10000, dir.path);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.stdout, "loaded:");
+  } finally { dir.cleanup(); }
+});
+
 test("normal completion closes detached grandchildren with ignored stdio", { skip: !windows, timeout: 30000 }, async () => {
   const dir = tempWorkspace();
   try {
