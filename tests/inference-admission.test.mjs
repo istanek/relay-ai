@@ -125,6 +125,7 @@ test('an allowance of the model\'s time does not count the wait for a local slot
   const release = await acquireInference(p.url, 'admission'); cleanup.push(release);
   const waited = modelDeadline(80);
   const result = waited.run(() => streamTurn(message, cfg(p.url), { ...options, signal: waited.signal }));
+  await until(() => inferenceAdmissionSnapshot()[0]?.queued === 1); // timed from the moment it waits, as above
   await delay(200); assert.equal(p.requests.length, 0); assert.equal(waited.signal.aborted, false, 'the wait did not count');
   release();
   assert.equal((await result).content, 'Ready'); assert.ok(waited.queuedMs() >= 180); waited.dispose();
