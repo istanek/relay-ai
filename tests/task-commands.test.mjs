@@ -54,8 +54,10 @@ test("quoted words, shell signs and a path given another way all name the same f
   assert.ok(paths(commandFiles("bash -c 'python tools/x.py --fast'", root)).includes("tools/x.py"), "a path inside a quoted command");
   assert.deepEqual(paths(commandFiles("(node a.mjs)&&{node b.mjs}|tee out.log", root)).filter(path => path.endsWith(".mjs")), ["a.mjs", "b.mjs"]);
   assert.ok(paths(commandFiles(`node ${join(root, "a.mjs")}`, root)).includes("a.mjs"), "an absolute path below the workspace");
-  assert.ok(paths(commandFiles("node .\\tools\\..\\a.mjs", root)).includes("a.mjs"), "a path that goes around");
-  assert.deepEqual(commandFiles("node ../outside.mjs C:\\Windows\\win.ini /etc/passwd *.mjs", root).map(file => file.path).filter(path => /outside|win\.ini|passwd|\*/.test(path)), [],
+  // A backslash and a drive letter are a path's signs only on Windows; elsewhere they are letters of a file's name.
+  const windows = process.platform === "win32";
+  assert.ok(paths(commandFiles(windows ? "node .\\tools\\..\\a.mjs" : "node ./tools/../a.mjs", root)).includes("a.mjs"), "a path that goes around");
+  assert.deepEqual(commandFiles(`node ../outside.mjs ${windows ? "C:\\Windows\\win.ini " : ""}/etc/passwd *.mjs`, root).map(file => file.path).filter(path => /outside|win\.ini|passwd|\*/.test(path)), [],
     "a place outside the workspace and a wildcard are not kept");
 });
 
