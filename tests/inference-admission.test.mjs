@@ -68,6 +68,8 @@ test('queue waiting suspends only semantic idle; dispatch timing excludes wait a
   const release = await acquireInference(p.url, 'admission'); cleanup.push(release);
   const telemetry = newTurnTelemetry(), waits = [];
   const result = streamTurn(message, cfg(p.url), { ...options, telemetry, semanticIdleMs: 90, onQueueWait: value => waits.push(value) });
+  // Timed from the moment it waits: a busy machine needs more than the 20 ms of margin to get the request into the queue.
+  await until(() => inferenceAdmissionSnapshot()[0]?.queued === 1);
   await delay(200); assert.equal(p.requests.length, 0); release();
   assert.equal((await result).content, 'Ready'); assert.deepEqual(waits, [true, false]);
   assert.ok(telemetry.queueMs >= 180); assert.equal(telemetry.queueRequests, 1);
