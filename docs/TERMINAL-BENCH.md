@@ -10,6 +10,9 @@ the task through its own agent loop, and the task's tests then judge the state o
 | `scripts/terminal-bench/relay_terminal_bench.py` | The Harbor agent `RelayAgent`: installs the bundle, starts the run, reads its result |
 | `scripts/terminal-bench/relay-agent.mjs` | The run inside the container: one task, one run of the app's loop, no window |
 
+The results so far: [reports/TERMINAL-BENCH-2026-12-23.md](reports/TERMINAL-BENCH-2026-12-23.md), 3.4.0 beside 3.3.0,
+with what the runs showed about Relay.
+
 ## What a run measures
 
 The run is the app's own: `beginRun` and `executeRun`, the database (in memory), the tool dispatch, the contract,
