@@ -39,3 +39,5 @@ tests/.tmp/
 /docs/HANDOFF-*.md
 # A launcher for whichever preview build was last staged under .release/ on one computer.
 /Spustit-*.cmd
+# Python caches of scripts/terminal-bench/relay_terminal_bench.py, written when Harbor imports it.
+__pycache__/

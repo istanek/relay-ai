@@ -4,7 +4,8 @@
 `beginRun` / `executeRun` lifecycle, database, tool dispatch, verification and task
 usage ledger. Each case runs in a separate process with an in-memory database and
 a disposable workspace/profile. This is a development benchmark, not a held-out
-model leaderboard.
+model leaderboard. For a public one, [TERMINAL-BENCH.md](TERMINAL-BENCH.md) runs the
+same loop as a Harbor agent on Terminal-Bench.
 
 | Case | Outcome checked independently after the run |
 | --- | --- |
