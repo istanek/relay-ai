@@ -55,6 +55,11 @@ export function classifyFailure(message: string): { class: FailureClass; recover
   // back as a generic tool error whose recovery invited another try; every retry meets the same refusal.
   if (/rejected the API key|rejected this request\. Check the API key/i.test(message)) return { class: "configuration",
     recovery: "Only the user can fix this, in Settings. Tell them once what to change; do not retry this action in this run." };
+  // DuckDuckGo answered with something else than results (lib/tools/search.ts). Other words meet the same page: it refused
+  // all 17 searches of the Terminal-Bench runs, and two different ones from another network on 2026-12-23.
+  if (/DuckDuckGo (?:refused this search|sent a page without a result list)/.test(message)) return { class: "configuration",
+    recovery: "Do not search again in this run. Read pages whose address you already know, and do not say that nothing was found. "
+      + "If the task needs a search, tell the user once that it was refused and that Settings > Search offers other providers." };
   // AbortSignal.timeout says "aborted due to timeout". The limit, not a user
   // cancellation, is the cause; receipts and recovery guidance must agree.
   if (/time.?limit|timed? ?out/i.test(message)) return { class: "budget", recovery: "Narrow the action or adjust the relevant limit before retrying." };
