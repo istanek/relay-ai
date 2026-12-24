@@ -1,39 +1,62 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { answerPart, presentResponses, presentLiveSteps, turnActionsPartId, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/client/responsePresentation.ts";
+import { answerPart, presentResponses, presentWork, turnActionsPartId, workStatus, SUBSTANTIAL_PROSE } from "../lib/client/responsePresentation.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#888" };
 const mia = { id: "mia", name: "Mia", avatar: "M", color: "#999" };
 const part = (id, content = "", thinking = "", bot = spark) => ({ id, bot, content, thinking });
 
-test("a long live run retains every step exactly once while bounding its visible completed rows", () => {
-  const parts = Array.from({ length: 300 }, (_, i) => ({ ...part(`round-${i}`, i === 0 ? "Reading the sources." : "", "", i % 2 ? mia : spark),
+// Until 2026-12-24 a running turn listed its last 32 finished steps, one row each, and folded the older ones. The owner
+// asked for one line that says what goes on, with the steps inside it: long tasks filled the screen with commands.
+const rows = stretch => stretch.rounds.flatMap(round => round.steps.map(step => step.id));
+
+test("a long running turn is one line of work that holds every step once, in order", () => {
+  const parts = Array.from({ length: 300 }, (_, i) => ({ ...part(`round-${i}`, i === 0 ? "Reading the sources." : "", i === 5 ? "Which one next?" : ""),
     steps: Array.from({ length: 10 }, (_, j) => ({ id: `step-${i}-${j}`, label: "Reading a file", state: "done" })) }));
-  const before = structuredClone(parts), shown = presentResponses(parts, true);
-  const view = presentLiveSteps(shown.visible);
-  assert.equal([...view.current.values()].flat().length, RECENT_LIVE_STEPS);
-  assert.equal(view.count, 3000 - RECENT_LIVE_STEPS);
-  const all = [...view.current.values()].flat().concat(view.earlier.flatMap(part => part.steps));
-  assert.equal(new Set(all.map(step => step.id)).size, 3000);
-  assert.deepEqual(all.map(step => step.id).sort(), parts.flatMap(part => part.steps.map(step => step.id)).sort());
-  assert.equal(view.earlier[1].bot.id, "mia", "Earlier rows keep their actual speaker.");
-  assert.equal(shown.visible[0].content, "Reading the sources.", "Folding steps does not withdraw user-facing prose.");
+  const before = structuredClone(parts), { stretches, tail } = presentWork(parts);
+  assert.equal(stretches.length, 1); assert.equal(tail, stretches[0]);
+  assert.deepEqual([tail.at, tail.place], ["round-0", "after"], "It stands under the words it followed.");
+  assert.deepEqual(rows(tail), parts.flatMap(part => part.steps.map(step => step.id)));
+  assert.deepEqual(tail.steps.map(step => step.id), rows(tail));
+  assert.equal(tail.rounds[5].thinking, "Which one next?", "The reasoning stands with the round it belongs to.");
   assert.deepEqual(parts, before, "The journal and response objects remain unchanged.");
 });
 
-test("older active and queued actions stay visible while finished failures remain discoverable", () => {
-  const parts = [{ ...part("old"), steps: [
-    { id: "active", label: "Working", state: "active" },
-    { id: "queued", label: "Queued", state: "queued" },
-    { id: "failure", label: "Failed check", state: "error" },
-  ] }, { ...part("new"), steps: Array.from({ length: RECENT_LIVE_STEPS }, (_, i) => ({ id: `done-${i}`, label: "Saved", state: "done" })) }];
-  const view = presentLiveSteps(parts);
-  assert.deepEqual(view.current.get("old").map(step => step.id), ["active", "queued"]);
-  assert.equal(view.current.get("new").length, RECENT_LIVE_STEPS);
-  assert.equal(view.count, 1); assert.equal(view.failed, 1);
-  assert.equal(view.earlier[0].steps[0].id, "failure");
-  assert.deepEqual(presentLiveSteps([]).earlier, []);
+test("a line of work ends where the transcript says something, hands over or shows a worker", () => {
+  const step = (id, state = "done") => ({ id, label: "Running a command", state });
+  const parts = [
+    { ...part("a", "", "Let me look."), steps: [step("1")] }, { ...part("b", "", ""), steps: [step("2")] },
+    { ...part("c", "Found it.", "So that is it."), steps: [step("3")] },
+    { ...part("d"), steps: [step("4")], handoff: { from: spark, to: mia, reason: "Fixture" } },
+    { ...part("e", "", "", mia), steps: [step("5")] }, { ...part("f", "", "", mia), steps: [step("6")] },
+  ];
+  const shape = ({ stretches }) => stretches.map(item => [item.at, item.place, item.bot.id, rows(item).join("")]);
+  assert.deepEqual(shape(presentWork(parts)), [["a", "before", "spark", "12"], ["c", "after", "spark", "34"], ["e", "after", "mia", "56"]]);
+  assert.equal(presentWork(parts).stretches[0].rounds.at(-1).thinking, "So that is it.", "What was thought before the words stands above them.");
+  assert.deepEqual(shape(presentWork(parts, id => id === "e")).slice(2), [["e", "after", "mia", "5"], ["f", "after", "mia", "6"]], "Later work stands below a worker's panel.");
+  assert.equal(presentWork([part("a", "Writing the answer")]).tail, null, "Words being written need no line of work.");
+  assert.deepEqual(presentWork([]), { stretches: [], tail: null });
+});
+
+test("the line says what goes on now and loses no failed or waiting step", () => {
+  const parts = [{ ...part("old"), steps: [{ id: "failure", label: "Failed check", state: "error" }] },
+    { ...part("new"), steps: [{ id: "one", label: "Running a command", state: "active" }, { id: "two", label: "Reading a file", state: "active" }, { id: "queued", label: "Queued", state: "queued" }] }];
+  const { tail } = presentWork(parts);
+  assert.deepEqual(rows(tail), ["failure", "one", "two", "queued"]);
+  assert.equal(workStatus(tail, parts[1], "Working"), "Reading a file and 1 more");
+  const next = round => { const all = [parts[0], round], { tail } = presentWork(all); return workStatus(tail, round, "Working"); };
+  assert.equal(next(part("next", "", "Hmm")), "Thinking");
+  assert.equal(next(part("next")), "Working", "a round that has only begun belongs to the work before it");
+  assert.equal(workStatus(presentWork([part("first")]).tail, part("first"), "Reading the prompt"), "Reading the prompt");
+  assert.equal(workStatus(tail, null, "Working"), "Reading a file and 1 more", "A call still at work is said even when the run went on.");
+  const settled = presentWork([parts[0], part("answer", "Done.")]).stretches[0];
+  assert.equal(workStatus(settled, null, "Working"), null);
+});
+
+test("reasoning of an answer that was taken back stays with that answer, not in a line of work", () => {
+  const { stretches } = presentWork([{ ...part("a", "Wrong.", "Hidden"), withdrawn: "A check failed." }, { ...part("b", "Better.", "Shown") }]);
+  assert.deepEqual(stretches.map(item => item.rounds.map(round => round.thinking)), [["Shown"]]);
 });
 
 test("dozens of reasoning-only rounds produce no empty main-chat replies", () => {

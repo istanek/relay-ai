@@ -153,24 +153,22 @@ try {
       if (checkLiveSteps && run?.status === 'running' && !liveStepsAttempted
         && monitorDb.prepare("SELECT count(*) AS count FROM messages WHERE run_id=? AND role='tool' AND state='done'").get(run.id).count >= 64) {
         liveStepsAttempted = true;
-        const fold = page.locator('details[aria-label="Earlier steps"]'), summary = fold.locator(':scope > summary');
+        // Since 2026-12-24 a running turn has one line per stretch of work, with its steps inside.
+        const lines = page.locator('details[aria-label="Steps of this work"]'), summary = lines.last().locator(':scope > summary');
         await summary.waitFor();
-        assert.equal(await fold.locator('[data-step-id]').count(), 0, 'Closed earlier steps must not mount rows.');
-        const current = page.locator('.sp-live-steps [data-step-id]');
-        const beforeIds = await current.evaluateAll(rows => rows.map(row => row.getAttribute('data-step-id')));
-        const finishedRows = await current.evaluateAll(rows => rows.filter(row => !['active','queued'].includes(row.getAttribute('data-state'))).length);
-        assert.ok(finishedRows <= 32, 'The live transcript must bound finished rows.');
-        await summary.click(); await fold.locator('[data-step-id]').first().waitFor();
-        const expanded = await page.locator('[data-step-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-step-id')));
+        assert.equal(await page.locator('.sp-live-steps [data-step-id]').count(), 0, 'Closed lines of work must not mount rows.');
+        const count = await lines.count();
+        for (let index = 0; index < count; index++) await lines.nth(index).locator(':scope > summary').click();
+        await page.locator('.sp-live-steps [data-step-id]').first().waitFor();
+        const expanded = await page.locator('.sp-live-steps [data-step-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-step-id')));
         assert.equal(new Set(expanded).size, expanded.length, 'Expansion must not duplicate steps.');
-        assert.ok(beforeIds.every(id => expanded.includes(id)), 'Current steps must remain available across expansion.');
-        const earlierRows = await fold.locator('[data-step-id]').count();
-        assert.ok(earlierRows >= 32, 'The earlier real work remains accessible.');
-        await summary.click(); await page.waitForFunction(() => document.querySelectorAll('details[aria-label="Earlier steps"] [data-step-id]').length === 0);
-        await summary.focus(); await page.keyboard.press('Enter'); await fold.locator('[data-step-id]').first().waitFor();
-        await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelectorAll('details[aria-label="Earlier steps"] [data-step-id]').length === 0);
+        assert.ok(expanded.length >= 64, 'All the real work remains accessible.');
+        for (let index = 0; index < count; index++) await lines.nth(index).locator(':scope > summary').click();
+        await page.waitForFunction(() => document.querySelectorAll('.sp-live-steps [data-step-id]').length === 0);
+        await summary.focus(); await page.keyboard.press('Enter'); await page.locator('.sp-live-steps').first().waitFor();
+        await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelectorAll('.sp-live-steps').length === 0);
         liveStepsPassed = true;
-        sample({ event: 'desktop_live_steps_passed', runId: run.id, finishedRows, earlierRows, keyboardReopened: true, closedRows: 0 });
+        sample({ event: 'desktop_live_steps_passed', runId: run.id, lines: count, steps: expanded.length, keyboardReopened: true, closedRows: 0 });
       }
       const probeStarted = Date.now();
       const detail = run ? await page.evaluate(async id => {

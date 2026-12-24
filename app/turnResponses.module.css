@@ -5,6 +5,23 @@
 .history[open] > summary { position: sticky; top: -1px; z-index: 2; background: var(--sp-panel); }
 .history > summary > span { font-size: 11px; color: var(--sp-faint); }
 .history > summary:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; border-radius: 3px; }
+/* The work of a running turn in one line. What it does now pulses softly; opened, the rounds scroll in a box of their own. */
+.work { margin: 6px 0 12px; color: var(--sp-muted); font-size: 13px; line-height: 1.6; }
+.work > summary { display: flex; align-items: baseline; width: fit-content; max-width: 100%; padding: 4px 0; cursor: pointer; list-style: none; overflow-wrap: anywhere; }
+.work > summary::-webkit-details-marker { display: none; }
+.work > summary::before { content: "›"; display: inline-block; width: 10px; margin-right: 6px; flex: none; text-align: center; transition: transform 120ms ease; }
+.work[open] > summary::before { transform: rotate(90deg); }
+.work > summary > strong { margin-right: .4em; color: var(--sp-ink); font-weight: 500; }
+.work > summary:hover { color: var(--sp-ink); }
+.work > summary:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; border-radius: 3px; }
+p.work { color: var(--sp-ink); }
+.work[data-working] > summary > strong, p.work[data-working] { animation: work-now 1.8s ease-in-out infinite; }
+@keyframes work-now { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .work > summary::before { transition: none; } .work[data-working] > summary > strong, p.work[data-working] { animation: none; } }
+/* Over .sp-turn .sp-live-steps (app/workDesign.css), which takes the edge and the padding away. */
+.work > .workRounds.workRounds { margin: 6px 0 0 4px; padding: 2px 14px; border-left: 2px solid var(--sp-line); max-height: min(50vh, 480px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.workRounds > div { padding: 6px 0; }
+.workRounds ol { margin: 6px 0; }
 .entries { list-style: none; padding: 0 14px; margin: 6px 0 0; border-left: 2px solid var(--sp-line); max-height: min(50vh, 480px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 .entries > li { margin: 0; padding: 14px 0; }
 .entries > li + li { border-top: 1px solid var(--sp-line); }

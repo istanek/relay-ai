@@ -119,6 +119,10 @@ try {
   // The worker's transcript arrives with a later snapshot than the click that opened it: opening the bot and opening
   // the chat are two navigations, the stale-snapshot guard in app/page.tsx drops the first, and the steps land on the
   // next refresh. count() takes an instant reading and auto-waits for nothing, so wait for them before counting.
+  // Since 2026-12-24 the steps of a working turn are inside one line that says what goes on.
+  const workLine = page.locator('details[aria-label="Steps of this work"]').last(); await workLine.locator(':scope > summary').waitFor();
+  assert.equal(await page.locator('.sp-live-steps').count(), 0, "a closed line of work holds no rows");
+  await workLine.locator(':scope > summary').click();
   await page.locator('.sp-live-steps li[data-state="active"]').first().waitFor();
   assert.equal(await page.locator('.sp-live-steps li[data-state="active"]').count(), 1);
   assert.equal(await page.locator('.sp-live-steps li[data-state="queued"]').count(), 3);

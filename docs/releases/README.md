@@ -12,6 +12,9 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is at 3.4.0. A change made after a release is listed here until the next one.
 
+- While a bot works, the chat shows one line that says what goes on now, such as "Running a command" or "Thinking",
+  with the number of steps. Open it to see them. Until now every step took a line of its own and a long task filled
+  the screen.
 - On Windows, a command no longer makes PowerShell look through the installed modules before it starts. That was slow
   on a computer with many modules where PowerShell had not yet made its module cache.
 - When DuckDuckGo refuses a web search, the bot learns that it was refused. Until now it read "0 results" and could
