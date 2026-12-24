@@ -199,8 +199,10 @@ ul.sp-lm-info-note { margin-top: 8px; padding-left: 18px; }
 .sp-lm h3:focus { outline: 0; }
 
 /* Review download: a step in place, the check beside what happens next. */
-.sp-lm-crumbs { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--sp-muted); font-size: 12px; }
-.sp-lm .sp-lm-crumbs button { padding-left: 0; }
+.sp-lm-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; color: var(--sp-muted); font-size: 13px; }
+/* The way back to the list: a full button in the accent, since quiet text beside the step's name was overlooked. */
+.sp-lm button.sp-lm-back { padding: 9px 16px; border-color: var(--sp-accent); background: var(--sp-selected); color: var(--sp-accent); font-size: 14px; font-weight: 600; }
+.sp-lm button.sp-lm-back:hover:not(:disabled) { border-color: var(--sp-accent-hover); color: var(--sp-accent-hover); }
 .sp-lm-review-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 22px; align-items: start; }
 .sp-lm-review-main { display: grid; gap: 14px; min-width: 0; }
 .sp-settings-body .sp-lm .sp-lm-review-head h3 { font-size: 17px; }

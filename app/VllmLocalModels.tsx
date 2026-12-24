@@ -12,7 +12,7 @@ const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get mo
 const contextPresets = [8192, 16384, 32768, 65536, 131072, 262144];
 export default function VllmLocalModels({ view, onView, models, server, busy, failure, running, botName, selected, onLoad, onStop, onRefresh }: LocalModelsPageProps) {
   const [config, setConfig] = useState<VllmSettings | null>(null), [saved, setSaved] = useState("");
-  const [customContext, setCustomContext] = useState(false);
+  const [customContext, setCustomContext] = useState(false), [getPressed, setGetPressed] = useState(0);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [saving, setSaving] = useState(false), [logs, setLogs] = useState("");
   const [logFile, setLogFile] = useState('');
   const [parserSuggestions, setParserSuggestions] = useState<Record<string, Pick<VllmModel, 'toolParser' | 'reasoningParser'>>>({});
@@ -72,7 +72,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
   return <div className={`sp-lm ${styles.root}`}>
     <div className="sp-lm-nav"><div className="sp-lm-tabs" role="tablist" aria-label="Local models views">{tabs.map(([id, title], index) =>
       <button key={id} role="tab" aria-selected={current === id} aria-controls={`vllm-${id}`} id={`vllm-tab-${id}`} tabIndex={current === id ? 0 : -1}
-        onClick={() => onView(id)} onKeyDown={event => {
+        onClick={() => { if (id === "get" && current === id) setGetPressed(count => count + 1); onView(id); }} onKeyDown={event => {
           const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
           if (offset) { event.preventDefault(); const next = tabs[(index + offset + tabs.length) % tabs.length][0]; onView(next); document.getElementById(`vllm-tab-${next}`)?.focus(); }
         }}>{title}</button>)}</div><span className={styles.badge}>Linux · vLLM</span></div>
@@ -199,6 +199,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         <button disabled={!dirty} onClick={() => void save(config)}>{saving ? "Saving…" : "Save vLLM settings"}</button>
       </fieldset>}
     </section>
-    <ModelLibrary managedVllm view={current} onView={onView} installed={models} onDownloaded={onRefresh} windowTokens={config?.contextTokens} />
+    <ModelLibrary managedVllm view={current} getPressed={getPressed} onView={onView} installed={models} onDownloaded={onRefresh}
+      windowTokens={config?.contextTokens} />
   </div>;
 }
