@@ -10,34 +10,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-The source is at 3.4.0. A change made after a release is listed here until the next one.
-
-- While a bot works, the chat shows one line that says what goes on now, such as "Running a command" or "Thinking",
-  with the number of steps. Open it to see them. Until now every step took a line of its own and a long task filled
-  the screen.
-- On Windows, a command no longer makes PowerShell look through the installed modules before it starts. That was slow
-  on a computer with many modules where PowerShell had not yet made its module cache.
-- When DuckDuckGo refuses a web search, the bot learns that it was refused. Until now it read "0 results" and could
-  tell you that the web has nothing on the subject. Another search provider can be chosen in Settings > Search.
-- A model download has no time limit any more. Until now one that took longer than an hour was ended and had to start
-  again from the beginning, which a large model on an ordinary line never got past. Cancel ends it as before.
-- A model download that is interrupted goes on where it stopped. A lost connection is made again by itself. A download
-  can be paused, and one that ended early, also because Relay was closed, waits in Settings > Local models > Get models
-  with Continue and Remove. Until now everything that had arrived was deleted.
-- In Settings > Local models, the way back from Review download to Get models is a button you can see. Pressing the
-  Get models tab leads back too.
-- When a bot writes down what you asked for, Relay compares it with what you put in backticks: a function's signature, a
-  path, a command. Words that got lost are named to the bot at once. Until now it could leave out `async`, build the
-  wrong function and see all of its own checks pass.
-- On a Mac or Linux computer that has Python only under the name `python3`, a bot is told that name. Until now it was
-  told that Python has to be installed. When an environment with pip cannot be made there, it learns that the Python it
-  found still runs scripts.
-- Some model servers go on thinking although Relay has switched thinking off. A task could then spend two whole
-  responses on thinking and end without a result. Relay now ends such a thought after 2,048 tokens and asks the bot for
-  one small step instead.
-- A finished task says two more things about its result: when no check ran on the files it made, and when the bot wrote
-  down what you asked for only after it had done the work, because such a list may describe the work and not your
-  request.
+Nothing: the source is at 3.5.0. A change made after a release is listed here until the next one.
 
 ## Published releases
 
@@ -46,6 +19,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 3.5.0 | 2026-12-24 | A bot's work is one line in the chat that can be opened, and a long task no longer fills the screen with commands. Model downloads have no time limit, can be paused and go on where they stopped after a lost connection or a restart. A finished task says when no check ran on its files and when its requirements were written down only after the work. Exact words of a request that a bot left out of its requirements are named to it, a thought that goes on with thinking switched off is ended, and a refused web search is no longer read as "nothing found". | [notes](RELEASE-3.5.0.md), [tester guide](TESTING-3.5.0.md), [Czech checklist](TESTING-3.5.0-cs.md) |
 | 3.4.0 | 2026-12-22 | What bots may do on their own. In Auto mode Relay asks first in a few more cases where a bot wants to delete a folder outside its working folder, and no longer asks about a cleanup inside it written with the full path. Relay can be told that nobody will answer its questions, and then skips such actions instead of waiting. A bot can hand the chat over to a bot it has just made. Jev's decision model on this computer gets the time and the GPU memory it needs beside a chat model. Quitting on a Mac with unsaved text no longer breaks the app, and a run no longer gets stuck after a command produced a folder. | [notes](RELEASE-3.4.0.md), [tester guide](TESTING-3.4.0.md), [Czech checklist](TESTING-3.4.0-cs.md) |
 | 3.3.0 | 2026-12-20 | A new interface for the whole app: one sidebar list, a header with the working folder, Team, the agent and the model, a Session panel beside the chat, one menu for what you attach, Settings that fill the window and can be searched, Tasks as a table and the Team view as a map; the portable Fixer and the Chrome extension's popup were redrawn with it. Under it, work that goes on by itself: a bot can open a new chat or come back to its own, a task can continue in one chat, run only when new mail arrived and be allowed single commands. A lesson a bot keeps from a run says when it applies and rests on nothing a web page said, a corrected fact is no longer lost, and Relay keeps the request at which a response went wrong. Jev's decision model is downloaded in Local models, and Relay starts and stops it itself. | [notes](RELEASE-3.3.0.md), [tester guide](TESTING-3.3.0.md) |
 | 3.2.0 | 2026-12-17 | A small release on top of 3.1.0. Jev can be answered by a decision model on this computer instead of TypeSafe, with TypeSafe answering when that server does not and a key is set. A repeating scheduled task can tell each run what its last run reported, with the rule after outside content carried along; a run that stopped because nobody answered its approval says so in its chat. What a run met on its way is kept with its outcome when its chat is deleted, and the change of a model's thinking counts only the runs of the present version. A failed scan of the model folder is always reported, and a reading can be stopped from its first request. | [notes](RELEASE-3.2.0.md), [tester guide](TESTING-3.2.0.md) |
