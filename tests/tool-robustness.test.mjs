@@ -134,6 +134,7 @@ test("a second chat waits for the workspace writer, shows the wait with the hold
   assert.ok(Date.now() - started >= 1300);
   assert.match(details[0], /^Waiting for “Holder chat” to finish changing files in this workspace · 0 s$/);
   assert.ok(details.length >= 2, "the wait line is renewed about every second");
+  assert.equal(details.at(-1), "", "the step stops saying what it waits for once the action begins");
 });
 
 test("while the other chat is in its first run, still \"New chat\", the waiting line names it by the start of its first message", async () => {

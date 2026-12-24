@@ -61,9 +61,17 @@ export function presentWork(parts: readonly ResponsePart[], panelAfter: (id: str
   return { stretches, tail: open };
 }
 
-/** What a line of work says it is doing now: the calls at work, else the model's own state. Null when nothing is. */
+/** How a call at work says that it stands still until something else is done (waitForWorkspaceWriter, lib/tools/toolOperations.ts). */
+const WAITS = /^Waiting for /;
+
+/**
+ * What a line of work says it is doing now: the calls at work, else the model's own state. Null when nothing is. Where
+ * all of those calls wait, it says for what: "Writing a file" for a minute, with another chat holding the folder, looked
+ * like a run that hangs, and only the opened line had the reason (ui-tool-robustness on the first 3.5.0 build).
+ */
 export function workStatus(stretch: WorkStretch, current: ResponsePart | null, idle: string): string | null {
   const active = stretch.steps.filter(step => step.state === "active");
+  if (active.length && active.every(step => WAITS.test(step.detail ?? ""))) return active.at(-1)!.detail!;
   if (active.length) return `${active.at(-1)!.label}${active.length > 1 ? ` and ${active.length - 1} more` : ""}`;
   if (!current) return null;
   return current.thinking.trim() && !current.steps?.length ? "Thinking" : idle;

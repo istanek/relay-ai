@@ -187,11 +187,16 @@ const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
  */
 export async function waitForWorkspaceWriter(runId: string, root: string, signal?: AbortSignal, progress?: (detail: string) => void, until?: number, admit?: () => string): Promise<string> {
   const started = Date.now();
+  let waits = false;
   const limit = Math.min(boundedNumber(process.env.AGENT_WRITER_WAIT_MS, 60_000, 0, 600_000), until === undefined ? Infinity : Math.max(0, until - started));
   for (;;) {
     signal?.throwIfAborted();
-    try { return admit ? admit() : acquireWorkspaceWriter(runId, root); }
-    catch (error) {
+    try {
+      const lease = admit ? admit() : acquireWorkspaceWriter(runId, root);
+      // The wait is over and the action begins, so its step stops saying what it waits for.
+      if (waits) progress?.("");
+      return lease;
+    } catch (error) {
       if (!(error instanceof WorkspaceBusyError) || !error.waitable) throw error;
       const waited = Date.now() - started;
       if (waited >= limit) {
@@ -199,6 +204,7 @@ export async function waitForWorkspaceWriter(runId: string, root: string, signal
         throw new WorkspaceBusyError(`Workspace busy: ${error.who} was still changing files in this workspace after a ${Math.round(waited / 1000)} s wait, so this action was not run. Do not repeat it right away: continue with work that changes no files, or tell the user it can continue once that chat has finished.`,
           { runId: error.ownerRunId, waitable: false, who: error.who, title: error.title });
       }
+      waits = true;
       progress?.(`Waiting for ${error.title ? `“${error.title}”` : error.who} to finish changing files in this workspace · ${Math.round(waited / 1000)} s`);
       await pause(Math.min(1000, limit - waited), signal);
     }

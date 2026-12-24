@@ -669,7 +669,8 @@ you do not have open and it waits only 15 minutes. A schedule that paused itself
 ## Watching a run
 
 While the agent works, the transcript shows what it writes, and under it one line that says what
-goes on now, such as **Running a command** or **Thinking**, and how many steps that took. Open the
+goes on now, such as **Running a command** or **Thinking**, and how many steps that took. When it
+waits until another chat has finished changing files in the same folder, the line says so. Open the
 line to see the steps, their images and the reasoning, in the order they happened. When the agent
 writes again, the line stays closed where it was and the next work gets a line of its own. Steps
 the app takes itself, such as checking the task again after **Continue**, verifying, or Jev's
