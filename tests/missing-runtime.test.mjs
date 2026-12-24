@@ -3,14 +3,14 @@
 // is installed and the lookup is as it was: Electron's own Node stays the app's.
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { addMessage, closeDb, createConversation, finishRun, runGuards, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
-import { missingRuntime, missingRuntimeGuidance, runtimeNotSetUp } from "../lib/tools/missingRuntime.ts";
+import { missingRuntime, missingRuntimeGuidance, python3Guidance, runtimeNotSetUp } from "../lib/tools/missingRuntime.ts";
 import { planProjectChecks } from "../lib/review/projectChecks.ts";
 import { guardWords } from "../lib/review/experienceBook.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -100,6 +100,25 @@ test("a run that is not offered ensure_runtime is told to say so, not to call it
   const failed = (await executeTool("run_command", { command: "npm --version", outputs: [] }, ctx)).result;
   assert.equal(failed.runtimeGuidance, missingRuntimeGuidance("node", false));
   assert.doesNotMatch(process.platform === "win32" ? failed.runtimeGuidance : "", /Call ensure_runtime/);
+});
+
+// Terminal-Bench, 2026-12-23 (finding 5): the container had /usr/bin/python3 and no `python`, and the model was told to
+// say that Python has to be installed.
+test("a command that asks for python where only python3 exists is told the name, not to have Python installed", { timeout: 60000 }, async () => {
+  const windows = process.platform === "win32", exe = name => windows ? `${name}.exe` : name;
+  const { root, ctx } = withoutNode(), bin = join(root, "tools");
+  // The name alone decides: nothing starts this file.
+  mkdirSync(bin); writeFileSync(join(bin, exe("python3")), "placeholder");
+  const lacks = folder => folder && !["python", "pip"].some(name => existsSync(join(folder, exe(name))));
+  process.env.PATH = [bin, ...process.env.PATH.split(delimiter).filter(lacks)].join(delimiter);
+  globalThis.__sparkChatLaunchEnvironment = Object.freeze({ ...process.env });
+  setSetting("development.python", "");
+  const failed = (await executeTool("run_command", { command: "python --version", outputs: [] }, ctx)).result;
+  assert.notEqual(failed.exitCode, 0);
+  assert.equal(failed.runtimeGuidance, python3Guidance(join(bin, exe("python3"))));
+  assert.match(failed.runtimeGuidance, /use `python3` in place of `python`/); assert.doesNotMatch(failed.runtimeGuidance, /has to be installed|ensure_runtime/);
+  assert.deepEqual(runGuards(ctx.runId).map(row => [row.guard, row.variant]), [["missing-runtime", "python3"]]);
+  assert.equal(guardWords("missing-runtime:python3"), "a command asked for `python` where Python is called `python3`");
 });
 
 test("a verification's notes say the same of a script and of a syntax check that had no runtime to run with", () => {

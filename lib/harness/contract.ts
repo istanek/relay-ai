@@ -80,7 +80,20 @@ export type TaskContract = {
   reviews: ReviewObligation[];
   proposedBy: "agent";
   runId: string;
+  /** How many of the task's actions had run when the contract was first set. Absent: none, or an earlier build saved it. */
+  afterActions?: number;
 };
+
+/**
+ * From this many actions before it, a contract is said to have come late. A look around first (list the archive, read a
+ * version) is how a good contract starts, so the first few are not worth a word. A choice, not a measurement: in the
+ * recorded runs of 2026-12-23 the contracts that described the work came at messages 64 of 72 and 66 of 77.
+ */
+export const LATE_CONTRACT_FROM = 5;
+/** What the user reads of a contract that came late, or "" for one that did not. */
+export const lateContractNote = (afterActions?: number): string => (afterActions ?? 0) < LATE_CONTRACT_FROM ? ""
+  : `The requirements were written down only after ${afterActions} actions, so they may describe what was done instead of what was asked. `
+    + "Compare them with the request.";
 
 /** set_task_contract input, as the model writes it. */
 export type DefineInput = {
@@ -108,6 +121,8 @@ export type ContractContext = {
   policy: CheckPolicy;
   /** Work has started: requirements are fixed and check replacements are recorded as revisions. */
   frozen: boolean;
+  /** The task's actions that have run so far, kept with a contract that is first set after them. */
+  actions?: number;
   /** Project checks that exist in this workspace; unknown names are rejected. Omit to accept any name. */
   knownProjectChecks?: readonly string[];
   /** What a refusal of an unknown project check adds: why discovery has none, and what one is (lib/review/projectChecks.ts). */
@@ -160,7 +175,8 @@ export function defineContract(input: DefineInput, previous: TaskContract | null
 
   const rejected: Rejection[] = [];
   const requirements: Requirement[] = rows.map((row, index) => ({ id: `r${index + 1}`, text: texts[index], kind: row.kind }));
-  const contract: TaskContract = { version: 2, objective, requirements, checks: [], reviews: [], proposedBy: "agent", runId: ctx.runId };
+  const contract: TaskContract = { version: 2, objective, requirements, checks: [], reviews: [], proposedBy: "agent", runId: ctx.runId,
+    ...(!previous && ctx.actions ? { afterActions: ctx.actions } : {}) };
   rows.forEach((row, index) => {
     const requirement = requirements[index];
     for (const [checkIndex, spec] of (row.checks ?? []).entries()) {
@@ -331,6 +347,8 @@ export type ContractStatus = {
   complete: boolean;
   /** Checks replaced after work started; always shown with the result. */
   revisions: Revision[];
+  /** TaskContract.afterActions: the requirements were written after this many actions (lateContractNote). */
+  afterActions?: number;
 };
 
 /**
@@ -351,7 +369,8 @@ export function contractStatus(contract: TaskContract, outcomes: Outcomes | null
   const revisions = contract.checks
     .filter(check => check.revisedAfterFreeze && check.replaces)
     .map(check => ({ check: check.id, replaces: check.replaces!, reason: check.reason ?? "" }));
-  return { requirements, complete: requirements.every(item => item.state === "covered"), revisions };
+  return { requirements, complete: requirements.every(item => item.state === "covered"), revisions,
+    ...(contract.afterActions ? { afterActions: contract.afterActions } : {}) };
 }
 
 function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null, policy: StatusPolicy): RequirementStatus {
@@ -424,11 +443,13 @@ export function contractForModel(contract: TaskContract, status?: ContractStatus
 /**
  * A status as a model reads it. The sentence of a requirement already says that it needs a check, and the model gave
  * the reason of a corrected kind itself, so the fields code and people read stay out: the status in a verify_task
- * result keeps its five fields, and a reason of up to 1,500 characters is not repeated with every verification.
+ * result keeps its five fields, and a reason of up to 1,500 characters is not repeated with every verification. When
+ * the contract was set is for the user, too.
  */
 export function statusForModel(status: ContractStatus): ContractStatus {
-  if (!Array.isArray(status.requirements)) return status;
-  return { ...status, requirements: status.requirements.map(item => {
+  const { afterActions: _set, ...rest } = status;
+  if (!Array.isArray(status.requirements)) return rest;
+  return { ...rest, requirements: status.requirements.map(item => {
     if (!item?.needsCheck && !item?.corrected) return item;
     const { needsCheck: _said, corrected: _recorded, ...shown } = item;
     return shown;
@@ -499,7 +520,7 @@ function storedCheck(spec: CheckSpec): CheckSpec & { description: string } {
  */
 export function readContractStatus(value: unknown): ContractStatus | null {
   if (!value || typeof value !== "object") return null;
-  const stored = value as { complete?: unknown; requirements?: unknown[]; revisions?: ContractStatus["revisions"] };
+  const stored = value as { complete?: unknown; requirements?: unknown[]; revisions?: ContractStatus["revisions"]; afterActions?: unknown };
   const requirements = (Array.isArray(stored.requirements) ? stored.requirements : []).map((item, index): RequirementStatus => {
     const row = (item ?? {}) as Record<string, unknown>;
     const state = String(row.state ?? row.status ?? "unverified"), detail = String(row.detail ?? "");
@@ -513,7 +534,8 @@ export function readContractStatus(value: unknown): ContractStatus | null {
       ...(readCorrection(row.corrected) ?? {}),
     };
   });
-  return { requirements, complete: stored.complete === true, revisions: Array.isArray(stored.revisions) ? stored.revisions : [] };
+  return { requirements, complete: stored.complete === true, revisions: Array.isArray(stored.revisions) ? stored.revisions : [],
+    ...(typeof stored.afterActions === "number" ? { afterActions: stored.afterActions } : {}) };
 }
 
 /** A stored correction of a kind, as the field of the row it belongs to; nothing for a row without a well-formed one. */

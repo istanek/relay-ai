@@ -10,6 +10,10 @@
  * offered it, and the run that works with commands in a coding task, the coding worker, is not. The owner's bot read
  * this as a missing fallback (finding 4 of its report of 2026-12-17).
  *
+ * Most Linux systems and Macs have Python as `python3` and no `python`. There the shell's "not found" is about the name
+ * alone, and the advice to have Python installed was wrong (Terminal-Bench, 2026-12-23): the caller looks for that
+ * `python3` and passes its path.
+ *
  * This module says what to do, in the result of the command and in the notes of a verification. It installs nothing
  * and changes no lookup. It imports nothing: lib/tools/tools.ts is part of the large import cycle.
  */
@@ -50,6 +54,12 @@ export function missingRuntimeGuidance(runtime: MissingRuntime, offered: boolean
       + "official one into the app's own folder. run_command finds it afterwards."
     : `${opening} This run has no ensure_runtime to prepare it: say in your answer that ${name} has to be prepared first, `
       + "which a bot with ensure_runtime does in a chat that is not a coding task.";
+}
+
+/** The same where only the name is missing: `path` is the python3 this command's own PATH has. */
+export function python3Guidance(path: string): string {
+  return `Python is here under the name \`python3\` (${path}): use \`python3\` in place of \`python\`, and \`python3 -m pip\` in place of \`pip\`. `
+    + "Running a script needs no installation.";
 }
 
 /** What a verification's note says of a check that needed a runtime: `what` is "Node.js", "Node.js with npm" or "Python". */

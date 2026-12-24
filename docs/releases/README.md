@@ -23,6 +23,18 @@ The source is at 3.4.0. A change made after a release is listed here until the n
   again from the beginning, which a large model on an ordinary line never got past. Cancel ends it as before.
 - In Settings > Local models, the way back from Review download to Get models is a button you can see. Pressing the
   Get models tab leads back too.
+- When a bot writes down what you asked for, Relay compares it with what you put in backticks: a function's signature, a
+  path, a command. Words that got lost are named to the bot at once. Until now it could leave out `async`, build the
+  wrong function and see all of its own checks pass.
+- On a Mac or Linux computer that has Python only under the name `python3`, a bot is told that name. Until now it was
+  told that Python has to be installed. When an environment with pip cannot be made there, it learns that the Python it
+  found still runs scripts.
+- Some model servers go on thinking although Relay has switched thinking off. A task could then spend two whole
+  responses on thinking and end without a result. Relay now ends such a thought after 2,048 tokens and asks the bot for
+  one small step instead.
+- A finished task says two more things about its result: when no check ran on the files it made, and when the bot wrote
+  down what you asked for only after it had done the work, because such a list may describe the work and not your
+  request.
 
 ## Published releases
 

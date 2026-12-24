@@ -49,7 +49,7 @@ import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageConte
 import { thoughtCutReason } from "./runBudget";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
   prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
-import { closeForLimit, closeRun, endRun, recordedClosing, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
+import { closeForLimit, closeRun, endRun, recordedClosing, roomForAnotherRound, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { closesAfterUnusable, discardedOutputTokens, DISCARDED_AFTER_TEXT_FROM, standsAsAnswer, isContextRejection, canRecoverStream, recordStreamRecovery,
   canRecoverOutput, recordOutputRecovery,
   outputCutoff } from "./runLoopTurn";
@@ -587,6 +587,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         onRetryWait: (retry: ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
           label: "Waiting for model server", icon: "chart", state: retry ? "active" : step.signal?.aborted ? "stopped" : "done",
           ...(retry ? { detail: `The model server returned HTTP ${retry.status}. Retrying in ${Math.ceil(retry.delayMs / 1000)} s.` } : {}) }),
+        // A thought that goes on with thinking switched off is ended only while the recovery of a cut-off response can follow it.
+        ...(final ? {} : { mayEndThought: () => roomForAnotherRound(ctx, round, requestsLeft())
+          && canRecoverOutput({ ...recoveryEpisode.at(progress.revision()), currentKind: "reasoning", thinkingOff: true, round, maxRounds }) }),
         telemetry: newTurnTelemetry(),
       };
       const requestTurn = () => {
@@ -780,9 +783,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
       if (turn.finishReason === "length") {
-        const cutoff = { ...outputCutoff(content, cutOff), call: callbacks.telemetry, ...(turn.thinkingLimit ? { thinkingLimit: turn.thinkingLimit } : {}) };
+        const cutoff = { ...outputCutoff(content, cutOff), call: callbacks.telemetry, thinkingLimit: turn.thinkingLimit, thinkingOff: turn.thinkingOff };
         const episode = recoveryEpisode.at(progress.revision());
-        if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, round, maxRounds })) {
+        if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, thinkingOff: turn.thinkingOff, round, maxRounds })) {
           const strict = episode.outputRecoveries === 1 && episode.lastRecoveryRound === round - 1;
           recoveryEpisode.used("output", progress.revision(), round, cutoff.kind);
           recordOutputRecovery(cfg, ctx, stored.id, counters, budget, cutoff, round, strict, speaker);

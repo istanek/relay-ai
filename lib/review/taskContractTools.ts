@@ -13,6 +13,7 @@ import { bots, getBot } from "../team/bots";
 import { behaviorProofInWords, CHECK_KINDS, CHECK_LIMITS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
 import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, correctedKinds, defineContract, KIND_CORRECTION, reviseChecks,
   type ContractUpdate, type DefineInput, type Rejection, type ReviseInput, type TaskContract } from "../harness/contract";
+import { spansHint, unquotedSpans } from "../harness/requestedSpans";
 import { pathDigest } from "./pathDigest";
 import { codingChildren, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
@@ -147,6 +148,7 @@ export async function runContractTool(name: string, args: Record<string, unknown
     policy: { allowCommands: contractTakesCommands(context.runId), isFolder: (target: string) => isFolder(target, context.root),
       insideWorkspace: (target: string) => { try { resolveInside(target, context.root); return true; } catch { return false; } } },
     frozen: workStarted(context),
+    actions: previous ? undefined : actionsSoFar(context),
     ...(discovered ? { knownProjectChecks: discovered.names, projectCheckHelp: projectCheckHelp(discovered.plan, coding) } : {}),
     digest: (target: string) => pathDigest(target, context.root),
   };
@@ -183,7 +185,8 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const note = !update.changed
     ? (rejected.length ? `Nothing was saved: every change in this call was refused. ${correct}` : "Nothing changed: the contract already says this.")
     : (rejected.length ? `Saved in part: ${rejected.length} of this call's changes ${rejected.length === 1 ? "was" : "were"} refused. ${correct}${needs}`
-      : `Saved.${needs || " Run verify_task once the work is ready; it runs every active check."}`) + overlap;
+      : `Saved.${needs || " Run verify_task once the work is ready; it runs every active check."}`) + overlap
+    + (name === "set_task_contract" && update.changed ? spansHint(lostSpans(contract, previous, context), ctx.frozen) : "");
   return {
     result: {
       saved: update.changed,
@@ -205,6 +208,30 @@ function currentContract(context: ContractToolContext): TaskContract | null {
   const projection = getAgentState(context.conversationId).contract;
   return projection && (!context.runId || projection.runId === context.runId) ? projection : null;
 }
+
+/**
+ * What the user wrote in backticks that this contract does not say word for word (lib/harness/requestedSpans.ts). Named
+ * once: a span the saved contract already lacked was named when that one was set, and the agent decided about it.
+ */
+function lostSpans(contract: TaskContract, previous: TaskContract | null, context: ContractToolContext): string[] {
+  const requests = userRequests(context), known = previous ? unquotedSpans(requests, previous, context.root) : [];
+  return unquotedSpans(requests, contract, context.root).filter(span => !known.includes(span));
+}
+
+/** The chat's rows of this task: all of its attempts, or this run alone where it belongs to no task. */
+function taskRows(context: ContractToolContext) {
+  const task = taskContext(context.runId)?.taskId, ofTask = new Map<string, boolean>();
+  const belongs = (runId: string) => {
+    if (!task || !runId) return (runId || undefined) === context.runId;
+    if (!ofTask.has(runId)) ofTask.set(runId, taskContext(runId)?.taskId === task);
+    return ofTask.get(runId)!;
+  };
+  return listMessages(context.conversationId).filter(row => belongs(row.run_id));
+}
+const userRequests = (context: ContractToolContext): string[] => taskRows(context).filter(row => row.role === "user").map(row => row.content);
+/** The task's calls so far that could change the workspace or the world, commands included: nothing says that one only read. */
+const actionsSoFar = (context: ContractToolContext): number =>
+  taskRows(context).filter(row => row.role === "tool" && toolExecutionPolicy(row.name).invalidatesVerification).length;
 
 /** Work has started once a tool that changes the workspace or the world ran in this task. */
 function workStarted(context: ContractToolContext): boolean {
