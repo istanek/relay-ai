@@ -24,33 +24,49 @@ export type PresentedResponse = ResponsePart & { earlierVersion?: "superseded" |
 /** Characters of prose from which a finished turn keeps an earlier round on screen instead of folding it away. */
 export const SUBSTANTIAL_PROSE = 400;
 
-/** A live transcript must not mount hours of finished tool rows on every update.
- * Keep recent results and every pending action visible; older results remain in
- * a disclosure with their original round and bot. This never changes run data. */
-export const RECENT_LIVE_STEPS = 32;
-export function presentLiveSteps(parts: readonly PresentedResponse[]) {
-  const retained = new Set<ResponseStep>();
-  let completed = 0;
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const steps = parts[i].steps ?? [];
-    for (let j = steps.length - 1; j >= 0; j--) {
-      const step = steps[j];
-      if (step.state === "active" || step.state === "queued" || completed++ < RECENT_LIVE_STEPS) retained.add(step);
-    }
-  }
-  const current = new Map<string, ResponseStep[]>();
-  const earlier: { id: string; bot: BotIdentity; steps: ResponseStep[] }[] = [];
-  let count = 0, failed = 0;
-  for (const part of parts) {
-    const recent: ResponseStep[] = [], older: ResponseStep[] = [];
-    for (const step of part.steps ?? []) (retained.has(step) ? recent : older).push(step);
-    current.set(part.id, recent);
-    if (older.length) {
-      earlier.push({ id: part.id, bot: part.bot, steps: older });
-      count += older.length; failed += older.filter(step => step.state === "error").length;
-    }
-  }
-  return { current, earlier, count, failed };
+/** One round's reasoning and tool calls, as an opened line of work lists them. */
+export type WorkRound = { id: string; bot: BotIdentity; thinking: string; steps: ResponseStep[] };
+/** The work between two things the transcript says. It stands at the round `at`, above that round's words or below them. */
+export type WorkStretch = { at: string; place: "before" | "after"; bot: BotIdentity; rounds: WorkRound[]; steps: ResponseStep[] };
+
+/**
+ * What the agent does while it works, as one line per stretch of work instead of a list that grows with every command:
+ * a long task filled the screen with them (owner, 2026-12-24). A stretch ends where the transcript says something - an
+ * answer, a handoff, another bot, a worker's panel (`panelAfter`) - so every line stands where its work happened.
+ * Nothing is left out: the rounds of a stretch are its content, in order, for whoever opens it (WorkLine in
+ * app/TurnResponses.tsx). `tail` is the stretch the run is in now, null while it writes its words.
+ */
+export function presentWork(parts: readonly ResponsePart[], panelAfter: (id: string) => boolean = () => false):
+  { stretches: WorkStretch[]; tail: WorkStretch | null } {
+  const stretches: WorkStretch[] = [];
+  let open: WorkStretch | null = null;
+  const add = (part: ResponsePart, place: WorkStretch["place"], work: Partial<WorkRound>) => {
+    if (open?.bot.id !== part.bot.id) stretches.push(open = { at: part.id, place, bot: part.bot, rounds: [], steps: [] });
+    const last = open.rounds.at(-1), thinking = work.thinking ?? "", steps = work.steps ?? [];
+    if (last?.id === part.id) last.steps = steps;
+    else if (thinking || steps.length) open.rounds.push({ id: part.id, bot: part.bot, thinking, steps });
+    open.steps.push(...steps);
+  };
+  parts.forEach((part, index) => {
+    const speaks = Boolean(part.content.trim() || part.withdrawn || part.reviewCorrection);
+    // The reasoning of an answer that was taken back or corrected stays with that answer's own disclosure.
+    const own = !part.withdrawn && !part.corrected && !part.reviewCorrection;
+    if (own && part.thinking.trim()) add(part, "before", { thinking: part.thinking });
+    if (speaks) open = null;
+    if (part.steps?.length) add(part, "after", { steps: part.steps });
+    // A round that has only begun belongs to the work before it, or begins a line of its own.
+    else if (!speaks && !part.handoff && !part.thinking.trim() && index === parts.length - 1) add(part, "after", {});
+    if (part.handoff || panelAfter(part.id)) open = null;
+  });
+  return { stretches, tail: open };
+}
+
+/** What a line of work says it is doing now: the calls at work, else the model's own state. Null when nothing is. */
+export function workStatus(stretch: WorkStretch, current: ResponsePart | null, idle: string): string | null {
+  const active = stretch.steps.filter(step => step.state === "active");
+  if (active.length) return `${active.at(-1)!.label}${active.length > 1 ? ` and ${active.length - 1} more` : ""}`;
+  if (!current) return null;
+  return current.thinking.trim() && !current.steps?.length ? "Thinking" : idle;
 }
 
 /**

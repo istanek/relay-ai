@@ -668,12 +668,14 @@ you do not have open and it waits only 15 minutes. A schedule that paused itself
 
 ## Watching a run
 
-While the agent works, the transcript shows each round as it is written, with the steps it took
-printed underneath the words that led to them — one line each, nothing to open. Steps the app
-takes itself, such as checking the task again after **Continue**, verifying, or Jev's review, are
-rounds of their own. While a local model reads a very large prompt, the working round says how big
-it is and about how long reading it takes. Tool images appear as they are produced. When the run
-finishes, the rounds fold back into the answer and the same steps move into **Run details**; an
+While the agent works, the transcript shows what it writes, and under it one line that says what
+goes on now, such as **Running a command** or **Thinking**, and how many steps that took. Open the
+line to see the steps, their images and the reasoning, in the order they happened. When the agent
+writes again, the line stays closed where it was and the next work gets a line of its own. Steps
+the app takes itself, such as checking the task again after **Continue**, verifying, or Jev's
+review, are in it too. While a local model reads a very large prompt, the line says how big it is
+and about how long reading it takes. When the run finishes, the rounds fold back into the answer,
+the steps stand in one line under it and in **Run details**, and the reasoning in **Run activity**; an
 earlier round long enough to be an answer itself (about 400 characters or more) stays on screen
 above the last one. Run details also has: files changed, which acceptance checks passed, tokens
 and speed, and the full run record as a download.
