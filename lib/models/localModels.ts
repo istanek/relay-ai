@@ -4,7 +4,8 @@ import { basename, join, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { db, getSetting, setSetting } from "../storage/db";
 import { modelHome, llamaExecutable, importModelFiles } from "./modelLibrary";
-import { ensureLlamaRuntime } from "./nativeRuntime";
+import { ensureLlamaRuntime, installedRuntime } from "./nativeRuntime";
+import { complaint, refusalReason, refusedArchitecture, unknownArchitectureFailure } from "./llamaRefusal";
 import { ensureLocalModelConnection, llamaBaseUrl, llamaPort, localWindowSetting } from "./localModelConnection";
 import { requestedWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
@@ -155,12 +156,6 @@ export function weightBytes(file: string): number {
 }
 
 const NEWLINE_RE = /\r?\n/;
-/** Lines from llama-server worth keeping while it decides whether to start. */
-const COMPLAINT_RE = /error|failed|invalid|unknown|unrecognized|out of memory|allocat|CUDA|assert|fatal/i;
-/** The ones that actually say why it refused. */
-const FATAL_RE = /invalid ggml type|error loading model|failed to load|unknown argument|unrecognized|out of memory|cuda.*error|failed.*alloc|assert|fatal/i;
-/** llama-server prefixes every line with a timestamp, level and source. */
-const PREFIX_RE = /^\S+\s+[EWI]\s+\S+:\s*/;
 
 /**
  * Reject files that cannot contain GGUF model weights before listing them.
@@ -530,7 +525,8 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   const complaints: string[] = [];
   let partial = "";
   const collect = (line: string) => {
-    if (line.trim() && COMPLAINT_RE.test(line)) complaints.push(line.trim().slice(-1000));
+    const kept = complaint(line);
+    if (kept) complaints.push(kept);
     while (complaints.length > 12) complaints.shift();
   };
   child.stderr?.on("data", (chunk: Buffer) => {
@@ -539,23 +535,36 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
     for (const line of lines) collect(line);
   });
 
+  // The process can be gone before its last lines were read, and before the wait below hears of it. "close" comes when
+  // both are over; a second is enough for it, since something the server started may keep its stderr open.
+  let ended = () => {};
+  const reported = new Promise<void>(resolve => { ended = resolve; });
   child.on("error", (error) => {
-    if (!active()) return;
-    reportFailure(`${model.name} could not run: ${error.message}`);
-    current.loading = null; current.pid = null; current.file = null;
+    if (active()) {
+      reportFailure(`${model.name} could not run: ${error.message}`);
+      current.loading = null; current.pid = null; current.file = null;
+    }
+    ended();
   });
-  child.on("exit", (code, signal) => {
+  let settled = false;
+  const settle = (code: number | null, signal: NodeJS.Signals | null) => {
+    if (settled) return;
+    settled = true;
     if (active() && current.pid === child.pid) {
       const wasLoading = Boolean(current.loading);
       current.pid = null;
       current.file = null;
       collect(partial);
-      const fatal = complaints.filter(line => FATAL_RE.test(line));
-      const why = (fatal.length ? fatal : complaints).slice(-2).map(line => line.replace(PREFIX_RE, "")).join(" ");
-      reportFailure(`${model.name} ${wasLoading ? "would not load" : "stopped unexpectedly"} (${signal || `exit code ${code}`}).${why ? ` ${why}` : " Load the model again to retry."}`);
+      const why = refusalReason(complaints) || "Load the model again to retry.", engine = installedRuntime();
+      const architecture = wasLoading ? refusedArchitecture(complaints) : undefined;
+      reportFailure(architecture ? unknownArchitectureFailure(model.name, architecture, engine?.path === model.server ? engine.release : "")
+        : `${model.name} ${wasLoading ? "would not load" : "stopped unexpectedly"} (${signal || `exit code ${code}`}). ${why}`);
       current.loading = null;
     }
-  });
+    ended();
+  };
+  child.on("close", settle);
+  child.on("exit", (code, signal) => { setTimeout(settle, 1000, code, signal).unref(); });
 
   current.pid = child.pid ?? null;
   current.file = model.file;
@@ -573,7 +582,11 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   while (Date.now() < deadline) {
     controller.signal.throwIfAborted();
     if (!active()) throw new Error("Local model loading was cancelled.");
-    if (!isAlive(current.pid)) break;
+    if (!isAlive(current.pid)) {
+      await Promise.race([reported, delay(3000, undefined, { signal: controller.signal })]);
+      if (!active()) throw new Error("Local model loading was cancelled.");
+      break;
+    }
     const probe = await portAnswers(controller.signal);
     controller.signal.throwIfAborted();
     if (!active()) throw new Error("Local model loading was cancelled.");
@@ -591,14 +604,15 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   }
 
   current.loading = null;
-  const error = current.error || `${model.name} did not start answering in time. Try a smaller model or shorter context if memory is full.`;
+  const error = current.error || (isAlive(current.pid) ? `${model.name} did not start answering in time. Try a smaller model or shorter context if memory is full.`
+    : `${model.name} stopped while it was loading. Load the model again to retry.`);
   if (isAlive(current.pid)) {
     const stopped = stopLocalServer({ preserveSelection: true });
     generation += 1;
     await stopped;
     checkPending();
   }
-  reportFailure(error);
+  if (error !== current.error) reportFailure(error);
   return localServerState();
   } catch (error) {
     if (active()) { current.loading = null; reportFailure(error instanceof Error ? error.message : String(error)); }

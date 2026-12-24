@@ -401,7 +401,9 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   confirms that it is gone; the chat model's server and the decision model's (`lib/review/jevLocalServer.ts`) both
   stop through it, and neither forgets a process that has not ended. The decision server's state says what a row in
   Local models shows, including why a start or a stop failed and for which model; `lib/client/decisionModelRow.ts`
-  turns that state into the row's control and reason. `lib/models/nativeRuntime.ts` and
+  turns that state into the row's control and reason. `lib/models/llamaRefusal.ts` picks the cause out of what
+  llama-server prints when it refuses a model, and says before a download whether the installed build knows the
+  model's type. `lib/models/nativeRuntime.ts` and
   `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
   `lib/models/modelLibrary.ts` downloads models from Hugging Face into a staging folder and moves a complete one to
   its place; `lib/models/modelTransfer.ts` transfers one file, continues it after an interruption and checks its digest.

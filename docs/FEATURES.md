@@ -1138,8 +1138,9 @@ Point the app at whatever you have:
   stop a running model. A download that is interrupted goes on where it stopped: a lost connection
   is made again by itself for about two minutes, and after that, after **Pause** or after Relay was
   closed, **Get models** shows the unfinished download with what is kept and the buttons **Continue** and
-  **Remove**. For each model the library also shows how to run the same file
-  under Ollama, LM Studio, vLLM or SGLang if you would rather. Settings → Local models shows the
+  **Remove**. When the installed llama.cpp does not know the model type of a GGUF, for example of one
+  made for another program, the review says so before the download. For each model the library also
+  shows how to run the same file under Ollama, LM Studio, vLLM or SGLang if you would rather. Settings → Local models shows the
   context window the server actually gave you and what limited it, and the measured speed of your
   recent runs at each reasoning level.
 - **Ollama**, local or on your network, with bounded LAN discovery.

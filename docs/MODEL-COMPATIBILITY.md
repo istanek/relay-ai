@@ -40,6 +40,14 @@ such a part, and any other total is taken for the whole pool and is not added ag
 2026-12-13 the size alone decided, so the 128 GiB computer planned with 38 GiB. This
 does not measure the CUDA allocation limit.
 
+The same check compares the file's model type (`general.architecture` in the GGUF header)
+with the types the installed llama.cpp knows (`lib/models/llamaRefusal.ts`). llama.cpp has
+no option that lists them, so their names are looked up in its library. A type that is not
+there makes the review say **The installed llama.cpp cannot load this model**, and the
+download then needs a confirmation. An engine that is not installed yet, or that cannot be
+read this way, claims nothing. The check covers the type only: a known type can still be
+refused for another reason, and the error of the load then says which.
+
 The two models use hybrid architectures: only every fourth layer keeps a
 key/value cache. When the GGUF header names `full_attention_interval`, the cache
 is estimated for those layers plus a 512 MiB recurrent-state allowance (below).
