@@ -54,6 +54,16 @@ test("the line says what goes on now and loses no failed or waiting step", () =>
   assert.equal(workStatus(settled, null, "Working"), null);
 });
 
+test("a call that waits for another chat says so in the line, without the line being opened", () => {
+  const wait = "Waiting for “Holder chat” to finish changing files in this workspace · 3 s";
+  const at = steps => { const round = { ...part("round"), steps }; return workStatus(presentWork([round]).tail, round, "Working"); };
+  const waiting = { id: "write", label: "Writing a file", state: "active", detail: wait };
+  assert.equal(at([waiting]), wait);
+  assert.equal(at([waiting, { id: "read", label: "Reading a file", state: "active" }]), "Reading a file and 1 more", "work that goes on is said first");
+  assert.equal(at([{ ...waiting, detail: "" }]), "Writing a file", "the wait is over");
+  assert.equal(at([{ ...waiting, detail: "Jev is comparing relevance of 4 search results" }]), "Writing a file", "other details stay in the opened line");
+});
+
 test("reasoning of an answer that was taken back stays with that answer, not in a line of work", () => {
   const { stretches } = presentWork([{ ...part("a", "Wrong.", "Hidden"), withdrawn: "A check failed." }, { ...part("b", "Better.", "Shown") }]);
   assert.deepEqual(stretches.map(item => item.rounds.map(round => round.thinking)), [["Shown"]]);

@@ -22,8 +22,8 @@ reports open with an English abstract.
 - [../tests/README.md](../tests/README.md) and [../scripts/README.md](../scripts/README.md): how the test suite is
   organized and what each development script is for.
 
-The current release is **3.4.0**: [release notes](releases/RELEASE-3.4.0.md) and
-[tester guide](releases/TESTING-3.4.0.md). [releases/README.md](releases/README.md) lists every release.
+The current release is **3.5.0**: [release notes](releases/RELEASE-3.5.0.md) and
+[tester guide](releases/TESTING-3.5.0.md). [releases/README.md](releases/README.md) lists every release.
 
 ## Living documents
 
@@ -54,7 +54,7 @@ The current release is **3.4.0**: [release notes](releases/RELEASE-3.4.0.md) and
 | [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark: task, reliability (`npm run test:harness`) and team suites. |
 
 [images/](images/) holds the pictures the documents use: the component diagram shown in the root README, as of
-release 3.4.0 (22 December 2026) with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
+release 3.5.0 (24 December 2026) with [notes on reading it](images/relay-ai-architecture-2026-12.md), and
 the [architecture overview of 1.0.6](images/architecture-overview-1.0.6.svg), kept as history.
 
 ## Dated documents
