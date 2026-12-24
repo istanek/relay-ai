@@ -56,13 +56,18 @@ const hubOrigin = () => {
   }
   return "https://huggingface.co";
 };
+/**
+ * weights: the body is a model file, so the whole request has no time limit. One hour used to end every download that
+ * the line could not finish in it, 54 GiB on anything under 130 Mbit/s. What still ends one: Cancel, closing the app,
+ * and a server that sends nothing at all, which the transport gives up on by itself (undici: five minutes of silence).
+ */
 async function hubFetch(path: string, signal?: AbortSignal, weights = false, range?: string) {
   let url = new URL(path, hubOrigin());
   for (let redirects = 0; redirects < 6; redirects++) {
     const origin = url.origin;
     const permitted = origin === hubOrigin() || url.protocol === "https:" && /(?:^|\.)(?:huggingface\.co|hf\.co|xethub\.com|cloudfront\.net|amazonaws\.com)$/.test(url.hostname);
     if (!permitted || url.username || url.password) throw new Error("Unexpected Hugging Face download host.");
-    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(weights ? 3600000 : 30000)]), headers: { ...(origin === hubOrigin() && process.env.HF_TOKEN ? { authorization: `Bearer ${process.env.HF_TOKEN}` } : {}), ...(range ? { range } : {}) } });
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([...(signal ? [signal] : []), ...(weights ? [] : [AbortSignal.timeout(30000)])]), headers: { ...(origin === hubOrigin() && process.env.HF_TOKEN ? { authorization: `Bearer ${process.env.HF_TOKEN}` } : {}), ...(range ? { range } : {}) } });
     if ([301,302,303,307,308].includes(response.status)) {
       const location = response.headers.get("location"); await response.body?.cancel(); if (!location) throw new Error("Invalid download redirect."); url = new URL(location, url); continue;
     }

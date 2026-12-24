@@ -16,6 +16,8 @@ The source is at 3.4.0. A change made after a release is listed here until the n
   on a computer with many modules where PowerShell had not yet made its module cache.
 - When DuckDuckGo refuses a web search, the bot learns that it was refused. Until now it read "0 results" and could
   tell you that the web has nothing on the subject. Another search provider can be chosen in Settings > Search.
+- A model download has no time limit any more. Until now one that took longer than an hour was ended and had to start
+  again from the beginning, which a large model on an ordinary line never got past. Cancel ends it as before.
 
 ## Published releases
 
