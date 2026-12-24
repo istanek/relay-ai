@@ -162,12 +162,13 @@
 .rs-start h1 { font: 400 30px/36px var(--sp-font-heading); letter-spacing: -.6px; margin: 0; color: var(--sp-ink); }
 .rs-start p { margin: 6px 0 16px; font-size: 14px; }
 .rs-start div { display: flex; gap: 8px; flex-wrap: wrap; }
+.rs-start h1 .sp-bot-working { margin-left: 14px; vertical-align: middle; }
 .rs-start button, .rs-auto button, .sp-undo-toast .sp-undo-now {
   border-radius: 6px; background: var(--sp-surface); border: 1px solid var(--sp-line-strong);
   font-size: 13px; padding: 7px 12px; color: var(--sp-ink); font-weight: 500;
 }
 .rs-start button:hover, .rs-auto button:hover { background: var(--sp-inset); }
-.rs-start button:first-child, .rs-auto button:last-child {
+.rs-start:not([data-loading]) button:first-child, .rs-auto button:last-child {
   background: var(--sp-accent); border-color: var(--sp-accent); color: var(--sp-on-accent);
 }
 .sp-panel .sp-composer {
