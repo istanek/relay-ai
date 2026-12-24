@@ -5,6 +5,7 @@ import { join, dirname, resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
+import { configureBot } from "./bot-menu-driver.mjs";
 import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 // Opt-in, real network validation. No route interception, fake providers,
@@ -211,8 +212,7 @@ try {
   await page.getByRole("button", { name: "Remove real-generated-image.png", exact: true }).click();
   await input.fill("");
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(0, 0); window.setContentSize(800, 480); });
-  await picker.click();
-  await page.getByRole("button", { name: "Configure Spark", exact: true }).click();
+  await configureBot(page, "Spark");
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
   const visibleSave = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };
   // The editor as it opens, before anything in it is touched: where this check has always looked first.
@@ -232,9 +232,8 @@ try {
   await dialog.waitFor({ state: "hidden" });
   // What this check pressed until 2026-12-19: Save bot over a bot nobody edited. It must still be inside the window and
   // close the editor at 800x480, whether or not the app sends the unchanged profile (it no longer does,
-  // app/BotSettings.tsx:87). Opened the same way again (app/BotMenu.tsx:34 and :47).
-  await picker.click();
-  await page.getByRole("button", { name: "Configure Spark", exact: true }).click();
+  // app/BotSettings.tsx:87). Opened the same way again.
+  await configureBot(page, "Spark");
   await visibleSave(); await save.click(); await dialog.waitFor({ state: "hidden" });
   proof.checks.actualSaveFooter800x480 = true;
   assert.deepEqual(errors, []); proof.passed = true;

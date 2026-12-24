@@ -8,7 +8,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
-import { activeBot, configureBot, selectBot } from "./bot-menu-driver.mjs";
+import { activeBot, backToChat, configureBot, selectBot } from "./bot-menu-driver.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const c = createCanvas(768, 512), ctx = c.getContext("2d"); ctx.fillStyle = "#7b55b7"; ctx.fillRect(0, 0, 768, 512); ctx.fillStyle = "#f8d56c"; ctx.beginPath(); ctx.arc(384, 256, 110, 0, 2 * Math.PI); ctx.fill();
@@ -57,7 +57,7 @@ try {
   assert.equal((await api("/api/bots")).bots.find(b => b.id === "coder").avatarImage, undefined);
   await dialog.getByRole("button", { name: "Save bot", exact: true }).click(); await dialog.waitFor({ state: "hidden" });
   const savedIcon = (await api("/api/bots")).bots.find(b => b.id === "coder").avatarImage; assert.ok(savedIcon.startsWith("data:image/png;base64,")); assert.ok(savedIcon.length <= 65536); assert.equal(generations, 2);
-  const visibleIcon = botTab.locator("img"); await visibleIcon.waitFor(); assert.equal(await visibleIcon.evaluate(i => i.naturalWidth), 96); assert.ok((await visibleIcon.boundingBox()).width <= 30);
+  await backToChat(page); const visibleIcon = botTab.locator("img"); await visibleIcon.waitFor(); assert.equal(await visibleIcon.evaluate(i => i.naturalWidth), 96); assert.ok((await visibleIcon.boundingBox()).width <= 30);
   await page.reload(); await botTab.locator("img").waitFor();
   console.log("Icon preview, discard, save and reload passed.");
   // Both transfer workflows now share Import & export. Only the bots and tasks bundle should be downloaded.

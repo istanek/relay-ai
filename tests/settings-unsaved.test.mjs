@@ -43,7 +43,7 @@ test("a chat, a new chat, a bot, Tasks or a file does not close Settings over un
   const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /const canLeaveSettings = useCallback\(\(\) => \{\s*if \(!settingsDirty\.current\) return true;\s*setSettingsLeaveAsked\(value => value \+ 1\); return false;/);
   assert.match(page, /async \(id: string, viewBotId\?: string, targetMessageId\?: string \| null\) => \{\s*if \(!canLeaveEditor\(\) \|\| !canLeaveSettings\(\)\) return false;\s*setAgentSettingsOpen\(false\);/);
-  for (const opener of ["const newConversation = useCallback(() => {", "const selectBot = (id: string) => {", "const openBotTasks = (id?: string) => {", "const openReview = useCallback((target: ReviewTarget) => {"]) {
+  for (const opener of ["const newConversation = useCallback(() => {", "const selectBot = (id: string) => {", "const openPage = (page: typeof mainPage) => {", "const openReview = useCallback((target: ReviewTarget) => {"]) {
     const at = page.indexOf(opener);
     assert.ok(at > 0, opener);
     assert.match(page.slice(at, at + 200), /if \(!canLeaveEditor\(\) \|\| !canLeaveSettings\(\)\) return;/, opener);

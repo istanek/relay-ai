@@ -5,6 +5,7 @@ import { join, dirname, resolve, relative, isAbsolute } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
+import { configureBot } from "./bot-menu-driver.mjs";
 import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 // Real main.js/server/UI, with no provider configured and no response stubs.
@@ -149,8 +150,7 @@ try {
   assert.equal(await page.locator(".sp-agent-plan,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
   proof.checks.actualEmptyChatDelete = true;
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(0, 0); window.setContentSize(800, 480); });
-  await page.getByLabel("Chat options", { exact: true }).click();
-  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
+  await configureBot(page, firstBot.name);
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
   const visible = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };
   // The editor as it opens, before anything in it is touched: where this check has always looked first. The edit below
@@ -177,9 +177,8 @@ try {
   await dialog.waitFor({ state: "hidden" });
   // What this check pressed until 2026-12-19: Save bot over a bot nobody edited. It must still be inside the window and
   // close the editor at 800x480, whether or not the app sends the unchanged profile (it no longer does,
-  // app/BotSettings.tsx:87). Opened the same way again (app/ChatStart.tsx:28 and :33-35, app/page.tsx:1555).
-  await page.getByLabel("Chat options", { exact: true }).click();
-  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
+  // app/BotSettings.tsx:87). Opened the same way again.
+  await configureBot(page, firstBot.name);
   await visible(); await save.click(); await dialog.waitFor({ state: "hidden" });
   proof.checks.actualBotSave800x480 = true; assert.deepEqual(errors, []); proof.passed = true;
   console.log(`PASS actual main.js/local API: synthetic paste-event image upload, draft preservation, text paste handler, create/delete, Save at 800x480. Native existing-clipboard check: ${JSON.stringify(proof.checks.nativeClipboardPaste)}. No model or external service requests. Evidence: ${output}`);

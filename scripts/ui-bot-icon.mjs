@@ -85,8 +85,8 @@ async function start() {
   // 2026-11-12: this waited for Spark's avatar in the "Bots" bar and clicked the bar's "Configure Spark". Release 2.0.0
   // (c88b31e of 2026-10-14) replaced that always-present bar with the header's bot menu (app/BotMenu.tsx): the header
   // button "Choose bot: <name>" shows the active bot's avatar, and the "Bots" list with each bot's "Configure <name>"
-  // is mounted only while the menu is open. The avatar is awaited in the header, and settings are opened through the
-  // menu, as a user does now (scripts/bot-menu-driver.mjs).
+  // is mounted only while the menu is open. The avatar is awaited in the header, and settings are opened from the
+  // bot's row of the Agents page, as a user does now (scripts/bot-menu-driver.mjs).
   await page.waitForFunction(avatar => document.querySelector('button[aria-label="Choose bot: Spark"] img')?.getAttribute("src") === avatar, originalAvatar);
   await openIconEditor();
 }
@@ -136,7 +136,7 @@ try {
   await dialog().getByRole("button", { name: "Save bot", exact: true }).click();
   await dialog().waitFor({ state: "hidden" }); savedAvatar = proposed;
   assert.equal(await savedIcon(), savedAvatar);
-  await openIconEditor(); await retained(); // 2026-11-12: through the bot menu and "Change avatar", as in start().
+  await openIconEditor(); await retained(); // 2026-11-12: through "Change avatar", as in start().
   proof.push({ scenario: "success", oneRequest: requests.length === 1, explicitPreviewAndSave: true, elapsedVisible: true });
   console.log("PASS successful icon preview, elapsed status and explicit save");
 

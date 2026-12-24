@@ -40,7 +40,7 @@ export const SUITE = [
   "startup-perf", "steering", "stick-to-bottom", "tailscale", "task-allowed-commands", "team-view-default", "tool-robustness",
   "workspace-recovery",
 ];
-export const BY_NAME = ["quit-unsaved"];
+export const BY_NAME = ["agents-page", "quit-unsaved"];
 export const ELSEWHERE = {
   "local-inference": "actual loaded local model, two real chats and queued Stop against an explicit frozen stage; no provider fixtures",
   "team-assignment-replay": "replays an explicitly selected recorded failed assignment family in actual Electron using an isolated stage and profile; no model calls",

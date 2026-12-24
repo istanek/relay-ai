@@ -19,6 +19,9 @@ The source is at 3.5.0. A change made after a release is listed here until the n
 - **A local model that is still loading.** When Relay starts with a model on your computer, a new chat says "Your local
   model is loading" and names it until the model is ready. It said "Connection unavailable" before, although nothing was
   wrong.
+- **A page for your agents.** **Agents** on the left opens a page with every agent: its model, what it may do, what it is
+  doing now, its settings and **New agent**. Until now it opened the same menu as the agent's name in the header. That
+  menu only chooses an agent now, and **Agent settings** is no longer repeated under **•••**.
 
 ## Published releases
 

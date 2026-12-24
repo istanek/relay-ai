@@ -16,9 +16,9 @@ export function LineIcon({ name }: { name: keyof typeof paths }) {
 }
 
 type HistoryProps = {
-  chats: Conversation[]; current?: string | null; tasks: boolean; team: boolean; running: boolean;
+  chats: Conversation[]; current?: string | null; tasks: boolean; agents: boolean; running: boolean;
   locked: boolean; busy: boolean; onNew: () => void; onSearch: () => void; onSettings: () => void;
-  onTasks: () => void; onTeam: () => void; onOpen: (id: string) => void; onDelete: (id: string, title: string) => void;
+  onTasks: () => void; onAgents: () => void; onOpen: (id: string) => void; onDelete: (id: string, title: string) => void;
   refresh: () => Promise<unknown>;
 };
 
@@ -108,8 +108,8 @@ export default function ChatHistory(props: HistoryProps) {
         disabled={props.busy} onClick={props.onSearch}><LineIcon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>
       <button type="button" className="sp-rail-item" data-navigate aria-current={props.tasks ? "page" : undefined}
         onClick={props.onTasks}><LineIcon name="tasks" /><span>Tasks</span></button>
-      <button type="button" className="sp-rail-item" data-navigate aria-expanded={props.team} onClick={props.onTeam}
-        disabled={props.busy}><LineIcon name="team" /><span>Agents</span></button>
+      <button type="button" className="sp-rail-item" data-navigate aria-current={props.agents ? "page" : undefined}
+        onClick={props.onAgents}><LineIcon name="team" /><span>Agents</span></button>
       {props.chats.length > 0 && <div className="sp-rail-label">Recent chats</div>}
       {props.chats.map(chat => <HistoryRow key={chat.id} chat={chat} actions={actions} />)}
     </div>

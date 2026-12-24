@@ -6,7 +6,7 @@ given. It is not automatic publication of everything a bot has learned.
 
 ## Use it
 
-Open a bot's settings (**Chat options → Agent settings**), then **Memory → Shared project
+Open a bot's settings (**Agents → Settings** in its row), then **Memory → Shared project
 knowledge**, or **Settings → Identity & memory → Shared project knowledge**.
 Add a short title and a project convention, then select **Add project note**.
 Every bot working in that folder may retrieve the note on its next task.

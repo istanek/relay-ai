@@ -108,12 +108,12 @@ try {
   assert.equal(await panel.count(), 0, "a chat with an earlier run opens with the Team view closed");
   await session.waitFor();
 
-  // Agents in the sidebar opens the roster. Team in the header opens the graph for the current run.
+  // Agents in the sidebar opens the page of all agents. Team in the header opens the graph for the current run.
   await page.getByRole("button", { name: "Agents", exact: true }).click();
-  const roster = page.getByRole("region", { name: "Agents", exact: true });
-  await roster.getByRole("navigation", { name: "Bots", exact: true }).waitFor();
+  const roster = page.getByRole("region", { name: "All agents", exact: true });
+  await roster.getByRole("heading", { name: "Agents", exact: true }).waitFor();
   assert.equal(await panel.count(), 0);
-  await roster.getByRole("button", { name: "Close team menu", exact: true }).click();
+  await roster.getByRole("button", { name: "Back to chat", exact: true }).click();
   await teamButton.click();
   await map.waitFor();
   assert.equal(await teamTab.getAttribute("aria-selected"), "true");
