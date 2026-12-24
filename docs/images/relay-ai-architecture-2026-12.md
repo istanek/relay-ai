@@ -1,7 +1,8 @@
 # Relay AI architecture diagram
 
 Snapshot: **24 December 2026**, release 3.5.0. The labels were checked against the code at commit `4f0a75db`. The
-commits after it change the version, the documents and the guide generated from them.
+commits after it change the version, the documents, the guide generated from them and what the chat says while one
+chat waits for another.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
