@@ -1134,7 +1134,10 @@ Point the app at whatever you have:
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >
   Local models**. This saves immediately and applies to the next startup; changing it does not
-  stop a running model. For each model the library also shows how to run the same file
+  stop a running model. A download that is interrupted goes on where it stopped: a lost connection
+  is made again by itself for about two minutes, and after that, after **Pause** or after Relay was
+  closed, **Get models** shows the unfinished download with what is kept and the buttons **Continue** and
+  **Remove**. For each model the library also shows how to run the same file
   under Ollama, LM Studio, vLLM or SGLang if you would rather. Settings → Local models shows the
   context window the server actually gave you and what limited it, and the measured speed of your
   recent runs at each reasoning level.

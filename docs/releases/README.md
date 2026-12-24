@@ -21,6 +21,9 @@ The source is at 3.4.0. A change made after a release is listed here until the n
   tell you that the web has nothing on the subject. Another search provider can be chosen in Settings > Search.
 - A model download has no time limit any more. Until now one that took longer than an hour was ended and had to start
   again from the beginning, which a large model on an ordinary line never got past. Cancel ends it as before.
+- A model download that is interrupted goes on where it stopped. A lost connection is made again by itself. A download
+  can be paused, and one that ended early, also because Relay was closed, waits in Settings > Local models > Get models
+  with Continue and Remove. Until now everything that had arrived was deleted.
 - In Settings > Local models, the way back from Review download to Get models is a button you can see. Pressing the
   Get models tab leads back too.
 

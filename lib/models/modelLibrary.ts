@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, statfsSync, writeFileSync, createReadStream, linkSync, unlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, statfsSync } from "node:fs";
+import { writeFileSync, createReadStream, linkSync, unlinkSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import { requestedWindow } from "./localWindow";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
 import { replaceFile } from "../platform/replaceFile";
+import { ConnectionLost, stagedSize, transferFile } from "./modelTransfer";
 import { wait } from "../platform/limits";
 import { managedModelSnapshot, modelPathInside, modelRelativePath, selectImageProjector, snapshotProjector, verifyModelFile, type ModelSnapshot } from "./modelVision";
 export { llamaExecutable } from "./nativeRuntime";
@@ -25,7 +27,16 @@ export type ModelFormat = "gguf" | "safetensors";
 type HubFile = { path: string; bytes: number; sha256?: string; blobId?: string };
 export type HubModel = { id: string; downloads: number; gated: boolean };
 export type HubManifest = { repo: string; revision: string; files: HubFile[] };
-export type DownloadJob = { id: string; repo: string; kind?: "model" | "image-support"; modelFile?: string; status: "downloading" | "completed" | "cancelled" | "failed" | "interrupted"; phase?: "runtime" | "model"; downloaded: number; total: number; file: string; destination: string; error: string; created: number };
+/** What a download was asked for, kept with its record so that it can be continued after a restart. files: the repository paths
+ * it stages, which are the only files a removed part takes with it. */
+type DownloadRequest = { revision: string; format: ModelFormat; file?: string; runtime?: string; autoSetup: boolean; files: string[] };
+export type DownloadJob = { id: string; repo: string; kind?: "model" | "image-support"; modelFile?: string;
+  status: "downloading" | "completed" | "cancelled" | "failed" | "interrupted";
+  /** checking: the part that was here before is read through. waiting: the connection broke and is tried again soon. */
+  phase?: "runtime" | "model" | "checking" | "waiting"; downloaded: number; total: number; file: string; destination: string; error: string; created: number;
+  request?: DownloadRequest;
+  /** The download ended early and a part of it is kept: resumeDownload goes on from there, discardDownload removes it. */
+  resumable?: true };
 const globalJobs = globalThis as typeof globalThis & { sparkModelDownloads?: Map<string, DownloadJob & { controller?: AbortController }> };
 const jobs = () => globalJobs.sparkModelDownloads ??= new Map();
 export function modelHome() {
@@ -71,7 +82,11 @@ async function hubFetch(path: string, signal?: AbortSignal, weights = false, ran
     if ([301,302,303,307,308].includes(response.status)) {
       const location = response.headers.get("location"); await response.body?.cancel(); if (!location) throw new Error("Invalid download redirect."); url = new URL(location, url); continue;
     }
-    if (!response.ok) { await response.body?.cancel(); throw new Error(`Hugging Face returned HTTP ${response.status}.${[401,403].includes(response.status) ? " Add a Hugging Face read token and accept the model's license on its repository page." : ""}`); }
+    if (!response.ok) {
+      await response.body?.cancel();
+      const passing = [408, 429].includes(response.status) || response.status >= 500;
+      throw new (weights && passing ? ConnectionLost : Error)(`Hugging Face returned HTTP ${response.status}.${[401,403].includes(response.status) ? " Add a Hugging Face read token and accept the model's license on its repository page." : ""}`);
+    }
     return response;
   }
   throw new Error("Too many download redirects.");
@@ -184,45 +199,100 @@ function journal(job: DownloadJob) {
   const path = modelPathInside(modelHome(), join(directory, `${job.id}.json`)), temp = modelPathInside(modelHome(), path + ".tmp");
   writeFileSync(temp, JSON.stringify(record)); replaceFile(temp, path);
 }
+/** Why a transfer was stopped other than by Cancel: what is downloaded stays, and the message is what the user reads. */
+class KeepPart extends Error {}
+const stagingFolder = (id: string) => modelPathInside(modelHome(), join(modelHome(), ".downloads", id));
+/** Bytes of a download that are in its staging folder. */
+function stagedBytes(job: DownloadJob): number {
+  try {
+    const stage = stagingFolder(job.id);
+    return (job.request?.files ?? []).reduce((sum, file) => sum + (stagedSize(modelPathInside(modelHome(), modelPathInside(stage, safeFile(file)))) ?? 0), 0);
+  } catch { return 0; /* A folder that cannot be read has nothing to continue from. */ }
+}
+/** Removes only what this download staged, then the folders that are empty; no recursive delete of user folders. */
+async function removeStaged(id: string, files: string[]) {
+  const stage = join(modelHome(), ".downloads", id), folders = new Set([stage]);
+  for (const file of [...files, "spark-model.json"]) {
+    try {
+      const path = modelPathInside(modelHome(), modelPathInside(stage, safeFile(file)));
+      for (let folder = dirname(path); folder.length > stage.length; folder = dirname(folder)) folders.add(folder);
+      await unlink(path);
+    } catch { /* absent or unsafe */ }
+  }
+  for (const folder of [...folders].sort((a, b) => b.length - a.length)) {
+    try { rmdirSync(modelPathInside(modelHome(), folder)); } catch { /* not empty, never made or unsafe */ }
+  }
+}
 export function listDownloads(): DownloadJob[] {
   let directory = "";
   try { directory = modelPathInside(modelHome(), ".downloads"); } catch { /* Retain in-memory transfer failures without traversing an unsafe journal. */ }
   const records = new Map<string, DownloadJob>();
-  if (directory && existsSync(directory)) for (const name of readdirSync(directory).filter(n => /^[a-f0-9-]+\.json$/.test(n)).slice(-100)) {
-    try { const job = JSON.parse(readFileSync(modelPathInside(modelHome(), join(directory, name)), "utf8")); if (job.status === "downloading" && !jobs().has(job.id)) { job.status = "interrupted"; job.error = "App closed during download. Start the download again."; } records.set(job.id, job); } catch { /* Incomplete or redirected journal. */ }
+  if (directory && existsSync(directory)) {
+    const names = readdirSync(directory), staged = new Set(names), journals = names.filter(name => /^[a-f0-9-]+\.json$/.test(name));
+    // A kept part has its staging folder beside its record; it is listed however old it is, or nobody could remove it.
+    for (const name of journals.filter((name, index) => index >= journals.length - 100 || staged.has(name.slice(0, -5)))) {
+      try {
+        const job = JSON.parse(readFileSync(modelPathInside(modelHome(), join(directory, name)), "utf8")) as DownloadJob;
+        if (job.status === "downloading" && !jobs().has(job.id)) { job.status = "interrupted"; job.error = "Relay was closed during the download."; }
+        records.set(job.id, job);
+      } catch { /* damaged journal */ }
+    }
   }
   for (const [id, job] of jobs()) { const { controller: _controller, ...record } = job; records.set(id, record); }
-  return [...records.values()].sort((a,b) => b.created - a.created).slice(0,30);
+  for (const job of records.values()) {
+    const kept = job.request && ["failed", "interrupted"].includes(job.status) ? stagedBytes(job) : 0;
+    // The record is written when a file starts, so after a crash only the files say how far the download came.
+    if (kept) { job.resumable = true; job.downloaded = kept; } else delete job.resumable;
+  }
+  return [...records.values()].sort((a, b) => b.created - a.created).filter((job, index) => index < 30 || job.resumable);
 }
-export function cancelDownload(id: string) { const job = jobs().get(id); if (job?.status === "downloading") job.controller?.abort(); return { cancelled: Boolean(job) }; }
-function newJob(repo: string, total: number, destination: string) {
+/** Cancel removes what was downloaded; pause keeps it for resumeDownload. */
+export function cancelDownload(id: string, options: { pause?: boolean } = {}) {
+  const job = jobs().get(id);
+  if (job?.status === "downloading") job.controller?.abort(options.pause ? new KeepPart("You paused this download.") : undefined);
+  return { cancelled: Boolean(job) };
+}
+/** Goes on with a download that ended early, from the bytes that are here. */
+export async function resumeDownload(id: string) {
+  const job = listDownloads().find(item => item.id === id);
+  if (!job?.resumable || !job.request) throw new Error("Nothing of this download is kept. Start it again.");
+  const { revision, format, file, runtime, autoSetup } = job.request;
+  return startModelDownload(job.repo, revision, format, file, { runtime, autoSetup });
+}
+/** Removes the kept part of a download that ended early. */
+export async function discardDownload(id: string) {
+  const job = listDownloads().find(item => item.id === id);
+  if (!job?.resumable || !job.request) throw new Error("Nothing of this download is kept.");
+  await removeStaged(id, job.request.files);
+  if (stagedBytes(job)) throw new Error("Some downloaded files could not be removed. Close the program that uses them and try again.");
+  const { resumable: _resumable, ...record } = job, ended = { ...record, status: "cancelled" as const, downloaded: 0, error: "The downloaded part was removed." };
+  if (jobs().has(id)) jobs().set(id, ended);
+  journal(ended); return { job: ended as DownloadJob };
+}
+/** kept: the record of a download that ended early. The transfer goes on under its id, so in its staging folder. */
+function newJob(repo: string, total: number, destination: string, kept?: DownloadJob) {
   if ([...jobs().values()].some(job => job.status === "downloading")) throw new Error("Finish or cancel the current model download first.");
   modelPathInside(modelHome(), modelHome()); mkdirSync(modelHome(), { recursive: true });
-  const disk = statfsSync(modelHome()); if (disk.bavail * disk.bsize < total + 256 * 1024 * 1024) throw new Error("Not enough free disk space for this model.");
-  const job = { id: randomUUID(), repo, status: "downloading" as const, downloaded: 0, total, file: "", destination, error: "", created: Date.now(), controller: new AbortController() };
+  const disk = statfsSync(modelHome()); if (disk.bavail * disk.bsize < total - (kept?.downloaded ?? 0) + 256 * 1024 * 1024) throw new Error("Not enough free disk space for this model.");
+  const job = { id: kept?.id ?? randomUUID(), repo, status: "downloading" as const, downloaded: kept?.downloaded ?? 0, total, file: "", destination, error: "", created: Date.now(), controller: new AbortController() };
   journal(job); jobs().set(job.id, job); return job as DownloadJob & { controller: AbortController };
 }
-async function downloadModelFile(job: DownloadJob & { controller: AbortController }, manifest: HubManifest, file: HubFile, stage: string) {
-  job.controller.signal.throwIfAborted(); job.file = file.path; journal(job);
+/** before: bytes of the files this download already has, which its progress counts from. */
+async function downloadModelFile(job: DownloadJob & { controller: AbortController }, manifest: HubManifest, file: HubFile, stage: string, before = 0) {
+  const signal = job.controller.signal;
+  signal.throwIfAborted(); job.file = file.path; journal(job);
   const path = modelPathInside(modelHome(), modelPathInside(stage, safeFile(file.path))); mkdirSync(dirname(path), { recursive: true });
-  const response = await hubFetch(`/${manifest.repo}/resolve/${manifest.revision}/${file.path.split("/").map(encodeURIComponent).join("/")}`, job.controller.signal, true);
-  let handle: Awaited<ReturnType<typeof open>>;
-  try { handle = await open(modelPathInside(modelHome(), modelPathInside(stage, file.path)), "wx"); }
-  catch (error) { await response.body?.cancel().catch(() => {}); throw error; }
-  let count = 0;
-  const sha = createHash("sha256"), git = createHash("sha1").update(`blob ${file.bytes}\0`);
-  try {
-    if (!response.body) throw new Error("Download returned no content.");
-    const reader = response.body.getReader();
-    try { for (;;) {
-      const { value: chunk, done } = await reader.read(); if (done) break;
-      job.controller.signal.throwIfAborted(); count += chunk.length;
-      if (count > file.bytes) throw new Error("Download is larger than the repository manifest.");
-      sha.update(chunk); git.update(chunk); await handle.writeFile(chunk); job.downloaded += chunk.length;
-    } } finally { await reader.cancel().catch(() => {}); }
-  } finally { await handle.close(); }
-  if (count !== file.bytes || (file.sha256 && sha.digest("hex") !== file.sha256) || (!file.sha256 && file.blobId && git.digest("hex") !== file.blobId)) throw new Error(`Integrity check failed for ${file.path}.`);
+  const url = `/${manifest.repo}/resolve/${manifest.revision}/${file.path.split("/").map(encodeURIComponent).join("/")}`;
+  await transferFile({ file, target: () => modelPathInside(modelHome(), modelPathInside(stage, file.path)), signal,
+    onBytes: count => { job.downloaded = before + count; }, onState: state => { job.phase = state === "receiving" ? "model" : state; },
+    request: async from => {
+      // fetch fails with a TypeError when no connection was made or it broke before the answer.
+      try { return await hubFetch(url, signal, true, from ? `bytes=${from}-` : undefined); }
+      catch (error) { signal.throwIfAborted(); throw error instanceof TypeError ? new ConnectionLost("Hugging Face could not be reached.", { cause: error }) : error; }
+    } });
 }
+/** Another program holds the folder, which passes. */
+const heldByOthers = (error: unknown) => ["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "");
 /** Windows scanners can briefly hold a completed staging directory. Never retry against unchecked paths or an occupied destination. */
 async function publishModelDirectory(stage: string, destination: string, signal: AbortSignal) {
   const root = modelHome(), delays = [20, 40, 60, 80, 100];
@@ -232,29 +302,35 @@ async function publishModelDirectory(stage: string, destination: string, signal:
     if (existsSync(destination)) throw new Error("This model version is already installed.");
     try { renameSync(stage, destination); return; }
     catch (error) {
-      if (process.platform !== "win32" || attempt >= delays.length || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      if (process.platform !== "win32" || attempt >= delays.length || !heldByOthers(error)) throw error;
       await wait(delays[attempt], signal);
     }
   }
 }
 
 async function downloadFiles(job: DownloadJob & { controller: AbortController }, manifest: HubManifest, selected: HubFile[], format: ModelFormat, autoSetup: boolean, runtimeId?: string) {
-  const stage = join(modelHome(), ".downloads", job.id);
+  const stage = join(modelHome(), ".downloads", job.id); let publishing = false;
   try {
     modelPathInside(modelHome(), stage); mkdirSync(stage, { recursive: true });
     if (autoSetup) { job.phase = "runtime"; journal(job); await ensureLlamaRuntime(job.controller.signal); }
     job.controller.signal.throwIfAborted(); job.phase = "model"; journal(job);
-    for (const file of selected) await downloadModelFile(job, manifest, file, stage);
+    let before = 0;
+    for (const file of selected) { await downloadModelFile(job, manifest, file, stage, before); before += file.bytes; }
     job.controller.signal.throwIfAborted();
     writeFileSync(modelPathInside(modelHome(), join(stage, "spark-model.json")), JSON.stringify({ repo: manifest.repo, revision: manifest.revision, format, runtime: runtimeId, files: selected.map(f => f.path), ...(format === "gguf" ? { imageProjector: selectImageProjector(selected) } : {}) }));
     mkdirSync(modelPathInside(modelHome(), dirname(job.destination)), { recursive: true });
-    await publishModelDirectory(stage, job.destination, job.controller.signal); job.status = "completed";
+    publishing = true; await publishModelDirectory(stage, job.destination, job.controller.signal); job.status = "completed";
   } catch (error) {
-    // Remove only files owned by this download; no recursive delete of user folders.
-    for (const file of selected) { try { await unlink(modelPathInside(modelHome(), modelPathInside(stage, file.path))); } catch { /* absent or unsafe */ } }
+    const stop = job.controller.signal, kept = stop.reason instanceof KeepPart ? stop.reason : undefined;
+    // Cancel gives the disk space back, and files that can never take their place are of no use to a next try. Every
+    // other end keeps them, also a complete model that a virus scanner held on to: Continue only has to publish it.
+    const keep = stop.aborted ? Boolean(kept) : !publishing || heldByOthers(error);
+    if (!keep || !stagedBytes(job)) await removeStaged(job.id, selected.map(file => file.path));
     // Stop waits on this state. Publish it only after async cleanup, so shutdown/profile
     // teardown cannot race a late journal write (especially with Windows file locks).
-    job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = job.status === "cancelled" ? "Download cancelled." : (error as Error).message;
+    const stopped = kept && stagedBytes(job) > 0;
+    job.status = stopped ? "interrupted" : stop.aborted ? "cancelled" : "failed";
+    job.error = stopped ? kept.message : stop.aborted ? "Download cancelled." : (error as Error).message;
   } finally { try { journal(job); } catch { /* A changed library path must not trigger an unhandled rejection. */ } }
 }
 export async function startModelDownload(repo: string, revision: string, format: ModelFormat, file?: string, options: { runtime?: string; autoSetup?: boolean; acknowledgeRisk?: boolean } = {}) {
@@ -266,9 +342,15 @@ export async function startModelDownload(repo: string, revision: string, format:
   const variant = format === "gguf" ? basename(file!).replace(/-\d+-of-\d+(?=\.gguf$)/i, "").replace(/\.gguf$/i, "") : "safetensors";
   const destination = resolveInside(`${repo}/${manifest.revision.slice(0,12)}/${safeFile(variant)}`, modelHome());
   if (existsSync(destination)) throw new Error("This model version is already installed.");
-  const fit = await downloadAssessment(manifest, format, file, false);
-  if (fit.status === "not-recommended" && !options.acknowledgeRisk) throw new ModelFitWarning(fit);
-  const job = newJob(repo, selected.reduce((sum, f) => sum + f.bytes, 0), destination);
+  // The same files of the same revision that an earlier download left unfinished, whichever way it is started again.
+  const kept = listDownloads().find(job => job.resumable && job.destination === destination);
+  if (!kept) {
+    const fit = await downloadAssessment(manifest, format, file, false);
+    if (fit.status === "not-recommended" && !options.acknowledgeRisk) throw new ModelFitWarning(fit);
+  }
+  const job = newJob(repo, selected.reduce((sum, f) => sum + f.bytes, 0), destination, kept);
+  job.request = { revision: manifest.revision, format, file, runtime: options.runtime, autoSetup: Boolean(options.autoSetup), files: selected.map(item => item.path) };
+  journal(job);
   void downloadFiles(job, manifest, selected, format, Boolean(options.autoSetup), options.runtime);
   const { controller: _controller, ...record } = job; return record;
 }
@@ -376,7 +458,7 @@ export async function importModelFiles(files: string[], label: string, server?: 
 }
 
 export async function stopModelDownloads() {
-  for (const job of jobs().values()) if (job.status === "downloading") job.controller?.abort();
+  for (const job of jobs().values()) if (job.status === "downloading") job.controller?.abort(new KeepPart("Relay was closed during the download."));
   const deadline = Date.now() + 5000;
   while ([...jobs().values()].some(job => job.status === "downloading") && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
 }

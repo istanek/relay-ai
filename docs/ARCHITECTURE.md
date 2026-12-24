@@ -402,6 +402,8 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   Local models shows, including why a start or a stop failed and for which model; `lib/client/decisionModelRow.ts`
   turns that state into the row's control and reason. `lib/models/nativeRuntime.ts` and
   `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
+  `lib/models/modelLibrary.ts` downloads models from Hugging Face into a staging folder and moves a complete one to
+  its place; `lib/models/modelTransfer.ts` transfers one file, continues it after an interruption and checks its digest.
 
 ## 9. The security perimeter
 

@@ -115,6 +115,25 @@ refreshes hardware and metadata. A failed check offers retry. Server-side downlo
 validation repeats the size assessment and requires an explicit override for a
 negative result before creating a job or preparing a runtime.
 
+### A download that is interrupted
+
+A model file has no time limit, and an interruption does not lose what has arrived
+(`lib/models/modelTransfer.ts`). When the connection breaks, or the server answers with an error that
+passes (408, 429, 5xx), Relay waits 1, 5, 15, 30 and 60 seconds between tries and asks for the rest of
+the file; every new byte starts that count again. After the last try the download ends as failed and its
+files stay in `models/.downloads/<id>`. They stay as well after **Pause** and when Relay is closed or
+ends unexpectedly.
+
+**Get models** then shows the unfinished download. **Continue** reads the kept part through once, which
+takes a moment for a large file, and goes on from its end; choosing the same file of the same revision
+again does the same. **Remove** and **Cancel download** delete the files. Relay does not continue by
+itself after a restart.
+
+The digest from the repository is checked over the whole file, whatever pieces it came in. When it
+differs, that file is deleted and the next try starts it from the beginning. A server that does not
+continue files sends the whole file again. The image component that **Prepare image support** downloads
+is small and is not kept.
+
 ## Images with a local GGUF model
 
 The GGUF selector lists model weights, excluding image components, importance

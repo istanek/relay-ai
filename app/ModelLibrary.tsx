@@ -208,13 +208,14 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         setError(current => current?.at === "all" ? null : current);
         const ended: Outcome[] = [];
         for (const job of data.downloads as DownloadJob[]) {
-          if (job.status === "downloading") { delay = 1500; continue; }
+          // A download that goes on keeps its id, so its next end is news again.
+          if (job.status === "downloading") { delay = 1500; finished.current.delete(job.id); continue; }
           if (finished.current.has(job.id)) continue;
           finished.current.add(job.id);
           // Transfers that ended before this page opened are history: opening it no longer rescans once per finished job.
           if (first) continue;
           if (job.status === "completed") callback.current();
-          if (job.kind !== "image-support" && job.status !== "cancelled") ended.push({ id: job.id, repo: job.repo, file: job.file, destination: job.destination, status: job.status, error: job.error });
+          if (job.kind !== "image-support" && job.status !== "cancelled" && !job.resumable) ended.push({ id: job.id, repo: job.repo, file: job.file, destination: job.destination, status: job.status, error: job.error });
         }
         if (ended.length) setOutcomes(current => [...ended, ...current].slice(0, 3));
         if (SETTING_UP.includes(data.settings?.native?.install?.phase)) delay = 1500;
@@ -235,7 +236,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
     try {
       const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json();
       if (!response.ok) { if (data.assessment) { setFit({ key: fitKey, assessment: data.assessment }); setRiskAccepted(""); } throw new Error(data.error); }
-      if (data.job) setJobs(values => [data.job, ...values]);
+      if (data.job) setJobs(values => [data.job, ...values.filter(job => job.id !== data.job.id)]);
       if (data.settings) {
         reportSettingsStep(data); setSettings(data.settings);
         if (body.token || body.removeToken) { setToken(""); setSaved(body.removeToken ? "Token removed." : "Token saved."); }
@@ -275,6 +276,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
     if (data?.job) closeReview(true);
   };
   const activeJobs = jobs.filter(job => job.status === "downloading"), history = jobs.filter(job => job.status !== "downloading");
+  // Downloads that ended early and can go on: shown where a running one is, also after Relay was started again.
+  const kept = history.filter(job => job.resumable);
   const active = activeJobs.length > 0, managedRuntime = runtime === "llama" || runtime === "unsloth", gguf = selected.format === "gguf";
   const install = settings?.native?.install;
   const installing = Boolean(install && SETTING_UP.includes(install.phase));
@@ -290,6 +293,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const readyModel = (outcome: Outcome) => outcome.destination ? installed.find(model => model.format !== "safetensors" && normal(model.file).startsWith(`${normal(outcome.destination)}/`)) : undefined;
   // Dismissing removes the focused button, so focus stays in Get models rather than falling to the page.
   const dismiss = (id: string, refocus = false) => { setOutcomes(current => current.filter(item => item.id !== id)); if (refocus) requestAnimationFrame(() => panel.current?.focus({ preventScroll: true })); };
+  // Pause, Cancel, Continue and Remove take their own button away as well.
+  const transfer = async (action: "pause" | "cancel" | "resume" | "discard", id: string) => { if (await post({ action, id }, "get")) panel.current?.focus({ preventScroll: true }); };
   // Shown in the Get models strip and in the Runtime card; a failed Cancel reports in the view it was clicked in.
   const installStatus = (at: Place) => install && install.phase !== "idle" && <div className="sp-runtime-requirement" role="status" aria-label="Runtime installation"><strong>{install.message}</strong>{installing && <><progress {...(install.total && install.phase === "downloading" ? { max: install.total, value: install.downloaded } : {})} /><div className="sp-runtime-progress-actions">{install.total > 0 && <small aria-live="off">{sizes(install.downloaded)} / {sizes(install.total)}</small>}<button type="button" onClick={() => void post({ action: "cancel-runtime" }, at)}>Cancel setup</button></div></>}</div>;
   // A failed action reports beside its controls; a library that cannot be read reports at the top of both views.
@@ -301,17 +306,30 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const tabPanel = (id: View) => onView && !managedVllm ? { role: "tabpanel", id: `sp-lm-panel-${id}`, "aria-labelledby": `sp-lm-tab-${id}`, tabIndex: -1 } : {};
   const historyRows = allHistory ? history : history.slice(0, 6);
 
-  const strip = (installing || install?.phase === "failed" || active || outcomes.length > 0) && <div className="sp-lm-strip">
+  const strip = (installing || install?.phase === "failed" || active || kept.length > 0 || outcomes.length > 0) && <div className="sp-lm-strip">
     {(installing || install?.phase === "failed") && installStatus("get")}
     {active && <section className="sp-downloads" aria-label="Active transfers">{activeJobs.map(job => {
       const share = job.total ? Math.round(100 * job.downloaded / job.total) : 0;
       return <div className="sp-download" key={job.id}>
-        <div><strong>{job.kind === "image-support" ? `Image support · ${job.repo}` : `Downloading ${job.file ? fileName(job.file) : job.repo}`}</strong><small>{job.repo} · appears under Installed when finished</small></div>
+        <div><strong>{job.kind === "image-support" ? `Image support · ${job.repo}` : `Downloading ${job.file ? fileName(job.file) : job.repo}`}</strong><small role="status">{job.phase === "waiting" ? "The connection was lost. Trying again…"
+          : job.phase === "checking" ? "Checking the part that is already here…" : `${job.repo} · appears under Installed when finished`}</small></div>
         {job.phase === "runtime" ? <small>Setting up native runtime before downloading model files…</small>
           : <div className="sp-lm-progress"><span>{sizes(job.downloaded)} of {sizes(job.total)}</span><span>{share}%</span><progress max={Math.max(job.total, 1)} value={job.downloaded} /></div>}
-        <button type="button" onClick={() => void post({ action: "cancel", id: job.id }, "get")}>Cancel download</button>
+        <div className="sp-download-actions">
+          {job.request && job.phase !== "runtime" && job.downloaded > 0
+            && <button type="button" onClick={() => void transfer("pause", job.id)}>Pause</button>}
+          <button type="button" onClick={() => void transfer("cancel", job.id)}>Cancel download</button>
+        </div>
       </div>;
     })}</section>}
+    {kept.map(job => {
+      const name = job.file ? fileName(job.file) : job.repo;
+      return <div className="sp-lm-outcome" key={job.id} role="group" aria-label={`Unfinished download: ${name}`}>
+        <div><strong>{name} is not finished</strong><small>{sizes(job.downloaded)} of {sizes(job.total)} is kept. {job.error}</small></div>
+        <button type="button" className="sp-lm-primary" disabled={mutating || active || installing} onClick={() => void transfer("resume", job.id)}>Continue</button>
+        <button type="button" disabled={mutating} onClick={() => void transfer("discard", job.id)}>Remove</button>
+      </div>;
+    })}
     {outcomes.map(outcome => {
       const model = outcome.status === "completed" ? readyModel(outcome) : undefined, name = model?.name || fileName(outcome.file || outcome.repo);
       const headline = outcome.status === "completed" ? `${name} is ready` : `${outcome.repo} did not finish`;
@@ -434,7 +452,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         <div className="sp-lm-card"><table className="sp-lm-history"><thead><tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Size</th><th scope="col">Date</th></tr></thead>
           <tbody>{historyRows.map(job => <tr key={job.id}>
             <td><span className="sp-transfer-name">{job.kind === "image-support" ? `Image support · ${job.repo}` : job.repo}</span><code>{job.status === "completed" ? job.destination : job.error}</code>
-              {job.kind !== "image-support" && fromHub(job.repo) && (job.status === "failed" || job.status === "interrupted") && <button type="button" className="sp-lm-link" disabled={mutating} onClick={() => retry(job)}>Download again</button>}</td>
+              {job.kind !== "image-support" && fromHub(job.repo) && !job.resumable && (job.status === "failed" || job.status === "interrupted") && <button type="button" className="sp-lm-link" disabled={mutating} onClick={() => retry(job)}>Download again</button>}</td>
             <td><span className="sp-transfer-status" data-status={job.status}>{statusLabel(job.status)}</span></td>
             <td>{sizes(job.status === "completed" ? job.total : job.downloaded)}</td>
             <td>{new Date(job.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</td></tr>)}</tbody></table>
