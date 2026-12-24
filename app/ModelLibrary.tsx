@@ -99,13 +99,15 @@ function EngineBuild({ busy, phase, shown, onUpdate }: { busy: boolean; phase?: 
           {checking ? "Checking…" : "Check again"}</button></>}</p>;
 }
 
-export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary,
-  windowTokens = null, managedVllm = false, shown = true }: {
+export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", getPressed = 0, onView, installed = [], onLoad,
+  loadBlocked = "", onSummary, windowTokens = null, managedVllm = false, shown = true }: {
   onDownloaded: () => void; disabled?: boolean;
   /** Whether Local models is the section shown: Settings keeps it mounted behind the others, and the engine line reads again each time it is shown. */
   shown?: boolean;
   /** The Local models view shown; standalone the library shows Get models. "panel" moves focus into a view the clicked control leaves. */
   view?: View; onView?: (view: View, focus?: "panel") => void;
+  /** Counts presses of the Get models tab while that view is shown: each closes an open review. */
+  getPressed?: number;
   installed?: OfflineModel[]; onLoad?: (model: OfflineModel) => void;
   /** Why a finished download cannot be loaded now, or "". */
   loadBlocked?: string; onSummary?: (summary: LibrarySummary) => void;
@@ -159,6 +161,14 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       else { panel.current?.scrollIntoView({ block: "start" }); panel.current?.focus({ preventScroll: true }); }
     });
   };
+  // The Get models tab pressed while its review is open goes back to the list, like the button above the review.
+  const pressed = useRef(getPressed), leaveReview = useRef(closeReview); leaveReview.current = closeReview;
+  const reviewing = review !== null;
+  useEffect(() => {
+    if (pressed.current === getPressed) return;
+    pressed.current = getPressed;
+    if (reviewing) leaveReview.current();
+  }, [getPressed, reviewing]);
   const chooseRecommendation = (model: ModelRecommendation) => {
     if (!model.manifest || mutating) return;
     if (selected.format !== "gguf") resetSearch();
@@ -357,7 +367,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
         </section>}
       </div>
       {review && <div className="sp-lm-review">
-        <nav className="sp-lm-crumbs" aria-label="Get models steps"><button type="button" className="sp-lm-quiet" onClick={() => closeReview()}><span aria-hidden="true">← </span>Get models</button><span aria-hidden="true">/</span><span aria-current="step">Review download</span></nav>
+        <nav className="sp-lm-crumbs" aria-label="Get models steps"><button type="button" className="sp-lm-back" onClick={() => closeReview()}><span aria-hidden="true">← </span>Get models</button><span aria-hidden="true">/</span><span aria-current="step">Review download</span></nav>
         <div className="sp-lm-review-grid">
           <div className="sp-lm-review-main">
             <header className="sp-lm-review-head"><h3 ref={reviewHeading} tabIndex={-1}>{review.name}</h3>

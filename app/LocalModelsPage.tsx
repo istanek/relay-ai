@@ -85,6 +85,8 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     } catch (error) { if (!controller.signal.aborted) setStartupError((error as Error).message); }
     finally { if (startupRequest.current === controller) startupRequest.current = null; if (!controller.signal.aborted) setStartupSaving(false); }
   };
+  /** Presses of the Get models tab while that view is shown (app/ModelLibrary.tsx). */
+  const [getPressed, setGetPressed] = useState(0);
   const tabs = useRef<Partial<Record<LocalView, HTMLButtonElement | null>>>({});
   const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
   const changing = Boolean(busy || server?.loading);
@@ -138,6 +140,10 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     // The control that opened another view is hidden with its own: focus moves into the view it opened, not to the page.
     else if (focus === "panel") requestAnimationFrame(() => document.getElementById(`sp-lm-panel-${next}`)?.focus({ preventScroll: true }));
   };
+  const press = (id: LocalView) => {
+    if (id === "get" && current === id) setGetPressed(count => count + 1);
+    show(id);
+  };
   const onKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : null;
     if (next === null) return;
@@ -148,7 +154,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     <div className="sp-lm-nav">
       <div className="sp-lm-tabs" role="tablist" aria-label="Local models views">{VIEWS.map(([id, label], index) =>
         <button type="button" role="tab" key={id} id={`sp-lm-tab-${id}`} ref={node => { tabs.current[id] = node; }} aria-selected={current === id} aria-controls={`sp-lm-panel-${id}`}
-          tabIndex={current === id ? 0 : -1} onClick={() => show(id)} onKeyDown={event => onKey(event, index)}>
+          tabIndex={current === id ? 0 : -1} onClick={() => press(id)} onKeyDown={event => onKey(event, index)}>
           {label}{id === "installed" && scanned && <> <span className="sp-lm-count">{models.length}</span></>}
           {id === "get" && summary.active && <> <span className="sp-lm-tab-progress"><i aria-hidden="true" />{summary.progress === null ? "…" : `${Math.round(summary.progress * 100)}%`}</span></>}
         </button>)}</div>
@@ -193,7 +199,8 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     {current === "get" && <p className="sp-modal-note">
       Download saves the files. Load starts the model and selects it for {botName} and as the shared default.
     </p>}
-    <ModelLibrary view={current} shown={active} onView={show} disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
+    <ModelLibrary view={current} shown={active} getPressed={getPressed} onView={show}
+      disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
       loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
   </div>;
 }

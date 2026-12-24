@@ -340,6 +340,9 @@ try {
   assert.equal(await recommendations.isVisible(), false);
   await settings.getByRole("button", { name: "Get models", exact: true }).click();
   await recommendations.waitFor(); assert.equal(await search.inputValue(), "qwen3 coder"); assert.equal(await found.getByRole("listitem").count(), 5);
+  // The Get models tab, pressed while its review is open, leads back as well.
+  await recommendations.getByRole("article", { name: "Qwen3.6 35B-A3B" }).getByRole("button", { name: /Review download/ }).click();
+  await report.waitFor(); await tab(/^Get models/).click(); await recommendations.waitFor(); assert.equal(await report.count(), 0);
   console.log("Review: in-place step, fit tiles, what happens next, gating and back with kept search passed.");
 
   // Keyboard: no focus ring is cut by a scrolling box in any view (the view tabs, the review flush with the scroller's edge).
