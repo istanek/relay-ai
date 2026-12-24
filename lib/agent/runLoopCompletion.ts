@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
-import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { artifactPaths, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
@@ -203,6 +203,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
     pendingReviews: reviews.map(review => ({ reviewer: name(review.reviewer), reason: review.reason,
       ...(review.status === "stale" && review.runId ? { after: review.runId } : {}) })),
     missingOutputs: missingSpecialistOutputs(ctx.runId),
+    outputs: artifactPaths(ctx.conversationId, ctx.runId),
     unresolvedOperation: unresolvedOperation(ctx.runId),
     cleanupSettled: cleanup.settled,
     recordedOnly: Boolean(round.recordedOnly),
@@ -321,7 +322,11 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason);
   if (decision.outcome === "blocked") return handleBlocked(deps, round, decision);
   if (decision.notes.length) {
-    ctx.emit({ type: "stage", id: `completion_notes_${round.storedId}`, label: "Checks were revised", icon: "chart", state: "warning", detail: decision.notes.join(" ") });
+    ctx.emit({ type: "stage", id: `completion_notes_${round.storedId}`, label: "About the checks", icon: "chart", state: "warning", detail: decision.notes.join(" ") });
+  }
+  if (decision.unverified) {
+    ctx.emit({ type: "stage", id: `completion_unverified_${round.storedId}`, label: "Result not verified", icon: "chart", state: "unverified",
+      detail: decision.unverified });
   }
   const reviewed = await reviewAnswerWithJev(deps, round);
   if (reviewed) return reviewed;

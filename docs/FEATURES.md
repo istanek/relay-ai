@@ -1178,7 +1178,9 @@ as "Thinking limit reached". Auto, High and Max think as long as the model wants
 saves time on a model that deliberates at length over a simple decision; on a problem that
 needs the long thought, the shorter answer can be wrong, and a model may give none at all
 when asked again: the run then ends as "Needs attention" with its closing summary and says
-that the thinking was ended at its limit.
+that the thinking was ended at its limit. Some servers go on thinking although thinking was
+switched off. There the app ends the request at 2,048 tokens too, and asks for one small step
+instead, as long as the run has another step to take.
 
 The app tells you the smallest context window a local model needs to work as an agent, because
 the tool definitions travel in every request.

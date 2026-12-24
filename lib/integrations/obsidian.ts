@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { correctedKinds, readContract, readContractStatus } from "../harness/contract";
+import { correctedKinds, lateContractNote, readContract, readContractStatus } from "../harness/contract";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, basename, extname, dirname, relative } from "node:path";
 import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "../storage/db";
@@ -133,6 +133,7 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
     if (coverage) parts.push("## Requirement checks\n\n"
       + `${coverage.requirements.filter(requirement => requirement.state === "covered").length}/${coverage.requirements.length} requirements have passing checks. ${coverage.complete ? "" : "Requirement coverage is incomplete."}\n\n`
       + coverage.requirements.map(requirement => `- ${requirement.state === "covered" ? "Passed" : requirement.state === "failed" ? "Failed" : "Unverified"}: ${safeText(requirement.text)} — ${safeText(requirement.detail)}`).join("\n")
+      + (lateContractNote(coverage.afterActions) ? `\n\n${lateContractNote(coverage.afterActions)}` : "")
       + (coverage.revisions.length ? "\n\nChecks replaced during the task:\n" + coverage.revisions.map(item => `- ${item.check} replaced ${item.replaces}: ${safeText(item.reason)}`).join("\n") : "")
       + (correctedKinds(coverage.requirements).length ? "\n\nRequirement kinds corrected during the task:\n"
         + correctedKinds(coverage.requirements).map(item => `- ${item.requirement} from ${item.from} to ${item.to}: ${safeText(item.reason)}`)

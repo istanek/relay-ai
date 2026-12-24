@@ -162,7 +162,8 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   `write_file` carries a hint (`lib/tools/repeatedWrites.ts`, counted from the run's rows in
   `lib/tools/fileChanges.ts`); the write is never refused. A `run_command` whose shell could not find Node.js or
   Python carries what to do about it (`lib/tools/missingRuntime.ts`): `ensure_runtime` for a run that has it, a
-  sentence for its answer for one that has not. Nothing is installed by it, and the run counts it as a guard.
+  sentence for its answer for one that has not, and the name `python3` where only `python` or `pip` is missing.
+  Nothing is installed by it, and the run counts it as a guard.
 - **Registry.** `lib/tools/toolRegistry.ts` has one entry per tool with its answer to every question a rule asks:
   its group, stage label and icon (presented by `lib/tools/toolMetadata.ts`), its execution policy (an effect, `read`,
   `write`, `mixed`, `control` or `unknown`, and whether it tracks workspace operations or invalidates verification;

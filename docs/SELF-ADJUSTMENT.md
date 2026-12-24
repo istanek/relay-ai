@@ -469,7 +469,7 @@ keeping a moment sends no request.
 
 | | |
 |---|---|
-| Which responses | Those the output recovery acted on: the limit spent on thinking (`reasoning`), an answer cut off (`prose`), a tool call cut off (`tool`), a thought ended at the app's thinking limit (`thinking-limit`). And an answer the app held back because the task was not finished (`completion-blocked`). Only on connections of the OpenAI-compatible kind, which is what the replay sends to. |
+| Which responses | Those the output recovery acted on: the limit spent on thinking (`reasoning`), an answer cut off (`prose`), a tool call cut off (`tool`), a thought ended at the app's thinking limit (`thinking-limit`) or ended although thinking was switched off (`thinking-off`). And an answer the app held back because the task was not finished (`completion-blocked`). Only on connections of the OpenAI-compatible kind, which is what the replay sends to. |
 | What is kept | The request as it went over the wire (messages, persona, tools, model, limits), with the keys Relay knows masked, and which run, chat, bot, connection, model and guard it is of. Never a header, so never a key, and never the response. |
 | Where | One file a moment in the folder `moments` of the agent's home, in the format of `scripts/request-recorder.mjs`. Not in the database. |
 | How many | The newest 40, none older than 30 days, and none of a request over 1.5 million characters. |

@@ -175,6 +175,7 @@ class RelayAgent(BaseInstalledAgent):
         context.metadata = {
             "relay_status": result.get("status"),
             "relay_error": (result.get("error") or "")[:2000],
+            "relay_checks_run": (result.get("checks") or {}).get("ran"),
             "relay_wall_ms": result.get("wallMs"),
             "relay_requests": usage.get("requests"),
             "relay_tools": result.get("tools"),

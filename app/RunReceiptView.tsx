@@ -1,6 +1,6 @@
 "use client";
 import WorkerResults from "./WorkerResults";
-import { correctedKinds, readContract, readContractStatus } from "@/lib/harness/contract";
+import { correctedKinds, lateContractNote, readContract, readContractStatus } from "@/lib/harness/contract";
 import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
 import ReleaseWorkspace from "./ReleaseWorkspace";
@@ -198,6 +198,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       <strong>{contract.objective}</strong>
       <p>Requirements, as the agent recorded them:</p>
       <ul>{contract.requirements.map(requirement => <li key={requirement.id}>{requirement.text}</li>)}</ul>
+      {lateContractNote(contract.afterActions) && <p>{lateContractNote(contract.afterActions)}</p>}
       {contract.checks.some(check => check.state === "superseded") && <p>Replaced checks: {contract.checks.filter(check => check.replaces)
         .map(check => `${check.id} replaced ${check.replaces}: ${check.reason ?? ""}`).join("; ")}</p>}
       {/* The kind says how a requirement is proven. A corrected one is shown with the kind it had and the agent's reason. */}

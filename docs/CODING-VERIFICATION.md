@@ -227,7 +227,8 @@ is the owner's to decide.
 
 **A check that is wrong.** The requirements are fixed once work has started; the checks are not. The task owner
 replaces a wrong check with `revise_checks` and a reason. The old check stays in the contract, marked superseded,
-and a replacement made after work started is listed with the result (`Checks replaced during the task: ...`). The
+and a replacement made after work started is listed with the result (`Checks replaced during the task: ...`), as is a
+contract that was first set only after the work ([HARNESS.md](HARNESS.md), section 3). The
 tool's own description tells the model never to replace a correct check to hide a defect. A coding worker has no
 contract tool and reports a wrong check in its handback.
 

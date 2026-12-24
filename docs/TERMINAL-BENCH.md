@@ -80,13 +80,14 @@ start with `-n 1`.
 
 ## What a trial leaves
 
-In the trial's `agent/` folder: `relay-result.json` (Relay's status, error, answer, run stats and the ledger's
-token counts), `relay-transcript.json` (the conversation's message rows, long texts cut at 20,000 characters),
+In the trial's `agent/` folder: `relay-result.json` (Relay's status, error, answer, run stats, the ledger's token
+counts, and `checks`: how many checks ran and passed, 0 where the run verified nothing, with `contractAfterActions` for
+a contract that was first set after that many actions), `relay-transcript.json` (the conversation's message rows, long texts cut at 20,000 characters),
 `relay-events.jsonl` (the activity steps, each with its time in milliseconds from the start),
 `spark-chat.log` (the app's log) and `relay-console.txt`.
 The steps and the transcript are written while the run goes on (the transcript every 30 seconds), so a run
 that Harbor ends at the task's timeout still leaves them; `relay-result.json` is written only by a run that ends
-itself. Harbor's result records the tokens and Relay's status in the agent's metadata.
+itself. Harbor's result records the tokens, Relay's status and the number of checks in the agent's metadata.
 
 ## Limits
 
