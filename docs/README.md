@@ -73,6 +73,9 @@ section gives their dates.
 
 **The harness**, newest first:
 
+- [TERMINAL-BENCH-2026-12-23.md](reports/TERMINAL-BENCH-2026-12-23.md): 3.4.0 beside 3.3.0 on nine tasks of
+  Terminal-Bench 2.0 with a real model, 20 and 15 of 27 runs passed (not a significant difference); the five findings
+  about Relay with a proposed change for each, and which of them is already changed.
 - [LIVE-RUNS-2026-11-25.md](reports/LIVE-RUNS-2026-11-25.md): twelve coding tasks on the four builds between 2.7.0
   and 2.8.0 with real local models; what each run showed and the change it led to, what writing a page's checks
   after the page measured, what was proposed and dropped, and what is left.
