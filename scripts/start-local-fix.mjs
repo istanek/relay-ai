@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// How long a preview that reported ready must stay open. Its exit reaches this process only after its report, so one
+// that closes right behind the report would otherwise be announced as running.
+const SETTLE_MS = 500;
+
 /** A zero exit can mean Electron focused an older instance. Only the requested
  * child confirming its loaded build and visible main window is startup success. */
 export async function waitForPreviewStartup(child, statusFile, buildId, timeoutMs = 95000) {
@@ -19,6 +23,7 @@ export async function waitForPreviewStartup(child, statusFile, buildId, timeoutM
         if (status.pid !== child.pid) throw new Error('Preview startup confirmation came from a different process. Startup was not confirmed.');
         if (status.state !== 'ready') throw new Error(status.message || `Preview startup failed: ${status.state}.`);
         if (status.buildId !== buildId || status.visible !== true) throw new Error('The preview did not confirm the requested build and visible window. Startup was not confirmed.');
+        if (!failure) await new Promise(resolve => setTimeout(resolve, SETTLE_MS));
         if (failure || child.exitCode !== null || child.signalCode !== null) throw failure || new Error('The preview closed during startup.');
         return status;
       }
