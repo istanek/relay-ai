@@ -28,9 +28,11 @@ export function turnThinking(stats, rows) {
 export function benchmarkEnvironment(source, profile, config) {
   const reasoning = config.reasoning ?? "off", maxTokens = config.maxTokens ?? BENCHMARK_MAX_TOKENS.quiet;
   const env = {};
-  for (const [key, value] of Object.entries(source)) if (/^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|SYSTEMDRIVE|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|LANG|LC_ALL)$/i.test(key)) env[key] = value;
+  for (const [key, value] of Object.entries(source)) if (/^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|SYSTEMDRIVE|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|LANG|LC_ALL|PSModuleAnalysisCachePath)$/i.test(key)) env[key] = value;
   // A disposable Windows profile must not discover every machine-installed PowerShell module.
   // Built-in modules suffice for the fixtures and avoid cold module scans consuming the run budget.
+  // PowerShell adds the Program Files modules to this path by itself, so a machine that names a module
+  // analysis cache (GitHub's Windows runner does) keeps it: a new profile has none of its own.
   const systemRoot = Object.entries(env).find(([key]) => key.toUpperCase() === "SYSTEMROOT")?.[1];
   if (process.platform === "win32" && systemRoot) env.PSModulePath = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules");
   return { ...env, ELECTRON_RUN_AS_NODE: "1", HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile, TMP: profile, TEMP: profile,

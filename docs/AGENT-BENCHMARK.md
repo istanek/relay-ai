@@ -425,8 +425,11 @@ whether a model takes it.
 Reports are exported before the full test suite, so a slow native test cannot
 hide the benchmark's results. Windows runs two test files concurrently to reduce
 contention during cold PowerShell/.NET startup. Its command host and portable
-launcher explicitly load the required built-in PowerShell modules; test fixtures
-do not inherit unrelated module installations.
+launcher explicitly load the required built-in PowerShell modules, and what Relay
+puts before a command needs none; test fixtures do not inherit unrelated module
+installations. PowerShell still adds the Program Files modules by itself, so a
+worker keeps `PSModuleAnalysisCachePath`, the prepared module cache of GitHub's
+Windows runner: its own new profile has no such cache.
 
 `.github/workflows/verify.yml` runs type checking, lint, the full Node test suite
 and the task and reliability benchmark suites on macOS 15 and Windows Server 2025;

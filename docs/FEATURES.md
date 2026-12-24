@@ -446,7 +446,9 @@ resulting files and run fresh checks itself before completion, even when the wor
   characters of its text, enough to judge whether to open it; the page itself is read with
   **Fetch a page**. When the provider refuses its saved key, that search and the
   following ones come from DuckDuckGo and say so, and Settings → Search shows the refusal
-  until the key is replaced or the settings are saved again.
+  until the key is replaced or the settings are saved again. DuckDuckGo needs no key, but it
+  often refuses searches made by a program. The bot is then told that the search was refused,
+  not that nothing was found; another provider can be chosen in Settings → Search.
 - **X.com search**, with a per-run cap on passes.
 - **Fetch a page** as text. Public web addresses only: a page on this computer or your local
   network is read only when your own message names its address, and every redirect is checked

@@ -86,7 +86,14 @@ async function searchDuckDuckGo(query: string, count: number, signal?: AbortSign
   });
 
   if (!response.ok) throw new Error(`DuckDuckGo returned ${response.status}.`);
-  return parseDuckDuckGo(await response.text(), count);
+  const html = await response.text(), results = parseDuckDuckGo(html, count);
+  // An empty list is an answer only from a result page, which carries the search box again. DuckDuckGo refuses an automatic
+  // search with 202, which is "ok", and a puzzle for people without that box: until 2026-12-23 it read as "0 results", in
+  // all 17 searches of the Terminal-Bench runs. Said as it is, never worked around (classified in lib/tools/failures.ts).
+  const refused = response.status === 202 || /<form\b[^>]*\bid=["']challenge-form["']/i.test(html);
+  if (results.length || (!refused && /<input\b[^>]*\bname=["']q["']/i.test(html))) return results;
+  throw new Error(`${refused ? "DuckDuckGo refused this search: it sent a check for people instead of results" : "DuckDuckGo sent a page without a result list"}`
+    + ` (HTTP ${response.status}). This does not mean that nothing was found. Another search provider can be chosen in Settings > Search.`);
 }
 
 async function searchBrave(query: string, count: number, key: string, signal?: AbortSignal): Promise<SearchResult[]> {

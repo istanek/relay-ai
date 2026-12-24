@@ -26,6 +26,14 @@ test("benchmark defaults to mocks and explicitly configured real providers canno
   assert.throws(() => benchmarkConfig(["--reall"], {}), /Unknown benchmark option/);
 });
 
+// A benchmark's new profile has no PowerShell module analysis cache, and without one the first cmdlet of every command
+// reads all installed modules. GitHub's Windows runner names a prepared cache in this variable.
+test("a benchmark worker keeps the machine's PowerShell module analysis cache", () => {
+  const env = source => benchmarkEnvironment({ PATH: "safe-path", ...source }, "C:/isolated", benchmarkConfig([], {}));
+  assert.equal(env({ PSModuleAnalysisCachePath: "C:/cache/ModuleAnalysisCache" }).PSModuleAnalysisCachePath, "C:/cache/ModuleAnalysisCache");
+  assert.equal("PSModuleAnalysisCachePath" in env({}), false);
+});
+
 // The reliability suite's cases are the cards: its worker answers them through the app's own endpoint
 // (scripts/harness-regression-worker.mjs). Told that nobody answers, it would be refused what it is there to approve.
 test("the worker of the reliability suite, whose script answers approval cards, is not told that nobody answers", () => {

@@ -144,8 +144,10 @@ const encoded = (script: string) => ["-NoProfile", "-NonInteractive", "-EncodedC
 // page for captured output and UTF-16 for > / Out-File, so a model's saved test
 // diagnostics become unreadable to read_file. Explicit -Encoding still wins.
 // Apply only to shell commands, not directly launched programs or the job host.
+// No cmdlet here: to find one, PowerShell without a module analysis cache reads the
+// installed modules, and it would do so before every command, even one that needs none.
 const shellTextPrelude = String.raw`
-[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $OutputEncoding=[Console]::OutputEncoding
 $PSDefaultParameterValues['Out-File:Encoding']='utf8'
 `;

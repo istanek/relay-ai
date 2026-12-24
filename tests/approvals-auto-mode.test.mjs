@@ -314,15 +314,19 @@ test("Auto mode follows the steps up in a relative link's text on disk", { skip:
   relative(Buffer.concat([Buffer.from(`${root}/sub/`), Buffer.from([0xff, 0xfe])]), join(root, "bytes"));
   // A workspace named through a link whose real path holds such a name: Node would find no name below it, and a
   // name the command wrote that is not found counts as nothing to delete. No place of such a workspace is read.
-  const unspelled = Buffer.concat([Buffer.from(`${elsewhere.path}/d`), Buffer.from([0xff])]), named = join(elsewhere.path, "named");
-  mkdirSync(Buffer.concat([unspelled, Buffer.from("/ws/build")]), { recursive: true });
-  symlinkSync(join(elsewhere.path, "dir"), Buffer.concat([unspelled, Buffer.from("/ws/out")]));
-  relative(Buffer.concat([unspelled, Buffer.from("/ws")]), named);
-  assert.equal((await asked("run_command", { command: `rm -rf "${named}/out/kept"` }, runIn(root), named))?.risk.kind, "deletion-outside-workspace");
-  // Only where the file system keeps such a name as it was given: a Windows disk seen from Linux stores another.
-  const real = realpathSync.native(named, { encoding: "buffer" });
-  if (Buffer.from(real.toString("utf8"), "utf8").equals(real)) t.diagnostic("this file system does not keep a name that is not valid UTF-8");
-  else assert.equal((await asked("run_command", { command: `rm -rf "${named}/build"` }, runIn(root), named))?.risk.kind, "deletion-outside-workspace");
+  // Not on macOS: its file system refuses to create such a name, so no workspace there can hold one.
+  if (process.platform === "darwin") t.diagnostic("macOS creates no name that is not valid UTF-8");
+  else {
+    const unspelled = Buffer.concat([Buffer.from(`${elsewhere.path}/d`), Buffer.from([0xff])]), named = join(elsewhere.path, "named");
+    mkdirSync(Buffer.concat([unspelled, Buffer.from("/ws/build")]), { recursive: true });
+    symlinkSync(join(elsewhere.path, "dir"), Buffer.concat([unspelled, Buffer.from("/ws/out")]));
+    relative(Buffer.concat([unspelled, Buffer.from("/ws")]), named);
+    assert.equal((await asked("run_command", { command: `rm -rf "${named}/out/kept"` }, runIn(root), named))?.risk.kind, "deletion-outside-workspace");
+    // Only where the file system keeps such a name as it was given: a Windows disk seen from Linux stores another.
+    const real = realpathSync.native(named, { encoding: "buffer" });
+    if (Buffer.from(real.toString("utf8"), "utf8").equals(real)) t.diagnostic("this file system does not keep a name that is not valid UTF-8");
+    else assert.equal((await asked("run_command", { command: `rm -rf "${named}/build"` }, runIn(root), named))?.risk.kind, "deletion-outside-workspace");
+  }
   for (const command of [`rm -rf "${root}/a/side/kept"`, `rm -rf "${root}/a/up/sub/kept"`]) {
     assert.equal(await asked("run_command", { command }, runIn(root), root), null, command);
   }
