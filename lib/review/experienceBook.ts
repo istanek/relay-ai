@@ -20,6 +20,7 @@ const GUARD_WORDS: Record<string, string> = {
   "output-recovery:prose": "an answer was cut off at the response limit",
   "output-recovery:tool": "a tool call was cut off at the response limit",
   "output-recovery:thinking-limit": "thinking was ended at the app's thinking limit",
+  "output-recovery:thinking-off": "the model went on thinking with thinking switched off",
   "stream-recovery:dropped": "a response broke off before it was complete",
   "stream-recovery:idle": "a response stopped arriving",
   "stream-recovery:empty": "a response came back with no answer and no call",

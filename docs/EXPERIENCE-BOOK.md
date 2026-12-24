@@ -39,7 +39,7 @@ kind and how it ended) and adds to each what its run met:
 
 - **Guards.** Each time a guard of the run loop acts, `guardFired` writes the log line it always wrote and adds one
   to the run's count in the table `run_guards` (run, guard, case, hits). A case is the kind of a cut-off response
-  (`reasoning`, `prose`, `tool`, `thinking-limit`) or the cause of a recovered or unusable one (`empty`, `dropped`,
+  (`reasoning`, `prose`, `tool`, `thinking-limit`, `thinking-off`) or the cause of a recovered or unusable one (`empty`, `dropped`,
   `discarded`, `text_call` and so on). The rows go with the run. One guard acts from outside a run:
   `stalled-teammate`, when the app stops a delegated teammate that gave no sign of life
   (`lib/team/stalledTeammate.ts`). It is counted with the teammate's run, not its owner's, with the case `request`

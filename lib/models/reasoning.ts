@@ -251,7 +251,8 @@ export const THINKING_CHARS_PER_TOKEN = 4;
  * lib/agent/runLoopTurn.ts). The cut thought is not sent back: THINKING_LIMIT_HINT in lib/agent/outputBudget.ts says
  * why. The limit bounds time, not difficulty: on a puzzle that model could not finish thinking about in 240 s, Low
  * answered in about a minute, and wrongly.
- * None under a floor, where thinking is off already, and none for Auto, On, High or Max: those think as before.
+ * None under a floor, where thinking is switched off (OFF_THINKING_LIMIT is for a server that thinks all the same), and
+ * none for Auto, On, High or Max: those think as before.
  */
 export function enforcedThinkingLimit(request: ReasoningRequest): number | undefined {
   if (request.family !== "llama" || request.floor || budgetLevels(request) || request.template?.thinks === false) return undefined;
@@ -259,6 +260,22 @@ export function enforcedThinkingLimit(request: ReasoningRequest): number | undef
   return choice === "low" || choice === "medium" ? THINKING_BUDGET[choice] : undefined;
 }
 export const thinkingLimitFor = (cfg: TurnConfig): number | undefined => enforcedThinkingLimit(reasoningRequest(cfg));
+
+/**
+ * The limit, in tokens, on a thought that goes on although the request switched thinking off. A server that honours the
+ * switch never gets here: thinking past it is the proof that this one does not, so nothing has to be known of the server
+ * before. GLM-5.3-Flash behind vLLM ignored the switch, and the lowest effort beside it shortened its thinking without
+ * bounding it: two recovered requests thought 16,379 and 16,381 tokens, to the response limit, and ended their runs
+ * (Terminal-Bench, 2026-12-23, docs/reports). Medium's limit: a model that was asked for no thought gets no more than one
+ * that was asked for a moderate one. The caller says whether it has another step to take (StreamCallbacks.mayEndThought).
+ */
+export const OFF_THINKING_LIMIT = THINKING_BUDGET.medium;
+/** Whether a request goes out with thinking switched off on a connection that has a switch. Not for a template without one
+ * that reads an effort (gpt-oss): Off is its lowest effort, and its thinking is what was asked for. */
+export function thinkingSwitchedOff(cfg: TurnConfig): boolean {
+  const { wire } = reasoningFor(cfg);
+  return wire.kind === "template" && !wire.enable && !wire.effort;
+}
 
 /**
  * The level a run is recorded at (RunSpeed.reasoningLevel), which Diagnostics > Speed and the Local models card group its

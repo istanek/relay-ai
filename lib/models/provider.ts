@@ -23,7 +23,7 @@ import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError, modelNotOffered, rejectionWords, requestNotReceived } from "./modelEndpointError";
 import { listedAsleep, markModelAwake, notOfferedFrom, routedEndpoint } from "./modelAvailability";
-import { THINKING_CHARS_PER_TOKEN, thinkingLimitFor } from "./reasoning";
+import { OFF_THINKING_LIMIT, THINKING_CHARS_PER_TOKEN, thinkingLimitFor, thinkingSwitchedOff } from "./reasoning";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
@@ -162,10 +162,8 @@ const modelKey = (url: string, model: string) => `${url}|${model}`;
 const effortKey = (cfg: TurnConfig) => modelKey(cfg.endpoint.baseUrl, cfg.model);
 /** Whether this model's requests go out with thinking switched off and nothing beside the switch: the shape whose
  * answer shows whether the server honours the switch. Not once the model is known to need an effort or to reject one. */
-function offAlone(cfg: TurnConfig): boolean {
-  const wire = reasoningFor(cfg).wire;
-  return wire.kind === "template" && !wire.enable && !wire.effort && !offNeedsEffort.has(effortKey(cfg)) && !effortRejected.has(effortKey(cfg));
-}
+const offAlone = (cfg: TurnConfig): boolean =>
+  thinkingSwitchedOff(cfg) && !offNeedsEffort.has(effortKey(cfg)) && !effortRejected.has(effortKey(cfg));
 // Newer Anthropic models behind the NVIDIA litellm gateway answer 400 "`temperature` is deprecated for this model"
 // (2026-10-07 and 10-08: both Claude Opus 5.5 runs failed before their first token). Per model, like the effort
 // level: the other models on that gateway still get the run's temperature.
@@ -306,6 +304,8 @@ export type TurnResult = {
   /** The app ended the request here: the thinking passed this many tokens before anything was said or called
    * (enforcedThinkingLimit in ./reasoning). finishReason is then "length", as for a response cut off at its limit. */
   thinkingLimit?: number;
+  /** That request had thinking switched off and the server thought all the same (OFF_THINKING_LIMIT in ./reasoning). */
+  thinkingOff?: boolean;
 };
 
 /** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries).
@@ -322,6 +322,9 @@ export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (te
   /** The server took the request and has been silent past the usual limit: the model is still reading a long prompt, and
    * is waited for as long as a prompt of that size may take (lib/models/modelStreamWatchdog.ts promptReadingMs). */
   onPromptReading?: (reading: boolean) => void;
+  /** Asked once, when a request with thinking switched off has thought past OFF_THINKING_LIMIT with nothing said or
+   * called: whether the caller takes another step if the request is ended there. Left out, it is read to its end. */
+  mayEndThought?: () => boolean;
   /** Internal transport policy override for controlled runtime probes. Not a task budget. */
   semanticIdleMs?: number };
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
@@ -372,6 +375,11 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
  * was ended, which has seen output: it gets the usual limit of silence, not the longer one a request's first byte or
  * a long prompt gets (lib/models/modelStreamWatchdog.ts).
  *
+ * The effort shortens such a thought and does not bound it. A request with thinking switched off that thinks past
+ * OFF_THINKING_LIMIT with nothing said or called is therefore ended there, as one past the limit of Low or Medium is,
+ * when the caller has another step to take (mayEndThought). With no step after it, it is read to its end: it may still
+ * answer, and a recovered request of the benchmark did after 15,576 of 16,384 tokens.
+ *
  * A server that refuses the request with the effort and names the field is asked again with the switch alone by
  * request(). One that refuses it for its shape without naming the field (shapeRefused) has refused the one thing
  * added to a request it had just accepted: the model is taken as one that rejects an effort, and the request goes out
@@ -393,7 +401,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   const partials = new Map<number, ToolCall>();
   const thinkingLimit = thinkingLimitFor(cfg);
   // Read after the request went out: a rejection may have taught it the shape this model takes.
-  let watchOff = offAlone(cfg), offIgnored = false;
+  let watchOff = offAlone(cfg), offIgnored = false, boundOff = Boolean(options.mayEndThought) && thinkingSwitchedOff(cfg);
   for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal,
     error => log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) }))) {
     options.signal?.throwIfAborted();
@@ -435,6 +443,12 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
         log("info", "provider.off_ignored", { endpoint: cfg.endpoint.id, model: cfg.model, streamed: true, askedAgain: offIgnored,
           thinkingChars: result.reasoning.length });
         if (offIgnored) break;
+      }
+      if (boundOff && silent && result.reasoning.length > OFF_THINKING_LIMIT * THINKING_CHARS_PER_TOKEN) {
+        boundOff = false;
+        const ended = options.mayEndThought!();
+        log("info", "provider.off_thinking_limit", { endpoint: cfg.endpoint.id, model: cfg.model, ended, thinkingChars: result.reasoning.length });
+        if (ended) { result.finishReason = "length"; result.thinkingLimit = OFF_THINKING_LIMIT; result.thinkingOff = true; break; }
       }
     }
     for (const fragment of delta.tool_calls ?? []) {

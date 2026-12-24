@@ -65,7 +65,6 @@ export function reduceOutputReasoning(cfg: TurnConfig): string {
 
 export const OUTPUT_RECOVERY_HINT = "The previous response hit its output token limit. No incomplete tool call was executed. Take the next step allowed by your role with brief reasoning: coding coordinators delegate implementation; read-only workers return findings. If file edits are permitted, create a small working file first, then extend it through separate complete edit_file calls and test it with available tools. Make the next file piece at most 2,000 characters and issue only one complete mutation at a time; do not include the remainder yet. Inspect existing files before changing them. Keep mutations within the response-budget guidance; do not send a whole large application in one call. Preserve the requested scope; only actual tool results establish saved progress.";
 
-/** A different, last automatic strategy for a second consecutive truncated tool call. */
 /** After the app ended a request whose thinking passed its limit (enforcedThinkingLimit, lib/models/reasoning.ts). The
  * cut thought stays on the turn the limit ended and is not sent back. For a day it was, in this result (thinkingSoFar):
  * the thought ends mid-step and thinking is off, so the model called recover_output again for the rest. That is the
@@ -76,6 +75,14 @@ export const OUTPUT_RECOVERY_HINT = "The previous response hit its output token 
  * each still failed on some thoughts. */
 export const THINKING_LIMIT_HINT = "Your thinking passed its limit and the request was ended before you answered or called a tool. Nothing ran. "
   + "Take the next step now without thinking it through again: one tool call your role allows, or the answer.";
+/** A different, last automatic strategy after two responses in a row that only thought, the second with thinking switched
+ * off on a server that thinks all the same (OFF_THINKING_LIMIT, lib/models/reasoning.ts). It asks for an action whose
+ * result settles something, because the model is not going to stop deliberating by being told to once more. */
+export const THINKING_OFF_STRICT_HINT = "Two responses in a row were spent on thinking; neither answered nor called a tool, and nothing ran. "
+  + "Do not work the task out in your head. Begin your next response with one small, complete action your role allows whose result settles "
+  + "one open question: read one file, run one short command, or write a first small piece and try it. Decide the next step from its result. "
+  + "If no tool is needed, give the answer you have now and say what is uncertain about it.";
+/** A different, last automatic strategy for a second consecutive truncated tool call. */
 export const OUTPUT_RECOVERY_STRICT_HINT = "Two tool calls were cut off; neither ran. Do not repeat a large call or send multiple calls together. Your next response must contain one complete, very small action allowed by your role, with at most 500 characters of arguments. For a permitted file write, create only a short skeleton or a first small piece, then add further small pieces in later complete calls; inspect existing files first. Do not attempt the entire output now. Coordinators delegate implementation and read-only workers do not write. Preserve the task and report only actions that actually completed.";
 
 export function outputLimitReason(tokens: number, cutOffTool = false): string {

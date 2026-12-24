@@ -29,6 +29,9 @@ The source is at 3.4.0. A change made after a release is listed here until the n
 - On a Mac or Linux computer that has Python only under the name `python3`, a bot is told that name. Until now it was
   told that Python has to be installed. When an environment with pip cannot be made there, it learns that the Python it
   found still runs scripts.
+- Some model servers go on thinking although Relay has switched thinking off. A task could then spend two whole
+  responses on thinking and end without a result. Relay now ends such a thought after 2,048 tokens and asks the bot for
+  one small step instead.
 
 ## Published releases
 
