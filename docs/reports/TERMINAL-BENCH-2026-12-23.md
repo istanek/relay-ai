@@ -38,10 +38,10 @@ failing test first.
 | # | Finding | State on 2026-12-24 |
 | --- | --- | --- |
 | 1 | A blocked web search is reported as "0 results" | Changed in [GitHub PR 12](https://github.com/istanek/relay-ai/pull/12) |
-| 2 | The recovery after a thought that used the whole response has no limit of its own | Open |
-| 3 | The contract can lose a word of the request, and then the checks prove the wrong thing | Open |
-| 4 | A contract written after the work describes what was done, not what was asked | Open |
-| 5 | A usable Python is reported as missing | Open |
+| 2 | The recovery after a thought that used the whole response has no limit of its own | Changed in `2e363a59` |
+| 3 | The contract can lose a word of the request, and then the checks prove the wrong thing | Changed in `313a580a` |
+| 4 | A contract written after the work describes what was done, not what was asked | Shown with the result since `011fd4d5`; asking for the contract earlier is open |
+| 5 | A usable Python is reported as missing | Changed in `6dea4ec8` |
 
 ### 1. A blocked web search is reported as "0 results"
 
@@ -72,6 +72,10 @@ failing test first.
   limit alone would only end the run sooner.
 - **Done when:** a fake server that ignores the switch and thinks without end is cut at the limit, the run takes a
   different next step, and the number of recoveries stays bounded. Servers that honour the switch behave as before.
+- **State:** changed in `2e363a59`. The limit is 2,048 tokens, Medium's. No list of servers is needed: a request with thinking
+  switched off that thinks this long has shown that the switch is ignored. The next step asks for one small action. The
+  last request a run has is read to its end, because one such request did answer after 15,576 tokens. How much this
+  helps a real model is not measured.
 
 ### 3. The contract can lose a word of the request, and then the checks prove the wrong thing
 
@@ -85,6 +89,7 @@ failing test first.
   tool result, as a hint and not a refusal. This needs no model call.
 - **Done when:** the case above returns a hint that names the missing signature, and a contract that quotes it whole
   returns none. Keep it quiet for spans that are only examples; measure how often it fires on the recorded runs.
+- **State:** changed in `313a580a`. How often it fires is not measured: the logs of the runs are not in the repository.
 
 ### 4. A contract written after the work describes what was done, not what was asked
 
@@ -98,6 +103,9 @@ failing test first.
   That changes prompt text or tool results, so measure it.
 - **Related:** the failed `chess-best-move` run had no contract and no `verify_task` at all, misread the picture, and
   still said that its answer was the only mate. A run that ends without any verification should say so in its result.
+- **State:** both are shown with the result since `011fd4d5`: a contract that came after five actions or more, and files no
+  check ran on. The benchmark's `relay-result.json` has the number of checks. Asking for the contract before the first
+  change is open, because it changes prompt text and has to be measured with a real model.
 
 ### 5. A usable Python is reported as missing
 
@@ -107,6 +115,7 @@ failing test first.
   model worked around it each time, at the cost of extra steps.
 - **Change:** where `python` is not found but `python3` is, say "use `python3`". Keep the `ensurepip` check for
   preparing an environment, and say that the interpreter itself can run scripts.
+- **State:** changed in `6dea4ec8`.
 
 ## Not a defect of Relay
 
