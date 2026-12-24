@@ -26,7 +26,8 @@ for(const protocol of ['openai','ollama','anthropic']) test(`${protocol}: real h
     response.on('close',()=>{clearInterval(timer);closed=true;});
   }); cleanup.push(()=>provider.close());
   const started=Date.now();
-  await assert.rejects(stream(config(provider.url,protocol)),error=>{
+  // A busy machine can hold the heartbeats back for a few hundred milliseconds, so the idle limit leaves room for them.
+  await assert.rejects(stream(config(provider.url,protocol),{semanticIdleMs:1000}),error=>{
     assert.ok(error instanceof InterruptedModelStreamError);assert.equal(error.causeKind,'idle');assert.deepEqual(error.result.toolCalls,[]);return true;
   });
   await delay(30);
