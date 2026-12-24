@@ -199,7 +199,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     {current === "get" && <p className="sp-modal-note">
       Download saves the files. Load starts the model and selects it for {botName} and as the shared default.
     </p>}
-    <ModelLibrary view={current} getPressed={getPressed} shown={active} onView={show}
+    <ModelLibrary view={current} shown={active} getPressed={getPressed} onView={show}
       disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
       loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
   </div>;
