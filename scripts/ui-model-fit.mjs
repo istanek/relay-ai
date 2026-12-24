@@ -12,6 +12,10 @@ const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MO
 const hardware = { checkedAt: Date.now(), platform: "win32", arch: "arm64", cpu: "Fixture CPU", ramTotal: 32 * GiB, ramAvailable: 24 * GiB, diskFree: 200 * GiB, gpus: [{ name: "Fixture GPU", total: 8 * GiB, free: 7 * GiB, unified: false }], notes: [] };
 const small = { status: "fits", title: "Likely to fit in memory", reasons: ["Fixture: weights and context fit with headroom."], suggestions: [], hardware, downloadBytes: 3 * GiB, weightBytes: 3 * GiB, contextTokens: 32768, kvBytes: GiB, overheadBytes: GiB, estimatedBytes: 5 * GiB, memoryBudget: 7 * GiB, memoryLabel: "Fixture GPU usable VRAM estimate", diskEnough: true, alternatives: [] };
 const large = { ...small, status: "not-recommended", title: "Not recommended for this computer", reasons: ["The model needs 17.6 GiB before context cache; this GPU has 8.0 GiB VRAM."], suggestions: ["Choose a smaller model or a smaller quantized variant."], weightBytes: 16 * GiB, downloadBytes: 16 * GiB, estimatedBytes: 20 * GiB, alternatives: [{ file: "small-Q4.gguf", bytes: 3 * GiB }] };
+// A file of a type the installed llama.cpp does not know: it would fit in memory and still not load.
+const foreign = { ...small, status: "not-recommended", title: "The installed llama.cpp cannot load this model", unknownArchitecture: "mistral5",
+  reasons: ["The installed llama.cpp (b13685) does not know this file's model type, \"mistral5\", and would refuse to load it. The file may be made for another program or for a newer llama.cpp.", ...small.reasons],
+  suggestions: ["Choose a GGUF of this model from another publisher.", "If Local models offers a llama.cpp update, a newer build may know this type."] };
 const manifest = { repo: "fixture/model", revision: "a".repeat(40), files: [{ path: "large-Q8-00001-of-00002.gguf", bytes: 8 * GiB }, { path: "large-Q8-00002-of-00002.gguf", bytes: 8 * GiB }, { path: "small-Q4.gguf", bytes: 3 * GiB }] };
 const sparkHardware = { ...hardware, ramTotal: 48 * GiB, ramAvailable: 42 * GiB, gpus: [{ name: "NVIDIA RTX Spark N1X (fixture)", total: 46 * GiB, free: 40 * GiB, unified: true }], notes: ["Shared RAM and GPU memory are counted once."] };
 const catalog = [
@@ -61,7 +65,7 @@ try {
       if (candidate) { assert.equal(body.revision, candidate.manifest.revision); assert.equal(body.file, candidate.file); return route.fulfill({ json: { assessment: candidate.assessment } }); }
       if (mode === "slow") { mode = "normal"; notifySlow(); await new Promise(resolve => { releaseSlow = resolve; }); }
       if (mode === "error") return route.fulfill({ status: 400, json: { error: "Fixture temporary check failure" } });
-      const assessment = mode === "disk" ? { ...small, status: "not-recommended", title: "Not enough disk space", diskEnough: false } : mode === "unknown" ? { ...small, status: "unknown", title: "Memory fit is not fully verified", kvBytes: null, estimatedBytes: null, memoryBudget: null } : body.file.startsWith("large") ? large : small;
+      const assessment = mode === "disk" ? { ...small, status: "not-recommended", title: "Not enough disk space", diskEnough: false } : mode === "foreign" ? foreign : mode === "unknown" ? { ...small, status: "unknown", title: "Memory fit is not fully verified", kvBytes: null, estimatedBytes: null, memoryBudget: null } : body.file.startsWith("large") ? large : small;
       return route.fulfill({ json: { assessment } }).catch(() => {});
     }
     assert.equal(body.action, "download"); download = body;
@@ -140,6 +144,12 @@ try {
   const slowStarted = new Promise(resolve => { notifySlow = resolve; }); mode = "slow"; await file.selectOption(manifest.files[0].path); await slowStarted; assert.equal(await button.isDisabled(), true);
   await file.selectOption("small-Q4.gguf"); await report.getByText("Likely to fit in memory", { exact: true }).waitFor(); releaseSlow(); await page.waitForTimeout(200); assert.equal(await report.getByText("Not recommended for this computer", { exact: true }).count(), 0);
   mode = "disk"; await report.getByRole("button", { name: "Refresh check", exact: true }).click(); await report.getByText("Not enough disk space", { exact: true }).waitFor(); assert.equal(await button.isDisabled(), true); assert.equal(await consent.count(), 0);
+  // A model type the engine does not know is said before the download, which then needs a confirmation of its own.
+  mode = "foreign"; await report.getByRole("button", { name: "Refresh check", exact: true }).click(); await report.getByText(foreign.title, { exact: true }).waitFor();
+  await report.getByText(/does not know this file's model type, "mistral5"/).waitFor(); await report.getByText(/from another publisher/).waitFor();
+  await page.getByText("Confirm that you want the file although llama.cpp here cannot load it.", { exact: true }).waitFor(); assert.equal(await button.isDisabled(), true);
+  await report.scrollIntoViewIfNeeded(); await capture("model-type-unknown-light.png");
+  await consent.check(); assert.equal(await button.isEnabled(), true); await consent.uncheck(); assert.equal(await button.isDisabled(), true);
   mode = "error"; await report.getByRole("button", { name: "Refresh check", exact: true }).click(); await report.getByRole("alert").waitFor(); assert.equal(await button.isDisabled(), true);
   await page.getByText("Compatibility check failed. See the details above and refresh the check.", { exact: true }).waitFor();
   assert.equal(await page.getByText("Checking memory and disk space…", { exact: true }).count(), 0);

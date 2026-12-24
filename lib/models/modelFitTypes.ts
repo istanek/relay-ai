@@ -32,6 +32,8 @@ export type ModelFit = {
   imageComponent?: { file: string; bytes: number };
   /** Why the repository's image projector does not go with this download (lib/models/modelLibrary.ts downloadProjector). */
   imageWithheld?: string;
+  /** The file's model type, when the installed llama.cpp does not know it and would refuse to load the file. */
+  unknownArchitecture?: string;
   contextTokens: number; kvBytes: number | null; overheadBytes: number; estimatedBytes: number | null;
   memoryBudget: number | null; memoryLabel: string; diskEnough: boolean | null;
   alternatives: { file: string; bytes: number }[];

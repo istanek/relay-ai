@@ -300,7 +300,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   // A failed action reports beside its controls; a library that cannot be read reports at the top of both views.
   const errorAt = (place: Place) => error && (error.at === place || (error.at === "all" && place !== "review")) && <p className="sp-modal-warn" role="alert">{error.text}</p>;
   const reason = !manifest ? "" : gguf && !file ? "Choose a GGUF file." : !assessment ? (fitError?.key === fitKey && fitError.message ? "Compatibility check failed. See the details above and refresh the check." : "Checking memory and disk space…") : assessment.diskEnough === false ? "Not enough disk space for this download."
-    : assessment.status === "not-recommended" && riskAccepted !== fitKey ? "Confirm the memory warning to download anyway." : active ? "Another download is in progress." : installing ? "Runtime setup is in progress."
+    : assessment.status === "not-recommended" && riskAccepted !== fitKey ? assessment.unknownArchitecture ? "Confirm that you want the file although llama.cpp here cannot load it." : "Confirm the memory warning to download anyway." : active ? "Another download is in progress." : installing ? "Runtime setup is in progress."
     : !managedVllm && !filesOnly && !canPrepare ? (managedRuntime ? "Choose a llama-server under Advanced, or download the files only." : "This server runs separately: choose Download files only.")
     : disabled ? "Available when the running chat or model change finishes." : "";
   const tabPanel = (id: View) => onView && !managedVllm ? { role: "tabpanel", id: `sp-lm-panel-${id}`, "aria-labelledby": `sp-lm-tab-${id}`, tabIndex: -1 } : {};

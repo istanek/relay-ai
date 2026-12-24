@@ -10,7 +10,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.5.0. A change made after a release is listed here until the next one.
+The source is at 3.5.0. A change made after a release is listed here until the next one.
+
+- **A model of a type llama.cpp does not know.** Some GGUF files are made for another program and use a model type the
+  installed llama.cpp does not know. The download review now says so before anything is downloaded, and asks you to
+  confirm if you want the file anyway. When such a file is already here, a failed load names the type and what to do
+  instead of "failed to load model" twice or "did not start answering in time".
 
 ## Published releases
 

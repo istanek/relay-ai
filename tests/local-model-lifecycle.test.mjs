@@ -12,6 +12,7 @@ import { readConfig } from "../lib/models/provider.ts";
 import { GET as readModels, POST as loadModel, DELETE as stopModel } from "../app/api/local-models/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { ggufModel, laguna, llama, qwen3next } from "./ggufFixture.mjs";
+import { REFUSED_MISTRAL5 } from "./llamaEngineFixture.mjs";
 // The llama.cpp server lifecycle: every test in this file takes llamaOnly and is skipped on Linux, where the runtime is vLLM.
 import { llamaOnly } from "./llamaRuntime.mjs";
 import { localWindowFacts } from "../lib/models/localWindowFacts.ts";
@@ -270,6 +271,31 @@ test("a crash after readiness records stderr and the exit reason across an app r
   await local.restoreLocalModel();
   await local.restoreLocalModel();
   assert.equal(h.children.length, 1);
+});
+
+test("a model of a type the engine does not know says so, not that it was slow or that it failed", llamaOnly, async () => {
+  const h = setup(); h.ready = false; process.env.LLAMA_LOAD_TIMEOUT_MS = "5000";
+  const loading = local.loadLocalModel(h.first);
+  while (!h.children.length) await new Promise(resolve => setTimeout(resolve, 5));
+  const child = h.children[0];
+  // As on the owner's PC: the process is gone at once, and its lines and its end are heard of only afterwards.
+  child.alive = false; child.exitCode = 1;
+  child.emit("exit", 1, null);
+  setTimeout(() => { child.stderr.emit("data", Buffer.from(REFUSED_MISTRAL5)); child.emit("close", 1, null); }, 400);
+  const failed = await loading;
+  assert.equal(failed.running, false); assert.equal(failed.loading, null);
+  assert.match(failed.error, /^qwen-fixture would not load\. The installed llama\.cpp does not know its model type, "mistral5"\./);
+  assert.doesNotMatch(failed.error, /in time|smaller model|\u001b|failed to load/);
+  assert.equal(getSetting("models.lastError"), failed.error);
+  assert.ok(!getSetting("models.lastLoadedFile"));
+});
+
+test("a server that ends without a word while loading is not called slow", llamaOnly, async () => {
+  const h = setup(); h.ready = false; process.env.LLAMA_LOAD_TIMEOUT_MS = "5000";
+  const loading = local.loadLocalModel(h.first);
+  while (!h.children.length) await new Promise(resolve => setTimeout(resolve, 5));
+  h.exit(h.children[0], 3);
+  assert.equal((await loading).error, "qwen-fixture would not load (exit code 3). Load the model again to retry.");
 });
 
 test("a server that ends while its state is being read is not reported as still serving beside its failure", llamaOnly, async () => {

@@ -8,7 +8,8 @@ import { agentHome } from "../memory/agentMemory";
 import { setSetting } from "../storage/db";
 import { resolveInside } from "../tools/workspace";
 import { saveConfigValues, validateApiKey } from "../security/credentials";
-import { ensureLlamaRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSupport } from "./nativeRuntime";
+import { ensureLlamaRuntime, installedRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSupport } from "./nativeRuntime";
+import { engineKnowsArchitecture, UNKNOWN_ARCHITECTURE_STEPS, UNKNOWN_ARCHITECTURE_TITLE, unknownArchitectureReason } from "./llamaRefusal";
 import { modelHardware } from "./modelHardware";
 import { assessModelFit } from "./modelFit";
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
@@ -179,6 +180,16 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
     try { const bytes = preparedModelFiles(manifest, format, candidate.path).reduce((sum, f) => sum + f.bytes, 0); if (bytes < fit.weightBytes && bytes > 0) fit.alternatives.push({ file: candidate.path, bytes }); } catch { /* Incomplete shards are not alternatives. */ }
   }
   fit.alternatives.sort((a, b) => b.bytes - a.bytes); fit.alternatives = fit.alternatives.slice(0, 5);
+  const { architecture } = metadata;
+  if (format === "gguf" && architecture && !usesVllm() && await engineKnowsArchitecture(llamaExecutable(), architecture) === false) {
+    fit.unknownArchitecture = architecture; fit.status = "not-recommended";
+    // A full disk stops the download outright, so it stays the first thing said.
+    if (fit.diskEnough !== false) fit.title = UNKNOWN_ARCHITECTURE_TITLE;
+    fit.reasons.unshift(unknownArchitectureReason(architecture, installedRuntime()?.release));
+    // A smaller file of the same repository has the same type, and advice about memory does not help here.
+    fit.suggestions = [...(fit.diskEnough === false ? fit.suggestions : []), ...UNKNOWN_ARCHITECTURE_STEPS]; fit.alternatives = [];
+  }
+  signal?.throwIfAborted();
   return fit;
 }
 export async function checkModelManifest(manifest: HubManifest, file: string, signal?: AbortSignal, refresh = false, hardware?: HardwareSnapshot) {
@@ -191,7 +202,9 @@ export async function checkModelDownload(repo: string, revision: string, format:
 }
 export class ModelFitWarning extends Error {
   assessment: ModelFit;
-  constructor(assessment: ModelFit) { super("This model is not recommended for this computer. Review the memory check and explicitly choose to download anyway, or pick a smaller model."); this.assessment = assessment; }
+  constructor(assessment: ModelFit) { super(assessment.unknownArchitecture
+    ? `${assessment.title}. Review the check and explicitly choose to download anyway, or pick another GGUF.`
+    : "This model is not recommended for this computer. Review the memory check and explicitly choose to download anyway, or pick a smaller model."); this.assessment = assessment; }
 }
 function journal(job: DownloadJob) {
   const directory = modelPathInside(modelHome(), ".downloads"); mkdirSync(directory, { recursive: true });

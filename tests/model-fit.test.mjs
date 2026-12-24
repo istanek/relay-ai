@@ -8,6 +8,8 @@ import { ggufMemoryMetadata } from "../lib/models/modelMemoryMetadata.ts";
 import { checkModelDownload, listDownloads, stopModelDownloads } from "../lib/models/modelLibrary.ts";
 import { POST } from "../app/api/model-library/route.ts";
 import { closeDb } from "../lib/storage/db.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { engineLibrary } from "./llamaEngineFixture.mjs";
 import { tempWorkspace, fakeProvider } from "./helpers.mjs";
 const GiB = 1024 ** 3, initial = { ...process.env }, cleanups = [];
 const hardware = (extra = {}) => ({ checkedAt: Date.now(), platform: "win32", arch: "x64", cpu: "Fixture CPU", ramTotal: 64 * GiB, ramAvailable: 48 * GiB, diskFree: 200 * GiB,
@@ -99,6 +101,24 @@ test("download guard prevents runtime/weight writes until an unsuitable model is
   assert.equal((await POST(request("true"))).status, 409);
   const accepted = await POST(request(true)); assert.equal(accepted.status, 200, await accepted.text()); assert.equal(listDownloads().length, 1);
   await stopModelDownloads();
+});
+test("a model type the installed llama.cpp does not know is said before the download, which then needs the user's word", async () => {
+  const foreign = gguf(Object.entries({ "general.architecture": "mistral5", "mistral5.block_count": 44, "mistral5.embedding_length": 3072, "mistral5.attention.head_count": 16, "mistral5.attention.head_count_kv": 1, "mistral5.context_length": 131072 }));
+  const f = await fixture([{ path: "other.gguf", bytes: 24 * 1024 ** 2 }, { path: "other-small.gguf", bytes: 12 * 1024 ** 2 }], foreign);
+  const engine = join(f.temp.path, "engine"); mkdirSync(engine);
+  process.env.LLAMA_SERVER_EXE = join(engine, "llama-server.exe"); writeFileSync(process.env.LLAMA_SERVER_EXE, "a small starter");
+  const check = refresh => checkModelDownload("fixture/other", f.revision, "gguf", "other.gguf", undefined, refresh);
+  const unread = await check(); assert.equal(unread.unknownArchitecture, undefined); assert.notEqual(unread.status, "not-recommended", "an engine that cannot be read claims nothing");
+  writeFileSync(join(engine, "llama.dll"), engineLibrary([]));
+  const result = await check();
+  assert.equal(result.status, "not-recommended"); assert.equal(result.title, "The installed llama.cpp cannot load this model"); assert.equal(result.unknownArchitecture, "mistral5");
+  assert.match(result.reasons[0], /does not know this file's model type, "mistral5"/); assert.ok(result.suggestions.some(text => text.includes("another publisher")));
+  assert.ok(result.suggestions.every(text => !text.includes("memory"))); assert.deepEqual(result.alternatives, [], "a smaller file of the same repository has the same type");
+  const download = acknowledgeRisk => POST(new Request("http://localhost/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "download", repo: "fixture/other", revision: f.revision, format: "gguf", file: "other.gguf", runtime: "llama", autoSetup: false, acknowledgeRisk }) }));
+  const refused = await download(false); assert.equal(refused.status, 409); assert.match((await refused.json()).error, /llama\.cpp cannot load this model/); assert.equal(listDownloads().length, 0);
+  assert.equal((await download(true)).status, 200); await stopModelDownloads();
+  writeFileSync(join(engine, "llama.dll"), engineLibrary(["mistral5", "newer"]));
+  const updated = await check(); assert.equal(updated.unknownArchitecture, undefined); assert.equal(updated.alternatives.length, 1);
 });
 test("unreadable headers remain uncertain, invalid selections do not probe model weights, and cross-origin actions fail", async () => {
   const f = await fixture([{ path: "unknown.gguf", bytes: GiB }], Buffer.alloc(600000));
