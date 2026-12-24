@@ -232,7 +232,7 @@ try {
     await route.fulfill({json:{models:loaded.models,server:{...loaded.server,ours:true,error:null,...state}}});
   });
   await page.route(/\/api\/models(?:\?.*)?$/,async route=>{
-    const response = await route.fetch(), data = await response.json(), models = listed;
+    const models = listed, data = await (await sessionFetch(env,base+"/api/models")).json();
     await new Promise(resolve=>setTimeout(resolve,catalogDelay));
     await route.fulfill({json:{...data,endpoints:data.endpoints.map(endpoint=>endpoint.id!=="local_llama" ? endpoint
       : {...endpoint,models,error:models.length ? undefined : "fetch failed"})}});
