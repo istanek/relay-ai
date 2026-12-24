@@ -353,7 +353,10 @@ test("bounded state labels excerpts, preserves latest prompt, redacts secrets an
 });
 
 test("bounded Jev and selected-model attempts plus cancellation cannot produce a route", async () => {
-  const { server, temp } = await setup(() => {}); const started = Date.now(); const result = await automaticTaskRoute(source);
+  // The third request is the cancelled one: Stop comes when it has reached the server, not a fixed time after the call.
+  const controller = new AbortController();
+  const { server, temp } = await setup((_body, _response, count) => { if (count === 3) controller.abort(); });
+  const started = Date.now(); const result = await automaticTaskRoute(source);
   assert.equal(result.coding, null); assert.match(result.notice, /time limit/);
   // Real HTTP requests hang through both phases. Jev's 2.5 seconds consume the shared 25-second
   // allowance rather than preceding another full 25 seconds for the selected model.
@@ -364,8 +367,7 @@ test("bounded Jev and selected-model attempts plus cancellation cannot produce a
   assert.equal(phase.source, "current_model"); assert.ok(phase.jevMs >= 2400); assert.ok(phase.remainingMs < 23000);
   assert.equal(decision.reason, "routing_timeout"); assert.equal(decision.currentModelStatus, "timed_out");
   assert.equal(decision.timeoutMs, 25000); assert.ok(decision.totalMs < 26500); assert.ok(decision.currentModelMs < 24000);
-  const controller = new AbortController(), pending = automaticTaskRoute(source, controller.signal); setTimeout(() => controller.abort(), 25);
-  assert.equal((await pending).coding, null); assert.equal(server.requests.length, 3); await automaticTaskRoute(source, controller.signal); assert.equal(server.requests.length, 3);
+  assert.equal((await automaticTaskRoute(source, controller.signal)).coding, null); assert.equal(server.requests.length, 3); await automaticTaskRoute(source, controller.signal); assert.equal(server.requests.length, 3);
 });
 
 test("Jev-off slow selected-model classification remains valid beyond eight seconds and records only timing metadata", async () => {

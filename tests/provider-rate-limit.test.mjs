@@ -85,12 +85,14 @@ test('a request counts as not received on HTTP 408, or on a 400 that says its bo
 
 for (const protocol of ['openai', 'anthropic', 'ollama']) {
   test(`${protocol}: HTTP rate wait outlives semantic idle and resumes once with preserved request body`, async () => {
+    // The idle limit also covers the first request, which sets up the connection and can take over 100 ms on a busy machine.
+    // Both times leave room for that; the wait stays the longer one, which is what this test is about.
     const times = [], waits = [];
-    const provider = await server((_body, response, count) => { times.push(Date.now()); if (count === 1) throttled(response, '0.3'); else success(response, protocol); });
-    const result = await streamTurn(history, config(provider.url, protocol), { ...callbacks, semanticIdleMs: 150, onRetryWait: value => waits.push(value) });
+    const provider = await server((_body, response, count) => { times.push(Date.now()); if (count === 1) throttled(response, '1.5'); else success(response, protocol); });
+    const result = await streamTurn(history, config(provider.url, protocol), { ...callbacks, semanticIdleMs: 1000, onRetryWait: value => waits.push(value) });
     assert.equal(result.content, 'Recovered'); assert.equal(provider.requests.length, 2);
     assert.deepEqual(provider.requests[0], provider.requests[1]);
-    assert.ok(times[1] - times[0] >= 300); assert.equal(waits[0].delayMs, 300); assert.equal(waits[0].source, 'retry-after'); assert.equal(waits[1], null);
+    assert.ok(times[1] - times[0] >= 1500); assert.equal(waits[0].delayMs, 1500); assert.equal(waits[0].source, 'retry-after'); assert.equal(waits[1], null);
   });
 
   test(`${protocol}: Stop during rate wait preserves its reason and does not dispatch a retry`, async () => {
