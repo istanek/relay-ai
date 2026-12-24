@@ -15,6 +15,7 @@ Storage, file hashing and check execution are passed in by the caller, so anothe
 |---|---|---|
 | `lib/harness/checks.ts` | The check vocabulary: the kinds, whether a check is well formed, which kind of requirement it can prove | `CHECK_KINDS`, `checkProblems`, `checkProves`, `normalizeCheck` |
 | `lib/harness/contract.ts` | The task contract: requirements, the check ledger, review obligations, and the status of each requirement given check results | `defineContract`, `reviseChecks`, `KIND_CORRECTION`, `contractStatus`, `correctedKinds`, `activeChecks`, `contractDigest`, `contractForModel`, `readContract` |
+| `lib/harness/requestedSpans.ts` | What the user wrote in backticks and the contract does not say word for word | `unquotedSpans`, `codeSpans`, `spansHint` |
 | `lib/harness/completion.ts` | The one decision about a final answer | `evaluateCompletion(snapshot)` |
 | `lib/harness/codingDeadEnd.ts` | The same checks failing again and again: across the batches of a coding task, and inside one batch | `detectCodingDeadEnd`, `DEAD_END_WARNING_STREAK`, `DEAD_END_STOP_STREAK`, `failureStreak`, `failedChecks`, `BATCH_REPEATED_FAILURE_LIMIT` |
 | `lib/harness/tokenBudget.ts` | Token counting, per-model calibration, the input budget of a request, compaction thresholds | `countMessages`, `TokenCalibration`, `contextBudget`, `shouldCompact` |
@@ -141,6 +142,15 @@ named requirements still need a check that can prove them; "Saved in part", with
 The two notes with refused changes share one sentence (correct them and send them again), and "Saved in part" does
 not name `verify_task`: the next step is the correction. An input that saves nothing (`ContractError`: for instance
 changed requirements after work started, or a limit exceeded) fails the call with its message and "Nothing was saved."
+
+**Words of the request that got lost.** Requirements are the request in the agent's words, so a word can go missing, and
+then the checks prove the wrong thing: in a Terminal-Bench run of 2026-12-23 `async run_tasks(...)` became
+`run_tasks(...)`. When `set_task_contract` saves, `unquotedSpans` (`lib/harness/requestedSpans.ts`) compares the inline
+code of the user's messages in this task (text in backticks; fenced blocks do not count) with the requirements, the
+active checks and the review files, and the note names each span that is not there in full, up to eight. Spacing and the
+direction of slashes do not count as a difference, and a path inside the workspace may be written from there. It is a
+hint: the contract is saved, an example needs nothing, and a span the saved contract already lacked is not named again. Before
+work starts the note asks for the contract again, afterwards for a check through `revise_checks`.
 
 **Where a corrected kind is shown.** The contract listing marks the requirement (`r3 [artifact, was behavior]`). The
 requirement's row of a saved status carries `corrected` (`RequirementStatus`), which a completed run turns into a note

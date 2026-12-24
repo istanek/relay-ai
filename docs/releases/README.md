@@ -23,6 +23,9 @@ The source is at 3.4.0. A change made after a release is listed here until the n
   again from the beginning, which a large model on an ordinary line never got past. Cancel ends it as before.
 - In Settings > Local models, the way back from Review download to Get models is a button you can see. Pressing the
   Get models tab leads back too.
+- When a bot writes down what you asked for, Relay compares it with what you put in backticks: a function's signature, a
+  path, a command. Words that got lost are named to the bot at once. Until now it could leave out `async`, build the
+  wrong function and see all of its own checks pass.
 
 ## Published releases
 
