@@ -26,6 +26,9 @@ The source is at 3.4.0. A change made after a release is listed here until the n
 - When a bot writes down what you asked for, Relay compares it with what you put in backticks: a function's signature, a
   path, a command. Words that got lost are named to the bot at once. Until now it could leave out `async`, build the
   wrong function and see all of its own checks pass.
+- On a Mac or Linux computer that has Python only under the name `python3`, a bot is told that name. Until now it was
+  told that Python has to be installed. When an environment with pip cannot be made there, it learns that the Python it
+  found still runs scripts.
 
 ## Published releases
 

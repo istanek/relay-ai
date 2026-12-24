@@ -21,7 +21,7 @@ import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVer
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
 import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
 import { testFailureGuidance } from "./testFailureGuidance";
-import { missingRuntime, missingRuntimeGuidance } from "./missingRuntime";
+import { missingRuntime, missingRuntimeGuidance, python3Guidance } from "./missingRuntime";
 import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
 import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../review/artifactRegistry";
 import { newOutputNames, withdrawFolderOutputs } from "../review/artifactRegistry";
@@ -55,6 +55,7 @@ import { mcpServers, listMcpTools, callMcpTool } from "../integrations/mcpServer
 import { skillRegistry, readSkill } from "./skills";
 import { readLearnedProcedure } from "../memory/learnedProcedures";
 import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime";
+import { commandPython3 } from "./runtimePaths";
 import { installSkill, skillInstallPlan } from "./skillInstall";
 import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "../integrations/mcpSetup";
 import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "../memory/agentMemory";
@@ -456,7 +457,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const guidance = name === "run_command" ? testFailureGuidance(outcome.result as Parameters<typeof testFailureGuidance>[0],
       context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
     if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
-    const runtime = name === "run_command" ? runtimeGuidance(outcome.result, context) : undefined;
+    const runtime = name === "run_command" ? runtimeGuidance(outcome.result, context, root) : undefined;
     if (runtime) outcome = { ...outcome, result: { runtimeGuidance: runtime, ...outcome.result as object } };
     const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
     const returned = [...FILE_WRITERS, "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
@@ -692,10 +693,15 @@ function approvalArguments(name: string, args: Record<string, unknown>, root: st
 
 /** What a command that could not find Node.js or Python is told to do about it (lib/tools/missingRuntime.ts). The
  * command has ended by now, and nothing here may fail its call. */
-function runtimeGuidance(result: unknown, context: ToolContext): string | undefined {
+function runtimeGuidance(result: unknown, context: ToolContext, root: string): string | undefined {
   try {
     const runtime = missingRuntime(result as Parameters<typeof missingRuntime>[0]);
     if (!runtime) return;
+    const python3 = runtime === "python" ? commandPython3(root) : null;
+    if (python3) {
+      guardFired(context.runId, "missing-runtime", { runtime, python3 }, "info", "python3");
+      return python3Guidance(python3);
+    }
     const offered = availableTools(context.bot, context.conversationId).some(tool => tool.function.name === "ensure_runtime");
     guardFired(context.runId, "missing-runtime", { runtime, offered }, "info", runtime);
     return missingRuntimeGuidance(runtime, offered);

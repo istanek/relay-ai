@@ -1,11 +1,11 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync, readdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync, readdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, delimiter } from "node:path";
 import { closeDb, setSetting } from "../lib/storage/db.ts";
 import { developmentEnvironment, findNpmCli } from "../lib/tools/runtimePaths.ts";
-import { developmentRelease, developmentHome, ensureDevelopmentRuntime } from "../lib/tools/developmentRuntime.ts";
+import { developmentRelease, developmentHome, ensureDevelopmentRuntime, noRuntime } from "../lib/tools/developmentRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";
 import { skillInstallPlan, downloadSkillSource } from "../lib/tools/skillInstall.ts";
 const initial = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];
@@ -112,6 +112,26 @@ test("where no runtime can be downloaded, a failed check names the runtime it fo
   setSetting("development.python", "");
   await assert.rejects(ensureDevelopmentRuntime("python", root), /^Error: No Python was found on PATH\. Automatic runtime download currently supports Windows only\. Configure a working Python\/Node installation\.$/);
   await assert.rejects(ensureDevelopmentRuntime("node", root), /^Error: No Node\.js was found on PATH\. Automatic runtime download currently supports Windows only\./);
+});
+
+// Terminal-Bench, 2026-12-23 (finding 5): Debian's python3 has no ensurepip, so the check refused it in all five runs that
+// asked, and nothing said that it runs scripts.
+test("a Python that only lacks what an environment needs is still named as one that runs scripts", async () => {
+  const said = noRuntime("python", "/usr/bin/python3", "ModuleNotFoundError: No module named 'ensurepip'", "3.11.2");
+  assert.match(said, /did not pass the check.*No module named 'ensurepip'\./);
+  assert.match(said, /no environment was prepared\. This Python itself works \(3\.11\.2\): run scripts with python3\. Only a \.venv with pip could not be made\.$/);
+  assert.doesNotMatch(noRuntime("python", "/usr/bin/python3", "it crashed"), /itself works/, "one that does not run at all is not recommended");
+});
+test("the interpreter is asked whether it runs after it failed the check", { skip: process.platform === "win32" && "a script cannot stand in for python.exe" }, async () => {
+  const root = setup(), python = join(root, "python3");
+  const stand = body => { writeFileSync(python, `#!/bin/sh\ncase "$*" in *ensurepip*) echo "ModuleNotFoundError: No module named 'ensurepip'" >&2; exit 1;; esac\n${body}\n`, { mode: 0o755 }); chmodSync(python, 0o755); };
+  const actual = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...actual, value: "linux" }); cleanups.push(() => Object.defineProperty(process, "platform", actual));
+  setSetting("development.python", python);
+  stand("echo 3.11.2");
+  await assert.rejects(ensureDevelopmentRuntime("python", root), /No module named 'ensurepip'\..*This Python itself works \(3\.11\.2\): run scripts with python3\./);
+  stand("exit 1");
+  await assert.rejects(ensureDevelopmentRuntime("python", root), error => !/itself works/.test(error.message));
 });
 
 test("Corrupt runtime download never executes or activates, and its staging folder is cleaned", { skip: process.platform !== "win32" }, async () => {

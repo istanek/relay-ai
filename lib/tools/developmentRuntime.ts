@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { agentHome } from "../memory/agentMemory";
 import { commandEnvironment } from "../security/commandEnvironment";
 import { setSetting } from "../storage/db";
@@ -63,6 +63,11 @@ async function verify(runtime: DevelopmentRuntime, exe: string, signal: AbortSig
   await run(exe, [npm, "--version"], signal);
   return version;
 }
+/** The version of a Python that did not pass the check, when it runs at all; empty when it does not. */
+async function runsAtAll(exe: string, signal: AbortSignal): Promise<string> {
+  try { return /^\d+\.\d+\S*$/.exec(await run(exe, ["-I", "-c", "import sys; print(sys.version.split()[0])"], signal))?.[0] ?? ""; }
+  catch (error) { if (operationEffects(error)?.localExecutionSettled === false) throw error; signal.throwIfAborted(); return ""; }
+}
 const RUNTIME_NAME = { python: "Python", node: "Node.js" };
 const CHECK_ASKS = { python: "Python 3.10 or newer with the venv and ensurepip modules", node: "Node.js 22.20 or newer with npm" };
 /** What a failed check said, in one line: the last line of its output is the error's own. Without the helper's own
@@ -74,14 +79,16 @@ function lastLine(error: unknown): string {
 /**
  * Where no runtime can be downloaded: what was found, and why it will not do. Until 2026-12-20 the reason of a failed
  * check was dropped, so a Linux container with a python3 that lacked a module was told what a computer with no Python
- * is told, to configure an installation (Terminal-Bench, bn-fit-modify).
+ * is told, to configure an installation (Terminal-Bench, bn-fit-modify). `runs` is the version of a Python that failed
+ * the check and still runs scripts: Debian leaves ensurepip out, and only an environment needs it.
  */
-function noRuntime(runtime: DevelopmentRuntime, found: string | null, failure: string): string {
+export function noRuntime(runtime: DevelopmentRuntime, found: string | null, failure: string, runs = ""): string {
   const windowsOnly = "Automatic runtime download currently supports Windows only. Configure a working Python/Node installation.";
   if (!found) return `No ${RUNTIME_NAME[runtime]} was found on PATH. ${windowsOnly}`;
   const said = failure.replace(/[.:\s]+$/, "") ? `The check said: ${failure.replace(/[.\s]+$/, "")}.` : "The check gave no output.";
   return `${RUNTIME_NAME[runtime]} was found at ${found} but did not pass the check, which asks for ${CHECK_ASKS[runtime]}. ${said}`
-    + " Automatic runtime download supports Windows only, so nothing was installed and no environment was prepared.";
+    + " Automatic runtime download supports Windows only, so nothing was installed and no environment was prepared."
+    + (runs && found ? ` This Python itself works (${runs}): run scripts with ${basename(found)}. Only a .venv with pip could not be made.` : "");
 }
 async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promise<string> {
   const existing = findDevelopmentExecutable(runtime);
@@ -90,7 +97,7 @@ async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promis
     try { await verify(runtime, existing, signal); return existing; }
     catch (error) { if (operationEffects(error)?.localExecutionSettled === false) throw error; signal.throwIfAborted(); failure = lastLine(error); }
   }
-  if (process.platform !== "win32") throw new Error(noRuntime(runtime, existing, failure));
+  if (process.platform !== "win32") throw new Error(noRuntime(runtime, existing, failure, runtime === "python" && existing ? await runsAtAll(existing, signal) : ""));
   const release = developmentRelease(runtime), home = developmentHome();
   mkdirSync(home, { recursive: true });
   if (statfsSync(home).bavail * statfsSync(home).bsize < 1024 ** 3) throw new Error("Runtime setup needs at least 1 GiB free disk space.");

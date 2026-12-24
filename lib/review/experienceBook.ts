@@ -38,6 +38,7 @@ const GUARD_WORDS: Record<string, string> = {
   "stalled-teammate": "the run was stopped as a teammate that gave no sign of life",
   "missing-runtime:node": "a command needed Node.js, which is not set up",
   "missing-runtime:python": "a command needed Python, which is not set up",
+  "missing-runtime:python3": "a command asked for `python` where Python is called `python3`",
   "worker-scheduling-checkpoint": "a coding worker handed its batch back at its turn limit",
   "worker-verification-boundary": "a coding worker handed back after its verification",
 };

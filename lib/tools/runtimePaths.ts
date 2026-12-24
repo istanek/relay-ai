@@ -19,6 +19,17 @@ export function findDevelopmentExecutable(runtime: DevelopmentRuntime): string |
   }
   return null;
 }
+/** The python3 a command in this workspace would find, for one that asked for `python` or `pip` and found neither. */
+export function commandPython3(root: string): string | null {
+  const program = process.platform === "win32" ? "python3.exe" : "python3";
+  for (const directory of (developmentEnvironment(root).PATH || "").split(delimiter).filter(Boolean)) {
+    const path = join(directory, program);
+    // The Microsoft Store's stand-in only says that Python is not there.
+    if (/[/\\]WindowsApps[/\\]/i.test(path)) continue;
+    try { if (statSync(path).isFile()) return path; } catch { /* Not in this folder. */ }
+  }
+  return null;
+}
 /**
  * npm's CLI for a Node executable. Windows and the official zips keep it beside node.exe; Unix installs keep it in
  * <prefix>/lib/node_modules/npm, and Homebrew's or nvm's bin/node is usually a symlink into that prefix. Only the
