@@ -13,7 +13,7 @@
  * the unfinished state keeps changing). `state` names that state: the reason, and for a review that went stale the
  * review it follows, because that sentence reads the same after every review.
  */
-import { correctedKinds, readContractStatus, type ContractStatus } from "./contract";
+import { correctedKinds, lateContractNote, readContractStatus, type ContractStatus } from "./contract";
 import { listed } from "./wording";
 
 /**
@@ -60,6 +60,8 @@ export type CompletionSnapshot = {
   pendingReviews: { reviewer: string; reason: string; after?: string }[];
   /** specialist: assigned output files this run has not written yet. */
   missingOutputs?: string[];
+  /** The files this task made or changed, as recorded: what a result without any check leaves unverified. */
+  outputs?: string[];
   /** An action whose outcome is unknown (a command still running, a write not confirmed). */
   unresolvedOperation: boolean;
   /** Local processes started by this run have stopped, so files can no longer change under verification. */
@@ -69,7 +71,7 @@ export type CompletionSnapshot = {
 };
 
 export type Completion =
-  | { outcome: "completed"; notes: string[] }
+  | { outcome: "completed"; notes: string[]; unverified?: string }
   | { outcome: "verify" }
   | { outcome: "blocked"; reason: string; actions: string[]; state: string }
   | { outcome: "stop"; reason: string };
@@ -97,7 +99,7 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
     reasons.push({ reason: `Review by ${review.reviewer}: ${review.reason}`, actions: [] });
     actions.push(`Ask ${review.reviewer} for the review with delegate_tasks, then read the answer and address real findings.`);
   }
-  if (!reasons.length) return { outcome: "completed", notes: completionNotes(s) };
+  if (!reasons.length) return { outcome: "completed", notes: completionNotes(s), ...unverifiedResult(s) };
 
   const reason = reasons.map(item => item.reason).join(" ");
   // A coding worker does not repair outside its batch: it hands the actual results back to the coordinator.
@@ -144,12 +146,31 @@ function failedVerification(verification: NonNullable<CompletionSnapshot["verifi
   return { reason: parts.join(" ") || "The verification did not pass.", actions };
 }
 
-/** What the user must see with a completed result: the checks the agent replaced along the way, and the requirement kinds it corrected. */
+/** How many files a sentence names before it counts the rest. */
+const NAMED_FILES = 3;
+/**
+ * A task that made files and ends without any check says so. Verification is required only for a contract and for files
+ * the app can check itself (JSON, pages, pictures, code), so a result in a text file completes on the agent's word: a run
+ * of 2026-12-23 misread a picture, wrote the wrong move into a text file and called it the only one. It still completes,
+ * since most such files are notes nobody wants a check of. A specialist's files are its coordinator's to verify.
+ */
+function unverifiedResult(s: CompletionSnapshot): { unverified?: string } {
+  const files = s.outputs ?? [];
+  if (s.role !== "owner" || s.verification || !files.length) return {};
+  const more = files.length - NAMED_FILES;
+  return { unverified: `No check ran on the files of this task (${files.slice(0, NAMED_FILES).join(", ")}${more > 0 ? ` and ${more} more` : ""}), `
+    + "so nothing shows that they are right." };
+}
+
+/** What the user must see with a completed result: a contract that came after the work, the checks the agent replaced
+ * along the way, and the requirement kinds it corrected. */
 function completionNotes(s: CompletionSnapshot): string[] {
   const revisions = s.verification?.requirements?.revisions ?? [], kinds = correctedKinds(s.verification?.requirements?.requirements);
   const replaced = revisions.map(item => `${item.check} replaced ${item.replaces} (${item.reason})`).join("; ");
   const corrected = kinds.map(item => `${item.requirement} from ${item.from} to ${item.to} (${item.reason})`).join("; ");
+  const late = lateContractNote(s.verification?.requirements?.afterActions);
   return [
+    ...(late ? [late] : []),
     ...(replaced ? [`Checks replaced during the task: ${replaced}.`] : []),
     ...(corrected ? [`Requirement kinds corrected during the task: ${corrected}.`] : []),
   ];

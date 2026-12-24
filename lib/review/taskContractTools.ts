@@ -148,6 +148,7 @@ export async function runContractTool(name: string, args: Record<string, unknown
     policy: { allowCommands: contractTakesCommands(context.runId), isFolder: (target: string) => isFolder(target, context.root),
       insideWorkspace: (target: string) => { try { resolveInside(target, context.root); return true; } catch { return false; } } },
     frozen: workStarted(context),
+    actions: previous ? undefined : actionsSoFar(context),
     ...(discovered ? { knownProjectChecks: discovered.names, projectCheckHelp: projectCheckHelp(discovered.plan, coding) } : {}),
     digest: (target: string) => pathDigest(target, context.root),
   };
@@ -217,16 +218,20 @@ function lostSpans(contract: TaskContract, previous: TaskContract | null, contex
   return unquotedSpans(requests, contract, context.root).filter(span => !known.includes(span));
 }
 
-/** The user's own messages of this task: all of its attempts, or this run alone where it belongs to no task. */
-function userRequests(context: ContractToolContext): string[] {
+/** The chat's rows of this task: all of its attempts, or this run alone where it belongs to no task. */
+function taskRows(context: ContractToolContext) {
   const task = taskContext(context.runId)?.taskId, ofTask = new Map<string, boolean>();
   const belongs = (runId: string) => {
     if (!task || !runId) return (runId || undefined) === context.runId;
     if (!ofTask.has(runId)) ofTask.set(runId, taskContext(runId)?.taskId === task);
     return ofTask.get(runId)!;
   };
-  return listMessages(context.conversationId).filter(row => row.role === "user" && belongs(row.run_id)).map(row => row.content);
+  return listMessages(context.conversationId).filter(row => belongs(row.run_id));
 }
+const userRequests = (context: ContractToolContext): string[] => taskRows(context).filter(row => row.role === "user").map(row => row.content);
+/** The task's calls so far that could change the workspace or the world, commands included: nothing says that one only read. */
+const actionsSoFar = (context: ContractToolContext): number =>
+  taskRows(context).filter(row => row.role === "tool" && toolExecutionPolicy(row.name).invalidatesVerification).length;
 
 /** Work has started once a tool that changes the workspace or the world ran in this task. */
 function workStarted(context: ContractToolContext): boolean {

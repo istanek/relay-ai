@@ -152,6 +152,15 @@ direction of slashes do not count as a difference, and a path inside the workspa
 hint: the contract is saved, an example needs nothing, and a span the saved contract already lacked is not named again. Before
 work starts the note asks for the contract again, afterwards for a check through `revise_checks`.
 
+**A contract that comes late.** A contract written after the work tends to describe what was done: in a Terminal-Bench run
+of 2026-12-23 it came at message 64 of 72, its checks named only files the run had already copied, and the folder the
+request asked for was missing. A contract first set after actions of the task keeps their number (`TaskContract.afterActions`:
+calls whose policy has `invalidatesVerification`, so every command counts, also one that only read). From
+`LATE_CONTRACT_FROM` (5) on, a completed run says so in its notes, Run details under the requirements and the Obsidian
+report ("The requirements were written down only after 63 actions, ...", `lateContractNote` in
+`lib/harness/contract.ts`). It is said to the user and refuses nothing: a late contract is not always wrong. What the
+model reads is unchanged (`statusForModel` leaves the number out).
+
 **Where a corrected kind is shown.** The contract listing marks the requirement (`r3 [artifact, was behavior]`). The
 requirement's row of a saved status carries `corrected` (`RequirementStatus`), which a completed run turns into a note
 beside the replaced checks ("Requirement kinds corrected during the task: r3 from behavior to artifact (reason)",
@@ -577,7 +586,7 @@ flowchart TD
 
 | Outcome | Meaning | What the loop does |
 |---|---|---|
-| `completed` | The work is verified, or needs no verification, and every requested review is current | Shows the notes (checks replaced and requirement kinds corrected during the task), optionally asks Jev (section 12), ends the run |
+| `completed` | The work is verified, or needs no verification, and every requested review is current | Shows the notes (a contract that came late, checks replaced and requirement kinds corrected during the task; the step "About the checks"), or, where the owner's task made files and no check ran at all, that they were not verified (`unverified`, the step "Result not verified"), optionally asks Jev (section 12), ends the run |
 | `verify` | Verification is due | Runs `verify_task` itself, recorded as a tool call, and decides again on the result. If it still cannot reach a result, the decision becomes `blocked` with what `verify_task` reported |
 | `blocked` | Something is missing that the agent can still fix; `actions` is never empty | `handleBlocked` |
 | `stop` | Nothing the agent does can change the outcome now: an unknown action outcome, a process that has not stopped, a checker that could not run, a coding worker's handback, any unfinished state in a closing turn | Ends the run as `needs_review` with the reason |

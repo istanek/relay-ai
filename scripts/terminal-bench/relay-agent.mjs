@@ -61,7 +61,8 @@ try {
   database.addMessage(conversation.id, "user", instruction, { runId: entry.run.id });
   const outcome = await executeRun(entry, event => progress(event), rounds > 0 ? { maxRounds: rounds } : {});
   let stats = {}; try { stats = JSON.parse(outcome.run.stats || "{}"); } catch { /* Missing metrics stay empty. */ }
-  Object.assign(result, { status: outcome.run.status, error: outcome.run.error ?? "", answer: outcome.answer ?? "", stats, usage: usage(database) });
+  Object.assign(result, { status: outcome.run.status, error: outcome.run.error ?? "", answer: outcome.answer ?? "", stats, usage: usage(database),
+    checks: checks(outcome.run.receipt) });
 } catch (error) {
   result.status = "failed_to_run";
   result.error = error instanceof Error ? error.stack ?? error.message : String(error);
@@ -113,6 +114,14 @@ function approvalsRefused() {
   return readFileSync(file, "utf8").split("\n").filter(line => line.includes("approval.refused")).flatMap(line => {
     try { const { tool, risk } = JSON.parse(line); return [{ tool, risk }]; } catch { return []; }
   });
+}
+
+/** What the run's receipt says was checked: "completed" alone does not say whether anything was. */
+function checks(text) {
+  let receipt; try { receipt = JSON.parse(text || "null"); } catch { /* A receipt that cannot be read says nothing. */ }
+  const results = receipt?.verification?.results ?? [];
+  return { ran: results.length, passed: results.filter(row => row.passed).length, contract: Boolean(receipt?.contract),
+    ...(receipt?.contract?.afterActions ? { contractAfterActions: receipt.contract.afterActions } : {}) };
 }
 
 /** Every request the app put in its task ledger, as scripts/agent-benchmark-worker.mjs counts them. */
