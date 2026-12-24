@@ -1,5 +1,6 @@
 import { settingsStep } from "@/lib/storage/settingsRevision";
-import { cancelDownload, checkModelDownload, checkModelImageSupport, prepareModelImageSupport, ModelFitWarning, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/models/modelLibrary";
+import { cancelDownload, checkModelDownload, checkModelImageSupport, discardDownload, prepareModelImageSupport, ModelFitWarning, hubManifest, librarySettings, listDownloads,
+  resumeDownload, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/models/modelLibrary";
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/models/localModels";
 import { deleteOfflineModel, setExternalModelVisible } from "@/lib/models/offlineModels";
 import { sameOriginJson } from "@/lib/security/http";
@@ -41,6 +42,9 @@ export async function POST(request: Request) {
     if (body.action === "prepare-image-support") return Response.json({ job: await changeLocalModel(() => prepareModelImageSupport(String(body.file || ""), { acknowledgeRisk: body.acknowledgeRisk === true })) });
     if (body.action === "download") return Response.json({ job: await startModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, { runtime: String(body.runtime || "llama"), autoSetup: body.autoSetup !== false, acknowledgeRisk: body.acknowledgeRisk === true }) });
     if (body.action === "cancel") return Response.json(cancelDownload(String(body.id || "")));
+    if (body.action === "pause") return Response.json(cancelDownload(String(body.id || ""), { pause: true }));
+    if (body.action === "resume") return Response.json({ job: await resumeDownload(String(body.id || "")) });
+    if (body.action === "discard") return Response.json(await discardDownload(String(body.id || "")));
     if (body.action === "import") return Response.json({ job: await importLocalModel(String(body.file || "")) });
     throw new Error("Unknown model library action.");
   } catch (error) { return Response.json({ error: (error as Error).message, ...(error instanceof ModelFitWarning ? { assessment: error.assessment } : {}) }, { status: error instanceof ModelFitWarning ? 409 : 400 }); }

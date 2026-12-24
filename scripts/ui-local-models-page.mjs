@@ -48,7 +48,7 @@ const catalog = [
   assessment: fit(entry.bytes, { imageComponent: { file: "mmproj-F16.gguf", bytes: .9 * GiB }, downloadBytes: entry.bytes + .9 * GiB, alternatives: [{ file: entry.file.replace("UD-Q4_K_M", "UD-Q3_K_XL"), bytes: entry.bytes * .77 }] }) }));
 const day = 24 * 3600 * 1000, now = Date.now();
 const downloads = [
-  { id: "active", repo: "unsloth/Qwen3.8-27B-GGUF", kind: "model", status: "downloading", phase: "model", downloaded: 7.6 * GiB, total: 16.9 * GiB, file: "Qwen3.8-27B-UD-Q4_K_M.gguf", destination: `${library}\\unsloth\\Qwen3.8-27B-GGUF\\c0ffee000000\\Qwen3.8-27B-UD-Q4_K_M`, error: "", created: now - 600000 },
+  { id: "active", repo: "unsloth/Qwen3.8-27B-GGUF", kind: "model", status: "downloading", phase: "model", downloaded: 7.6 * GiB, total: 16.9 * GiB, file: "Qwen3.8-27B-UD-Q4_K_M.gguf", destination: `${library}\\unsloth\\Qwen3.8-27B-GGUF\\c0ffee000000\\Qwen3.8-27B-UD-Q4_K_M`, error: "", created: now - 600000, request: {} },
   { id: "h1", repo: "unsloth/Qwen3-Coder-Next-GGUF", status: "completed", downloaded: 33.8 * GiB, total: 33.8 * GiB, file: "Qwen3-Coder-Next-UD-Q3_K_XL.gguf", destination: models[0].deleteDirectory, error: "", created: now - 10 * day },
   { id: "h2", repo: "unsloth/Qwen3.8-27B-GGUF", kind: "image-support", status: "interrupted", downloaded: .3 * GiB, total: .9 * GiB, file: "mmproj-F16.gguf", destination: "", error: "Network timeout after 3 retries.", created: now - 11 * day },
   { id: "h3", repo: "ThinkingCap/ThinkingCap-Qwen3.8-27B-GGUF", status: "completed", downloaded: 16.6 * GiB, total: 16.6 * GiB, file: "ThinkingCap-Qwen3.8-27B-Q4_K_M.gguf", destination: models[1].deleteDirectory, error: "", created: now - 12 * day },
@@ -70,7 +70,7 @@ let connectionExists = true, chatRunning = false, holdWindow = null, captures = 
 let engine = null;
 // The running model's measured speed (Diagnostics medians at the Reasoning level its next run starts at); null before its first measured run.
 let measuredSpeed = { runs: 12, decodeTps: 38.2, ttftMs: 870, level: "low", mixed: false, next: "low" };
-const errors = [];
+const errors = [], transferPosts = [];
 const provider = await fakeProvider((_body, response, _n, request) => { assert.equal(request.method, "GET", "This check must not run inference"); response.end(JSON.stringify({ data: [{ id: "test-model" }] })); }, { metadata: true });
 async function capture(name) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -186,6 +186,13 @@ try {
     if (route.request().method() === "GET") return route.fulfill({ json: libraryState });
     const body = route.request().postDataJSON();
     if (body.action === "check-fit") { fitChecks++; return route.fulfill({ json: { assessment: catalog.find(item => item.repo === body.repo)?.assessment ?? fit(18 * GiB) } }); }
+    if (["pause", "resume", "discard"].includes(body.action)) {
+      const job = downloads.find(item => item.id === body.id); transferPosts.push(body.action);
+      if (body.action === "pause") Object.assign(job, { status: "interrupted", error: "You paused this download.", resumable: true });
+      if (body.action === "resume") { Object.assign(job, { status: "downloading", error: "" }); delete job.resumable; }
+      if (body.action === "discard") { Object.assign(job, { status: "cancelled", error: "The downloaded part was removed.", downloaded: 0 }); delete job.resumable; }
+      return route.fulfill({ json: body.action === "pause" ? { cancelled: true } : { job } });
+    }
     throw new Error(`Unexpected library action ${body.action}`);
   });
   await page.reload();
@@ -488,6 +495,33 @@ try {
     }
   }
   assert.equal(loads, 0, "no load was requested yet");
+
+  // A paused download stays in the strip with what it has: Continue goes on with it, Remove gives the space back. The
+  // button that was pressed goes away each time, so focus moves to Get models.
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await resize(1440, 960); await tab(/^Get models/).click();
+  const running = { ...downloads[0] }, unfinished = settings.getByRole("group", { name: "Unfinished download: Qwen3.8-27B-UD-Q4_K_M.gguf", exact: true });
+  const getFocused = () => page.waitForFunction(() => document.activeElement?.id === "sp-lm-panel-get");
+  await transfers.getByRole("button", { name: "Pause", exact: true }).click(); await getFocused();
+  await unfinished.getByText(/^7\.6 GiB of 16\.9 GiB is kept\. You paused this download\.$/).waitFor();
+  assert.equal(await transfers.count(), 0); assert.equal(await settings.getByText(/did not finish$/).count(), 0, "one card says it, not two");
+  for (const [width, height, theme] of [[1440, 960, "light"], [380, 800, "light"], [1440, 960, "dark"]]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme); await resize(width, height);
+    assert.deepEqual((await fitsWindow()).wide, [], `the unfinished download fits ${width} px`);
+    await capture(`get-unfinished-${theme}-${width}.png`);
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; }); await resize(1440, 960);
+  await unfinished.getByRole("button", { name: "Continue", exact: true }).click(); await getFocused();
+  await transfers.getByRole("button", { name: "Cancel download", exact: true }).waitFor(); assert.equal(await unfinished.count(), 0);
+  for (const [phase, words] of [["waiting", "The connection was lost. Trying again…"], ["checking", "Checking the part that is already here…"]]) {
+    downloads[0].phase = phase; await transfers.getByText(words, { exact: true }).waitFor(); await capture(`get-${phase}-light-1440.png`);
+  }
+  await transfers.getByRole("button", { name: "Pause", exact: true }).click();
+  await unfinished.getByRole("button", { name: "Remove", exact: true }).click(); await getFocused();
+  await unfinished.waitFor({ state: "detached" });
+  assert.deepEqual(transferPosts, ["pause", "resume", "pause", "discard"]); assert.deepEqual(errors, []);
+  downloads[0] = running; await transfers.getByRole("button", { name: "Pause", exact: true }).waitFor({ timeout: 60000 });
+  console.log("Unfinished downloads: Pause, Continue and Remove, the waiting and checking texts, 1440 and 380 px passed.");
 
   // A transfer that finishes offers Load now (or Show in Installed); one that fails offers Try again, which reviews the same
   // file afresh. Each × names what it dismisses and leaves focus in Get models.
