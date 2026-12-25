@@ -723,6 +723,13 @@ do: the app has already sent it twice), and what to do about it, with the raw er
 **Continue** sits in that banner, and is left out where it would only meet the same refused key or
 missing setting again.
 
+A bot that is already working does not give up when its model server goes away: a lost connection, a
+computer that has just woken up, a server that restarts, or one that is overloaded. The chat shows
+**Waiting for the model connection** with the reason, for up to ten minutes, and the work goes on where
+it was as soon as the server answers. **Stop** ends the wait. An answer that breaks off in the middle is
+asked for again, and nothing that was done is repeated. When the server is away before the bot has done
+anything, the chat says so at once.
+
 A model that its connection does not offer is refused before anything is sent: a server on this
 computer or network is asked what it lists before a run and before **Continue**, and the banner
 **Model not offered** names the model, the connection and what it does offer. **Continue** then lets

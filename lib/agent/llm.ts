@@ -44,16 +44,18 @@ import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
-import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
+import { isTaskBudgetError, runsUnattended, taskContext, taskRecoveryInstruction, taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
-import { thoughtCutReason } from "./runBudget";
+import { SERVER_ERROR_CAUSE, thoughtCutReason } from "./runBudget";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
   prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { closeForLimit, closeRun, endRun, recordedClosing, roomForAnotherRound, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { closesAfterUnusable, discardedOutputTokens, DISCARDED_AFTER_TEXT_FROM, standsAsAnswer, isContextRejection, canRecoverStream, recordStreamRecovery,
   canRecoverOutput, recordOutputRecovery,
-  outputCutoff } from "./runLoopTurn";
-import { InterruptedModelStreamError } from "../models/interruptedStream";
+  outputCutoff, brokenStreamPauseMs, canAskClosingAgain, dropBrokenClosing, pauseUnlessWritten } from "./runLoopTurn";
+import { brokeOff, InterruptedModelStreamError } from "../models/interruptedStream";
+import { throughOutage } from "../models/modelOutage";
+import { isLocalServerUrl } from "../models/localModelConnection";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { collectTeamResults, dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
@@ -394,6 +396,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const prose: ProseState = { hadProse: false, visibleProse: "" };
   const counters: RecoveryCounters = { semanticRepairs: 0, outputRecoveries: 0, streamRecoveries: 0 };
   const recoveryEpisode = new RunRecoveryEpisode();
+  let closingsBroken = 0;
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
   budget.recoveringOutput = budget.resumedFromCutoff = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
@@ -592,10 +595,17 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           && canRecoverOutput({ ...recoveryEpisode.at(progress.revision()), currentKind: "reasoning", thinkingOff: true, round, maxRounds }) }),
         telemetry: newTurnTelemetry(),
       };
-      const requestTurn = () => {
+      const sendTurn = () => {
         if (draft) draft.sent = true;
         return final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
       };
+      // A server that is away in the middle of a run is waited for, and the same request goes out again (lib/models/modelOutage.ts).
+      const requestTurn = () => throughOutage(sendTurn, { signal: step.signal, answered: error => Boolean(content || reasoning) || isContextRejection(error),
+        endpoint: { ...cfg.endpoint, localServer: isLocalServerUrl(cfg.endpoint.baseUrl) },
+        hasWork: ledger.rounds > 0 || Boolean(options.resume) || Boolean(options.runId && runsUnattended(options.runId)),
+        again: () => { record({ outcome: "outage" }); callbacks.telemetry = newTurnTelemetry(); },
+        onWait: (state, detail) => emit({ type: "stage", id: `connection_wait_${stored.id}`,
+          label: "Waiting for the model connection", icon: "chart", state, detail }) });
       let turn: TurnResult, cutOffTool = false, cutOff: { name: string; argumentChars: number }[] = [];
       // One run.round line per request, from the request's own telemetry record.
       const record = (facts: { kind?: RoundKind; outcome?: RoundOutcome; turn?: TurnResult }) => recordRound(ledger.speed, { runId: options.runId, round, cfg, prepared, prepareMs,
@@ -654,18 +664,28 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           record({ outcome: "interrupted" });
           continue;
         }
-        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: recoveryEpisode.at(progress.revision()).streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: requestsLeft })) {
+        const episode = recoveryEpisode.at(progress.revision());
+        if (canRecoverStream(error, { ...episode, aborted: Boolean(options.signal?.aborted), final,
+          round, maxRounds, summaryTimeReached, roundsRemaining: requestsLeft })) {
           record({ outcome: "stream-recovery", turn: error.result });
-          recoveryEpisode.used("stream", progress.revision(), round);
+          recoveryEpisode.used(brokeOff(error) ? "broken" : "stream", progress.revision(), round);
           const reasoningChange = error.causeKind === "empty" && reasoning.trim() ? reduceOutputReasoning(cfg) : "";
           recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters, reasoningChange,
             callbacks.useTools ? (callbacks.tools ?? []).map(tool => tool.function.name) : []);
+          if (brokeOff(error)) await pauseUnlessWritten(brokenStreamPauseMs(episode.brokenStreams), step.signal, options.signal);
+          continue;
+        }
+        if (canAskClosingAgain(error, { aborted: Boolean(options.signal?.aborted), final, asked: closingsBroken, roundsRemaining: requestsLeft })) {
+          record({ outcome: "stream-recovery", turn: error.result });
+          dropBrokenClosing(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger);
+          await pauseUnlessWritten(brokenStreamPauseMs(closingsBroken++), step.signal, options.signal);
+          round -= 1; // The closing round itself again, not another round of the run.
           continue;
         }
         // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
-          closeRun(verdict, "stagnation", unusableResponseReason(error.message) + (budget.thoughtLimit ? thoughtCutReason(budget.thoughtLimit) : ""));
+          closeRun(verdict, "stagnation", unusableResponseReason(error.causeKind === "error" ? SERVER_ERROR_CAUSE : error.message) + (budget.thoughtLimit ? thoughtCutReason(budget.thoughtLimit) : ""));
           guardFired(options.runId, "unusable-response", { cause: error.causeKind, round }, "warn", error.causeKind);
           record({ outcome: "error", turn: error.result });
           continue;

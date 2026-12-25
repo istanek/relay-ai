@@ -20,7 +20,7 @@ import type { RunSpeed, RunStats } from "../types";
  */
 export type RoundKind = "tool" | "answer" | "closing" | "cutoff";
 /** A request that did not complete a round. */
-export type RoundOutcome = "interrupted" | "stream-recovery" | "context-retry" | "stopped" | "error";
+export type RoundOutcome = "interrupted" | "stream-recovery" | "context-retry" | "outage" | "stopped" | "error";
 type Sample = { t: TurnTelemetry; kind?: RoundKind; outcome?: RoundOutcome; wireChars: number | null; sysChars: number | null; prefixChars: number | null };
 export type SpeedLedger = {
   sources: string[]; contextSource: RunSpeed["contextSource"]; outputCeiling: number; maxTokensMin: number | null;
@@ -232,7 +232,7 @@ export function speedStats(speed: SpeedLedger): RunSpeed {
     queueMs: total(all.map(sample => sample.t.queueMs ?? 0)), queueRequests: total(all.map(sample => sample.t.queueRequests ?? 0)),
     modelMs: total(known(all.map(sample => sample.t.waitMs))) + total(known(all.map(sample => sample.t.streamMs))),
     toolsMs: Math.round(speed.toolsMs), reviewMs: Math.round(speed.reviewMs),
-    retries: total(all.map(sample => Math.max(0, sample.t.attempts - 1))) + all.filter(sample => sample.outcome === "context-retry" || sample.outcome === "stream-recovery").length,
+    retries: total(all.map(sample => Math.max(0, sample.t.attempts - 1))) + all.filter(sample => sample.outcome === "context-retry" || sample.outcome === "stream-recovery" || sample.outcome === "outage").length,
     cutoffs: all.filter(sample => sample.kind === "cutoff").length,
     packedMax: speed.packedMax, forcedPacking: speed.forcedPacking, omittedMax: speed.omittedMax, compactions: speed.compactions,
   };

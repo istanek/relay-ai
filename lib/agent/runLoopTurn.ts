@@ -1,10 +1,11 @@
 import { addMessage, guardFired, updateMessage } from "../storage/db";
 import { endCodeProgress } from "./codeProgress";
+import { wait } from "../platform/limits";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT, THINKING_LIMIT_HINT,
   THINKING_OFF_STRICT_HINT } from "./outputBudget";
-import { InterruptedModelStreamError } from "../models/interruptedStream";
+import { brokeOff, InterruptedModelStreamError } from "../models/interruptedStream";
 import { markGuardMoment, type ModelCall } from "../models/sentRequest";
-import { providerWords } from "../models/modelEndpointError";
+import { providerWords, rejectionWords } from "../models/modelEndpointError";
 import { reasoningFamily } from "../models/reasoning";
 import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
 import { recordRunCall } from "./runLoopDispatch";
@@ -23,8 +24,21 @@ import type { CutoffKind } from "./runRecoveryEpisode";
  */
 export const isContextRejection = (error: unknown): boolean => /context.{0,50}(length|window|limit|exceed)|too many tokens|maximum context/i.test(providerWords(error));
 
-export function canRecoverStream(error: unknown, gate: { aborted: boolean; final: boolean; streamRecoveries: number; round: number; maxRounds: number; summaryTimeReached: () => boolean; roundsRemaining: () => number }): error is InterruptedModelStreamError {
-  return error instanceof InterruptedModelStreamError && !gate.aborted && !gate.final && gate.streamRecoveries < 1
+/** A response that broke off on the way says nothing of the model: it is asked for again this many times in an episode.
+ * One the model made unusable, once. */
+export const BROKEN_STREAM_LIMIT = 3;
+/** Before the second and the third time, in case it is the server that needs a moment. */
+export const brokenStreamPauseMs = (earlier: number): number => [0, 2_000, 10_000][Math.min(earlier, 2)];
+/** That pause. "Send now" ends it early (step), and the next request answers the message; Stop and the time limit end the run (run). */
+export async function pauseUnlessWritten(ms: number, step?: AbortSignal, run?: AbortSignal): Promise<void> {
+  if (ms) try { await wait(ms, step); } catch (error) { if (run?.aborted) throw error; }
+}
+
+type StreamGate = { aborted: boolean; final: boolean; streamRecoveries: number; brokenStreams?: number;
+  round: number; maxRounds: number; summaryTimeReached: () => boolean; roundsRemaining: () => number };
+export function canRecoverStream(error: unknown, gate: StreamGate): error is InterruptedModelStreamError {
+  return error instanceof InterruptedModelStreamError && !gate.aborted && !gate.final
+    && (brokeOff(error) ? (gate.brokenStreams ?? 0) < BROKEN_STREAM_LIMIT : gate.streamRecoveries < 1)
     && gate.round + 1 < gate.maxRounds && !gate.summaryTimeReached() && gate.roundsRemaining() > 1;
 }
 
@@ -46,6 +60,7 @@ export function closesAfterUnusable(error: unknown, gate: { aborted: boolean; fi
 }
 
 const DISCARDED ="text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
+const ASKED_AGAIN = "text and tool calls were discarded. Continuing from the last completed action; earlier actions will not be replayed.";
 /** What an empty response is asked to do next; the same after one whose output the server discarded. */
 const EMPTY_NEXT = "Continue the original task from completed results, with brief reasoning and one small complete next action allowed by your role, "
   + "or a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope.";
@@ -114,6 +129,8 @@ const STREAM_RECOVERY: Record<InterruptedModelStreamError["causeKind"], { label:
     instruction: "The response requested more than 32 tool calls and none of them ran. Continue from completed results only. Use at most 16 complete tool calls in a response; do not repeat already completed actions." },
   idle: { ...PROVIDER_INTERRUPTED, detail: () => `The model connection stopped producing output. Its incomplete ${DISCARDED}` },
   dropped: { ...PROVIDER_INTERRUPTED, detail: () => `The provider interrupted the response. Its incomplete ${DISCARDED}` },
+  disconnected: { ...PROVIDER_INTERRUPTED, detail: () => `The connection broke in the middle of the response. Its incomplete ${ASKED_AGAIN}` },
+  error: { ...PROVIDER_INTERRUPTED, detail: () => `The model server ended the response with an error. Its incomplete ${ASKED_AGAIN}` },
 };
 
 const discardedDetail = (tokens: number, change: string) =>
@@ -126,7 +143,8 @@ type RejectedRound = { storedId: string; content: string; reasoning: string; ear
 export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: RunContext, round: RejectedRound,
   speaker: Speaker, ledger: RunLedger, counters: RecoveryCounters, reasoningChange = "", offered: readonly string[] = []): void {
   counters.streamRecoveries++;
-  guardFired(ctx.runId, "stream-recovery", { endpoint: speaker.endpoint.id, model: speaker.model, cause: error.causeKind }, "info", error.causeKind);
+  guardFired(ctx.runId, "stream-recovery", { endpoint: speaker.endpoint.id, model: speaker.model, cause: error.causeKind,
+    ...(error.causeKind === "error" ? { said: rejectionWords(error.message) } : {}) }, "info", error.causeKind);
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
@@ -144,6 +162,25 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
     { runId: ctx.runId, botSnapshot, name: "recover_stream", toolCallId: id, detail });
   ctx.emit({ type: "stage", id, label, icon: "list", state: "active", detail });
   ctx.emit({ type: "stage", id, label, icon: "list", state: "done", detail });
+}
+
+/**
+ * A closing answer that broke off on the way. It asks for no action, so it is simply asked for again: the run's work is
+ * done or recorded by then, and only the words that say so are missing. Twice at most in a run.
+ */
+export function canAskClosingAgain(error: unknown, gate: { aborted: boolean; final: boolean; asked: number; roundsRemaining: () => number },
+): error is InterruptedModelStreamError {
+  return gate.final && !gate.aborted && error instanceof InterruptedModelStreamError && brokeOff(error)
+    && gate.asked < BROKEN_STREAM_LIMIT - 1 && gate.roundsRemaining() >= 1;
+}
+
+export function dropBrokenClosing(error: InterruptedModelStreamError, ctx: RunContext, round: RejectedRound, speaker: Speaker, ledger: RunLedger): void {
+  guardFired(ctx.runId, "stream-recovery",
+    { endpoint: speaker.endpoint.id, model: speaker.model, cause: error.causeKind, closing: true }, "info", error.causeKind);
+  ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
+  const reason = STREAM_RECOVERY[error.causeKind].replaced;
+  updateMessage(round.storedId, round.content, round.reasoning, "", "rejected", reason);
+  ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId, reason });
 }
 
 /**
