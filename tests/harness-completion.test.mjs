@@ -55,6 +55,18 @@ test('a coding worker hands back instead of being asked to repair', () => {
   assert.match(decision.reason, /^Worker handback:/);
 });
 
+test('a run whose every write failed is not done: the missing files are named, and a repair is asked for', () => {
+  const nothing = { verificationRequired: false, verification: null, outputs: [], neverWritten: ['one.txt', 'two.txt', 'three.txt', 'four.txt'] };
+  const decision = evaluateCompletion(snapshot(nothing));
+  assert.equal(decision.outcome, 'blocked');
+  assert.match(decision.reason, /^No file was written: every write of this run failed, and one\.txt, two\.txt, three\.txt and 1 more do not exist\.$/);
+  assert.equal(evaluateCompletion(snapshot({ ...nothing, neverWritten: ['one.txt'] })).reason, 'No file was written: every write of this run failed, and one.txt does not exist.');
+  // A command that made the files, and a teammate whose files its coordinator looks after.
+  assert.equal(evaluateCompletion(snapshot({ ...nothing, outputs: ['one.txt'] })).outcome, 'completed');
+  assert.equal(evaluateCompletion(snapshot({ ...nothing, role: 'consultation' })).outcome, 'completed');
+  assert.equal(evaluateCompletion(snapshot({ ...nothing, neverWritten: [] })).outcome, 'completed');
+});
+
 test('a closing summary is judged on recorded evidence only', () => {
   assert.equal(evaluateCompletion(snapshot({ recordedOnly: true })).outcome, 'completed');
   assert.equal(evaluateCompletion(snapshot({ recordedOnly: true, verification: null })).outcome, 'stop');

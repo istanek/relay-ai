@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, posix } from "node:path";
 import { Script } from "node:vm";
 import { db, getAgentState, listMessages, listRuns } from "../storage/db";
@@ -129,6 +129,29 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
   const key = (path: string) => artifactPathKey(posix.normalize(path.replaceAll("\\", "/")));
   const removed = new Set(checks.filter(check => check.kind === "file_absent").map(check => key(check.target)));
   return uniqueArtifactPaths([...deliverables]).filter(path => !removed.has(key(path)));
+}
+
+/** Failures of a write that are the model's own to repair, not a refusal of the user, a policy or a setting. */
+const OWN_WRITE_ERRORS = ["tool_error", "invalid_arguments"];
+/**
+ * The files a run tried to create and did not: every write_file and edit_file of the run failed by the model's own
+ * mistake, and the files are not in the workspace. Empty as soon as one write went through, since a run may choose
+ * another name on the way, and for a file that something else made meanwhile.
+ */
+export function filesNeverWritten(conversationId: string, runId: string | undefined, root: string): string[] {
+  const rows = listMessages(conversationId).filter(row => row.run_id === runId), tried = new Map<string, string>();
+  const writes = rows.filter(row => row.role === "tool" && FILE_WRITERS.includes(row.name));
+  if (!runId || !writes.length || writes.some(row => row.state !== "error")) return [];
+  for (const row of rows) if (row.role === "assistant" && row.tool_calls) {
+    for (const call of JSON.parse(row.tool_calls) as { id: string; function: { arguments: string } }[]) tried.set(call.id, call.function.arguments);
+  }
+  const missing = new Set<string>();
+  for (const row of writes) try {
+    const path = JSON.parse(tried.get(row.tool_call_id) ?? "").path;
+    const own = OWN_WRITE_ERRORS.includes(JSON.parse(splitHandle(row.content).content).class);
+    if (own && typeof path === "string" && !existsSync(resolveInside(path, root))) missing.add(path);
+  } catch { /* Arguments that are no JSON, or a path outside the workspace, name no file of the task. */ }
+  return [...missing];
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());

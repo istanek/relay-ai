@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { db, getRun } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
@@ -25,6 +25,10 @@ export function lastReadHash(path: string, root: string, context: { conversation
   // A read is recorded when its result is; a write that started at that moment or later came after it.
   if (written && (!read || written.at >= read.at)) return written.sha256;
   if (read) return read.sha256;
+  // A file that is not there cannot be read first. A small model told to do so sent the same three writes fifteen times
+  // and then said that the files were written (Qwen3-4B, 2026-12-25).
+  if (!existsSync(target)) throw new Error(`No successful read_file of ${path} is recorded in this run, and ${path} does not exist yet. `
+    + `To create it, send the call again with expected_hash "" instead of "last_read". No file was changed.`);
   throw new Error(`No successful read_file of ${path} is recorded in this run. Read it before using expected_hash="last_read"; use an empty hash only for a new file. No file was changed.`);
 }
 

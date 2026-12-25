@@ -60,6 +60,8 @@ export type CompletionSnapshot = {
   pendingReviews: { reviewer: string; reason: string; after?: string }[];
   /** specialist: assigned output files this run has not written yet. */
   missingOutputs?: string[];
+  /** Files the run tried to create and did not: every write of it failed, and they are not there. */
+  neverWritten?: string[];
   /** The files this task made or changed, as recorded: what a result without any check leaves unverified. */
   outputs?: string[];
   /** An action whose outcome is unknown (a command still running, a write not confirmed). */
@@ -92,7 +94,7 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
   if (typeof blockers === "object" && "stop" in blockers) return { outcome: "stop", reason: blockers.stop };
 
   const reviews = s.role === "owner" ? s.pendingReviews : [];
-  const reasons = [...(Array.isArray(blockers) ? blockers : [])];
+  const reasons = [...(Array.isArray(blockers) ? blockers : []), ...nothingWritten(s)];
   const actions: string[] = [];
   for (const blocker of reasons) actions.push(...blocker.actions);
   for (const review of reviews) {
@@ -148,6 +150,20 @@ function failedVerification(verification: NonNullable<CompletionSnapshot["verifi
 
 /** How many files a sentence names before it counts the rest. */
 const NAMED_FILES = 3;
+const named = (files: string[]) => `${files.slice(0, NAMED_FILES).join(", ")}${files.length > NAMED_FILES ? ` and ${files.length - NAMED_FILES} more` : ""}`;
+
+/**
+ * A run whose every write failed and that answers all the same has not done what it set out to do. A small model wrote
+ * three files fifteen times, was refused each time, said which files it had written, and the run was completed
+ * (2026-12-25).
+ */
+function nothingWritten(s: CompletionSnapshot): Blocker[] {
+  const files = s.neverWritten ?? [];
+  if (s.role !== "owner" || !files.length || s.outputs?.length) return [];
+  return [{ reason: `No file was written: every write of this run failed, and ${named(files)} ${files.length === 1 ? "does" : "do"} not exist.`,
+    actions: ["Read what the last failed write says, correct the call as it says, and write each file that is needed."] }];
+}
+
 /**
  * A task that made files and ends without any check says so. Verification is required only for a contract and for files
  * the app can check itself (JSON, pages, pictures, code), so a result in a text file completes on the agent's word: a run
@@ -157,8 +173,7 @@ const NAMED_FILES = 3;
 function unverifiedResult(s: CompletionSnapshot): { unverified?: string } {
   const files = s.outputs ?? [];
   if (s.role !== "owner" || s.verification || !files.length) return {};
-  const more = files.length - NAMED_FILES;
-  return { unverified: `No check ran on the files of this task (${files.slice(0, NAMED_FILES).join(", ")}${more > 0 ? ` and ${more} more` : ""}), `
+  return { unverified: `No check ran on the files of this task (${named(files)}), `
     + "so nothing shows that they are right." };
 }
 
