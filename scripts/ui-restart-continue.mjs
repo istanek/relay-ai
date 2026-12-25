@@ -45,10 +45,22 @@ async function open() {
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   return page;
 }
-/** The window is hidden, where Playwright's own screenshot can wait for a frame that never comes. */
+/** The window is hidden: Playwright's own screenshot can wait for a frame that never comes, and the first capture gives
+ * the last frame that was painted, which can be older than the page. The second one is of the page as it is. */
 async function capture(name) {
-  const picture = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
-  writeFileSync(join(output, name), Buffer.from(picture, "base64"));
+  const take = () => app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString("base64"));
+  await take(); await new Promise(resolve => setTimeout(resolve, 350));
+  writeFileSync(join(output, name), Buffer.from(await take(), "base64"));
+}
+/** The chat as a person sees it once it went on: the marker, then the answer as the last turn, and nothing that asks
+ * for Continue. The turn that was cut off keeps its own note above the marker, as after Continue by hand. */
+async function wentOn(page, answer) {
+  await page.getByText(answer, { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Continue task", exact: true }).waitFor({ state: "detached" });
+  assert.equal(await page.locator(".sp-continued", { hasText: "Continued" }).count(), 1, "the chat shows that it was continued");
+  const last = page.locator("article.sp-turn").last();
+  assert.equal(await last.getByText(answer, { exact: true }).count(), 1, "the answer is in the last turn");
+  assert.equal(await last.locator(".sp-run-outcome").count(), 0, "the last turn has no note about a run that ended early");
 }
 const gone = child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once("exit", resolve); });
 /** The user closes Relay. */
@@ -79,15 +91,14 @@ try {
   let page = await open();
   held.add("Write the first report."); await send(page, "Write the first report."); await close(); held.clear();
   page = await open(); await show(page, "Write the first report.");
-  await page.getByText("The first report is finished.", { exact: true }).waitFor();
-  assert.equal(await page.locator(".sp-continued", { hasText: "Continued" }).count(), 1, "the chat shows that it was continued");
+  await wentOn(page, "The first report is finished.");
   await capture("after-close.png");
   assert.deepEqual(asked.filter(item => item.task === "Write the first report.").map(item => item.continued), [false, true]);
 
   await page.locator(".sp-new-chat").click();
   held.add("Write the second report."); await send(page, "Write the second report."); await kill(); held.clear();
   page = await open(); await show(page, "Write the second report.");
-  await page.getByText("The second report is finished.", { exact: true }).waitFor();
+  await wentOn(page, "The second report is finished.");
   await capture("after-crash.png");
   assert.deepEqual(asked.filter(item => item.task === "Write the second report.").map(item => item.continued), [false, true]);
   assert.equal(asked.filter(item => item.task === "Write the first report.").length, 2, "a finished chat is left alone");
@@ -105,6 +116,7 @@ try {
   // Longer than the two ticks after which the chats above had gone on.
   await page.waitForTimeout(12000);
   assert.equal(asked.filter(item => item.task === "Write the third report.").length, 1, "off, the chat waits for Continue");
+  await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
   await capture("switched-off.png");
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ afterClose: true, afterCrash: true, offWaits: true, asked, errors }, null, 2));
