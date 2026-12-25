@@ -370,14 +370,17 @@ function refreshEngineBuild(now: number) {
     .finally(() => { shared.sparkEngineCheckBusy = false; });
 }
 
-/** Only a recent probe that found nothing counts. Without one, the task is claimed exactly as it was before. */
-function localServerDown(baseUrl: string, now: number) {
-  const probe = shared.sparkLocalProbe;
-  if (!probe || probe.running || now - probe.at > PROBE_FRESH_MS) return false;
+function isLocalServer(baseUrl: string) {
   try {
     const url = new URL(baseUrl);
     return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort();
   } catch { return false; }
+}
+/** Only a recent probe that found nothing counts. Without one, the task is claimed exactly as it was before. */
+function localServerDown(baseUrl: string, now: number) {
+  const probe = shared.sparkLocalProbe;
+  if (!probe || probe.running || now - probe.at > PROBE_FRESH_MS) return false;
+  return isLocalServer(baseUrl);
 }
 /** How long an ended run waits for the model's server before it is counted as it ended. */
 export const CONTINUE_WAIT_MS = 10 * 60_000;
