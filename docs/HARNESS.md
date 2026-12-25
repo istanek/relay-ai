@@ -152,6 +152,16 @@ direction of slashes do not count as a difference, and a path inside the workspa
 hint: the contract is saved, an example needs nothing, and a span the saved contract already lacked is not named again. Before
 work starts the note asks for the contract again, afterwards for a check through `revise_checks`.
 
+**Asked for before it is late.** The prompt asks for the contract before the first write, and a run can still work without
+one. The result of the third action of such a task (`ASK_FOR_CONTRACT_AT`; what counts as an action is said below) carries the
+field `recordRequirements` (`CONTRACT_REQUEST` in `lib/review/taskContractTools.ts`): record the requirements now, from the user's
+message with its exact names, paths, formats and numbers, not from what has been done so far. Checks may expect only values
+the message states or the bot has read: a guess in a check makes a right result look wrong. It is said once in a run, to a
+bot that has `set_task_contract` (`askForContract` in `lib/agent/runLoopDispatch.ts`; the log line is `contract.requested`).
+The action has already run and nothing is refused: a question or read-only research goes on without a contract. The
+progress guard leaves the field out (`transportFields` in `lib/agent/runProgress.ts`), so a repeated command is no news
+because the request came with it.
+
 **A contract that comes late.** A contract written after the work tends to describe what was done: in a Terminal-Bench run
 of 2026-12-23 it came at message 64 of 72, its checks named only files the run had already copied, and the folder the
 request asked for was missing. A contract first set after actions of the task keeps their number (`TaskContract.afterActions`:

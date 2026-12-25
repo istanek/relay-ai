@@ -233,6 +233,26 @@ const userRequests = (context: ContractToolContext): string[] => taskRows(contex
 const actionsSoFar = (context: ContractToolContext): number =>
   taskRows(context).filter(row => row.role === "tool" && toolExecutionPolicy(row.name).invalidatesVerification).length;
 
+/**
+ * The action with whose result a task without a contract is asked for one. The first two may be the look around a good
+ * contract starts with; from LATE_CONTRACT_FROM (lib/harness/contract.ts) on the user is told that it came late.
+ */
+export const ASK_FOR_CONTRACT_AT = 3;
+/**
+ * What that result says. The prompt asks for the contract before the first write, and two of 27 runs of Terminal-Bench
+ * (2026-12-23, finding 4) still wrote it after the work, from what they had done: one had extracted an archive to another
+ * folder than the one asked for, and its checks named that folder. So it asks for the user's words, and in time. A real
+ * model that was asked "before the next action" expected a value from a file it had not read, and later changed the right
+ * file to fit that check (gpt-oss 20B, 2026-12-25): what is not known yet is read first.
+ */
+export const CONTRACT_REQUEST = "The user's requirements are not recorded yet, and work has started. If this task makes or changes files, or its"
+  + " result can be checked, call set_task_contract before the next change: take every requirement from the user's message with its exact"
+  + " names, paths, formats and numbers, not from what has been done so far. Expect only values the message states or you have read; read"
+  + " what is missing first. A question or read-only research needs none.";
+/** Whether the call that has just run is the one to say it with: its own row is not stored yet. */
+export const contractRequestDue = (name: string, context: ContractToolContext): boolean =>
+  toolExecutionPolicy(name).invalidatesVerification && !currentContract(context) && actionsSoFar(context) + 1 >= ASK_FOR_CONTRACT_AT;
+
 /** Work has started once a tool that changes the workspace or the world ran in this task. */
 function workStarted(context: ContractToolContext): boolean {
   const task = taskContext(context.runId);

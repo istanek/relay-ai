@@ -35,12 +35,12 @@ The logs of the single runs are not in the repository.
 Findings 1 to 3 are read from both the logs and the code. The changes are proposals: reproduce each finding with a
 failing test first.
 
-| # | Finding | State on 2026-12-24 |
+| # | Finding | State on 2026-12-25 |
 | --- | --- | --- |
 | 1 | A blocked web search is reported as "0 results" | Changed in [GitHub PR 12](https://github.com/istanek/relay-ai/pull/12) |
 | 2 | The recovery after a thought that used the whole response has no limit of its own | Changed in `2e363a59` |
 | 3 | The contract can lose a word of the request, and then the checks prove the wrong thing | Changed in `313a580a` |
-| 4 | A contract written after the work describes what was done, not what was asked | Shown with the result since `011fd4d5`; asking for the contract earlier is open |
+| 4 | A contract written after the work describes what was done, not what was asked | Shown with the result since `011fd4d5`; since 3.6.0 the agent is asked for the contract with its third action. Not measured with Terminal-Bench yet |
 | 5 | A usable Python is reported as missing | Changed in `6dea4ec8` |
 
 ### 1. A blocked web search is reported as "0 results"
@@ -104,8 +104,22 @@ failing test first.
 - **Related:** the failed `chess-best-move` run had no contract and no `verify_task` at all, misread the picture, and
   still said that its answer was the only mate. A run that ends without any verification should say so in its result.
 - **State:** both are shown with the result since `011fd4d5`: a contract that came after five actions or more, and files no
-  check ran on. The benchmark's `relay-result.json` has the number of checks. Asking for the contract before the first
-  change is open, because it changes prompt text and has to be measured with a real model.
+  check ran on. The benchmark's `relay-result.json` has the number of checks. Since 3.6.0 the result of
+  the third action of a run without a contract asks for one (`CONTRACT_REQUEST` in `lib/review/taskContractTools.ts`).
+- **Tried on 2026-12-25** with a real model, not with Terminal-Bench: gpt-oss 20B on llama.cpp, two small tasks that ask
+  for files with exact names, 20 runs. In four runs the agent worked without a contract until the request came, and all
+  four recorded it with the very next call. Of the runs without the request, two recorded it after five and seven
+  actions, one of them with its own misspelt file name in a check, and one never did. In the other runs the model wrote
+  the contract before its first change or got no further than that, and the request stayed silent.
+- **What this does not show:** better results. In the twelve runs with the final wording the right files were there in
+  four of six runs with the request available and in six of six without it, while six and three of them ended as
+  completed. The request itself came in only one of these runs, so the difference is not its effect; that run had a
+  misspelt file name from before the request. The model's output was also noisy on this ARM64 processor, with short
+  stretches of garbage, most of all in the first eight runs, which used llama.cpp's weight repacking. Terminal-Bench has
+  to tell whether the request helps.
+- **What it changed:** the first wording asked for the contract "before the next action". In one run the model then
+  expected a value from a file it had not read, and later changed the right file to fit that check. The request now says
+  to read what is missing first.
 
 ### 5. A usable Python is reported as missing
 
