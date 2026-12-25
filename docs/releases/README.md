@@ -10,45 +10,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-The source is at 3.5.0. A change made after a release is listed here until the next one.
-
-- **A model of a type llama.cpp does not know.** Some GGUF files are made for another program and use a model type the
-  installed llama.cpp does not know. The download review now says so before anything is downloaded, and asks you to
-  confirm if you want the file anyway. When such a file is already here, a failed load names the type and what to do
-  instead of "failed to load model" twice or "did not start answering in time".
-- **A local model that is still loading.** When Relay starts with a model on your computer, a new chat says "Your local
-  model is loading" and names it until the model is ready. It said "Connection unavailable" before, although nothing was
-  wrong.
-- **A page for your agents.** **Agents** on the left opens a page with every agent: its model, what it may do, what it is
-  doing now, its settings and **New agent**. Until now it opened the same menu as the agent's name in the header. That
-  menu only chooses an agent now, and **Agent settings** is no longer repeated under **•••**.
-- **Work that survives a lost connection.** A bot in the middle of a task waits for its model server for up to ten minutes
-  when the connection drops, the computer wakes up, or the server restarts or is overloaded, and then goes on where it
-  was. The chat says what it waits for, and **Stop** ends the wait. Until now the task ended within seconds and waited for
-  **Continue**. An answer that breaks off is asked for again up to three times, the final one too.
-- **A local model that stops is loaded again.** When the model on your computer stops unexpectedly in the middle of a
-  task, Relay loads it again and the bot goes on where it was, at most once in half an hour. Until now the task ended and
-  the model stayed off until you loaded it. You can also load a model during a chat when none is running.
-- **Chats go on after Relay was closed.** When Relay is closed, or stops unexpectedly, while a bot is working, the chat goes
-  on by itself the next time Relay starts. Until now it waited for **Continue**. A task you stopped stays stopped. **Let
-  chats go on after Relay was closed** in Settings → Agent → Advanced settings turns this off.
-- **Two hours for one stretch of work.** A bot may now work for two hours before it has to stop and wait for **Continue**; it
-  was 15 minutes, too short for a longer task on a local model. If you saved your settings in an earlier version, the old
-  value stays: **Restore recommended limits** in Settings → Agent → Advanced settings sets the new one.
-- **Requirements written down in time.** Before larger work a bot writes down what you asked for, and the result is checked
-  against it. A bot that starts to work without that is now reminded after its third step, while the exact names and
-  folders of your request can still be followed.
-- **A bot that says it is done without having written anything.** When every attempt of a bot to write a file failed and it
-  still reports the files as written, Relay sends it back to work. If nothing changes, the task ends as **Review
-  needed** with the names of the missing files. It counted as done before.
-- **A file where a folder should be.** A bot that by mistake makes a file with the name of a folder is told so when it
-  tries to write into that folder, and what to do. The message it got before read as if the folder were there, and the
-  bot went round in circles.
-- **Slow connections.** The download of llama.cpp, the program that runs models on your computer, no longer ends after half
-  an hour.
-- **A narrow window.** The headings of the Agents and Tasks pages no longer lie under the button that opens the chat list.
-- **A blocked network is not a wrong key.** When something on the way refuses the request with a web page, as a company
-  network can do while the VPN is off, the chat says so and offers **Continue**. It said that the key was rejected.
+Nothing: the source is at 3.6.0. A change made after a release is listed here until the next one.
 
 ## Published releases
 
@@ -57,6 +19,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 3.6.0 | 2026-12-25 | Work that gets finished. A bot waits for a model server that is away and goes on, a local model that stops by itself is loaded again, and a chat cut off when Relay was closed goes on by itself at the next start. One run may take two hours instead of fifteen minutes. A bot that works without having written down the requirements is reminded in time, and one that says it wrote files although every write failed is sent back. A file made by mistake where a folder should be is named as such. A page of all agents, a chat that says when the local model is loading, and a warning before the download of a model that llama.cpp cannot open. | [notes](RELEASE-3.6.0.md), [tester guide](TESTING-3.6.0.md), [Czech checklist](TESTING-3.6.0-cs.md) |
 | 3.5.0 | 2026-12-24 | A bot's work is one line in the chat that can be opened, and a long task no longer fills the screen with commands. Model downloads have no time limit, can be paused and go on where they stopped after a lost connection or a restart. A finished task says when no check ran on its files and when its requirements were written down only after the work. Exact words of a request that a bot left out of its requirements are named to it, a thought that goes on with thinking switched off is ended, and a refused web search is no longer read as "nothing found". | [notes](RELEASE-3.5.0.md), [tester guide](TESTING-3.5.0.md), [Czech checklist](TESTING-3.5.0-cs.md) |
 | 3.4.0 | 2026-12-22 | What bots may do on their own. In Auto mode Relay asks first in a few more cases where a bot wants to delete a folder outside its working folder, and no longer asks about a cleanup inside it written with the full path. Relay can be told that nobody will answer its questions, and then skips such actions instead of waiting. A bot can hand the chat over to a bot it has just made. Jev's decision model on this computer gets the time and the GPU memory it needs beside a chat model. Quitting on a Mac with unsaved text no longer breaks the app, and a run no longer gets stuck after a command produced a folder. | [notes](RELEASE-3.4.0.md), [tester guide](TESTING-3.4.0.md), [Czech checklist](TESTING-3.4.0-cs.md) |
 | 3.3.0 | 2026-12-20 | A new interface for the whole app: one sidebar list, a header with the working folder, Team, the agent and the model, a Session panel beside the chat, one menu for what you attach, Settings that fill the window and can be searched, Tasks as a table and the Team view as a map; the portable Fixer and the Chrome extension's popup were redrawn with it. Under it, work that goes on by itself: a bot can open a new chat or come back to its own, a task can continue in one chat, run only when new mail arrived and be allowed single commands. A lesson a bot keeps from a run says when it applies and rests on nothing a web page said, a corrected fact is no longer lost, and Relay keeps the request at which a response went wrong. Jev's decision model is downloaded in Local models, and Relay starts and stops it itself. | [notes](RELEASE-3.3.0.md), [tester guide](TESTING-3.3.0.md) |
