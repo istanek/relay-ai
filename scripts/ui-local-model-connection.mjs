@@ -221,12 +221,66 @@ try {
   assert.equal(await page.locator(".sp-model-current strong").innerText(),"test-model");
   assert.ok(statusRequests>=2,"background restore is polled until ready");
   assert.ok(catalogRequests<=3,"runtime polling must not scan all providers on every tick");
+
+  // An empty chat on the local model says that the model loads, from the app's start until the model can be chosen. It
+  // said "Connection unavailable" for all of that time (2026-12-25).
+  let serverState = {running:true,loading:null,restoring:false}, listed = ["local-fixture"], statusDelay = 0, catalogDelay = 0;
+  await page.unroute(/\/api\/local-models(?:\?.*)?$/);
+  await page.route(/\/api\/local-models(?:\?.*)?$/,async route=>{
+    if(route.request().method()!=="GET") return route.continue();
+    const state = serverState; await new Promise(resolve=>setTimeout(resolve,statusDelay));
+    await route.fulfill({json:{models:loaded.models,server:{...loaded.server,ours:true,error:null,...state}}});
+  });
+  await page.route(/\/api\/models(?:\?.*)?$/,async route=>{
+    const models = listed, data = await (await sessionFetch(env,base+"/api/models")).json();
+    await new Promise(resolve=>setTimeout(resolve,catalogDelay));
+    await route.fulfill({json:{...data,endpoints:data.endpoints.map(endpoint=>endpoint.id!=="local_llama" ? endpoint
+      : {...endpoint,models,error:models.length ? undefined : "fetch failed"})}});
+  });
+  await page.reload();
+  await page.getByRole("button",{name:"Model",exact:true}).click();
+  await page.getByLabel("Search models",{exact:true}).fill("local-fixture");
+  const chosenLocal = page.waitForResponse(response=>response.url().endsWith("/api/bots") && response.request().method()==="POST");
+  await page.getByRole("option",{name:"local-fixture",exact:true}).click(); await chosenLocal;
+  const start = page.locator(".rs-start"), said = () => page.evaluate(()=>window.startSaid);
+  await page.addInitScript(()=>{
+    window.startSaid = [];
+    new MutationObserver(()=>{
+      const text = document.querySelector(".rs-start h1, .rs-start[role=status]")?.textContent;
+      if(text && window.startSaid.at(-1)!==text) window.startSaid.push(text);
+    }).observe(document,{childList:true,subtree:true,characterData:true});
+  });
+  // The app's start: the state of the server comes after the list of models, and the restore has not opened the file yet.
+  serverState = {running:false,loading:null,restoring:true}; listed = []; statusDelay = 1200;
+  await page.reload();
+  await start.getByRole("heading",{name:"Your local model is loading",exact:true}).waitFor();
+  assert.match(await start.innerText(),/The last model you used is starting on this computer/);
+  assert.match(await page.locator(".sp-model-current small").first().innerText(),/loading…/);
+  statusDelay = 0; serverState = {running:false,loading:"local-fixture",restoring:true};
+  await start.getByText(/^local-fixture is starting on this computer/).waitFor();
+  assert.equal(await start.getByRole("button",{name:"Try again",exact:true}).count(),0,"there is nothing to try again");
+  assert.equal(await start.getByRole("button",{name:"Change model",exact:true}).isEnabled(),true);
+  await page.getByRole("textbox",{name:"Message",exact:true}).fill("Written while the model loads");
+  const shot = await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+  mkdirSync(join(root,"tests/.tmp/ui-artifacts"),{recursive:true});
+  writeFileSync(join(root,"tests/.tmp/ui-artifacts/local-model-loading.png"),Buffer.from(shot,"base64"));
+  // Ready: the list of models takes longer than the state of the server, and the chat keeps its message until it is here.
+  catalogDelay = 1500; listed = ["local-fixture"]; serverState = {running:true,loading:null,restoring:false};
+  await start.getByRole("heading",{name:"What would you like to prepare?",exact:true}).waitFor();
+  assert.equal(await page.getByRole("textbox",{name:"Message",exact:true}).inputValue(),"Written while the model loads");
+  assert.deepEqual(await said(),["Checking models…","Your local model is loading","What would you like to prepare?"]);
+  // A server that starts nothing: the message about the connection stays as it was.
+  catalogDelay = 0; listed = []; serverState = {running:false,loading:null,restoring:false};
+  await page.reload();
+  await start.getByRole("heading",{name:"Connection unavailable",exact:true}).waitFor();
+  await start.getByRole("button",{name:"Try again",exact:true}).waitFor();
   assert.deepEqual(errors,[]);
   const architecture = await app.evaluate(() => process.arch);
   console.log(`PASS: ${architecture} Electron, isolated GGUF load and picker selection, Local models focus from Settings and from the model menu,`
     + " saved connection and draft, immediate window save with its LLAMA_MAX_CTX copy and checkpoint rows, kept by a quick Save settings,"
     + " late runtime exit detected by polling, durable error after reopening, loading state and buttons,"
-    + " startup restoration preserves cloud choice, bounded catalog refresh. No live inference or model downloads.");
+    + " startup restoration preserves cloud choice, bounded catalog refresh, an empty chat that says its local model loads."
+    + " No live inference or model downloads.");
 } catch(error) { console.error(log.slice(-2000)); if(page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   if(base) await sessionFetch(env, base+"/api/local-models",{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});

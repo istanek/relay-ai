@@ -16,6 +16,9 @@ The source is at 3.5.0. A change made after a release is listed here until the n
   installed llama.cpp does not know. The download review now says so before anything is downloaded, and asks you to
   confirm if you want the file anyway. When such a file is already here, a failed load names the type and what to do
   instead of "failed to load model" twice or "did not start answering in time".
+- **A local model that is still loading.** When Relay starts with a model on your computer, a new chat says "Your local
+  model is loading" and names it until the model is ready. It said "Connection unavailable" before, although nothing was
+  wrong.
 
 ## Published releases
 

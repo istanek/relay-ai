@@ -45,6 +45,7 @@ import type { TaskPanelTab } from "@/lib/client/taskPanelState";
 import ChatStart, { ChatOptions, ResumeWork } from "./ChatStart";
 import StartSuggestions from "./StartSuggestions";
 import { suggestsStart } from "@/lib/client/startSuggestions";
+import { localModelStarted, localModelStarting, serverAddress } from "@/lib/client/localStart";
 import WorkspacePicker from "./WorkspacePicker";
 import SessionPanel, { useSessionVisibility } from "./SessionPanel";
 import { useWorkingFolder, WorkingFolderDialog } from "./WorkingFolder";
@@ -642,7 +643,7 @@ export default function Home() {
 
   const selectedEndpoint = endpoints?.find(endpoint => endpoint.id === (activeBot.endpoint || choice?.endpoint));
   const selectedLocal = Boolean(selectedEndpoint?.type === "openai" && /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/)/.test(selectedEndpoint.baseUrl));
-  const localLoading = Boolean(localServer?.loading);
+  const localLoading = localModelStarting(localServer);
   const watchLocal = agentSettingsOpen || selectedLocal || localLoading || Boolean(localBusy);
   useEffect(() => {
     let cancelled = false;
@@ -657,7 +658,8 @@ export default function Home() {
       try {
         const response = await fetch("/api/local-models?status=1", { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error("Could not check local model status.");
-        const data: LocalSnapshot = await response.json();
+        const data: LocalSnapshot = await response.json(), started = localModelStarted(localServerRef.current, data.server);
+        if (started) await refreshModels();
         if (cancelled || revision !== localReadRevision.current) return;
         applyLocalSnapshot(data);
         const key = JSON.stringify([data.server.running, data.server.ours, data.server.model, data.server.loading, data.server.error]);
@@ -665,7 +667,7 @@ export default function Home() {
         localStatusKey.current = key;
         // Refresh providers only on a readiness change, never on every status poll.
         if (!data.server.loading && key !== previous && (previous !== null || data.server.ours)) {
-          void refreshModels();
+          if (!started) void refreshModels();
           if (data.server.running && data.server.ours) void refreshLocal();
         }
       } catch { /* Keep the last status while the app's local API reconnects. */ }
@@ -1488,8 +1490,7 @@ export default function Home() {
   // The card says when the loaded model is the one the active bot uses (the model menu's choice).
   const [teamOpen, setTeamOpen] = useState(false);
   const pickedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
-  const serverUrl = (url: string) => url.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
-  const localSelected = Boolean(localServer?.model && pickedModel && sameGgufModel(pickedModel.model, localServer.model) && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverUrl(endpoint.baseUrl) === serverUrl(localServer.baseUrl)));
+  const localSelected = Boolean(localServer?.model && pickedModel && sameGgufModel(pickedModel.model, localServer.model) && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverAddress(endpoint.baseUrl) === serverAddress(localServer.baseUrl)));
   // Focus into the page's own dialogs, kept there, Escape to close and back where it was (app/useDialogFocus.ts).
   const deleteModelDialog = useDialogFocus(Boolean(deleteCandidate), localBusy === "delete" ? undefined : () => setDeleteCandidate(null));
   const deleteChatDialog = useDialogFocus(Boolean(chatToDelete), () => setChatToDelete(null));
@@ -1629,7 +1630,7 @@ export default function Home() {
             {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
             {!delegation && !historicalBotView && <div className="sp-composer-wrap">
               {visibleTurns.length === 0 && !loadingChat && <ChatStart endpoints={endpoints} selected={selectedEndpoint} model={pickedModel?.model}
-                failed={catalogFailed} retry={() => { setCatalogFailed(false); setEndpoints(null); setSettingsRevision(value => value + 1); }}
+                failed={catalogFailed} server={localServer} retry={() => { setCatalogFailed(false); setEndpoints(null); setSettingsRevision(value => value + 1); }}
                 onConnect={() => openSettings("connections")} onLocal={openLocalModels} />}
               {running && activeId && runId && <ToolApproval key={`${activeId}:${runId}`} conversationId={activeId} runId={runId}
                 botName={activeBot.name} stopping={stopping} onStop={() => void stop()} />}

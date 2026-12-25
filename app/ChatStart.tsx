@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { Conversation, EndpointModels } from "@/lib/types";
+import { localStart, type LocalServerStatus } from "@/lib/client/localStart";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import { LineIcon } from "./ChatHistory";
 
@@ -38,8 +39,8 @@ export function ChatOptions({ current, running, visible, onSession, onConfigure,
   </details>;
 }
 
-export default function ChatStart({ endpoints, selected, model, failed, onConnect, onLocal, retry }: {
-  endpoints: EndpointModels[] | null; selected?: EndpointModels; model?: string; failed: boolean;
+export default function ChatStart({ endpoints, selected, model, failed, server, onConnect, onLocal, retry }: {
+  endpoints: EndpointModels[] | null; selected?: EndpointModels; model?: string; failed: boolean; server: LocalServerStatus | null;
   onConnect: () => void; onLocal: () => void; retry: () => void;
 }) {
   const hasModels = endpoints?.some(endpoint => endpoint.models.length);
@@ -47,7 +48,15 @@ export default function ChatStart({ endpoints, selected, model, failed, onConnec
   const missing = model && !selected?.models.includes(model);
   const ready = endpoints && model && !offline && !missing;
   const choose = () => document.querySelector<HTMLButtonElement>(".sp-model-trigger")?.click();
-  if (!endpoints && !failed) return <div className="rs-start" role="status">Checking models…</div>;
+  const local = failed ? null : localStart({ endpoints, selected, server });
+  if ((!endpoints && !failed) || local === "checking") return <div className="rs-start" role="status">Checking models…</div>;
+  if (local === "loading") return <div className="rs-start" data-loading>
+    <h1>Your local model is loading<i className="sp-bot-working" aria-hidden="true" /></h1>
+    <p role="status">{server?.loading ? `${server.loading} is` : "The last model you used is"} starting on this computer.
+      A large model can take a few minutes. Write your message now and send it when the model is ready.</p>
+    <div>{hasModels ? <button type="button" onClick={choose}>Change model</button>
+      : <button type="button" onClick={onLocal}>Local models</button>}</div>
+  </div>;
   if (ready) return <div className="rs-start"><h1>What would you like to prepare?</h1></div>;
   const title = offline ? "Connection unavailable" : missing ? "Model unavailable" : hasModels ? "Choose a model" : "Connect a model";
   return <div className="rs-start">

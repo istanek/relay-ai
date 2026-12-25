@@ -1135,7 +1135,8 @@ Point the app at whatever you have:
   app manages for you. Models start when you press **Load**. To restore the last loaded model on
   every app launch, enable **Load the last local model when Relay AI starts** in **Settings >
   Local models**. This saves immediately and applies to the next startup; changing it does not
-  stop a running model. A download that is interrupted goes on where it stopped: a lost connection
+  stop a running model. While that model loads, a new chat says **Your local model is loading**; you can
+  write your message and send it when the model is ready. A download that is interrupted goes on where it stopped: a lost connection
   is made again by itself for about two minutes, and after that, after **Pause** or after Relay was
   closed, **Get models** shows the unfinished download with what is kept and the buttons **Continue** and
   **Remove**. When the installed llama.cpp does not know the model type of a GGUF, for example of one
