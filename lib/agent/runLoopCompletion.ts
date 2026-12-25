@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
-import { artifactPaths, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { artifactPaths, filesNeverWritten, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
@@ -203,6 +203,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
     pendingReviews: reviews.map(review => ({ reviewer: name(review.reviewer), reason: review.reason,
       ...(review.status === "stale" && review.runId ? { after: review.runId } : {}) })),
     missingOutputs: missingSpecialistOutputs(ctx.runId),
+    neverWritten: filesNeverWritten(ctx.conversationId, ctx.runId, ctx.root),
     outputs: artifactPaths(ctx.conversationId, ctx.runId),
     unresolvedOperation: unresolvedOperation(ctx.runId),
     cleanupSettled: cleanup.settled,

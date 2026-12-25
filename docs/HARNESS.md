@@ -606,7 +606,7 @@ flowchart TD
   fresh -- "no: otherwise" --> verify["verify (stop in a closing turn)"]
   fresh -- "yes, every requirement covered" --> reviews
   fresh -- "yes, something uncovered" --> reasons
-  reviews{"owner with reviews<br/>that are not current?"} -- yes --> reasons
+  reviews{"owner with reviews that are not<br/>current, or that wrote nothing it tried?"} -- yes --> reasons
   reviews -- "no, and no reasons" --> completed["completed"]
   reasons --> who{"coding worker,<br/>or a closing turn?"}
   who -- yes --> stop
@@ -619,6 +619,15 @@ flowchart TD
 | `verify` | Verification is due | Runs `verify_task` itself, recorded as a tool call, and decides again on the result. If it still cannot reach a result, the decision becomes `blocked` with what `verify_task` reported |
 | `blocked` | Something is missing that the agent can still fix; `actions` is never empty | `handleBlocked` |
 | `stop` | Nothing the agent does can change the outcome now: an unknown action outcome, a process that has not stopped, a checker that could not run, a coding worker's handback, any unfinished state in a closing turn | Ends the run as `needs_review` with the reason |
+
+**A run that wrote nothing it tried to write** (`neverWritten` in the snapshot, `filesNeverWritten` in
+`lib/review/artifactVerification.ts`). Every `write_file` and `edit_file` of the run failed by the model's own mistake
+(`tool_error`, `invalid_arguments`; a refusal of the user, a policy or a setting is no such mistake), files it wanted to
+create are not in the workspace, and no other output is recorded. The answer is then blocked with the names of the
+files. A 4B model had the same three writes refused five times over, answered "Here are the three files", and the run
+was completed (2026-12-25). One write that went through ends the rule, because a run may choose another name on the
+way. The refusal it kept meeting said to read the file first; for a file that does not exist it now says how to create
+it (`lastReadHash` in `lib/tools/fileReadVersion.ts`).
 
 **A blocked answer** (`handleBlocked`). The reason and the actions are appended to the answer as a note that starts
 "TASK NOT FINISHED." and lists "What you can do", and the loop continues. How often is the loop's policy, not the

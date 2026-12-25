@@ -115,6 +115,9 @@ test('last_read never borrows another file, chat, run or workspace version', asy
   await recordedRead(owner, 'file.txt');
   const args = { path: 'file.txt', content: 'replacement', expected_hash: 'last_read' };
   await assert.rejects(executeTool('write_file', { ...args, path: 'new.txt' }, owner.ctx), /No successful read_file/);
+  // A file that is not there cannot be read first: the refusal says how it is made, and that works.
+  await assert.rejects(executeTool('write_file', { ...args, path: 'new.txt' }, owner.ctx), /new\.txt does not exist yet\. To create it, send the call again with expected_hash ""/);
+  assert.equal((await executeTool('write_file', { ...args, path: 'made.txt', expected_hash: '' }, owner.ctx)).result.path, 'made.txt');
   assert.equal(existsSync(join(root, 'new.txt')), false);
   const other = run(root);
   await assert.rejects(executeTool('write_file', args, other.ctx), /No successful read_file/);

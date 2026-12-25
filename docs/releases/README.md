@@ -35,6 +35,9 @@ The source is at 3.5.0. A change made after a release is listed here until the n
 - **Two hours for one stretch of work.** A bot may now work for two hours before it has to stop and wait for **Continue**; it
   was 15 minutes, too short for a longer task on a local model. If you saved your settings in an earlier version, the old
   value stays: **Restore recommended limits** in Settings → Agent → Advanced settings sets the new one.
+- **A bot that says it is done without having written anything.** When every attempt of a bot to write a file failed and it
+  still reports the files as written, Relay sends it back to work. If nothing changes, the task ends as **Review
+  needed** with the names of the missing files. It counted as done before.
 - **Slow connections.** The download of llama.cpp, the program that runs models on your computer, no longer ends after half
   an hour.
 - **A narrow window.** The headings of the Agents and Tasks pages no longer lie under the button that opens the chat list.
