@@ -36,6 +36,16 @@ export function retainUncontinuableMessages(conversationId?: string) {
   });
 }
 
+/** A message the app sends by itself takes the ordinary chat admission, as a window's does: there is no second way to
+ * start a run. Its answer is not followed, the server owns the run. null: the app is closing and nothing was sent. */
+export async function sendToChat(body: Record<string, unknown>): Promise<Response | null> {
+  const { POST } = await import("../../app/api/chat/route");
+  if (shared.relayQueueStopped) return null;
+  const response = await POST(new Request("http://127.0.0.1/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  await response.body?.cancel();
+  return response;
+}
+
 /** Uses ordinary chat admission; no alternate run engine and no renderer-owned
  * auto-send. Stable command identity makes repeated scheduler ticks harmless. */
 export async function drainQueuedContinuations(conversationId?: string): Promise<void> {
@@ -51,14 +61,12 @@ export async function drainQueuedContinuations(conversationId?: string): Promise
     try {
       const items = handle.prepare("SELECT * FROM user_commands WHERE run_id=? AND kind='steering' AND state='queued' ORDER BY rowid").all(source.id) as UserCommand[];
       if (!items.length) continue;
-      const ids = items.map(item => item.id), { POST } = await import("../../app/api/chat/route");
-      if (shared.relayQueueStopped) return;
-      const response = await POST(new Request("http://127.0.0.1/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      const ids = items.map(item => item.id);
+      const response = await sendToChat({
         conversationId: source.conversation_id, commandId: `queued_${commandDigest({ source: source.id, ids })}`,
         resume: true, queueSourceRunId: source.id, queuedMessageIds: ids, message: { content: items.map(item => item.content).join("\n\n") },
-      }) }));
-      // Detach the observer, not the server-owned execution.
-      await response.body?.cancel();
+      });
+      if (!response) return;
       if (!response.ok) handle.prepare("UPDATE user_commands SET state='retained',updated=? WHERE run_id=? AND kind='steering' AND state='queued'").run(Date.now(), source.id);
       log(response.ok ? "info" : "warn", "steering.continuation", { sourceRunId: source.id, conversationId: source.conversation_id, status: response.status, messages: ids.length });
     } catch (error) {

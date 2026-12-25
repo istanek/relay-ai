@@ -1233,6 +1233,25 @@ export function listRuns(conversationId: string): AgentRun[] {
   return (db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[]).map(row => withoutBlock(row)!);
 }
 
+/** A run that ended with the app: its task, and when it last showed life (`ended` of one that died is the next start). */
+export type RunEndedWithApp = Pick<AgentRun, "id" | "conversation_id" | "endpoint" | "status"> & { task_id: string | null; last: number };
+/**
+ * The newest run of each chat that the app's own end ended, the latest first: it was closed (`stopped` for `closing`)
+ * or it died (`interrupted`). Not a teammate's run, which its owner's run continues, and not a scheduled task's, which
+ * has a setting of its own (continuation in lib/team/scheduledTasks.ts). For lib/agent/restartContinuations.ts.
+ */
+export function runsEndedWithApp(closing: string, runId?: string): RunEndedWithApp[] {
+  return db().prepare(`SELECT r.id,r.conversation_id,r.endpoint,r.status,t.task_id,
+      CASE WHEN r.status='stopped' THEN coalesce(r.ended,r.started) ELSE coalesce(a.last_signal,r.started) END AS last
+    FROM runs r LEFT JOIN task_attempts t ON t.run_id=r.id LEFT JOIN run_activity a ON a.run_id=r.id
+    WHERE (r.status='interrupted' OR (r.status='stopped' AND r.cancel_reason=?)) ${runId ? "AND r.id=?" : ""}
+      AND t.parent_run_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM delegated_runs d WHERE d.run_id=r.id)
+      AND NOT EXISTS (SELECT 1 FROM scheduled_task_runs s WHERE s.run_id=r.id)
+      AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.conversation_id=r.conversation_id AND n.rowid>r.rowid)
+    ORDER BY last DESC`).all(...(runId ? [closing, runId] : [closing])) as RunEndedWithApp[];
+}
+
 /**
  * The other delegated runs of the task that `runId` works on, oldest first: the teammates a team board shows to it
  * (lib/team/teamBoard.ts). A task is its owner's attempts and every worker below them (task_attempts), so a worker of

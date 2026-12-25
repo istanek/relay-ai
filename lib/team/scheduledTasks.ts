@@ -1,5 +1,6 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
+import { continueChatsAfterRestart } from "../agent/restartContinuations";
 import { addMessage, createConversation, db, getConversation, getJudgment, getRun, newId, recoverInterruptedRuns, saveVerification } from "../storage/db";
 import { continueCarriedReport, lastDeliveredTaskRun, listMessages, listRuns, saveCarriedReport } from "../storage/db";
 import { allowedTaskCommands, forgetTaskCommands, releaseTaskCommands, taskCommandHold } from "../storage/db";
@@ -370,15 +371,20 @@ function refreshEngineBuild(now: number) {
     .finally(() => { shared.sparkEngineCheckBusy = false; });
 }
 
-/** Only a recent probe that found nothing counts. Without one, the task is claimed exactly as it was before. */
-function localServerDown(baseUrl: string, now: number) {
-  const probe = shared.sparkLocalProbe;
-  if (!probe || probe.running || now - probe.at > PROBE_FRESH_MS) return false;
+function isLocalServer(baseUrl: string) {
   try {
     const url = new URL(baseUrl);
     return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort();
   } catch { return false; }
 }
+/** Only a recent probe that found nothing counts. Without one, the task is claimed exactly as it was before. */
+function localServerDown(baseUrl: string, now: number) {
+  const probe = shared.sparkLocalProbe;
+  if (!probe || probe.running || now - probe.at > PROBE_FRESH_MS) return false;
+  return isLocalServer(baseUrl);
+}
+/** For a chat that goes on after a start: there the last model may still be on its way, so no probe yet means not ready. */
+const localServerNotReady = (baseUrl: string) => localModelChanging(baseUrl) || (isLocalServer(baseUrl) && !shared.sparkLocalProbe?.running);
 /** How long an ended run waits for the model's server before it is counted as it ended. */
 export const CONTINUE_WAIT_MS = 10 * 60_000;
 
@@ -498,6 +504,7 @@ export function tickTasks(now = Date.now()) {
   reconcileTasks();
   void drainQueuedContinuations().catch(error => log("warn", "steering.tick_failed", describeError(error)));
   refreshLocalServer(now);
+  void continueChatsAfterRestart(now, localServerNotReady).catch(error => log("warn", "chat.continue_after_restart_failed", describeError(error)));
   refreshEngineBuild(now);
   // The decision model the app runs for Jev: warmed once after the start, stopped when no question came for a while.
   keepDecisionServer(now);

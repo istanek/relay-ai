@@ -26,6 +26,23 @@ function keys() {
   const closed = state.unopened.length > 0 || state.reason === "failed" || (state.storeFile && (state.reason === "unavailable" || state.reason === "read-failed"));
   return { keyProtection: state.protection, keyNotice: closed ? protectionNote(state) : "" };
 }
+/** The switches over work that goes on without the user, each with what a wrong value is told. */
+const UNATTENDED_SWITCHES = {
+  continueUnattendedRuns: "Choose whether a scheduled run may continue once by itself.",
+  continueAfterRestart: "Choose whether chats go on by themselves after Relay was closed.",
+  adjustFromExperience: "Choose whether the app may adjust settings from experience.",
+  mergeSimilarNotes: "Choose whether the memory upkeep may ask the bot's model to merge similar notes.",
+} as const;
+/** An older client that does not send one of them keeps the saved one. */
+function unattendedSwitches(body: Record<string, unknown>) {
+  const values = {} as Record<keyof typeof UNATTENDED_SWITCHES, boolean>, saved = harnessSettings();
+  for (const key of Object.keys(UNATTENDED_SWITCHES) as (keyof typeof UNATTENDED_SWITCHES)[]) {
+    const value = body[key];
+    if (value !== undefined && typeof value !== "boolean") throw new Error(UNATTENDED_SWITCHES[key]);
+    values[key] = value ?? saved[key];
+  }
+  return values;
+}
 export async function GET() { return Response.json({ revision: agentSettingsRevision(), credentialRevision: agentCredentialRevision(), filesHeld: settingsFilesHeld(), settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }
 export async function POST(request: Request) {
   try {
@@ -91,20 +108,9 @@ export async function POST(request: Request) {
     if (!Number.isInteger(unattendedRequestsPerHour) || unattendedRequestsPerHour < 0 || unattendedRequestsPerHour > 10000) {
       throw new Error("Model requests per hour without you must be a whole number from 0 to 10000; 0 means no limit.");
     }
-    if (body.continueUnattendedRuns !== undefined && typeof body.continueUnattendedRuns !== "boolean") {
-      throw new Error("Choose whether a scheduled run may continue once by itself.");
-    }
-    const continueUnattendedRuns = body.continueUnattendedRuns ?? harnessSettings().continueUnattendedRuns;
-    if (body.adjustFromExperience !== undefined && typeof body.adjustFromExperience !== "boolean") {
-      throw new Error("Choose whether the app may adjust settings from experience.");
-    }
-    const adjustFromExperience = body.adjustFromExperience ?? harnessSettings().adjustFromExperience;
-    if (body.mergeSimilarNotes !== undefined && typeof body.mergeSimilarNotes !== "boolean") {
-      throw new Error("Choose whether the memory upkeep may ask the bot's model to merge similar notes.");
-    }
-    const mergeSimilarNotes = body.mergeSimilarNotes ?? harnessSettings().mergeSimilarNotes;
+    const unattended = unattendedSwitches(body);
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
-      autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, continueUnattendedRuns, adjustFromExperience, mergeSimilarNotes,
+      autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, ...unattended,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments, keepTeamOutcomes,
       jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview"), ...jevChoice };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;

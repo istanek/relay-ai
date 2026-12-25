@@ -198,17 +198,20 @@ export async function POST(request: Request) {
       };
       // First, so the chips of the new turn show where the files are (or why they are not) while the agent works.
       if (savedFiles.length) emit({ type: "attachment_files", files: savedFiles });
+      // A chat whose first run was cut off goes on without a name: it gets it from that first request, not from Continue.
+      const opening = priorCount === 0 ? content : listMessages(conversationId).find(row => row.role === "user")?.content ?? "";
+      const unnamed = () => (priorCount === 0 || resume) && getConversation(conversationId)?.title === "New chat";
       try {
         await executeRun(entry, emit, { resume, beforeFinish: async () => {
-          if (priorCount === 0 && getConversation(conversationId)?.title === "New chat") {
+          if (unnamed()) {
             try {
               const answer = listMessages(conversationId).filter(row => row.role === "assistant").map(row => row.content).join("\n");
-              const title = await summariseTitle(content, answer, { endpoint: endpoint.id, model, signal: runController.signal });
-              if (title && getConversation(conversationId)?.title === "New chat") { renameConversation(conversationId, title); emit({ type: "title", title }); }
+              const title = await summariseTitle(opening, answer, { endpoint: endpoint.id, model, signal: runController.signal });
+              if (title && unnamed()) { renameConversation(conversationId, title); emit({ type: "title", title }); }
             } catch { /* Keep a readable fallback title. */ }
           }
         } });
-        if (priorCount === 0 && getConversation(conversationId)?.title === "New chat") renameConversation(conversationId, content.slice(0, 70) || "Attachment");
+        if (unnamed()) renameConversation(conversationId, opening.slice(0, 70) || "Attachment");
       } finally {
         request.signal.removeEventListener("abort", disconnected);
         if (!closed) { closed = true; controller.close(); }

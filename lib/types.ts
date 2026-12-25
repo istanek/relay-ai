@@ -161,8 +161,10 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
    * make in any hour, a brake on a run that loops where nobody watches; 0 means no such limit.
    * continueUnattendedRuns: a scheduled run that was interrupted, or that ended needing attention, continues once by
    * itself (lib/team/scheduledTasks.ts continuation); off unless the user turns it on.
+   * continueAfterRestart: a chat whose work ended because the app was closed or died goes on by itself after the next
+   * start (lib/agent/restartContinuations.ts); on unless the user turns it off.
    */
-  autonomyPaused: boolean; unattendedRequestsPerHour: number; continueUnattendedRuns: boolean;
+  autonomyPaused: boolean; unattendedRequestsPerHour: number; continueUnattendedRuns: boolean; continueAfterRestart: boolean;
   /**
    * The app may change a setting of the first tier by itself when the experience book shows a reason, and takes the
    * change back when the runs after it end worse (lib/review/selfAdjust.ts; the changes are records laid over the

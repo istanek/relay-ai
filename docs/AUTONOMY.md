@@ -913,6 +913,7 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
 | Time per attempt | `maxRunSeconds` | 900 | Working time of one run in seconds. 0 removes the timer. |
 | Model requests per hour without you | `unattendedRequestsPerHour` | 300 | All work that runs without the user, together, in any hour. 0 removes the limit. |
 | Let a scheduled run continue once by itself | `continueUnattendedRuns` | off | A scheduled run that was interrupted or ended needing attention goes on once, as described below. |
+| Let chats go on after Relay was closed | `continueAfterRestart` | on | A chat whose work ended because the app was closed or died goes on by itself after the next start (section 9). |
 | Let Relay adjust itself from experience | `adjustFromExperience` | on | A model that keeps spending whole responses on thinking thinks one step lower in new runs; the change can be undone and is taken back when runs end worse. [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md) has the rule. |
 
 - Every model request is reserved against the task before it is sent (`reserveTaskRound`,
@@ -1026,12 +1027,30 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
 
 - **Kept:** chats, runs and their tool results, tasks and their request usage, schedules, bots and settings,
   including the approval mode. They are rows in the profile database.
-- **A run that was working does not resume by itself.** When the database is next opened, and on every scheduler
-  tick, a run whose owning process is gone is marked `interrupted` (`recoverInterruptedRuns`,
-  `lib/storage/db.ts`). **Continue** starts a new attempt of the same task from the recorded evidence, with the
-  remaining allowance. An approval card that was waiting is gone with its run. The one exception is a scheduled
-  run where the user has turned on **Let a scheduled run continue once by itself** (section 7). A run the app
-  stopped as it closed is `stopped`, not `interrupted`, and never continues.
+- **A run that was working has ended.** When the database is next opened, and on every scheduler tick, a run whose
+  owning process is gone is marked `interrupted` (`recoverInterruptedRuns`, `lib/storage/db.ts`). A run the app
+  stopped as it closed is `stopped`, with the reason `APP_CLOSING` (`lib/agent/runs.ts`). **Continue** starts a new
+  attempt of the same task from the recorded evidence, with the remaining allowance. An approval card that was
+  waiting is gone with its run.
+- **A chat goes on by itself** (`continueAfterRestart`, on unless the user turns it off;
+  `continueChatsAfterRestart` in `lib/agent/restartContinuations.ts`). The scheduler's first tick after a start lists
+  the chats whose newest run ended in one of these two ways, and then starts one at a tick, the one worked on last
+  first, through the same admission and with the same message as Continue. It is a chat's run like the one before: it
+  asks for approvals, and it does not count against the hour of work without the user. The task records
+  `continued_after_restart`. Until 2026-12-25 every such chat waited for Continue.
+  - Never a run the user stopped, also by **Stop everything**; that failed or ran out of its limits; that a newer run
+    of the chat followed; or whose last sign of life is more than a day old (`RESTART_CONTINUE_WITHIN_MS`).
+  - Never past an action whose outcome is unknown. A command the app ended as it closed has a recorded result and
+    does not hold the chat back; one that was running when the app died does.
+  - Not when a message written for that run was not delivered: it is back in the composer, and the user sends it.
+  - A continuation the app **died** in is not continued again, so a task that brings the app down does so twice at
+    most without the user. One the app was closed in is.
+  - Not while work without the user is paused. The list is made once: resuming that work, or turning the switch on,
+    reaches chats that end afterwards.
+  - While the server of the local model is loading or has not answered yet, the chat waits, for ten minutes at most
+    (`RESTART_WAIT_MS`). Any other server is waited for by the run itself ([HARNESS.md](HARNESS.md), section 7).
+  - A teammate's run is continued by its owner's. A scheduled run follows **Let a scheduled run continue once by
+    itself** (section 7), after a crash only. The portable Fixer has no scheduler and continues nothing.
 - **Schedules continue.** A time that passed while the app was closed gives one run. A **Run now** that had not
   started yet is still queued. An occurrence interrupted by the restart counts as a failed run, unless it
   continues as above.

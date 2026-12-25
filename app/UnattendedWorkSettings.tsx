@@ -4,7 +4,9 @@ import type { HarnessSettings } from "@/lib/types";
 /**
  * What Settings > Agent > Advanced settings says and asks about work that runs without the user, under the field of its
  * hourly limit: what the limit is for, and whether a scheduled run that stopped may go on once by itself
- * (continueUnattendedRuns; lib/team/scheduledTasks.ts continuation), off unless the user turns it on, and whether the
+ * (continueUnattendedRuns; lib/team/scheduledTasks.ts continuation), off unless the user turns it on, and whether a chat
+ * goes on after the app was closed or died in the middle of its work (continueAfterRestart;
+ * lib/agent/restartContinuations.ts), on unless the user turns it off, and whether the
  * app may change a setting by itself from the experience book (adjustFromExperience; lib/review/selfAdjust.ts), on
  * unless the user turns it off, and whether the daily upkeep of memory may ask the bot's model to merge notes that say
  * nearly the same (mergeSimilarNotes; lib/memory/memoryMerge.ts), off unless the user turns it on.
@@ -21,6 +23,15 @@ export default function UnattendedWorkSettings({ settings, onChange }: { setting
         attention, goes on in the same chat as if you had pressed Continue, once for each occurrence. Never after an action whose outcome is
         unknown, never a run that was stopped, failed or ran out of its limits, and not while work without you is paused or its hour is
         full. The continuation uses the same request allowance as the run it continues. Off unless you turn it on.</small></span>
+    </label>
+    <label className="sp-check-field">
+      <input type="checkbox" checked={settings.continueAfterRestart !== false}
+        onChange={event => onChange({ ...settings, continueAfterRestart: event.target.checked })} />
+      <span>Let chats go on after Relay was closed<small>When Relay is closed, or stops unexpectedly, while an agent is working in a chat,
+        the chat goes on by itself the next time Relay starts, as if you had pressed Continue. It waits up to ten minutes for a local
+        model that is still loading. Never a task you stopped, one that has rested for more than a day, or one with an action whose
+        outcome is unknown, and not while work without you is paused. If Relay stops unexpectedly again during the continuation, the
+        chat waits for you. Scheduled tasks have the switch above. On unless you turn it off.</small></span>
     </label>
     <label className="sp-check-field">
       <input type="checkbox" checked={settings.adjustFromExperience !== false}

@@ -36,6 +36,12 @@ export function commandId(value: unknown): string {
 }
 export const commandDigest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const getUserCommand = (id: string) => commandStore().prepare("SELECT * FROM user_commands WHERE id=?").get(id) as UserCommand | undefined;
+/** Whether messages written for this run never reached it; they are offered in the composer (claimLeftovers in ./steering.ts). */
+export const hasUndeliveredMessages = (runId: string): boolean => Boolean(commandStore()
+  .prepare("SELECT 1 FROM user_commands WHERE run_id=? AND kind='steering' AND state IN ('queued','retained') LIMIT 1").get(runId));
+/** Whether the run was started by a command whose id begins like this: the app's own commands have a prefix, a client's none. */
+export const startedByCommand = (runId: string, prefix: string): boolean => Boolean(commandStore()
+  .prepare("SELECT 1 FROM user_commands WHERE run_id=? AND kind='chat' AND substr(id,1,?)=? LIMIT 1").get(runId, prefix.length, prefix));
 export function existingCommand(id: string, conversationId: string, kind: UserCommand["kind"], hash: string) {
   const saved = getUserCommand(id);
   if (saved?.conversation_id === conversationId && saved.kind === kind && saved.state === "cancelled") throw new CommandConflict("This message was stopped before it started. Send a new message if you want to start again.", "command_cancelled");
