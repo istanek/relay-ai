@@ -118,6 +118,15 @@ try {
     for (const [width, height] of [[1000, 760], [760, 700], [420, 800]]) { await size(width, height); await page.waitForTimeout(200); await overflow(`${theme}, ${width} px`); await capture(`agents-${theme}-${width}.png`); }
     await size(1440, 900);
   }
+  // The button that opens the chat list in a narrow window lies over the page: neither page's heading is under it.
+  const covered = async name => page.evaluate(name => {
+    const heading = [...document.querySelectorAll(".sp-tasks > header h1")].find(node => node.textContent === name), range = document.createRange();
+    range.selectNodeContents(heading); const text = range.getBoundingClientRect(), button = document.querySelector(".sp-mobile-navigation").getBoundingClientRect();
+    return button.width > 0 && text.left < button.right && text.right > button.left && text.top < button.bottom && text.bottom > button.top;
+  }, name);
+  for (const width of [860, 420]) { await size(width, 800); await page.waitForTimeout(200); assert.equal(await covered("Agents"), false, `Agents at ${width} px`); }
+  await size(1440, 900); await sidebar("Tasks").click(); await page.getByRole("region", { name: "Autonomous tasks", exact: true }).waitFor();
+  for (const width of [860, 420]) { await size(width, 800); await page.waitForTimeout(200); assert.equal(await covered("Tasks"), false, `Tasks at ${width} px`); await capture(`tasks-${width}.png`); }
   assert.deepEqual(errors, []);
   console.log("PASS: the sidebar opens every agent's model, access, status and settings; the header's menu only chooses; Chat options hold the chat's own items; every width and theme.");
 } catch (error) {
