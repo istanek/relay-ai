@@ -730,6 +730,12 @@ it was as soon as the server answers. **Stop** ends the wait. An answer that bre
 asked for again, and nothing that was done is repeated. When the server is away before the bot has done
 anything, the chat says so at once.
 
+When the local model itself stops unexpectedly while a bot needs it, Relay loads it again and the work
+goes on; the chat says so while it loads. It does this at most once in half an hour, and never for a
+model you stopped yourself. If the model cannot be loaded again, the chat says why. **Load** under
+**Settings > Local models** now works during a chat as well, as long as no model is running, so you can
+choose another one and the waiting bot continues with it.
+
 A model that its connection does not offer is refused before anything is sent: a server on this
 computer or network is asked what it lists before a run and before **Continue**, and the banner
 **Model not offered** names the model, the connection and what it does offer. **Continue** then lets

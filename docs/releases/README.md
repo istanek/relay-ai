@@ -26,6 +26,9 @@ The source is at 3.5.0. A change made after a release is listed here until the n
   when the connection drops, the computer wakes up, or the server restarts or is overloaded, and then goes on where it
   was. The chat says what it waits for, and **Stop** ends the wait. Until now the task ended within seconds and waited for
   **Continue**. An answer that breaks off is asked for again up to three times, the final one too.
+- **A local model that stops is loaded again.** When the model on your computer stops unexpectedly in the middle of a
+  task, Relay loads it again and the bot goes on where it was, at most once in half an hour. Until now the task ended and
+  the model stayed off until you loaded it. You can also load a model during a chat when none is running.
 - **A blocked network is not a wrong key.** When something on the way refuses the request with a web page, as a company
   network can do while the VPN is off, the chat says so and offers **Continue**. It said that the key was rejected.
 
