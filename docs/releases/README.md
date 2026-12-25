@@ -38,6 +38,9 @@ The source is at 3.5.0. A change made after a release is listed here until the n
 - **A bot that says it is done without having written anything.** When every attempt of a bot to write a file failed and it
   still reports the files as written, Relay sends it back to work. If nothing changes, the task ends as **Review
   needed** with the names of the missing files. It counted as done before.
+- **A file where a folder should be.** A bot that by mistake makes a file with the name of a folder is told so when it
+  tries to write into that folder, and what to do. The message it got before read as if the folder were there, and the
+  bot went round in circles.
 - **Slow connections.** The download of llama.cpp, the program that runs models on your computer, no longer ends after half
   an hour.
 - **A narrow window.** The headings of the Agents and Tasks pages no longer lie under the button that opens the chat list.

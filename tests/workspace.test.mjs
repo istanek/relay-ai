@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { join, parse, relative } from "node:path";
 import { ensureWorkspace, readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand, workspaceWeight } from "../lib/tools/workspace.ts";
 import { replaceFile } from "../lib/platform/replaceFile.ts";
@@ -64,6 +64,20 @@ test("file edits enforce exact matches and stale-write hashes", () => {
   const edited = editWorkspaceFile("file.txt", "alpha alpha", "beta", root);
   assert.equal(edited.verified, true);
   assert.equal(readWorkspaceFile("file.txt", root).content, "beta");
+});
+
+test("a file that stands where a folder is needed is named, and nothing is written", () => {
+  const root = temp();
+  writeWorkspaceFile("out/releases", "", root);
+  for (const path of ["out/releases/a.json", "out/releases/2027/a.json"]) {
+    assert.throws(() => writeWorkspaceFile(path, "{}", root), error => {
+      assert.match(error.message, /^out[\\/]releases is a file, not a folder.*Nothing was written\..*delete it and send this call again/);
+      assert.doesNotMatch(error.message, /EEXIST|ENOTDIR|mkdir/); return true;
+    });
+  }
+  assert.equal(readFileSync(join(root, "out", "releases"), "utf8"), "", "the file in the way is left alone");
+  unlinkSync(join(root, "out", "releases"));
+  assert.equal(writeWorkspaceFile("out/releases/a.json", "{}", root).verified, true, "without it the same call makes the folder");
 });
 
 test("path traversal and directory junctions cannot escape file tools", () => {

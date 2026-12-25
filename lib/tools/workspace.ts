@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import nodeFs, { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
+import nodeFs, { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
@@ -219,6 +219,28 @@ export function validateExpectedHash(value: unknown): void {
   }
 }
 
+/** The nearest thing above `target` that is there: the folder a write goes into, or a file that stands in its place. */
+function nearestAbove(target: string): string {
+  let path = dirname(target);
+  while (!existsSync(path) && dirname(path) !== path) path = dirname(path);
+  return path;
+}
+
+/**
+ * Makes the folder of a new file. A model that means to create a folder may write an empty file with its name, and then
+ * every write into it fails with "EEXIST: file already exists, mkdir …", which reads as if the folder were there: a real
+ * one made the folder again, was told that it had worked, and never got out (2026-12-25). So the file is named as such.
+ */
+function makeFolderFor(target: string, root: string) {
+  try { mkdirSync(dirname(target), { recursive: true }); }
+  catch (error) {
+    const above = nearestAbove(target); if (statSync(above).isDirectory()) throw error;
+    throw Object.assign(new Error(`${displayPath(above, root)} is a file, not a folder, so nothing can be written into it. Nothing was written.`
+      + " If you created that file in this task by mistake, delete it and send this call again: missing folders are made by the write itself."
+      + " If it was there before, leave it and write to another folder."), { code: (error as NodeJS.ErrnoException).code });
+  }
+}
+
 export function writeWorkspaceFile(path: string, content: string, root = workspaceRoot(), expectedHash?: string) {
   validateExpectedHash(expectedHash);
   if (Buffer.byteLength(content) > MAX_READ_BYTES) throw new Error("A single file write is limited to 2 MiB.");
@@ -230,7 +252,7 @@ export function writeWorkspaceFile(path: string, content: string, root = workspa
     if (actual !== expectedHash) throw new WorkspaceHashConflict(displayPath(target, root), expectedHash, actual);
   }
   assertOperationMayCommit();
-  mkdirSync(dirname(target), { recursive: true });
+  makeFolderFor(target, root);
   const temp = join(dirname(target), `.spark-${randomUUID()}.tmp`);
   try {
     writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
