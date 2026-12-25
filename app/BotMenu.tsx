@@ -1,15 +1,16 @@
 "use client";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { BotProfile } from "@/lib/team/botTypes";
 import type { BotActivity } from "@/lib/client/botActivity";
 import BotAvatar from "./BotAvatar";
 
-/** Presentation only: switching still uses Home's draft, running-task and editor guards. */
-export default function BotMenu({ bots, active, open, onOpen, disabled, onSelect, onConfigure, onCreate, status }: {
-  bots: BotProfile[]; active: BotProfile; open: boolean; onOpen: (open: boolean) => void; disabled: boolean;
-  onSelect: (id: string) => void; onConfigure: (bot: BotProfile) => void; onCreate: () => void;
-  status: (id: string) => BotActivity | null;
+/** Choosing an agent, and the way to the page that manages them (app/AgentsPage.tsx).
+ * Presentation only: switching still uses Home's draft, running-task and editor guards. */
+export default function BotMenu({ bots, active, disabled, onSelect, onManage, status }: {
+  bots: BotProfile[]; active: BotProfile; disabled: boolean;
+  onSelect: (id: string) => void; onManage: () => void; status: (id: string) => BotActivity | null;
 }) {
+  const [open, onOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), id = useId();
   useEffect(() => {
     if (!open) return;
@@ -17,7 +18,7 @@ export default function BotMenu({ bots, active, open, onOpen, disabled, onSelect
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) onOpen(false); };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [open, onOpen]);
+  }, [open]);
   const close = () => { onOpen(false); trigger.current?.focus(); };
   const activeStatus = status(active.id);
   return <div className="sp-bot-menu" ref={root} onBlur={event => {
@@ -44,9 +45,8 @@ export default function BotMenu({ bots, active, open, onOpen, disabled, onSelect
           {activity?.kind === "completed" && <span className="sp-bot-completed" role="img" aria-label="Bot completed its latest task" aria-description={activity.label}>✓</span>}
           {activity?.kind === "waiting" && <small className="sp-activity-waiting">{activity.label}</small>}
         </button>
-        <button type="button" className="sp-team-configure" aria-label={`Configure ${bot.name}`} disabled={disabled} onClick={() => { close(); onConfigure(bot); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6M15 14v6" /></svg></button>
       </div>; })}</nav>
-      <footer><button type="button" disabled={disabled} onClick={() => { close(); onCreate(); }}>+ New agent</button></footer>
+      <footer><button type="button" onClick={() => { close(); onManage(); }}>Manage agents</button></footer>
     </div>}
   </div>;
 }

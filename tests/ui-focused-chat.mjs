@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
+import { backToChat, configureBot } from "../scripts/bot-menu-driver.mjs";
 
 // Real navigation against disposable history and a local mock model. No user profile access.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -97,13 +98,9 @@ try {
   const team=page.getByRole('region',{name:'Agents',exact:true});
   const openTeam=async()=>{if(!await team.isVisible())await page.getByRole('button',{name:/^Choose bot:/}).click();};
   const selectBot=async name=>{await openTeam();await team.getByRole('button',{name,exact:true}).click();};
-  // 2026-12-19: the header has no "Bot settings" button beside "Choose bot" any more (0e29acb:app/BotMenu.tsx:37). The
-  // active agent's settings open from the header's Chat options (•••) > "Agent settings" (app/ChatStart.tsx:28 and
-  // 33-35, app/page.tsx:1554-1555); another agent's still open from its row of the menu (app/BotMenu.tsx:47).
-  const configure=async name=>{
-    if(await page.getByRole('button',{name:'Choose bot: '+name,exact:true}).count()) { await page.getByLabel('Chat options',{exact:true}).click(); await page.getByRole('button',{name:'Agent settings',exact:true}).click(); }
-    else { await openTeam(); await team.getByRole('button',{name:'Configure '+name,exact:true}).click(); }
-  };
+  // 2026-12-25: every agent's settings open from its row of the Agents page (app/AgentsPage.tsx), which stays open under
+  // them. They opened from the header's Chat options (•••) and from the agent's row of the header menu.
+  const configure=name=>configureBot(page,name);
   const settings=page.getByRole('region',{name:'Settings',exact:true});
   const openSettings=async()=>{await page.getByRole('button',{name:'Settings',exact:true}).click();await settings.getByRole('heading',{name:'Connections',exact:true}).waitFor();};
   const closeSettings=async()=>settings.getByRole('button',{name:'Close settings',exact:true}).click();
@@ -142,8 +139,9 @@ try {
   };
   await titleBesideActions();
   await openTeam();
-  // The active agent's settings are named "Agent settings" now (app/ChatStart.tsx:35): neither name may be in the menu.
-  assert.equal(await team.getByRole('button', {name:/^(?:Bot|Agent) settings$/}).count(), 0, 'Active bot settings moved out of the team menu footer');
+  // The menu chooses an agent and leads to the page that manages them: no agent's settings may open from the menu itself.
+  assert.equal(await team.getByRole('button', {name:/^(?:Bot settings|Agent settings|Configure .*)$/}).count(), 0, 'Agent settings are not in the header menu');
+  assert.equal(await team.getByRole('button', {name:'Manage agents',exact:true}).count(), 1);
   await page.keyboard.press('Escape');
   const sidebarHandle = page.getByRole('separator', { name: 'Conversation sidebar width' });
   // 2026-12-19: the redesigned history is 222 px at its narrowest (SIDEBAR_WIDTH.min, lib/storage/uiPreferenceTypes.ts:4).
@@ -259,6 +257,7 @@ try {
   assert.equal(await unsavedBot.getByRole('alert').textContent(),'Save changes to the bot?');
   await unsavedBot.getByRole('button',{name:'Discard changes',exact:true}).click();await editor.waitFor({state:'hidden'});
   assert.deepEqual(await getBots(),originalBots,'Cancel does not persist changes');
+  await backToChat(page);await message.waitFor();
   await configure('Spark');
   await editor.getByLabel('Specialty',{exact:true}).fill('Plan, make and review work with your team.');
   // 2026-12-19: the tabs are Profile, Instructions, Memory, Collaboration, Model, Tools & access, Versions
@@ -269,6 +268,7 @@ try {
   const savedBot=(await getBots()).find(b=>b.id==='spark');
   assert.equal(savedBot.description,'Plan, make and review work with your team.');
   assert.equal(savedBot.avatarImage,originalBots.find(b=>b.id==='spark').avatarImage,'Generated avatar preserved');
+  await backToChat(page);
 
   await openSettings();await capture('connections-dark');
   const connection=settings.getByRole('region',{name:'Fixture provider',exact:true});
@@ -417,7 +417,7 @@ try {
     await checkFocusRing(settings.getByLabel('Confirm export password', {exact:true}), 'Export focus in '+theme);
     await capture('export-focus-'+theme);
     await settings.getByRole('button',{name:'Local models',exact:true}).click();await page.getByRole('tab',{name:/Installed/}).click();await capture('models-'+theme);await closeSettings();
-    await configure('Spark');await capture('bot-'+theme);await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+    await configure('Spark');await capture('bot-'+theme);await editor.getByRole('button',{name:'Cancel',exact:true}).click();await backToChat(page);
   }
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(390,844));
   await page.waitForTimeout(200);await capture('chat-narrow');

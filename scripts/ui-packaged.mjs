@@ -6,6 +6,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appWindow, tempWorkspace, fakeProvider, reply } from "../tests/helpers.mjs";
+import { configureBot, selectBot } from "./bot-menu-driver.mjs";
 import JSZip from "jszip";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -60,15 +61,9 @@ async function checkPackagedFixer(app, page, appFetch) {
   const grant = join(temp.path, "read-only-folder");
   mkdirSync(grant);
   const canonicalGrant = realpathSync(grant);
-  // The new header separates selecting an agent from configuring the active one in Chat options.
-  const nav = page.getByRole("region", { name: "Agents", exact: true });
-  const selectBot = async name => {
-    await page.getByRole("button", { name: /^Choose bot:/ }).click();
-    await nav.getByRole("button", { name, exact: true }).click();
-  };
+  // The header's menu selects an agent. Its settings open from its row of the Agents page (app/AgentsPage.tsx).
   const editAccess = async () => {
-    await page.getByLabel("Chat options", { exact: true }).click();
-    await page.getByRole("button", { name: "Agent settings", exact: true }).click();
+    await configureBot(page, fixer.name);
     await settings.getByRole("tab", { name: "Tools & access", exact: true }).click();
   };
   const settings = page.getByRole("dialog", { name: "Bot settings", exact: true });
@@ -96,7 +91,7 @@ async function checkPackagedFixer(app, page, appFetch) {
   }, canonicalGrant);
   let calls;
   try {
-    await selectBot(fixer.name);
+    await selectBot(page, fixer.name);
     await editAccess();
     const protection = settings.getByRole("checkbox", { name: "Computer troubleshooting access", exact: true });
     assert.equal(await protection.isChecked(), true);
@@ -119,7 +114,7 @@ async function checkPackagedFixer(app, page, appFetch) {
     await save();
     assert.deepEqual(await savedAccess(), { commands: "disabled", readFolders: [canonicalGrant] });
     await page.reload();
-    await selectBot(fixer.name);
+    await selectBot(page, fixer.name);
     await editAccess();
     await folder.waitFor();
     assert.equal(await folder.inputValue(), canonicalGrant, "Saved grants survive a renderer reload");
@@ -142,7 +137,7 @@ async function checkPackagedFixer(app, page, appFetch) {
       delete globalThis.__sparkPackagedFolderSmoke;
     });
   }
-  await selectBot(spark.name);
+  await selectBot(page, spark.name);
   assert.equal(await page.getByRole("button", { name: "Choose bot: " + spark.name, exact: true }).count(), 1);
   return { freshDefaultPresentOnce: true, readOnlyByDefault: true, commandsDisabled: true, appDefaultModel: true,
     sparkTeammate: true, realPackagedApiAndBridge: true, nativeOsDialogMocked: true, osDialogVisuallyExercised: false,

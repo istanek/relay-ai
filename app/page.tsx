@@ -26,6 +26,7 @@ import ChatHistory, { LineIcon } from "./ChatHistory";
 import BotSettings from "./BotSettings";
 import BotMenu from "./BotMenu";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/team/botTypes";
+import AgentsPage from "./AgentsPage";
 import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
@@ -325,7 +326,7 @@ export default function Home() {
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<{ conversationId: string; messageId: string; navigation: number } | null>(null);
   const searchFocused = useRef<typeof searchTarget>(null);
-  const [tasksOpen, setTasksOpen] = useState(false);
+  const [mainPage, setMainPage] = useState<"Tasks" | "Agents" | null>(null);
   const [settingsRevision, setSettingsRevision] = useState(0);
   const catalogRequest = useRef<AbortController | null>(null);
   const localReadRevision = useRef(0);
@@ -681,7 +682,7 @@ export default function Home() {
   // Reopened Settings start at the view that fits the library again (Installed, or Get models when empty).
   useEffect(() => { if (!agentSettingsOpen) { setLocalView(null); setSettingsSection(null); } }, [agentSettingsOpen]);
   // The model menu's way to Local models: opens Settings there, or switches Settings already open.
-  const openLocalModels = () => { if (!canLeaveEditor()) return; setTasksOpen(false); setSettingsSection({ id: "local" }); setAgentSettingsOpen(true); void refreshLocal(); };
+  const openLocalModels = () => { if (!canLeaveEditor()) return; setMainPage(null); setSettingsSection({ id: "local" }); setAgentSettingsOpen(true); void refreshLocal(); };
 
   const chooseModel = useCallback((raw: string) => {
     const picked = decodeChoice(raw);
@@ -752,7 +753,7 @@ export default function Home() {
     if (routingBusy || botSaving || (running && !runId)) return "Wait for the current task to start before changing chats.";
     if (!canLeaveEditor()) return "Save or cancel the file edit before opening another chat.";
     if (!canLeaveSettings()) return "Save or discard the changes in Settings before opening another chat.";
-    setTasksOpen(false);
+    setMainPage(null);
     const opened = await openConversation(result.conversationId, result.botId, result.messageId);
     if (!opened) return "Could not open this result. The chat or message may have been deleted. Search again.";
     setChatSearchOpen(false);
@@ -769,15 +770,15 @@ export default function Home() {
   const selectBot = (id: string) => {
     if (!canLeaveEditor() || !canLeaveSettings()) return;
     if (activeId) lastBotChats.current[activeBotId] = activeId;
-    setActiveBotId(id); setTasksOpen(false); setTaskToEdit(undefined);
+    setActiveBotId(id); setMainPage(null); setTaskToEdit(undefined);
     try { localStorage.setItem("spark-chat.bot", id); } catch { /* Optional UI preference. */ }
     const last = lastBotChats.current[id] || conversations.find(item => item.bot_id === id || item.handoffBotIds?.includes(id))?.id;
     if (last && conversations.some(item => item.id === last)) void openConversation(last, id);
     else newConversation();
   };
-  const openBotTasks = (id?: string) => {
+  const openPage = (page: typeof mainPage) => {
     if (!canLeaveEditor() || !canLeaveSettings()) return;
-    setTaskToEdit(id); setTasksOpen(true); setAgentSettingsOpen(false);
+    setTaskToEdit(undefined); setMainPage(page); setAgentSettingsOpen(false);
   };
 
   // "Also remove it from backups": the server rewrites them in the background once the chat is deleted, and says how
@@ -1482,13 +1483,12 @@ export default function Home() {
   useStreamingReadAloud({
     scope: `${activeId ?? "new"}:${activeBotId}:${navigationRef.current}`,
     turn: visibleTurns.at(-1), runId, running, stopping,
-    hidden: agentSettingsOpen || tasksOpen || historicalBotView,
+    hidden: agentSettingsOpen || Boolean(mainPage) || historicalBotView,
   });
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
   const botStatus = (botId: string) => botActivity(botId, conversations, { conversationId: activeId, botId: conversationOwner, runId, running });
   // The card says when the loaded model is the one the active bot uses (the model menu's choice).
-  const [teamOpen, setTeamOpen] = useState(false);
   const pickedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
   const localSelected = Boolean(localServer?.model && pickedModel && sameGgufModel(pickedModel.model, localServer.model) && endpoints?.some(endpoint => endpoint.id === pickedModel.endpoint && serverAddress(endpoint.baseUrl) === serverAddress(localServer.baseUrl)));
   // Focus into the page's own dialogs, kept there, Escape to close and back where it was (app/useDialogFocus.ts).
@@ -1508,12 +1508,12 @@ export default function Home() {
   const historyChats = conversations.filter(chat => chat.id !== pendingDelete?.id &&
     ((chat.bot_id || "spark") === activeBotId || chat.handoffBotIds?.includes(activeBotId)));
   const chatTitle = (conversations.find(item => item.id === activeId) ?? currentConversation)?.title || "New chat";
-  useWindowCaption(agentSettingsOpen ? "Settings" : tasksOpen ? "Tasks" : chatTitle);
+  useWindowCaption(agentSettingsOpen ? "Settings" : mainPage ?? chatTitle);
   const busy = botSaving || routingBusy || (running && !runId);
   const openSettings = (id?: string) => {
     if (!canLeaveEditor()) return;
     if (id) setSettingsSection({ id });
-    setTasksOpen(false); setAgentSettingsOpen(true);
+    setMainPage(null); setAgentSettingsOpen(true);
   };
   const browse = () => {
     if (!selectPanelTab("code")) return;
@@ -1527,14 +1527,14 @@ export default function Home() {
     stopTask={panelStop} model={pickedModel?.model ?? ""} context={contextInfo}
     connection={endpoints?.find(endpoint => endpoint.id === pickedModel?.endpoint)?.label ?? ""} folder={shownRun?.workspace || workspace?.root || ""}
     pinned={pinnedElsewhere ? folderName(pinnedElsewhere) : ""} plan={historicalBotView ? [] : plan} runId={runId || shownRun?.id || null} running={running}
-    active={!agentSettingsOpen && !tasksOpen} onBrowse={browse} onOpenTeam={openTeam} onReviewFile={openReview} />;
+    active={!agentSettingsOpen && !mainPage} onBrowse={browse} onOpenTeam={openTeam} onReviewFile={openReview} />;
 
   return (
     <CodeReviewContext.Provider value={openReview}>
     <ResizableChatLayout settings={agentSettingsOpen}>
       <header className="sp-topbar">
         <div className="sp-header-context">
-          {tasksOpen ? <span>Tasks</span> : <>
+          {mainPage ? <span>{mainPage}</span> : <>
             <WorkspacePicker folder={folder} path={shownRun?.workspace || workspace?.root || ""} pinned={pinnedElsewhere}
               onBrowseFiles={browse} onNotes={() => openSettings("project")} />
             {activeId && <><span className="rs-slash" aria-hidden="true">/</span>
@@ -1542,20 +1542,19 @@ export default function Home() {
           </>}
         </div>
         <div className="sp-header-actions">
-          {!tasksOpen && (running || shownRun) && <button className="sp-team-open" type="button" aria-label="Team"
+          {!mainPage && (running || shownRun) && <button className="sp-team-open" type="button" aria-label="Team"
             aria-pressed={panelOpen && panel.tab === "team"} onClick={openTeam}>
             <LineIcon name="team" /><span>Team</span>{running && <i aria-hidden="true" />}</button>}
-          {!tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panelOpen && panel.tab === "browser")
+          {!mainPage && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panelOpen && panel.tab === "browser")
             && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
-          <BotMenu bots={bots} active={activeBot} open={teamOpen} onOpen={setTeamOpen} disabled={busy}
-            onSelect={selectBot} onConfigure={setBotEditor} onCreate={() => setBotEditor("new")} status={botStatus} />
-          {!tasksOpen && <>
+          {mainPage !== "Agents" && <BotMenu bots={bots} active={activeBot} disabled={busy}
+            onSelect={selectBot} onManage={() => openPage("Agents")} status={botStatus} />}
+          {!mainPage && <>
             <ModelPicker endpoints={endpoints} localServer={localServer} choice={pickedModel} botName={activeBot.name}
               disabled={botSaving || routingBusy} running={running} runActive={running || conversations.some(chat => chat.running)}
               onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)}
               onManage={() => openSettings("connections")} onManageLocal={openLocalModels} />
-            <ChatOptions current={activeId} running={running} visible={sessionVisible} busy={busy}
-              onConfigure={() => setBotEditor(activeBot)}
+            <ChatOptions current={activeId} running={running} visible={sessionVisible}
               onSession={() => {
                 if (!canLeaveEditor()) return;
                 setWorkspaceBrowserOpen(false); showSession(!sessionVisible);
@@ -1565,10 +1564,10 @@ export default function Home() {
       </header>
       <div className="sp-body">
         <ChatHistory chats={historyChats}
-          current={tasksOpen ? null : activeId} tasks={tasksOpen} team={teamOpen} running={running} locked={running && !runId} busy={busy}
-          onNew={() => { setTasksOpen(false); newConversation(); }} onSearch={openChatSearch} onTasks={() => openBotTasks()}
-          onTeam={() => setTeamOpen(true)} onSettings={() => openSettings()} onDelete={askToRemove}
-          onOpen={id => { setTasksOpen(false); void openConversation(id, activeBotId); }}
+          current={mainPage ? null : activeId} tasks={mainPage === "Tasks"} agents={mainPage === "Agents"} running={running} locked={running && !runId} busy={busy}
+          onNew={() => { setMainPage(null); newConversation(); }} onSearch={openChatSearch} onTasks={() => openPage("Tasks")}
+          onAgents={() => openPage("Agents")} onSettings={() => openSettings()} onDelete={askToRemove}
+          onOpen={id => { setMainPage(null); void openConversation(id, activeBotId); }}
           refresh={loadConversations} />
 
         <main className="sp-main">
@@ -1589,13 +1588,15 @@ export default function Home() {
                   setConversations(current => [data.conversation!, ...current]);
                   return data.conversation.id;
                 }} />}
-      {tasksOpen && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} bots={bots} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setTasksOpen(false)} onOpenConversation={id => { if (canLeaveEditor()) { setTasksOpen(false); void openConversation(id); } }} />}
+      {mainPage === "Agents" && <AgentsPage bots={bots} endpoints={endpoints} choice={choice} conversations={conversations} status={botStatus} busy={busy}
+        onOpen={selectBot} onConfigure={setBotEditor} onCreate={() => setBotEditor("new")} onClose={() => setMainPage(null)} />}
+      {mainPage === "Tasks" && <TasksPanel key={`${activeBotId}:${taskToEdit || "list"}`} bot={activeBot} bots={bots} initialTaskId={taskToEdit} endpoints={endpoints ?? []} choice={choice} workspace={workspace?.root} onClose={() => setMainPage(null)} onOpenConversation={id => { if (canLeaveEditor()) { setMainPage(null); void openConversation(id); } }} />}
       {agentSettingsOpen && <AgentSettings selectedModel={pickedModel?.model} selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { void openConversation(id); }} leaveAsked={settingsLeaveAsked} onDirtyChange={onSettingsDirty} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
-            onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, { forget: deleteRecovery.forget, backups: deleteRecovery.backups })} />}
-          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} aside={sessionPanel} onSplitChange={setCanSplit}
+            onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setMainPage(null); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, { forget: deleteRecovery.forget, backups: deleteRecovery.backups })} />}
+          <ResizableReviewLayout hidden={agentSettingsOpen || Boolean(mainPage)} aside={sessionPanel} onSplitChange={setCanSplit}
             panel={panelOpen && <TaskPanel panel={panel} runId={panel.pending ? null : panel.runId || shownRun?.id || null}
-            running={running} bot={activeBot} notice={reviewNotice} active={!agentSettingsOpen && !tasksOpen}
+            running={running} bot={activeBot} notice={reviewNotice} active={!agentSettingsOpen && !mainPage}
             stopTask={panelStop} routingNote={codingRoutingNotice}
             onTab={selectPanelTab} onClose={closeReview} onEditLockChange={onEditLockChange} onOpenConversation={openConversationById}
             browseWorkspace={workspaceBrowserOpen} onBrowseWorkspace={setWorkspaceBrowserOpen}
@@ -1663,7 +1664,7 @@ export default function Home() {
                       what gets queued for the next step is as worth speaking as what starts a task. */}
                   <Dictation disabled={conversationLoading || routingBusy}
                     onText={text => { setDraft(draft.trim() ? `${draft.trim()} ${text}` : text); inputRef.current?.focus(); }}
-                    onNeedsSetup={() => { setTasksOpen(false); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
+                    onNeedsSetup={() => { setMainPage(null); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
                   <ApprovalMode />
                   <span className="rs-fill" />
                   {running && draft.trim() && <button type="button" className="rs-now" onClick={() => void queueDraft(true)}
@@ -1696,7 +1697,7 @@ export default function Home() {
         </main>
       </div>
 
-      {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setTasksOpen(false); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
+      {botEditor && <BotSettings key={botEditor === "new" ? "new" : botEditor.id} bot={botEditor === "new" ? undefined : botEditor} bots={bots} endpoints={endpoints ?? []} memory={botEditor === "new" ? undefined : <AgentProfile botId={botEditor.id} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { setBotEditor(null); setMainPage(null); void openConversation(id); }} />} onClose={() => setBotEditor(null)} onSaved={(updated, saved) => { setBots(updated); setBotEditor(null); if (botEditor === "new") { setActiveBotId(saved.id); setMainPage(null); try { localStorage.setItem("spark-chat.bot", saved.id); } catch { /* Optional UI preference. */ } newConversation(); } }} />}
       {routingProposal && <RoutingConfirmation proposal={routingProposal} onDecide={decideRouting} />}
       {deleteCandidate && <div ref={deleteModelDialog} tabIndex={-1} className="sp-modal" role="dialog" aria-modal="true" aria-label={deleteCandidate.external ? "Hide external model" : "Delete downloaded model"}>
         <div className="sp-modal-card">

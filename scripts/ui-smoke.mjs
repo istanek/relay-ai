@@ -69,18 +69,19 @@ smoke: try {
   const modelBounds = await page.getByLabel("Model", { exact: true }).boundingBox();
   assert.ok(settingsBounds.x < modelBounds.x && settingsBounds.y > modelBounds.y + 200);
   const header = page.locator(".sp-topbar");
-  // The redesigned header puts configuration in Chat options and keeps the model and folder directly accessible.
+  // The header keeps the agent, the model and the folder directly accessible. The agents' settings are on the Agents page.
   const options = header.getByLabel("Chat options", { exact: true });
   for (const control of [
     header.getByRole("button", { name: /^Choose bot:/ }), options, header.getByRole("button", { name: "Model", exact: true }),
     page.getByRole("button", { name: "New chat", exact: true })
   ]) {
-    assert.equal(await control.isVisible(), true, "the primary bot, configuration, model and new-chat controls stay visible");
+    assert.equal(await control.isVisible(), true, "the primary bot, options, model and new-chat controls stay visible");
   }
   await options.click();
-  const agentSettings = header.getByRole("button", { name: "Agent settings", exact: true });
-  await agentSettings.waitFor();
-  await page.keyboard.press("Escape"); await agentSettings.waitFor({ state: "hidden" });
+  const sessionToggle = header.getByRole("button", { name: /^(?:Show|Hide) session panel$/ });
+  await sessionToggle.waitFor();
+  assert.equal(await header.getByRole("button", { name: "Agent settings", exact: true }).count(), 0, "Chat options hold what belongs to the chat");
+  await page.keyboard.press("Escape"); await sessionToggle.waitFor({ state: "hidden" });
   assert.equal(await page.locator(".sp-workspace-location").count(), 0);
   const chip = header.getByRole("button", { name: /^Working folder: / });
   await chip.waitFor(); await chip.click();

@@ -7,7 +7,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
-import { activeBot, configureBot, selectBot } from "./bot-menu-driver.mjs";
+import { activeBot, configureBot, openAgents, selectBot } from "./bot-menu-driver.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -208,8 +208,7 @@ try {
   await panel().getByRole("heading", { name: "No scheduled tasks for Scout", exact: true }).waitFor();
   assert.equal(await panel().getByRole("heading", { name: "Daily engineering brief", exact: true }).count(), 0);
   await panel().getByRole("button", { name: "Back to chat", exact: true }).click();
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await page.getByRole("region", { name: "Agents", exact: true }).getByRole("button", { name: "+ New agent", exact: true }).click();
+  await (await openAgents(page)).getByRole("button", { name: "New agent", exact: true }).click();
   const create = page.getByRole("dialog", { name: "New bot", exact: true });
   await create.getByLabel("Name", { exact: true }).fill("Planner"); await create.getByLabel("Specialty", { exact: true }).fill("Planning projects"); await create.getByRole("tab", { name: "Instructions", exact: true }).click(); await create.getByLabel("Personality and instructions", { exact: true }).fill("Plan practical milestones and review assumptions.");
   await create.getByRole("button", { name: "Save bot", exact: true }).click(); await activeBot(page, "Planner").waitFor();

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { appWindow, fixerRuntime, launchFolder } from '../tests/helpers.mjs';
 import { desktopApiFetch } from './desktop-api.mjs';
+import { backToChat, configureBot } from './bot-menu-driver.mjs';
 // Actual app/API/processes only: no route stubs and no provider responses.
 // CDP offline is a transport outage. Its cancellation is checked against the
 // real durable command API, without ever letting a model request begin.
@@ -120,9 +121,8 @@ try {
   await inView(footer);await screenshot(page,'settings-800x480.png');await footer.click();await settingsSaved();
   assert.equal((await api('/api/agent-settings')).settings.maxRounds,6);
   await inView(doneButton());await doneButton().click();await panel.waitFor({state:'hidden'});
-  // 2026-12-19: the header has no "Bot settings" button any more. The active bot's editor opens from Chat options >
-  // Agent settings (app/ChatStart.tsx, app/page.tsx), as in scripts/ui-fixer.mjs and scripts/ui-desktop-feedback.mjs.
-  await page.getByLabel('Chat options',{exact:true}).click();await page.getByRole('button',{name:'Agent settings',exact:true}).click();
+  // 2026-12-25: a bot's editor opens from its row of the Agents page (app/AgentsPage.tsx), no longer from Chat options.
+  await configureBot(page,'Spark');
   const bot=page.getByRole('dialog',{name:'Bot settings',exact:true});
   // Save bot stores a bot only when it was edited: over an untouched one it closes the editor and sends nothing
   // (onSubmit in app/BotSettings.tsx), where it used to post the same profile again and close on its answer. The
@@ -134,7 +134,7 @@ try {
   // The bot's memory and history are a tab of their own, "Memory" (app/BotSettings.tsx), holding the same sections
   // (app/AgentProfile.tsx). They were a fold on Instructions, "Memory & history for <bot>" (0e29acb:app/BotSettings.tsx).
   await bot.getByRole('tab',{name:'Memory',exact:true}).click();await bot.getByRole('navigation',{name:'Agent memory sections',exact:true}).waitFor();
-  const saveBot=bot.getByRole('button',{name:'Save bot',exact:true});await inView(saveBot);await screenshot(page,'bot-save-800x480.png');await saveBot.click();await bot.waitFor({state:'hidden'});
+  const saveBot=bot.getByRole('button',{name:'Save bot',exact:true});await inView(saveBot);await screenshot(page,'bot-save-800x480.png');await saveBot.click();await bot.waitFor({state:'hidden'});await backToChat(page);
   assert.ok((await api('/api/bots')).bots.some(profile=>profile.description===specialty),'Save bot stored the edited bot');
   proof.checks.actualSaveFooters800x480=true;
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().startsWith('http')).setContentSize(1280,850));

@@ -6,8 +6,8 @@ import { localStart, type LocalServerStatus } from "@/lib/client/localStart";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import { LineIcon } from "./ChatHistory";
 
-export function ChatOptions({ current, running, visible, onSession, onConfigure, busy }: {
-  current?: string | null; running: boolean; visible: boolean; onSession: () => void; onConfigure: () => void; busy: boolean;
+export function ChatOptions({ current, running, visible, onSession }: {
+  current?: string | null; running: boolean; visible: boolean; onSession: () => void;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -31,9 +31,6 @@ export function ChatOptions({ current, running, visible, onSession, onConfigure,
       <button type="button" onClick={event => {
         event.currentTarget.closest("details")!.open = false; onSession();
       }}><LineIcon name="panel" />{visible ? "Hide session panel" : "Show session panel"}</button>
-      <button type="button" disabled={busy} onClick={event => {
-        event.currentTarget.closest("details")!.open = false; onConfigure();
-      }}><LineIcon name="settings" />Agent settings</button>
       {current && <ExportObsidianButton key={current} kind="chat" conversationId={current} label="Export chat to Obsidian" disabled={running} />}
     </div>
   </details>;

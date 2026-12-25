@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import { backToChat, configureBot } from "./bot-menu-driver.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -135,9 +136,8 @@ try {
   assert.ok(catalog.conversations[0].lastRunEnded > 0);
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 480));
-  // The redesigned header puts the active profile in Chat options.
-  await page.locator(".rs-options summary").click();
-  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
+  // An agent's settings open from its row of the Agents page (app/AgentsPage.tsx), no longer from Chat options.
+  await configureBot(page, "Spark");
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
   const save = dialog.getByRole("button", { name: "Save bot", exact: true });
   const assertSaveVisible = async () => {
@@ -183,9 +183,8 @@ try {
   await dialog.waitFor({ state: "hidden" });
   // What this check pressed until 2026-12-19: Save bot over a bot nobody edited. It must still close the editor in
   // the short window, whether or not the app sends the unchanged profile (it no longer does, app/BotSettings.tsx:87).
-  await page.locator(".rs-options summary").click();
-  await page.getByRole("button", { name: "Agent settings", exact: true }).click();
-  await save.click(); await dialog.waitFor({ state: "hidden" });
+  await configureBot(page, "Spark");
+  await save.click(); await dialog.waitFor({ state: "hidden" }); await backToChat(page);
 
   const luminance = color => {
     const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map(value => { const n = Number(value) / 255; return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4; });

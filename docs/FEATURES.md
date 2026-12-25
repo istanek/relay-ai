@@ -51,9 +51,11 @@ to delete it now or remove it from daily backups as well. Removing backup copies
 The timer pauses while you use the bar with a pointer or keyboard. Closing the window commits the deletion.
 If the deletion fails, Relay restores the chat to the list and explains why. Portable Fixer has no daily backups.
 
-The sidebar **Agents** button and the agent's name in the header open the roster.
-Use **Chat options → Agent settings** for the selected agent's profile, instructions, memory, teammates,
-model, permissions and versions. **Team** in the header opens the current task's map. On a desktop,
+**Agents** in the sidebar opens a page of all agents: each one's model, what it may do and what it does now.
+**Settings** in an agent's row opens its profile, instructions, memory, teammates, model, permissions and
+versions, **Open chat** goes to its chat, and **New agent** creates one. The agent's name in the header is the
+quick way to choose another agent; **Manage agents** there leads to the same page.
+**Team** in the header opens the current task's map. On a desktop,
 **Session** stands beside the chat whenever the side panel is closed, also while a task works.
 **Team** stays closed until you open it; left open, it stays open for the next task. A chat you
 open again shows the picture or document its last answer left, in the side panel's **Files** tab,
@@ -84,7 +86,7 @@ it cannot.
 
 ### Fixer's access to this computer
 
-Select **Fixer**, then **Chat options → Agent settings → Tools & access → Computer access**.
+Open **Agents**, then **Settings** in Fixer's row and **Tools & access → Computer access**.
 It can inspect fixed OS, CPU,
 memory and executable-presence diagnostics, read the shared workspace, and read up to
 eight additional folders you explicitly select. **Add folder** opens the system folder

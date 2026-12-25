@@ -14,7 +14,7 @@ told. It is not an operating-system sandbox: a shell command runs with the user'
 A **bot** is a profile (`BotProfile`, `lib/team/botTypes.ts`): a name, an avatar, a specialty (its description),
 personality instructions, an optional connection and model, the teammates it may involve, whether it may hand a
 task over, and optionally a list of allowed tools. Profiles are stored in the profile database and edited in
-the bot's settings (**Chat options → Agent settings**); **+ New agent** in the **Agents** menu creates one. `saveBot` (`lib/team/bots.ts`) allows up to 20.
+the bot's settings (**Agents → Settings** in the bot's row); **New agent** on the same page creates one. `saveBot` (`lib/team/bots.ts`) allows up to 20.
 
 - A fresh profile starts with the team bundled in `lib/team/defaultBots.ts`: Spark (the coordinator), Elon, Picaso,
   Einstein, Mia and Fixer. If that bundle does not validate, the built-in presets Spark, Scout, Forge and Sage

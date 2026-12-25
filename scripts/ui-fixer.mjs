@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import { configureBot, selectBot } from "./bot-menu-driver.mjs";
 
 // Actual settings, migration, tool dispatch and chat APIs; isolated profile and local model fixture.
 // The actual folder-picker endpoint and middleware are reached before mocking OS-dialog results.
@@ -91,15 +92,10 @@ const settings = () => page.getByRole("dialog", { name: "Bot settings", exact: t
 const repair = () => settings().getByRole("checkbox", { name: "Allow repair commands", exact: true });
 const folder = () => settings().getByRole("textbox", { name: "Read-only folder 1", exact: true });
 const addFolder = () => settings().getByRole("button", { name: "Add folder", exact: true });
-const fixerTab = () => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Fixer", exact: true });
-async function selectFixer() {
-  // The new sidebar selects an agent. Chat options opens the current agent's settings.
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await fixerTab().click();
-}
+// The header's menu selects an agent. Its settings open from its row of the Agents page (app/AgentsPage.tsx).
+const selectFixer = () => selectBot(page, "Fixer");
 async function openSettings() {
-  await page.getByLabel("Chat options", { exact: true }).click();
-  await page.getByRole("button", { name: "Agent settings", exact: true }).click(); await settings().waitFor();
+  await configureBot(page, "Fixer"); await settings().waitFor();
   await settings().getByRole("tab", { name: "Tools & access", exact: true }).click();
   await repair().scrollIntoViewIfNeeded();
 }
