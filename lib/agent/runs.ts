@@ -1,4 +1,4 @@
-import { db, delegatedParentRun, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls } from "../storage/db";
+import { db, delegatedParentRun, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls, runsEndedWithApp } from "../storage/db";
 import { getBot } from "../team/bots";
 import { harnessSettings } from "../storage/harnessSettings";
 import type { AgentRun } from "../types";
@@ -130,8 +130,12 @@ export function stopRun(id: string, reason = "Stopped by the user."): AgentRun |
   return getRun(id);
 }
 
+/** The recorded reason of a run that ended because the app was closed (./restartContinuations.ts goes by it). */
+const APP_CLOSING = "The app is closing.";
+/** The chats whose newest run ended because the app was closed or died, or that one run if it is such a one. */
+export const chatsEndedWithApp = (runId?: string) => runsEndedWithApp(APP_CLOSING, runId);
 /** Stops every run of this process and returns how many there were. The reason is recorded with each. */
-export function stopAllRuns(reason = "The app is closing."): number {
+export function stopAllRuns(reason = APP_CLOSING): number {
   const running = [...active().values()];
   for (const entry of running) stopRun(entry.run.id, reason);
   cancelRunLearning();

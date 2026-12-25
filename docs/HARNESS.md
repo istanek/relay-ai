@@ -651,7 +651,7 @@ itself cut off is kept as partial text and not retried.
 | `needs_review` | the run ended without a confirmed result: a `stop`, the same blocked state again, a closing turn that could not be promoted, a Jev concern, a failed freshness fence, unconfirmed process cleanup | "Review needed" with the reason stored as the run's error, which Run details does not repeat; a reason that is Jev's own is given by the Jev badge instead. And Continue |
 | `budget_exhausted` | a limit ended the run: time, rounds, shared requests, or an output cut-off with no recovery left | Which limit; Continue uses what is left of the shared allowance |
 | `failed` | an error ended the run | The error |
-| `stopped` | the user pressed Stop; Stop wins over a result computed at the same moment | "Stopped" |
+| `stopped` | the user pressed Stop, or the app was closed; Stop wins over a result computed at the same moment | "Stopped" |
 | `interrupted` | the app process ended during the run; set at the next start (`recoverInterruptedRuns` in `lib/storage/db.ts`) | "Interrupted" |
 
 ## 9. Verification

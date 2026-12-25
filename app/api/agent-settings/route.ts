@@ -29,6 +29,7 @@ function keys() {
 /** The switches over work that goes on without the user, each with what a wrong value is told. */
 const UNATTENDED_SWITCHES = {
   continueUnattendedRuns: "Choose whether a scheduled run may continue once by itself.",
+  continueAfterRestart: "Choose whether chats go on by themselves after Relay was closed.",
   adjustFromExperience: "Choose whether the app may adjust settings from experience.",
   mergeSimilarNotes: "Choose whether the memory upkeep may ask the bot's model to merge similar notes.",
 } as const;

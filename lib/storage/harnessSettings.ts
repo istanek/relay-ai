@@ -37,6 +37,8 @@ export function harnessSettings(): HarnessSettings {
     unattendedRequestsPerHour: boundedNumber(saved.unattendedRequestsPerHour, UNATTENDED_REQUESTS_PER_HOUR, 0, 10000),
     // Off unless turned on (owner's word of 2026-12-13): work that goes on by itself after it stopped is the user's to allow.
     continueUnattendedRuns: saved.continueUnattendedRuns === true,
+    // On unless turned off: a chat's work that the app's own end cut off goes on (lib/agent/restartContinuations.ts).
+    continueAfterRestart: saved.continueAfterRestart !== false,
     // On unless turned off (owner's tiers of 2026-12-10: the first tier changes at once, with a way back).
     adjustFromExperience: saved.adjustFromExperience !== false,
     // Off unless turned on: with it the app sends a request to the user's model by itself (lib/memory/memoryMerge.ts).

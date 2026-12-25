@@ -574,6 +574,15 @@ one. An address the result points at is only fetched when it is on this machine.
 A finished run lists the pictures it made or looked at: **Preview** opens one in the side panel, and
 **Open ↗** opens it in your own image viewer.
 
+**A chat goes on after Relay was closed.** When Relay is closed, or stops unexpectedly, while a bot is
+working in a chat, the chat goes on by itself the next time Relay starts, as if you had pressed
+**Continue**, and shows the same small **Continued** marker. If it works on a local model, it waits up
+to ten minutes for the model to load. It does not go on after you stopped the task, after more than a
+day, after an action whose outcome is unknown, when a message you wrote meanwhile was not delivered
+(it is back in the message box), or while work without you is paused. If Relay stops unexpectedly a
+second time, the chat waits for you. **Let chats go on after Relay was closed** in **Settings → Agent →
+Advanced settings** turns it off. Scheduled tasks have a setting of their own.
+
 If a run is interrupted while an action is still running, the app does not know whether that action
 happened, so it stops writing in that folder rather than repeat it. Open Run details on that run,
 check what it did, and choose **I have reviewed it · release**.

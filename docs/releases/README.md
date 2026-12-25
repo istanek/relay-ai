@@ -29,6 +29,9 @@ The source is at 3.5.0. A change made after a release is listed here until the n
 - **A local model that stops is loaded again.** When the model on your computer stops unexpectedly in the middle of a
   task, Relay loads it again and the bot goes on where it was, at most once in half an hour. Until now the task ended and
   the model stayed off until you loaded it. You can also load a model during a chat when none is running.
+- **Chats go on after Relay was closed.** When Relay is closed, or stops unexpectedly, while a bot is working, the chat goes
+  on by itself the next time Relay starts. Until now it waited for **Continue**. A task you stopped stays stopped. **Let
+  chats go on after Relay was closed** in Settings → Agent → Advanced settings turns this off.
 - **A blocked network is not a wrong key.** When something on the way refuses the request with a web page, as a company
   network can do while the VPN is off, the chat says so and offers **Continue**. It said that the key was rejected.
 
