@@ -510,6 +510,13 @@ not counted. Stop, "Send now" and the run's time limit end it.
 | answers 429 after the adapter's own waits | the request itself after 60 and three times 120 s |
 | answers 500 | the request itself after 2, 10 and 30 s |
 
+When the server that is away is the llama-server the app starts and its process ended by itself, the run has the model
+loaded again (`reloadCrashedModel` in `lib/models/localModels.ts`), also when it has done nothing yet, and the wait
+looks at `/health` every 5 s at most. One load serves every run that waits, and there is at most one in 30 minutes, so
+a model that keeps ending is not loaded for ever. A model the user stopped or never loaded is left alone, nothing is
+downloaded, and a load that fails is named in the wait with its reason. A user can also load a model while an agent
+works, as long as none runs (`loadingWaitsForAgents`). The vLLM runtime has no such reload.
+
 A refused key, a used-up quota, a model that is not offered, a wrong certificate and a request that is too long are not
 waited for. A run's first request waits only when the network itself is down, and 30 s at most: nothing is lost by
 asking again, and the user is told at once.

@@ -56,6 +56,7 @@ import { closesAfterUnusable, discardedOutputTokens, DISCARDED_AFTER_TEXT_FROM, 
 import { brokeOff, InterruptedModelStreamError } from "../models/interruptedStream";
 import { throughOutage } from "../models/modelOutage";
 import { isLocalServerUrl } from "../models/localModelConnection";
+import { reloadCrashedModel } from "../models/localModels";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { collectTeamResults, dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
@@ -602,6 +603,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // A server that is away in the middle of a run is waited for, and the same request goes out again (lib/models/modelOutage.ts).
       const requestTurn = () => throughOutage(sendTurn, { signal: step.signal, answered: error => Boolean(content || reasoning) || isContextRejection(error),
         endpoint: { ...cfg.endpoint, localServer: isLocalServerUrl(cfg.endpoint.baseUrl) },
+        reload: isLocalServerUrl(cfg.endpoint.baseUrl) ? () => reloadCrashedModel() : undefined,
         hasWork: ledger.rounds > 0 || Boolean(options.resume) || Boolean(options.runId && runsUnattended(options.runId)),
         again: () => { record({ outcome: "outage" }); callbacks.telemetry = newTurnTelemetry(); },
         onWait: (state, detail) => emit({ type: "stage", id: `connection_wait_${stored.id}`,

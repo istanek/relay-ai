@@ -179,7 +179,7 @@ test('what is waited for: a server that may answer later, never a refusal, a quo
   for (const [status, body] of [[401, 'no'], [400, 'bad'], [403, '{"error":{"message":"Key not allowed"}}'], [429, '{"error":{"code":"insufficient_quota"}}'],
     [502, 'no available node advertises the requested model']]) assert.equal(statusOutage(status, body), undefined, String(status));
   const local = { id: 'local', label: 'Local', baseUrl: 'http://127.0.0.1:8080/v1', localServer: true };
-  assert.match(outageDetail({ kind: 'connection', code: 'ECONNREFUSED' }, local, 600_000), /for up to 10 minutes .* stop the run, load the model in Settings → Local models and choose Continue\./);
+  assert.match(outageDetail({ kind: 'connection', code: 'ECONNREFUSED' }, local, 600_000), /for up to 10 minutes .* load it in Settings → Local models\./);
   assert.doesNotMatch(outageDetail({ kind: 'status', status: 502 }, local, 90_000), /Local models/);
 });
 

@@ -1,4 +1,4 @@
-import { changeLocalModel, loadLocalModel, localModelAutoRestore, localServerState, saveLocalModelAutoRestore,
+import { changeLocalModel, loadingWaitsForAgents, loadLocalModel, localModelAutoRestore, localServerState, saveLocalModelAutoRestore,
   stopLocalServer } from "@/lib/models/localModels";
 import { listOfflineModels } from "@/lib/models/offlineModels";
 import { decisionServerState, startDecisionServer, stopDecisionServer } from "@/lib/review/jevLocalServer";
@@ -64,7 +64,7 @@ export async function POST(request: Request) {
     }
   }
   if (input.action !== undefined) return Response.json({ error: "Unknown local model action." }, { status: 400 });
-  if (busy()) return Response.json({ error: "Wait for background agents to finish before reloading a local model." }, { status: 409 });
+  if (loadingWaitsForAgents()) return Response.json({ error: "Wait for background agents to finish before reloading a local model." }, { status: 409 });
   const file = String(input.file ?? "").trim();
   if (!file) return Response.json({ error: "A model file is required." }, { status: 400 });
 
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
         return { server, connection };
       }
       return { server };
-    });
+    }, loadingWaitsForAgents());
     return Response.json({ models: listOfflineModels(), ...result, ...(result.server.error ? { error: result.server.error } : {}) }, { status: result.server.error ? 409 : 200 });
   } catch (error) {
     return Response.json(

@@ -26,15 +26,17 @@ const DECISION_NOTE = "It answers Jev's questions and cannot chat. Run starts it
  * Installed models, one row each: what it is, at most two chips, one primary action and one Details
  * button. Details stay mounted while closed, so image preparation keeps its progress and state.
  */
-export default function InstalledModels({ models, serverImages, busy, serverLoading, changing, blocked, libraryDisabled, facts, onLoad, onDelete, onPrepared,
+export default function InstalledModels({ models, serverImages, busy, serverLoading, changing, blocked, loadable = false, libraryDisabled, facts, onLoad, onDelete, onPrepared,
   group = "" }: {
   /** Set for a second list on the page (the decision models), so that its rows' ids and its name differ from the first. */
   group?: string;
   models: OfflineModel[]; serverImages?: boolean; busy: string | null; serverLoading: string | null;
   /** A model is loading or stopping, or Delete runs: no other change may start. */
   changing: boolean;
-  /** Why loading is unavailable now (a chat runs), or "". */
-  blocked: string; libraryDisabled: boolean; facts: LocalWindowFacts | null;
+  /** Why a model cannot be changed now (a chat runs), or "". */
+  blocked: string;
+  /** Load is available although a chat runs: no model runs that it could take away. */
+  loadable?: boolean; libraryDisabled: boolean; facts: LocalWindowFacts | null;
   onLoad: (model: OfflineModel) => void; onDelete: (model: OfflineModel) => void; onPrepared: () => void;
 }) {
   const [open, setOpen] = useState<Record<string, boolean>>({}), [progress, setProgress] = useState<Record<string, number>>({});
@@ -73,7 +75,7 @@ export default function InstalledModels({ models, serverImages, busy, serverLoad
             {gguf && (model.decision ? <DecisionModelControl file={model.file} name={model.name} />
               : loading ? <button type="button" disabled>Loading…</button>
               : model.loaded ? <span className="sp-lm-chip is-running">Running</span>
-              : <button type="button" disabled={Boolean(changeReason)} onClick={() => onLoad(model)}>Load</button>)}
+              : <button type="button" disabled={changing || Boolean(blocked) && !loadable} onClick={() => onLoad(model)}>Load</button>)}
           </div>
           <button type="button" className="sp-lm-details-toggle" aria-expanded={expanded} aria-controls={id} aria-label={`Details for ${model.name}`} onClick={() => toggle(model.file)}>Details{chevron}</button>
         </div>

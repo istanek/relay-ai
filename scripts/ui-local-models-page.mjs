@@ -679,6 +679,16 @@ try {
   assert.equal(await windowSelect.getAttribute("aria-describedby"), `${await reason.getAttribute("id")} ${await creatingNote.getAttribute("id")}`);
   assert.equal(await card.getByRole("button", { name: "Reload", exact: true }).getAttribute("aria-describedby"), await reason.getAttribute("id"));
   connectionExists = true;
+  // With no model running there is none to take away from the chat, which may be waiting for one: Load works.
+  const loadButton = settings.locator(".sp-local-list").first().getByRole("button", { name: "Load", exact: true }).first();
+  assert.equal(await loadButton.isDisabled(), true, "Load waits while the chat's model runs");
+  Object.assign(server, { ours: false, running: false, occupied: false, model: null, pid: null, loading: null });
+  for (let i = 0; i < 150 && await loadButton.isDisabled(); i++) await page.waitForTimeout(100);
+  assert.equal(await loadButton.isDisabled(), false, "Load works during a chat once no model runs");
+  await reason.filter({ hasText: /^The server context window can be changed when the running chat finishes\.$/ }).waitFor();
+  assert.equal(await windowSelect.isDisabled(), true);
+  await capture("chat-without-model-light-1440.png");
+  Object.assign(server, runningServer);
   chatRunning = false;
   assert.deepEqual(errors, []);
   console.log("Blocked: one reason for Reload, Stop and the window, referenced by each, and by the window with the connection note passed.");

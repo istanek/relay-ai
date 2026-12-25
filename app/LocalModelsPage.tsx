@@ -91,6 +91,10 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
   const current: LocalView = view ?? (!scanned || models.length || server?.ours || server?.loading ? "installed" : "get");
   const changing = Boolean(busy || server?.loading);
   const blocked = running ? "Available when the running chat finishes." : "";
+  // While nothing runs on the port, a load takes no model away from a chat, and the chat may be waiting for one.
+  const loadable = Boolean(server && !server.ours && !server.occupied && !server.running);
+  // The card then has only the window to wait for, and says "choose Load" above it.
+  const cardBlocked = blocked && loadable ? "The server context window can be changed when the running chat finishes." : blocked;
   // What the window rows depend on: read again when the server starts, stops or changes its window, and each time the
   // section is shown again, because the Local · llama.cpp card under Connections changes the window and the connection
   // can be removed there. Hidden, the page does not read; the read fills only these facts, never a field being typed.
@@ -170,7 +174,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     {current !== "get" && <label className="sp-check-field"><input type="checkbox" checked={autoRestore === true} disabled={autoRestore === null || startupSaving} onChange={event => void saveStartup(event.target.checked)} /><span>Load the last local model when Relay AI starts</span></label>}
     {startupError && <p className="sp-modal-warn" role="alert">{startupError}</p>}
     <section className="sp-lm-panel" role="tabpanel" id="sp-lm-panel-installed" aria-labelledby="sp-lm-tab-installed" tabIndex={-1} hidden={current !== "installed"}>
-      <RunningModelCard key={visit.count} server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={blocked} botName={botName} selected={selected} connected={connected} speed={speed}
+      <RunningModelCard key={visit.count} server={server} models={models} busy={busy} failure={failure} facts={facts} factsError={factsError} blocked={cardBlocked} botName={botName} selected={selected} connected={connected} speed={speed}
         onReload={onLoad} onStop={onStop} onWindowSaved={windowSaved} onWindowFailed={() => setFactsRevision(value => value + 1)} />
       <div className="sp-lm-section-head">
         <h3>Installed {scanned && <span className="sp-lm-count">{chat.length}</span>}</h3>
@@ -182,7 +186,7 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
       </div>
       {scanError && <p className="sp-modal-warn" role="alert">{scanError}</p>}
       {models.length ? chat.length > 0 && <InstalledModels models={chat} serverImages={server?.supportsImages} busy={busy}
-        serverLoading={server?.loading ?? null} changing={changing} blocked={blocked} libraryDisabled={changing || running} facts={facts}
+        serverLoading={server?.loading ?? null} changing={changing} blocked={blocked} loadable={loadable} libraryDisabled={changing || running} facts={facts}
         onLoad={onLoad} onDelete={onDelete} onPrepared={onRefresh} />
         : scanned && !scanError && <div className="sp-lm-empty"><strong>No models installed yet</strong><p>Download a recommended model or any GGUF from Hugging Face. Nothing downloads until you review it.</p>
           <div><button type="button" className="sp-lm-primary" onClick={() => show("get", "panel")}>Get models</button>
@@ -201,6 +205,6 @@ function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, fai
     </p>}
     <ModelLibrary view={current} shown={active} getPressed={getPressed} onView={show}
       disabled={changing || running} onDownloaded={onRefresh} installed={models} onLoad={onLoad}
-      loadBlocked={changing ? "Wait for the current model change to finish." : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
+      loadBlocked={changing ? "Wait for the current model change to finish." : loadable ? "" : blocked} onSummary={setSummary} windowTokens={facts ? requestedWindow(facts).tokens : null} />
   </div>;
 }

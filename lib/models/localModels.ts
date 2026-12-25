@@ -27,9 +27,13 @@ export function localModelChanging(baseUrl: string) {
   const url = new URL(baseUrl);
   return Boolean((changes.sparkLocalModelChanging || state().stopping) && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort());
 }
-export async function changeLocalModel<T>(operation: () => Promise<T> | T): Promise<T> {
+const agentWorking = () => Boolean(db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get());
+/** Whether loading a model has to wait for the working agents, since it would take the running one away from them. While
+ * none of the app's own runs there is nothing to take, and an agent can be waiting for exactly this (./modelOutage.ts). */
+export const loadingWaitsForAgents = () => agentWorking() && (usesVllm() || isAlive(state().pid));
+export async function changeLocalModel<T>(operation: () => Promise<T> | T, blocked = agentWorking()): Promise<T> {
   if (changes.sparkLocalModelChanging || state().stopping || vllmChanging()) throw new Error("A local model change is already in progress.");
-  if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) throw new Error("Wait for background agents to finish before changing a local model.");
+  if (blocked) throw new Error("Wait for background agents to finish before changing a local model.");
   changes.sparkLocalModelChanging = true;
   try { return await operation(); } finally { changes.sparkLocalModelChanging = false; }
 }
@@ -106,6 +110,10 @@ type LlamaState = {
   generation?: number; controller?: AbortController; stopping?: Promise<{ stopped: boolean; reason?: string }>;
   restoring?: boolean; restoreStarted?: boolean; restorePromise?: Promise<void>;
   launch?: LocalLaunch;
+  /** The model whose server ended by itself, until a model is loaded or the server is stopped: a run that needs it has it loaded again. */
+  crashed?: string;
+  /** That load while it lasts, and when the last one began. */
+  reloading?: Promise<string | undefined>; reloadedAt?: number;
 };
 const globalForLlama = globalThis as unknown as {
   sparkChatLlama?: LlamaState;
@@ -113,6 +121,11 @@ const globalForLlama = globalThis as unknown as {
 
 const state = () =>
   (globalForLlama.sparkChatLlama ??= { pid: null, file: null, loading: null, error: getSetting("models.lastError") || null });
+
+/** The model whose process is gone although nobody ended it, while its exit has not been heard of. After a Stop that the
+ * process did not follow in time the state has an error (stopLocalServer): what ends then was told to. */
+const endedByItself = (current: LlamaState): string | undefined =>
+  current.pid && !isAlive(current.pid) && !current.stopping && !current.loading && !current.error ? current.file ?? undefined : undefined;
 
 function reportFailure(message: string, clearSelection = true) {
   const current = state();
@@ -267,6 +280,7 @@ export async function localServerState(): Promise<LocalServerState> {
   const current = state();
   const ours = isAlive(current.pid);
   if (!ours) {
+    current.crashed ??= endedByItself(current);
     if (current.pid && !current.stopping && !current.error) reportFailure("The local model server stopped unexpectedly. Load the model again; if it fails, check available GPU memory or use a smaller model.");
     current.pid = null;
     current.file = null;
@@ -437,6 +451,7 @@ export function stopLocalServer({ preserveSelection = false }: { preserveSelecti
   }
   current.controller?.abort();
   current.restoring = false;
+  current.crashed = undefined;
   current.generation = (current.generation || 0) + 1;
   if (current.stopping) return current.stopping;
   const pid = current.pid;
@@ -507,7 +522,7 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
   if (!restore) setSetting("models.lastLoadedFile", "");
   setSetting("models.lastError", "");
   current.loading = model.name;
-  current.error = null;
+  current.error = null; current.crashed = undefined;
   try {
     if (!existsSync(model.server)) model.server = await ensureLlamaRuntime(controller.signal);
     controller.signal.throwIfAborted();
@@ -552,6 +567,7 @@ export async function loadLocalModel(file: string, { restore = false }: { restor
     settled = true;
     if (active() && current.pid === child.pid) {
       const wasLoading = Boolean(current.loading);
+      if (!wasLoading) current.crashed = model.file;
       current.pid = null;
       current.file = null;
       collect(partial);
@@ -654,6 +670,34 @@ export function restoreLocalModel(): Promise<void> {
     if (current.restoring) reportFailure(error instanceof Error ? error.message : String(error), false);
   }).finally(() => { current.restoring = false; current.restorePromise = undefined; });
   return current.restorePromise;
+}
+
+/** A model that keeps ending by itself is loaded again for a run at most once in this time. */
+export const RELOAD_PAUSE_MS = 30 * 60_000;
+/** The end of a server is heard of a moment after a request to it failed: this long is waited for it. */
+const EXIT_HEARD_MS = 1500;
+
+/**
+ * Loads the model again whose server ended by itself, for a run that needs it (./modelOutage.ts); without this the run
+ * waited in vain for a server that nobody starts. Undefined when there is nothing to load again: the server runs, the
+ * user stopped it or never loaded a model, or this was done within RELOAD_PAUSE_MS. Otherwise the load, shared by every
+ * run that waits, which ends with the reason when it failed. The working agents do not keep it back: they wait for it.
+ * Nothing is downloaded, and a server on the port that the app did not start is left alone, as at startup.
+ */
+export async function reloadCrashedModel(now = Date.now()): Promise<{ loaded: Promise<string | undefined> } | undefined> {
+  if (usesVllm()) return undefined;
+  const current = state();
+  for (let waited = 0; waited < EXIT_HEARD_MS && current.pid && !current.loading && !current.stopping; waited += 25) await delay(25);
+  if (current.reloading) return { loaded: current.reloading };
+  const file = current.crashed ?? endedByItself(current);
+  if (!file || changes.sparkLocalModelChanging || current.stopping || current.loading) return undefined;
+  if (current.reloadedAt !== undefined && now - current.reloadedAt < RELOAD_PAUSE_MS) return undefined;
+  current.reloadedAt = now;
+  log("info", "local_model.reload", { model: ggufModelName(file) });
+  current.reloading = changeLocalModel(async () => (await loadLocalModel(file, { restore: true })).error ?? undefined, false)
+    .catch(error => error instanceof Error ? error.message : String(error))
+    .finally(() => { current.reloading = undefined; });
+  return { loaded: current.reloading };
 }
 
 export async function shutdownLocalModel() { await stopLocalServer({ preserveSelection: true }); }
