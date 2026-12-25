@@ -5,7 +5,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, listRuns, recoverInterruptedRuns } from "../lib/storage/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listMessages, listRuns, recoverInterruptedRuns } from "../lib/storage/db.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { beginRun, stopAllRuns, stopRun } from "../lib/agent/runs.ts";
 import { continueChatsAfterRestart, RESTART_CONTINUE_WITHIN_MS, RESTART_WAIT_MS } from "../lib/agent/restartContinuations.ts";
@@ -68,6 +68,16 @@ for (const [how, end, status] of [["closed", appCloses, "stopped"], ["died", app
     forget(); await start(); assert.equal(runs(chat).length, 2);
   });
 }
+
+test("a chat cut off in its first run is named by its first request once it went on", async () => {
+  const { temp } = await setup((body, response) => body.stream ? reply(response, { content: "The report is complete." }) : response.end(JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] })));
+  const conversation = createConversation("New chat"), entry = beginRun(conversation.id, temp.path, "test", "test-model"), chat = { conversation, entry, id: entry.run.id };
+  assert.equal(getConversation(conversation.id).title, "New chat");
+  addMessage(conversation.id, "user", "Write the report.", { runId: chat.id }); appCloses(chat);
+  await start(); await settled(runs(chat).at(-1).id);
+  for (const until = Date.now() + 5000; getConversation(conversation.id).title === "New chat" && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(getConversation(conversation.id).title, "Write the report.");
+});
 
 test("several chats go on one after another, the one worked on last first", async () => {
   const { temp } = await setup(), first = working(temp, "Sort the files."), second = working(temp, "Write the summary.");
