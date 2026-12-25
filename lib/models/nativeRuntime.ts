@@ -114,11 +114,16 @@ function githubRefusal(response: Response) {
   return `The download returned HTTP ${response.status}. Retry later, or point the app at a build you already have.`;
 }
 
+/**
+ * No limit on how long an answer may take: a build is around 370 MB, and half an hour, the limit until 2026-12-25, was
+ * too short for a slow connection. A server that sends nothing ends it by itself (undici: five minutes of silence), and
+ * Cancel ends it at any time.
+ */
 export async function officialFetch(address: string, signal: AbortSignal) {
   let url = new URL(address);
   for (let redirects = 0; redirects < 6; redirects++) {
     if (url.protocol !== "https:" || url.username || url.password || !["api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(url.hostname)) throw new Error("Unexpected runtime download host.");
-    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1800000)]), headers: { "user-agent": "RTX-Spark-runtime-installer", accept: "application/vnd.github+json" } });
+    const response = await fetch(url, { redirect: "manual", signal, headers: { "user-agent": "RTX-Spark-runtime-installer", accept: "application/vnd.github+json" } });
     if ([301,302,303,307,308].includes(response.status)) { const location = response.headers.get("location"); await response.body?.cancel(); if (!location) throw new Error("Missing runtime download location."); url = new URL(location, url); continue; }
     if (!response.ok) { await response.body?.cancel(); throw new Error(githubRefusal(response)); }
     return response;

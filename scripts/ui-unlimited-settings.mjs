@@ -53,7 +53,7 @@ try {
   let panel = await openSettings();
   proof.checks.initial = await readControls(panel);
   assert.equal(proof.checks.initial.maxTaskRequests, 160, 'Fresh defaults stay finite until the user changes them');
-  assert.equal(proof.checks.initial.maxRunSeconds, 900);
+  assert.equal(proof.checks.initial.maxRunSeconds, 7200);
   const apply = panel.getByRole('checkbox', { name: /^Apply the request limit to unfinished tasks too/ });
   assert.equal(await apply.isChecked(), false);
   await panel.getByRole('button', { name: 'Remove request and time limits', exact: true }).click();
