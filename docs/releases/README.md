@@ -37,6 +37,7 @@ The source is at 3.5.0. A change made after a release is listed here until the n
   value stays: **Restore recommended limits** in Settings → Agent → Advanced settings sets the new one.
 - **Slow connections.** The download of llama.cpp, the program that runs models on your computer, no longer ends after half
   an hour.
+- **A narrow window.** The headings of the Agents and Tasks pages no longer lie under the button that opens the chat list.
 - **A blocked network is not a wrong key.** When something on the way refuses the request with a web page, as a company
   network can do while the VPN is off, the chat says so and offers **Continue**. It said that the key was rejected.
 
