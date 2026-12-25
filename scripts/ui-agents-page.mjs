@@ -106,9 +106,9 @@ try {
   await activeBot(page, "Elon").waitFor(); await message.waitFor(); assert.equal(await agents.count(), 0);
   await (await openAgents(page)).getByRole("button", { name: "New agent", exact: true }).click();
   const create = page.getByRole("dialog", { name: "New bot", exact: true });
-  await create.getByLabel("Name", { exact: true }).fill("Planner with a rather long name for a row"); await create.getByLabel("Specialty", { exact: true }).fill("Planning projects of every size and saying what each of their steps needs before it can begin.");
+  await create.getByLabel("Name", { exact: true }).fill("Planner with a rather long name for rows"); await create.getByLabel("Specialty", { exact: true }).fill("Planning projects of every size and saying what each of their steps needs before it can begin.");
   await create.getByRole("tab", { name: "Instructions", exact: true }).click(); await create.getByLabel("Personality and instructions", { exact: true }).fill("Plan.");
-  await create.getByRole("button", { name: "Save bot", exact: true }).click(); await activeBot(page, "Planner with a rather long name for a row").waitFor();
+  await create.getByRole("button", { name: "Save bot", exact: true }).click(); await activeBot(page, "Planner with a rather long name for rows").waitFor();
 
   // Every width shows the page whole: the sidebar's drawer below 900 px, one column of rows below 490.
   for (const theme of ["light", "black"]) {
