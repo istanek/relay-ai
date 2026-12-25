@@ -20,7 +20,8 @@ import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
 import { firstByteMs, promptChars, watchModelStream } from "./modelStreamWatchdog";
 import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
-import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
+import { providerRetry, resend, statusOutage, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
+import { unreachable } from "./modelOutage";
 import { ModelEndpointError, modelNotOffered, rejectionWords, requestNotReceived } from "./modelEndpointError";
 import { listedAsleep, markModelAwake, notOfferedFrom, routedEndpoint } from "./modelAvailability";
 import { OFF_THINKING_LIMIT, THINKING_CHARS_PER_TOKEN, thinkingLimitFor, thinkingSwitchedOff } from "./reasoning";
@@ -260,8 +261,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       // Tailscale server). The run's banner reads both from here (lib/review/reviewPresentation.ts failureNotice). Only fetch's
       // own TypeError is the network; the task ledger's refusals keep their words.
       if (!(error instanceof TypeError)) throw error;
-      const code = describeError(error).code ?? "connection failed";
-      throw new ModelEndpointError(`Could not reach the model connection "${cfg.endpoint.label}" (${code}).`, code, { cause: error });
+      throw unreachable(error, cfg.endpoint);
     }
     if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
     const text = await response.text().catch(() => "");
@@ -293,7 +293,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const hint = grammarRejected && projected
       ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
       : "";
-    throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail.slice(0, 500)}${hint}`, detail.slice(0, 500));
+    throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail.slice(0, 500)}${hint}`, detail.slice(0, 500),
+      { outage: grammarRejected ? undefined : statusOutage(response.status, text) });
   }
   throw new Error("Model endpoint accepted no supported request shape.");
 }
@@ -401,14 +402,14 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   const partials = new Map<number, ToolCall>();
   const thinkingLimit = thinkingLimitFor(cfg);
   // Read after the request went out: a rejection may have taught it the shape this model takes.
-  let watchOff = offAlone(cfg), offIgnored = false, boundOff = Boolean(options.mayEndThought) && thinkingSwitchedOff(cfg);
+  let broken = false, watchOff = offAlone(cfg), offIgnored = false, boundOff = Boolean(options.mayEndThought) && thinkingSwitchedOff(cfg);
   for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal,
-    error => log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) }))) {
+    error => { broken = true; log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) }); })) {
     options.signal?.throwIfAborted();
     if (payload.trim() === "[DONE]") break;
     let parsed;
     try { parsed = JSON.parse(payload); } catch { continue; }
-    if (parsed.error) throw new Error(String(parsed.error.message ?? parsed.error));
+    if (parsed.error) throw new InterruptedModelStreamError(result, "error", String(parsed.error.message ?? parsed.error));
     readOpenAiUsage(telemetry, parsed.usage);
     if (parsed.timings) readLlamaTimings(telemetry, parsed.timings);
     readBuild(telemetry, parsed.system_fingerprint);
@@ -478,7 +479,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
     }
   }
   for (const [index, call] of partials) options.onToolArguments?.(index, call.function.name, call.function.arguments, true);
-  if (!result.finishReason) throw new InterruptedModelStreamError(result);
+  if (!result.finishReason) throw new InterruptedModelStreamError(result, broken ? "disconnected" : "dropped");
   if (result.finishReason === "length" && partials.size) throw new OutputLimitError(result, cfg.maxTokens, [...partials.values()]);
   result.toolCalls = [...partials.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
   return result;

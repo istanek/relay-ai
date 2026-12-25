@@ -6,11 +6,18 @@
  */
 export class ModelEndpointError extends Error {
   readonly detail: string;
-  constructor(message: string, detail: string, options?: ErrorOptions) {
+  /** Set when the server may answer the same request later (lib/models/modelOutage.ts); not for a refusal. */
+  readonly outage?: ModelOutage;
+  constructor(message: string, detail: string, options?: ErrorOptions & { outage?: ModelOutage }) {
     super(message, options);
     this.detail = detail;
+    this.outage = options?.outage;
   }
 }
+
+/** Why a server that is set up correctly did not take a request: it could not be reached, or it said it cannot serve
+ * now. loading: it said that its model is still loading (llama.cpp, HTTP 503). */
+export type ModelOutage = { kind: "connection"; code: string } | { kind: "status"; status: number; loading?: boolean };
 
 /** What the provider said, without the connection's name. */
 export const providerWords = (error: unknown): string => error instanceof ModelEndpointError ? error.detail : String(error);
@@ -26,6 +33,13 @@ export function requestNotReceived(status: number, body: string): boolean {
   if (status !== 400) return false;
   return /\bincomplete request body\b/i.test(rejection(body).message);
 }
+
+/**
+ * HTTP 403 with a web page: something on the way refused the request before the model service read it, so it says
+ * nothing about the key. A company gateway can answer so while the VPN is off, and takes the same request again when it
+ * is back.
+ */
+export const refusedOnTheWay = (status: number, body: string): boolean => status === 403 && /^\s*<(?:!doctype\s+html|html)\b/i.test(body);
 
 /**
  * What the server said in a rejection, for the log: its error message without the rest of the body, on one line, cut to

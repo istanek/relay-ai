@@ -5,7 +5,7 @@ import { verificationScope } from "./verificationScope";
 import { codingGateReason } from "../team/codingReviewReasons";
 import type { CodingPhase } from "../harness/completion";
 import { listed } from "../harness/wording";
-import { modelNotOffered, requestNotReceived } from "../models/modelEndpointError";
+import { modelNotOffered, refusedOnTheWay, requestNotReceived } from "../models/modelEndpointError";
 import { LOCAL_JEV } from "./jevService";
 /** Fixer imports it from here; the one definition is lib/agent/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
@@ -469,6 +469,8 @@ export function failureNotice(reason: string, connections = "Settings → Connec
     const status = Number(http[2]), named = connection(http[1]);
     const notListed = modelNotOffered(status, reason.slice(http.index + http[0].length));
     if (notListed) return { title: "Model not offered", canContinue: true, message: `${named} does not offer this model, so it answered ${status} at once. ${choose}` };
+    if (refusedOnTheWay(status, reason.slice(http.index + http[0].length).replace(/^\.\s*/, ""))) return { title: "Model connection blocked", canContinue: true,
+      message: `Something on the way to ${named[0].toLowerCase()}${named.slice(1)} refused the request (403) before the model service read it, as a company network does while the VPN is off. Check the network, then continue.` };
     if (status === 401 || status === 403) return { title: "Model connection refused", message: `${named} rejected its API key. Replace the key in ${connections}, then start the task again.`, canContinue: false };
     if (status === 404) return { title: "Model not found", message: `${named} does not serve this model. Choose another model, or check the model ID in ${connections}.`, canContinue: false };
     if (status === 429 || status >= 500) return { title: "Model server error", message: `${named} answered ${status}${status === 429 ? ", busy or over its quota" : ""}. Continue once it is available again.`, canContinue: true };

@@ -198,7 +198,7 @@ test("an interrupted stream keeps its delivered text but does not retry the requ
   assert.equal(fake.requests.length, 1);
 });
 
-test("a connection dropped mid-stream is an interrupted stream, not the transport's bare message, and an error event still passes through", async () => {
+test("a connection dropped mid-stream is an interrupted stream, not the transport's bare message, and so is one the server ended with an error, in its own words", async () => {
   const fake = await setup((_body, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n');
@@ -208,7 +208,7 @@ test("a connection dropped mid-stream is an interrupted stream, not the transpor
   await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), { ...callbacks(), onDelta: delta => text += delta }), { name: "InterruptedModelStreamError" });
   assert.equal(text, "partial"); assert.equal(fake.requests.length, 1, "the run loop decides about recovery; the request is not replayed here");
   await setup((_body, response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify({ error: { message: "Upstream overloaded" } })}\n\n`); });
-  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), error => error.name === "Error" && /Upstream overloaded/.test(error.message));
+  await assert.rejects(streamTurn([{ role: "user", content: "hi" }], cfg(), callbacks()), error => error.name === "InterruptedModelStreamError" && error.causeKind === "error" && error.message === "Upstream overloaded");
 });
 
 test("a refused request and an unreachable server name the connection they came from", async () => {

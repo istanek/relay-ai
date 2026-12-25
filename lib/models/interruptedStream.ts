@@ -7,14 +7,24 @@ export async function* readUntilDisconnected(payloads: AsyncGenerator<string>, s
   try { yield* payloads; } catch (error) { signal?.throwIfAborted(); onDrop?.(error); }
 }
 
-type StreamCause = "dropped" | "idle" | "tool_batch" | "source_batch" | "empty" | "text_call" | "discarded";
+type StreamCause = "dropped" | "disconnected" | "error" | "idle" | "tool_batch" | "source_batch" | "empty" | "text_call" | "discarded";
+
+/**
+ * The connection broke while the response was read, or the server ended it with an error of its own: nothing the model
+ * said, so asking again is not asking the same model the same thing twice. `dropped` is a stream that ended cleanly
+ * without saying it was complete, which a server can do every time.
+ */
+export const brokeOff = (error: InterruptedModelStreamError): boolean => error.causeKind === "disconnected" || error.causeKind === "error";
 
 /** The provider returned no usable completion. No tool calls are executable. */
 export class InterruptedModelStreamError extends Error {
   readonly result: TurnResult;
   readonly causeKind: StreamCause;
-  constructor(result: TurnResult, causeKind: StreamCause = "dropped") {
-    super(causeKind === "empty"
+  /** `said`: the server's own words when it ended the response with an error (causeKind "error"). */
+  constructor(result: TurnResult, causeKind: StreamCause = "dropped", said = "") {
+    super(causeKind === "error"
+      ? said || "The model server ended its response with an error."
+      : causeKind === "empty"
       ? "The model ended its response without an answer or a tool call."
       : causeKind === "text_call"
       ? "The model wrote a tool call as text instead of calling the tool. Nothing ran."

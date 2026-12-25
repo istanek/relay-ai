@@ -22,6 +22,12 @@ The source is at 3.5.0. A change made after a release is listed here until the n
 - **A page for your agents.** **Agents** on the left opens a page with every agent: its model, what it may do, what it is
   doing now, its settings and **New agent**. Until now it opened the same menu as the agent's name in the header. That
   menu only chooses an agent now, and **Agent settings** is no longer repeated under **•••**.
+- **Work that survives a lost connection.** A bot in the middle of a task waits for its model server for up to ten minutes
+  when the connection drops, the computer wakes up, or the server restarts or is overloaded, and then goes on where it
+  was. The chat says what it waits for, and **Stop** ends the wait. Until now the task ended within seconds and waited for
+  **Continue**. An answer that breaks off is asked for again up to three times, the final one too.
+- **A blocked network is not a wrong key.** When something on the way refuses the request with a web page, as a company
+  network can do while the VPN is off, the chat says so and offers **Continue**. It said that the key was rejected.
 
 ## Published releases
 

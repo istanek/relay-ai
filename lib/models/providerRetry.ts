@@ -1,6 +1,6 @@
 import { wait } from "../platform/limits";
 import { log } from "../platform/log";
-import { modelNotOffered } from "./modelEndpointError";
+import { modelNotOffered, refusedOnTheWay, rejectionWords, type ModelOutage } from "./modelEndpointError";
 
 export type ProviderRetry = { status: number; retry: number; delayMs: number; source: "retry-after" | "rate-window" | "backoff" };
 export type ProviderRetryObserver = (retry: ProviderRetry | null) => void;
@@ -15,6 +15,16 @@ export function retryAfterMilliseconds(value: string | null, now = Date.now()): 
     : /[a-z]/i.test(text) ? Date.parse(text) - now : NaN;
   if (numeric && (!Number.isFinite(ms) || !Number.isSafeInteger(Math.ceil(ms)))) return Infinity;
   if (Number.isFinite(ms) && Number.isSafeInteger(Math.ceil(ms))) return Math.max(0, Math.ceil(ms));
+}
+
+/** The answers of a server that may serve the same request later: over its rate, broken inside, or a gateway without its server.
+ * An adapter does not send a request again at once after a 500: a local server says so of a template it cannot follow. */
+const OUTAGE_STATUSES: readonly number[] = [429, 500, 502, 503, 504, 529];
+/** The outage behind a rejection that is still there after the adapter's own retries; undefined for one that waiting does not change. */
+export function statusOutage(status: number, body: string): ModelOutage | undefined {
+  if (refusedOnTheWay(status, body)) return { kind: "status", status };
+  if (!OUTAGE_STATUSES.includes(status) || (status === 429 && exhaustedQuota(body)) || modelNotOffered(status, body)) return;
+  return { kind: "status", status, ...(status === 503 && /\bloading model\b/i.test(rejectionWords(body)) ? { loading: true } : {}) };
 }
 
 function exhaustedQuota(body: string): boolean {

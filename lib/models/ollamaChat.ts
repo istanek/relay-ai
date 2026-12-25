@@ -8,8 +8,9 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
 import { cancelOnAbort } from "../platform/sse";
-import { providerRetry, resend, waitForProviderRetry } from "./providerRetry";
-import { modelNotOffered, requestNotReceived } from "./modelEndpointError";
+import { providerRetry, resend, statusOutage, waitForProviderRetry } from "./providerRetry";
+import { ModelEndpointError, modelNotOffered, requestNotReceived } from "./modelEndpointError";
+import { unreachable } from "./modelOutage";
 import { notOfferedError } from "./modelAvailability";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
@@ -42,7 +43,11 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
           options: { num_ctx: cfg.ollamaContext, num_predict: cfg.maxTokens, temperature: cfg.temperature },
           ...(reasoning?.kind === "think" ? { think: reasoning.value } : {}), ...(options.useTools !== false && options.tools?.length ? { tools: options.tools } : {}) }),
       }, () => markDispatch(telemetry));
-    } catch (error) { if (isTaskBudgetError(error) || attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
+    } catch (error) {
+      if (isTaskBudgetError(error) || options.signal?.aborted) throw error;
+      if (attempt === 2) throw error instanceof TypeError ? unreachable(error, cfg.endpoint) : error;
+      await wait(300 * (attempt + 1), options.signal); continue;
+    }
     if (response.ok) { markHeaders(telemetry); break; }
     const text = await response.text(), error = text.slice(0, 500);
     // A request the server did not get whole is sent once more, beside the attempts for a busy or failing server.
@@ -50,7 +55,8 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
     const again = !resent && requestNotReceived(response.status, text);
     const retry = again ? resend(response.status) : [429, 502, 503, 504].includes(response.status) && attempt < 2
       ? providerRetry(response.status, attempt + 1, response.headers.get("retry-after"), text) : undefined;
-    if (!retry) throw new Error(`Model endpoint returned ${response.status}. ${error}`);
+    if (!retry) throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${error}`, error,
+      { outage: statusOutage(response.status, text) });
     if (again) { resent = true; attempt--; }
     await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, options.signal, options.onRetryWait);
   }
@@ -62,7 +68,7 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
     if (line.length > 4 * 1024 * 1024) throw new Error("Ollama stream frame too large.");
     if (!line.trim()) return;
     const data = JSON.parse(line);
-    if (data.error) throw new Error(String(data.error));
+    if (data.error) throw new InterruptedModelStreamError(result, "error", String(data.error));
     if (typeof data.model === "string") result.servedModel = data.model;
     if (typeof data.message?.content === "string") { if (data.message.content) markToken(telemetry, "content"); result.content += data.message.content; result.generatedChars += data.message.content.length; options.onDelta(data.message.content); }
     if (typeof data.message?.thinking === "string") { if (data.message.thinking) markToken(telemetry, "reasoning"); result.reasoning += data.message.thinking; result.generatedChars += data.message.thinking.length; options.onThinking(data.message.thinking); }
@@ -81,7 +87,7 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
       options.signal?.throwIfAborted();
       let part: ReadableStreamReadResult<Uint8Array>;
       try { part = await reader.read(); }
-      catch { options.signal?.throwIfAborted(); throw new InterruptedModelStreamError(result); }
+      catch { options.signal?.throwIfAborted(); throw new InterruptedModelStreamError(result, "disconnected"); }
       buffer += part.done ? decoder.decode() : decoder.decode(part.value, { stream: true });
       let newline;
       while ((newline = buffer.indexOf("\n")) >= 0) { accept(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1); }

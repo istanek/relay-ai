@@ -2,7 +2,8 @@ import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbac
 import { providerHeaders } from "./providerProtocol";
 import type { ToolDefinition } from "../tools/toolTypes";
 import { wait } from "../platform/limits";
-import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
+import { providerRetry, resend, statusOutage, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
+import { unreachable } from "./modelOutage";
 import { sseData } from "../platform/sse";
 import { OutputLimitError } from "../agent/outputBudget";
 import { ModelEndpointError, requestNotReceived } from "./modelEndpointError";
@@ -62,7 +63,7 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     } catch (error) {
       if (isTaskBudgetError(error)) throw error;
       signal?.throwIfAborted();
-      if (attempt === 2) throw error;
+      if (attempt === 2) throw error instanceof TypeError ? unreachable(error, cfg.endpoint) : error;
       await wait(300 * (attempt + 1), signal); continue;
     }
     if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
@@ -77,7 +78,8 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     }
     // In the OpenAI-compatible path's words, so the run's banner names the connection and hides Continue for a refused
     // key (lib/review/reviewPresentation.ts failureNotice; review 2026-10-21).
-    throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail}`, detail);
+    throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail}`, detail,
+      { outage: statusOutage(response.status, text) });
   }
   throw new Error("Anthropic returned no response.");
 }
@@ -96,13 +98,13 @@ async function streamMessages(messages: Message[], cfg: TurnConfig, options: Str
   const response = await request(messages, cfg, true, options.signal, options.useTools === false ? undefined : options.tools, telemetry, options.onRetryWait);
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const blocks = new Map<number, PartialBlock>();
-  let stopped = false, started = false, toolCount = 0;
+  let stopped = false, started = false, broken = false, toolCount = 0;
   const appendText = (text: string) => { if (text) markToken(telemetry, "content"); result.content += text; result.generatedChars += text.length; options.onDelta(text); };
-  for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal)) {
+  for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal, () => { broken = true; })) {
     options.signal?.throwIfAborted();
     if (payload.length > 4 * 1024 * 1024) throw new Error("Anthropic stream frame too large.");
     const event = JSON.parse(payload);
-    if (event.type === "error") throw new Error(`Anthropic stream error: ${String(event.error?.message ?? event.error?.type ?? "unknown error").replaceAll(cfg.endpoint.apiKey, "[redacted]").slice(0, 500)}`);
+    if (event.type === "error") throw new InterruptedModelStreamError(result, "error", `Anthropic stream error: ${String(event.error?.message ?? event.error?.type ?? "unknown error").replaceAll(cfg.endpoint.apiKey, "[redacted]").slice(0, 500)}`);
     if (event.type === "message_start") {
       if (started) throw new Error("Anthropic sent a duplicate message start.");
       started = true;
@@ -150,7 +152,7 @@ async function streamMessages(messages: Message[], cfg: TurnConfig, options: Str
     } else if (event.type === "message_stop") { stopped = true; break; }
   }
   options.signal?.throwIfAborted();
-  if (!started || !stopped || !result.finishReason) throw new InterruptedModelStreamError(result);
+  if (!started || !stopped || !result.finishReason) throw new InterruptedModelStreamError(result, broken ? "disconnected" : "dropped");
   if (result.finishReason === "length" && toolCount) throw new OutputLimitError(result, cfg.maxTokens);
   if (result.finishReason === "refusal") throw new Error("Claude declined this request.");
   if (!["stop", "tool_calls", "length"].includes(result.finishReason)) throw new Error(`Claude did not finish this turn (${result.finishReason}).`);

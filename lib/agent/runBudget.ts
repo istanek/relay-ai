@@ -27,6 +27,8 @@ export const SHARED_RESERVE_REASON = "The task is reserving its last shared mode
 /** A worker's last usable request is its handback; `parentReserve` shared requests stay for its parent's review. */
 export const workerReserveReason = (parentReserve: number) =>
   `The worker is reserving its last available request for a closing handback and leaving ${parentReserve} shared requests for the main bot's review.`;
+/** Said in place of the message of a response the server ended with an error: that message is the server's text, and this one goes to the model. */
+export const SERVER_ERROR_CAUSE = "The model server ended its response with an error.";
 /** `cause` is the unusable response's own message (lib/models/interruptedStream.ts). */
 export const unusableResponseReason = (cause: string) =>
   `${cause} No further recovery is available in this attempt, so it stopped asking the model to act and closes with a summary of what is recorded.`;

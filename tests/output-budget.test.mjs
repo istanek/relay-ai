@@ -176,7 +176,7 @@ test("Continue after output cutoff supplies an incremental recovery strategy wit
     assert.equal(body.max_tokens, 1200);
     if (!continued) return reply(response, { calls: [{ name: "write_file", args: '{"path":"cut.html","content":"incomplete' }], finish: "length" });
     assert.equal(body.reasoning_effort, "low");
-    assert.ok(body.messages.some(message => message.role === "system" && message.content.includes("No incomplete tool call was executed")));
+    assert.ok(body.messages.some(message => String(message.content).includes("No incomplete tool call was executed")));
     reply(response, { content: "The request can be completed in smaller edits." });
   });
   process.env.LLM_TEST_TYPE = "ollama";
@@ -184,6 +184,7 @@ test("Continue after output cutoff supplies an incremental recovery strategy wit
   await drain(await chat(request(input))); assert.equal(listRuns(conversation.id).at(-1).status, "budget_exhausted");
   continued = true;
   await drain(await chat(request({ ...input, resume: true, message: { content: "Continue" } })));
+  assert.notEqual(listRuns(conversation.id).at(-1).status, "failed", listRuns(conversation.id).at(-1).error);
   assert.equal(provider.requests.length, 4, "two distinct in-run recoveries, then Continue"); assert.equal(existsSync(join(root, "cut.html")), false);
 });
 
