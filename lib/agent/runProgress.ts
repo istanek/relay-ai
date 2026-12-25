@@ -21,7 +21,7 @@ export const pathKey = (value: unknown) => {
   const path = posix.normalize(String(value ?? ".").replaceAll("\\", "/"));
   return process.platform === "win32" ? path.toLowerCase() : path;
 };
-const transportFields = new Set(["ms", "checkedAt", "elapsedMs", "capturedAt", "requestId", "observationId", "runId", "conversationId", "handle", "attachment_id", "attachmentId", "browserSession", "contextRecovery"]);
+const transportFields = new Set(["ms", "checkedAt", "elapsedMs", "capturedAt", "requestId", "observationId", "runId", "conversationId", "handle", "attachment_id", "attachmentId", "browserSession", "contextRecovery", "recordRequirements"]);
 // Process identity proves containment, not task progress. Preserve the proof's
 // actual outcome (started/empty/kind) and all output; never mutate its ledger.
 const stableResult = (value: unknown, parent = ""): unknown => Array.isArray(value) ? value.map(item => stableResult(item, parent)) : value && typeof value === "object"

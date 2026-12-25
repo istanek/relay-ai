@@ -35,6 +35,9 @@ The source is at 3.5.0. A change made after a release is listed here until the n
 - **Two hours for one stretch of work.** A bot may now work for two hours before it has to stop and wait for **Continue**; it
   was 15 minutes, too short for a longer task on a local model. If you saved your settings in an earlier version, the old
   value stays: **Restore recommended limits** in Settings → Agent → Advanced settings sets the new one.
+- **Requirements written down in time.** Before larger work a bot writes down what you asked for, and the result is checked
+  against it. A bot that starts to work without that is now reminded after its third step, while the exact names and
+  folders of your request can still be followed.
 - **A bot that says it is done without having written anything.** When every attempt of a bot to write a file failed and it
   still reports the files as written, Relay sends it back to work. If nothing changes, the task ends as **Review
   needed** with the names of the missing files. It counted as done before.
