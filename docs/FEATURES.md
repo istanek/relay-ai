@@ -358,7 +358,9 @@ Routing does not grant permissions. Team access, action approvals and budgets re
 allowance for new tasks (1–1,000, or **0 for no fixed request limit**; default 160
 unless already configured). The main bot, workers and auxiliary decisions share it.
 **Tool rounds per attempt = 0 (Auto)** uses that allowance without a separate
-20- or 40-round cutoff. **Time per attempt = 0** removes the attempt timer.
+20- or 40-round cutoff. **Time per attempt** is two hours unless you set another; **0** removes
+the attempt timer. It was 15 minutes up to 3.5.0, and stays so where you saved your settings then:
+**Restore recommended limits** sets the new value.
 **Remove request and time limits** selects all three together. Save settings to apply.
 Usage is still recorded, and Stop, action approvals and repeated-error checks remain active.
 Provider context windows and request failures are separate from these app limits.

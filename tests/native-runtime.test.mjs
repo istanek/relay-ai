@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, setSetting } from "../lib/storage/db.ts";
-import { chooseWindowsAssets, assertNativePE, extractRuntimeZip, saveVerifiedRuntime, ensureLlamaRuntime, runtimeSupport, nativeRuntimeStatus } from "../lib/models/nativeRuntime.ts";
+import { chooseWindowsAssets, assertNativePE, extractRuntimeZip, saveVerifiedRuntime, officialFetch, ensureLlamaRuntime, runtimeSupport, nativeRuntimeStatus } from "../lib/models/nativeRuntime.ts";
 import { startModelDownload } from "../lib/models/modelLibrary.ts";
 import { POST } from "../app/api/model-library/route.ts";
 import { tempWorkspace } from "./helpers.mjs";
@@ -32,6 +32,18 @@ test("runtime archive verifies both byte count and published checksum before ext
   await assert.rejects(saveVerifiedRuntime(new Response(bytes),join(root,"oversized.zip"),{size:2,digest},new AbortController().signal,()=>{}),/declared size/);
   await assert.rejects(saveVerifiedRuntime(new Response(bytes.subarray(0,2)),join(root,"short.zip"),{size:bytes.length,digest},new AbortController().signal,()=>{}),/integrity/);
   const aborted=new AbortController();aborted.abort();await assert.rejects(saveVerifiedRuntime(new Response(bytes),join(root,"abort.zip"),{size:bytes.length,digest},aborted.signal,()=>{}),/abort/i);
+});
+test("the download of the engine has no time limit of its own; only the caller's signal ends it", async () => {
+  const fetched=globalThis.fetch,timeout=AbortSignal.timeout,limits=[],signals=[];
+  try {
+    AbortSignal.timeout=ms=>{limits.push(ms);return timeout.call(AbortSignal,ms);};
+    globalThis.fetch=async(url,options)=>{signals.push(options.signal);return String(url).startsWith("https://github.com/")
+      ? new Response(null,{status:302,headers:{location:"https://release-assets.githubusercontent.com/llama.zip"}}) : new Response("archive");};
+    const caller=new AbortController();
+    assert.equal(await (await officialFetch("https://github.com/ggml-org/llama.cpp/releases/download/b1/llama.zip",caller.signal)).text(),"archive");
+    assert.deepEqual(limits,[]);assert.equal(signals.length,2);assert.ok(signals.every(signal=>!signal.aborted));
+    caller.abort();assert.ok(signals.every(signal=>signal.aborted),"Cancel reaches the transfer");
+  } finally { globalThis.fetch=fetched;AbortSignal.timeout=timeout; }
 });
 function crc32(bytes) { let crc=0xffffffff;for(const b of bytes) {crc^=b;for(let n=0;n<8;n++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return (crc^0xffffffff)>>>0; }
 function zip(entries) {

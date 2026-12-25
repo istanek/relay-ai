@@ -3,6 +3,10 @@ import { hostedProtocol, isOllamaEndpoint } from "../models/providerProtocol";
 import { reasoningFamily } from "../models/reasoning";
 
 export const RECOMMENDED_OUTPUT_TOKENS = 16384;
+/** The time one run may work unless the user sets another: two hours, the most the field takes. The task's request
+ * allowance ends a run that turns in circles long before; the time is for one that hangs. It was fifteen minutes until
+ * 2026-12-25, which cut ordinary work on a local model in the middle. */
+export const RECOMMENDED_RUN_SECONDS = 7200;
 
 /** Leave room for the tool catalog, system instructions and useful input.
  * prepareMessages separately accounts for the actual prompt and compacts history. */

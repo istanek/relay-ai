@@ -1,7 +1,7 @@
 import { clearTeamOutcomeArchive, getSetting, setSetting } from "./db";
 import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
-import { RECOMMENDED_OUTPUT_TOKENS } from "../agent/outputBudget";
+import { RECOMMENDED_OUTPUT_TOKENS, RECOMMENDED_RUN_SECONDS } from "../agent/outputBudget";
 import { parseAdjustments, serializeAdjustments, type SelfAdjustment } from "./selfAdjustments";
 import { forgetSentRequests } from "../models/sentRequest";
 
@@ -17,7 +17,7 @@ export function harnessSettings(): HarnessSettings {
     // retain the older explicit setting/environment until the user saves a new choice.
     maxTaskRequests: boundedNumber(saved.maxTaskRequests ?? (getSetting("task.roundLimit") || process.env.SPARK_TASK_MAX_ROUNDS), 160, 0, 1000),
     maxRounds: boundedNumber(saved.maxRounds ?? process.env.LLM_MAX_ROUNDS, 0, 0, 100),
-    maxRunSeconds: runSeconds !== undefined && runSeconds !== null && runSeconds !== "" && Number(runSeconds) === 0 ? 0 : boundedNumber(runSeconds, 900, 10, 7200),
+    maxRunSeconds: runSeconds !== undefined && runSeconds !== null && runSeconds !== "" && Number(runSeconds) === 0 ? 0 : boundedNumber(runSeconds, RECOMMENDED_RUN_SECONDS, 10, 7200),
     contextTokens: boundedNumber(saved.contextTokens ?? process.env.LLM_CONTEXT_TOKENS, 32768, 4096, 1000000),
     maxOutputTokens: boundedNumber(saved.maxOutputTokens ?? process.env.LLM_MAX_TOKENS, RECOMMENDED_OUTPUT_TOKENS, 128, 65536),
     reducerEndpoint: String(saved.reducerEndpoint ?? process.env.REDUCER_ENDPOINT ?? ""),

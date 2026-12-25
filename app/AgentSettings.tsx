@@ -1,5 +1,5 @@
 "use client";
-import { RECOMMENDED_OUTPUT_TOKENS } from "@/lib/agent/outputBudget";
+import { RECOMMENDED_OUTPUT_TOKENS, RECOMMENDED_RUN_SECONDS } from "@/lib/agent/outputBudget";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/types";
 import { effectiveContext } from "@/lib/client/effectiveContext";
@@ -572,7 +572,7 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
             setSettings({ ...settings, reducerEndpoint, reducerModel });
           }}><option value="">Excerpts only · no extra model</option>{selected && !choices.some(choice => choice.value === selected) && <option value={selected}>{settings.reducerEndpoint} / {settings.reducerModel} (unavailable)</option>}{choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
           <p className="sp-modal-note">When enabled, older evidence and conversation excerpts are sent to this model for summaries. Full history remains on this machine. Commands run with your account permissions.</p>
-          <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxTaskRequests: 160, maxRounds: 0, maxRunSeconds: 900, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
+          <button type="button" className="sp-settings-link" onClick={() => setSettings({ ...settings, maxTaskRequests: 160, maxRounds: 0, maxRunSeconds: RECOMMENDED_RUN_SECONDS, maxOutputTokens: RECOMMENDED_OUTPUT_TOKENS, reducerEndpoint: "", reducerModel: "" })}>Restore recommended limits</button>
           </details>
           <p className="sp-modal-note">Agents keep working when you switch chats or reload the page. Keep the application server running. Stop cancels the selected chat's run.</p>
         </div></SettingsPane>

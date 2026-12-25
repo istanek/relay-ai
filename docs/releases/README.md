@@ -32,6 +32,11 @@ The source is at 3.5.0. A change made after a release is listed here until the n
 - **Chats go on after Relay was closed.** When Relay is closed, or stops unexpectedly, while a bot is working, the chat goes
   on by itself the next time Relay starts. Until now it waited for **Continue**. A task you stopped stays stopped. **Let
   chats go on after Relay was closed** in Settings → Agent → Advanced settings turns this off.
+- **Two hours for one stretch of work.** A bot may now work for two hours before it has to stop and wait for **Continue**; it
+  was 15 minutes, too short for a longer task on a local model. If you saved your settings in an earlier version, the old
+  value stays: **Restore recommended limits** in Settings → Agent → Advanced settings sets the new one.
+- **Slow connections.** The download of llama.cpp, the program that runs models on your computer, no longer ends after half
+  an hour.
 - **A blocked network is not a wrong key.** When something on the way refuses the request with a web page, as a company
   network can do while the VPN is off, the chat says so and offers **Continue**. It said that the key was rejected.
 

@@ -910,7 +910,7 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
 |---|---|---|---|
 | Model requests per task | `maxTaskRequests` | 160 | One allowance for the whole task: the owner, every worker, every Continue and auxiliary requests. 0 removes the limit. |
 | Tool rounds per attempt | `maxRounds` | 0 (Auto) | Rounds of one run. Auto uses the task allowance. |
-| Time per attempt | `maxRunSeconds` | 900 | Working time of one run in seconds. 0 removes the timer. |
+| Time per attempt | `maxRunSeconds` | 7200 | Working time of one run in seconds. 0 removes the timer. 900 until 2026-12-25, and still so where the settings were saved before. |
 | Model requests per hour without you | `unattendedRequestsPerHour` | 300 | All work that runs without the user, together, in any hour. 0 removes the limit. |
 | Let a scheduled run continue once by itself | `continueUnattendedRuns` | off | A scheduled run that was interrupted or ended needing attention goes on once, as described below. |
 | Let chats go on after Relay was closed | `continueAfterRestart` | on | A chat whose work ended because the app was closed or died goes on by itself after the next start (section 9). |

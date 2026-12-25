@@ -48,6 +48,15 @@ function paused(workspace, used = 3, status = "budget_exhausted") {
   end(entry, status); return entry;
 }
 
+test("a run may work for two hours unless the user or the environment says otherwise", () => {
+  setup(); delete process.env.AGENT_MAX_RUN_SECONDS;
+  saveHarnessSettings({ ...harnessSettings(), maxRunSeconds: undefined });
+  assert.equal(harnessSettings().maxRunSeconds, 7200);
+  process.env.AGENT_MAX_RUN_SECONDS = "600"; assert.equal(harnessSettings().maxRunSeconds, 600);
+  // Saved by an earlier version, whose default it was: the user's own value all the same.
+  saveHarnessSettings({ ...harnessSettings(), maxRunSeconds: 900 }); assert.equal(harnessSettings().maxRunSeconds, 900);
+});
+
 test("zero run time creates no immediate timer and remains unlimited through approval pause/resume", async () => {
   const workspace = setup();
   saveHarnessSettings({ ...harnessSettings(), maxRunSeconds: 0 });

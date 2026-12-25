@@ -471,7 +471,7 @@ margin. Compaction starts above 85 % of that input and packs to 55 % (`COMPACTIO
 | Budget | Setting and default | Enforced by | At the limit |
 |---|---|---|---|
 | Rounds of one attempt | `maxRounds`: 0 (Auto), up to 100 | `attemptToolRounds` (`lib/agent/runBudget.ts`): the setting when positive; in Auto, what the shared allowance leaves minus one, or 20 without a task record; never more than the allowance leaves, nor than the cap a coding worker's dispatch computed | closing turn |
-| Time of one run | `maxRunSeconds`: 900; 10 to 7,200; 0 for none | a timer in `beginRun`, paused while the user decides an approval (`pauseRunForApproval`) | closing turn once the remaining time falls to the reserve (`summaryReserveMs`: a fifth of the time left at start, between 1 s and 60 s); at the limit itself the run is aborted and ends `budget_exhausted` |
+| Time of one run | `maxRunSeconds`: 7,200 (`RECOMMENDED_RUN_SECONDS`); 10 to 7,200; 0 for none | a timer in `beginRun`, paused while the user decides an approval (`pauseRunForApproval`) | closing turn once the remaining time falls to the reserve (`summaryReserveMs`: a fifth of the time left at start, between 1 s and 60 s); at the limit itself the run is aborted and ends `budget_exhausted` |
 | Shared requests of a task | `maxTaskRequests`: 160; up to 1,000; 0 for none | `reserveTaskRound` (`lib/team/taskCoordinator.ts`), called for every dispatched model request by `taskModelFetch` (`lib/team/taskUsageContext.ts`) | the last request is kept for the closing answer; beyond it `TaskBudgetError` |
 | Output of one response | `maxOutputTokens`: 16,384, capped by the window (`effectiveOutputTokens` in `lib/agent/outputBudget.ts`) | `max_tokens` of each request | output recovery (section 7) |
 
