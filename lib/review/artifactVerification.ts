@@ -20,6 +20,7 @@ import { FILE_WRITERS } from "../tools/toolRegistry";
 import { taskAttempts, taskMessages } from "../team/taskCoordinator";
 import { asksForComparison, outputInstructions } from "../harness/requestedOutputs";
 import { behavioralEvidence, deliveryRequirements, hasUserTest } from "../harness/deliveryRequirements";
+import type { CompletionSnapshot } from "../harness/completion";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 /** The largest file a manifest or an independent artifact check reads. */
@@ -243,7 +244,8 @@ function behaviorVerified(requests: string[], path: string, verification?: Verif
  * a model-authored contract. The normal verification fence checks the contract. */
 export async function deliveryIsCurrent(conversationId: string, runId: string, root: string, signal?: AbortSignal) {
   const state = getAgentState(conversationId);
-  const gaps = await completionFailures(conversationId, runId, root, Boolean(state.contract), state.verification ?? undefined, signal);
+  const gaps: Partial<CompletionSnapshot> = await completionFailures(conversationId, runId, root,
+    Boolean(state.contract), state.verification ?? undefined, signal);
   return !gaps.unreadInputs?.length && !gaps.missingRequested?.length && !gaps.uncheckedBehavior?.length
     && !gaps.recordIssue && !gaps.tableIssue && !gaps.uncheckedOutputs?.length;
 }
