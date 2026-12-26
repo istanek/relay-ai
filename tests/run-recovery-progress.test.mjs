@@ -480,9 +480,16 @@ test("a no-contract invalid HTML write cannot be marked completed by a confident
   assert.equal(getAgentState(conversation.id).contract, null);
   assert.equal(getAgentState(conversation.id).verification?.passed, false);
   assert.match(JSON.stringify(getAgentState(conversation.id).verification), /invalid inline JSON/);
-  assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
+  // 3.7.0 requires the visible answer to agree with the failed check. Retain the
+  // failed draft for inspection, but withdraw the terminal success claim.
+  const withdrawals = events.filter(event => event.type === "replace_reply");
+  assert.equal(withdrawals.length, 1);
+  assert.match(withdrawals[0].reason, /invalid inline JSON/);
   assert.ok(events.some(event => event.type === "correction" && event.reason.startsWith("Failed checks:")));
-  assert.ok(listMessages(conversation.id).some(row => row.role === "assistant" && row.content === "Everything is complete and working." && row.state === "done"));
+  const last = listMessages(conversation.id).filter(row => row.role === "assistant" && row.content).at(-1);
+  assert.equal(last.id, withdrawals[0].rejectedMessageId);
+  assert.equal(last.content, "Everything is complete and working.");
+  assert.equal(last.state, "rejected");
   assert.equal(listMessages(conversation.id).filter(row => row.name === "verify_task" && row.state === "error").length, 1, "Unchanged invalid HTML is checked once before the bounded explanation opportunity.");
   assert.match(outcome.reason, /^Failed checks: .*invalid inline JSON/);
 });
