@@ -27,6 +27,7 @@ import BotSettings from "./BotSettings";
 import BotMenu from "./BotMenu";
 import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/team/botTypes";
 import AgentsPage from "./AgentsPage";
+import AgentPlan from "./AgentPlan";
 import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
@@ -434,7 +435,7 @@ export default function Home() {
   }, [canLeaveEditor]);
   useEffect(() => {
     const node = inputRef.current;
-    if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 200)}px`; }
+    if (node) { node.style.height = "auto"; if (draft) node.style.height = `${Math.min(node.scrollHeight, 200)}px`; }
   }, [draft, activeId, agentSettingsOpen]);
 
   // Following the newest line while the agent writes lives in useStickToBottom.
@@ -1621,12 +1622,8 @@ export default function Home() {
               </div>
             </div>
 
-            {!historicalBotView && plan.length > 0 && (
-              <details className="sp-agent-plan" open={running}>
-                <summary>Plan · {plan.filter(step => step.status === "completed").length}/{plan.length} complete</summary>
-                <ol>{plan.map((step, index) => <li key={index} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "in_progress" ? "→" : "○"}</span>{step.step}</li>)}</ol>
-              </details>
-            )}
+            {!historicalBotView && plan.length > 0 &&
+              <AgentPlan key={`${activeId}:${running}`} steps={plan} running={running} />}
             {!historicalBotView && running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
             {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
             {!delegation && !historicalBotView && <div className="sp-composer-wrap">

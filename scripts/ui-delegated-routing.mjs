@@ -127,9 +127,22 @@ try {
   assert.equal(await page.locator('.sp-live-steps li[data-state="active"]').count(), 1);
   assert.equal(await page.locator('.sp-live-steps li[data-state="queued"]').count(), 3);
   const work = snapshots.get(child.id).messages[1];
+  const plan = snapshots.get(child.id).plan;
+  plan.push({ step: "Inspect attachment", status: "completed" }, { step: "Check evidence", status: "in_progress" },
+    { step: "Summarize", status: "pending" });
   work.content = "The picture has a bright central subject.";
   work.toolCalls[0].state = "done"; work.toolCalls[0].attachments = [attachment]; work.toolCalls[1].state = "active";
   await page.getByText(work.content, { exact: true }).waitFor(); assert.ok(childReads >= 2, "Open worker polls durable progress");
+  const card = page.locator(".sp-agent-plan"), toggle = card.getByRole("button");
+  await card.locator('[aria-current="step"]').filter({ hasText: "Check evidence" }).waitFor();
+  assert.equal(await card.locator("progress").evaluate(el => el.position), 1 / 3);
+  await toggle.press("Enter");
+  await card.locator("ol").waitFor({ state: "hidden" });
+  plan[1].status = "completed"; plan[2].status = "in_progress";
+  await toggle.filter({ hasText: "2/3 complete" }).waitFor();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false", "a worker update preserves the collapsed plan");
+  await toggle.press("Space");
+  await card.locator('[aria-current="step"]').filter({ hasText: "Summarize" }).waitFor();
   await page.locator(".sp-live-steps .sp-stage-images summary").click();
   assert.equal(await page.locator(".sp-live-steps img[alt='fixture.png']").getAttribute("src"), png);
   await page.waitForFunction(() => document.querySelector('.sp-live-steps img[alt="fixture.png"]')?.naturalWidth === 160);

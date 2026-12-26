@@ -14,6 +14,7 @@ import SpeechSettings from "./SpeechSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
 import UnattendedWorkSettings from "./UnattendedWorkSettings";
 import { useUiPreferences } from "./UiPreferences";
+import { THEMES } from "@/lib/storage/uiPreferenceTypes";
 import BotTransfer from "./BotTransfer";
 import AboutSettings from "./AboutSettings";
 import DiagnosticsSettings from "./DiagnosticsSettings";
@@ -420,11 +421,12 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
         </SettingsPane>
         {tab === "appearance" && <div className="sp-appearance">
           <p className="sp-modal-note">Choose how Relay looks in chats, settings and file previews.</p>
-          <div className="sp-theme-options" role="group" aria-label="Color theme">{(["light", "dark", "black", "system"] as const).map(theme => <button type="button" key={theme} aria-pressed={ui.preferences.theme === theme} disabled={ui.saving} onClick={() => void ui.update({ theme })}>
+          <div className="sp-theme-options" role="group" aria-label="Color theme">{THEMES.map(theme => <button type="button" key={theme}
+            aria-pressed={ui.preferences.theme === theme} disabled={ui.saving} onClick={() => void ui.update({ theme })}>
             <span className={`sp-theme-preview ${theme}`} aria-hidden="true"><i /><span>
               <span>Review the draft</span><strong>Two edits</strong><small>Open draft.md</small>
             </span></span>
-            {theme === "light" ? "Light" : theme === "dark" ? "Dark" : theme === "black" ? "Black" : "System"}
+            {theme[0].toUpperCase() + theme.slice(1)}
           </button>)}</div>
           {ui.error && <p className="sp-preference-error" role="alert">{ui.error}</p>}
 

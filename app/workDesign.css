@@ -311,7 +311,7 @@
   --work-syntax-comment: #62685f;
   --work-syntax-symbol: #92440a;
 }
-:root:is([data-theme="dark"],[data-theme="black"]) {
+:root:is([data-theme="dark"],[data-theme="black"],[data-theme="gradient"]) {
   --work-syntax-keyword: #ff9a94;
   --work-syntax-name: #d3baff;
   --work-syntax-string: #a7dca0;

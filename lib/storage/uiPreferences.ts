@@ -1,9 +1,9 @@
 import { getSetting, setSetting } from "./db";
 import { validModelChoice } from "../models/modelChoice";
 import { isModelReasoningChoice } from "../models/reasoning";
-import { MODEL_REASONING_LIMIT, sameModel, SIDEBAR_WIDTH, type ModelReasoning, type Theme, type UiPreferences } from "./uiPreferenceTypes";
+import { MODEL_REASONING_LIMIT, sameModel, SIDEBAR_WIDTH, THEMES, type ModelReasoning, type Theme, type UiPreferences } from "./uiPreferenceTypes";
 const key = "ui.preferences";
-const themes = ["light", "dark", "black", "system"];
+const isTheme = (value: unknown): value is Theme => THEMES.some(theme => theme === value);
 function validSidebarWidth(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= SIDEBAR_WIDTH.min && value <= SIDEBAR_WIDTH.max;
 }
@@ -49,7 +49,7 @@ const chosenTeamView = (stored: Record<string, unknown>) => stored.teamViewOnTas
 function readPreferences(stored: Record<string, unknown>): UiPreferences {
   const teamViewOnTask = chosenTeamView(stored) ? stored.teamViewOnTask === true : teamViewDefault();
   const preferences: UiPreferences = { theme: "light", pinnedModels: [], sidebarWidth: SIDEBAR_WIDTH.default, modelReasoning: [], teamViewOnTask };
-  if (typeof stored.theme === "string" && themes.includes(stored.theme)) preferences.theme = stored.theme as Theme;
+  if (isTheme(stored.theme)) preferences.theme = stored.theme;
   // Clamp widths saved by earlier layouts without discarding other preferences.
   if (typeof stored.sidebarWidth === "number" && Number.isInteger(stored.sidebarWidth) && stored.sidebarWidth > 0) {
     preferences.sidebarWidth = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, stored.sidebarWidth));
@@ -66,8 +66,8 @@ export function saveUiPreferences(value: unknown): UiPreferences {
   if (!Object.keys(patch).length || Object.keys(patch).some(name => !known.includes(name))) throw new Error("Unknown preference.");
   const stored = storedPreferences(), next = readPreferences(stored);
   if ("theme" in patch) {
-    if (typeof patch.theme !== "string" || !themes.includes(patch.theme)) throw new Error("Choose light, dark, black or system appearance.");
-    next.theme = patch.theme as UiPreferences["theme"];
+    if (!isTheme(patch.theme)) throw new Error("Choose light, dark, black, gradient or system appearance.");
+    next.theme = patch.theme;
   }
   if ("pinnedModels" in patch) next.pinnedModels = pins(patch.pinnedModels);
   if ("sidebarWidth" in patch) {

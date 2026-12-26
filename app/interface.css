@@ -16,6 +16,20 @@
   --sp-selected: light-dark(#f2e4da, #432e26);
   --sp-said: light-dark(#eeefe8, #292e2a);
   --sp-lift: 0 12px 32px light-dark(#21252217, #0005);
+  /* Cards let the canvas show through. Menus and dialogs need an opaque base over text. */
+  --sp-raised-edge: light-dark(#27231c29, #ffffff30);
+  --sp-sheen: linear-gradient(165deg, light-dark(#ffffffde, #ffffff12), transparent 80%);
+  --sp-raised-surface: var(--sp-sheen), light-dark(#fffefaec, #252529b8);
+  --sp-overlay-base: light-dark(#fffefa, #1d1d20);
+  --sp-overlay-surface: var(--sp-sheen), var(--sp-overlay-base);
+  --sp-card-shadow:
+    inset 0 1px 0 light-dark(#fff, #ffffff1c),
+    0 2px 4px light-dark(#201c1610, #0005),
+    0 10px 18px -8px light-dark(#201c1626, #0009);
+  --sp-raised-shadow: var(--sp-card-shadow),
+    0 28px 44px -16px light-dark(#201c1638, #000c);
+  --sp-raised-radius: 20px;
+  --sp-composer-disabled: light-dark(#25211a0d, #ffffff0f);
   --sp-warning: light-dark(#86530c, #f6c784);
   --sp-warning-bg: light-dark(#fff0d6, #382d1a);
   --sp-code-ink: light-dark(#983620, #ffa689);
@@ -26,12 +40,13 @@
   --sp-selection-bg: var(--sp-accent);
   --sp-selection-ink: var(--sp-on-accent);
   --sp-wallpaper: none;
+  --sp-gradient: radial-gradient(ellipse 105% 110% at 32% -12%, #28282a, #19191b 48%, #0c0c0e 100%);
   --sp-pane: var(--sp-bg);
   --sp-panel: var(--sp-bg);
 }
-:root[data-theme="dark"], :root[data-theme="black"] { color-scheme: dark; }
+:root:is([data-theme="dark"], [data-theme="black"], [data-theme="gradient"]) { color-scheme: dark; }
 :root[data-theme="system"] { color-scheme: light dark; }
-:root[data-theme="black"] {
+:root:is([data-theme="black"], [data-theme="gradient"]) {
   --sp-bg: #000;
   --sp-surface: #0e0e0e;
   --sp-inset: #181818;
@@ -134,7 +149,11 @@ input, select, textarea { accent-color: var(--sp-accent); }
   .sp-review-header { padding-block: 10px; }
 }
 .sp-panel { border: 0; border-radius: 0; box-shadow: none; overflow: hidden; background: var(--sp-panel); }
-/* An opaque scroller is composited at every display scale (keeping ClearType); in light, --sp-panel is transparent so the wallpaper shows. */
+/* Size the gradient to the panel and soften the light behind conversation text. */
+:root[data-theme="gradient"] :is(.sp-panel, .sp-main:has(> .sp-tasks), .sp-settings-view) { background-image: var(--sp-gradient); }
+:root[data-theme="gradient"] .sp-panel { --sp-said: #303033; }
+:root[data-theme="gradient"] .sp-stream .sp-reply { --sp-ink: #d6d5d2; }
+:root[data-theme="gradient"] .sp-panel > .sp-stream { background: transparent; }
 .sp-stream { padding: 28px 34px 18px; overscroll-behavior: contain; background: var(--sp-panel); }
 /* The turns sit in one wrapper that useStickToBottom observes; while the chat is empty it centres the intro. */
 .sp-stream-content.empty { display: flex; flex-direction: column; min-height: 100%; }
@@ -269,7 +288,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-model-current strong { font-size: 12px; font-weight: 500; }
 .sp-model-current small { font-size: 10px; }
 .sp-model-mark { font-size: 19px; }
-.sp-model-menu { background: var(--sp-surface); width: min(440px, calc(100vw - 32px)); border-color: var(--sp-line); border-radius: 14px; box-shadow: var(--sp-lift); }
+.sp-model-menu { width: min(440px, calc(100vw - 32px)); }
 .sp-model-search { border: 1px solid var(--sp-line-strong); border-radius: 10px; margin: 12px 12px 5px; padding: 12px; background: var(--sp-inset); }
 .sp-model-search:focus-within { outline: 2px solid var(--sp-accent); outline-offset: -1px; }
 .sp-model-search svg { flex: 0 0 16px; width: 16px; height: 16px; fill: none; stroke: var(--sp-muted); stroke-width: 1.5; }
@@ -414,7 +433,10 @@ input, select, textarea { accent-color: var(--sp-accent); }
 
 /* Existing inspectors and editors use the same tokens in both appearances. */
 .sp-modal { z-index: 60; background: #11121b66; }
-.sp-modal-card { background: var(--sp-surface); box-shadow: var(--sp-lift); }
+.sp-modal-card, .sp-model-menu, .sp-task-dialog {
+  background: var(--sp-overlay-surface); box-shadow: var(--sp-raised-shadow);
+  border-color: var(--sp-raised-edge); border-radius: var(--sp-raised-radius);
+}
 .sp-modal-warn { background: var(--sp-danger-bg); color: var(--sp-danger); }
 .sp-profile-tabs { flex-wrap: wrap; }
 .sp-profile-tabs button, .sp-profile-actions button, .sp-history-search button, .sp-journal-entry > button,

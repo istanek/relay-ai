@@ -31,9 +31,19 @@ const model = await fakeProvider((body, response, _count, req) => {
     response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Partial progress preserved" } }] })}\n\n`);
     return;
   }
-  if (!body.messages.some(message => message.role === "tool" && message.name === "write_file")) return reply(response, { calls: [{ name: "write_file", args: { path: "ui-result.txt", content: "UI smoke verified", expected_hash: "" } }] });
+  // Independent delivery checks now reject the old mock's success after a failed
+  // create-only write. The second chat must read the existing file before replacing it.
+  const secondChat = current.includes("in another chat");
+  if (secondChat && !body.messages.some(message => message.role === "tool" && message.name === "read_file")) {
+    return reply(response, { calls: [{ name: "read_file", args: { path: "ui-result.txt" } }] });
+  }
+  if (!body.messages.some(message => message.role === "tool" && message.name === "write_file")) {
+    return reply(response, { calls: [{ name: "write_file", args: {
+      path: "ui-result.txt", content: secondChat ? "Second chat verified" : "UI smoke verified", expected_hash: secondChat ? "last_read" : "",
+    } }] });
+  }
   if (current === "Create ui-result.txt" && !body.messages.some(message => message.role === "tool" && message.name === "memory")) return reply(response, { calls: [{ name: "memory", args: { action: "remember", scope: "global", key: "Interests", value: "Enjoys basketball and building AI projects." } }] });
-  return reply(response, { content: "Created ui-result.txt and verified its contents." });
+  return reply(response, { content: secondChat ? "Updated ui-result.txt and verified its contents." : "Created ui-result.txt and verified its contents." });
 }, { metadata: true });
 smoke: try {
   const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
@@ -299,13 +309,17 @@ smoke: try {
   console.log("UI: file action and receipt passed");
   const firstId = (await (await sessionFetch(env, `${url}/api/conversations`)).json()).conversations[0].id;
   const firstRow = page.locator(`[data-conversation-id="${firstId}"]`);
-  // History now groups rename and delete behind a per-chat menu and uses the 13px small text size.
+  // The requested history readability update enlarged chat labels from 13px to 14px
+  // and added a visible marker to the selected chat. Check both after renaming.
   await firstRow.getByRole("button", { name: /^Actions for / }).click();
   await firstRow.getByRole("button", { name: /^Rename / }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Research notes and personal agent setup");
   await page.getByRole("button", { name: "Save chat name", exact: true }).click();
   await firstRow.getByText("Research notes and personal agent setup", { exact: true }).waitFor();
-  assert.equal(await firstRow.locator(".sp-rail-item").evaluate(node => getComputedStyle(node).fontSize), "13px");
+  const chatLabel = firstRow.locator(".sp-rail-item");
+  assert.equal(await chatLabel.evaluate(node => getComputedStyle(node).fontSize), "14px");
+  assert.equal(await chatLabel.getAttribute("aria-current"), "page");
+  assert.equal(await chatLabel.evaluate(node => getComputedStyle(node, "::before").width), "3px");
   await firstRow.getByRole("button", { name: "Actions for Research notes and personal agent setup", exact: true }).click();
   await firstRow.getByRole("button", { name: /^Rename / }).click();
   await page.getByLabel("Chat name", { exact: true }).fill("Do not save this"); await page.getByLabel("Chat name", { exact: true }).press("Escape");
@@ -380,9 +394,11 @@ smoke: try {
   await page.getByText("Partial progress preserved", { exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   assert.ok((await (await sessionFetch(env, `${url}/api/conversations/${firstId}`)).json()).runs.some(run => run.status === "running"));
-  await page.locator("textarea").fill("Create ui-result.txt in another chat");
+  await page.locator("textarea").fill("Update ui-result.txt in another chat");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await page.getByText("Created ui-result.txt and verified its contents.", { exact: true }).waitFor();
+  await page.getByText("Updated ui-result.txt and verified its contents.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  assert.equal(readFileSync(join(temp.path, "ui-result.txt"), "utf8"), "Second chat verified");
   assert.equal(await page.getByText("Partial progress preserved", { exact: true }).count(), 0);
   await page.locator(`[data-conversation-id="${firstId}"] .sp-rail-item`).click();
   await page.getByText("Partial progress preserved", { exact: true }).waitFor();

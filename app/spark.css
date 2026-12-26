@@ -30,12 +30,6 @@ html[data-window-controls="true"] .pf-shell { margin-top: 36px; height: calc(100
   overflow: hidden;
 }
 
-.sp-agent-plan { border-top: 1px solid var(--sp-line); padding: 10px 24px; font-size: 13px; max-height: 180px; overflow: auto; }
-.sp-agent-plan summary { cursor: pointer; color: var(--sp-muted); }
-.sp-agent-plan ol { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
-.sp-agent-plan li { display: flex; gap: 8px; }
-.sp-agent-plan li[data-status="completed"] { color: var(--sp-muted); }
-.sp-agent-plan li[data-status="in_progress"] { font-weight: 600; }
 .sp-context-note { color: var(--sp-muted); font-size: 11px; margin: 0; padding: 5px 24px; }
 .sp-run-outcome { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--sp-line); border-radius: 8px; font-size: 13px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .sp-run-outcome button { flex-shrink: 0; padding: 6px 10px; border: 1px solid var(--sp-line-strong); border-radius: 6px; background: var(--sp-surface); cursor: pointer; }

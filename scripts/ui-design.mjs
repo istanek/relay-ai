@@ -167,6 +167,8 @@ try {
   await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on NVIDIA Inference", exact: true }).click());
   await saveAction(() => picker.getByRole("button", { name: "Pin xai/xai/grok-4.6 on Ollama · Local network", exact: true }).click());
   assert.equal((await preferences()).pinnedModels.length, 2, "pins identify a connection and model together");
+  assert.equal(await picker.locator(".sp-model-options").getByRole("option", { name: "xai/xai/grok-4.6", exact: true }).count(), 2,
+    "search shows each pinned match once per connection");
   await picker.getByLabel("Search models").fill("");
   const pinnedModels = picker.getByRole("listbox", { name: "Pinned models", exact: true });
   assert.equal(await pinnedModels.getByRole("option").count(), 2);

@@ -121,12 +121,16 @@ try {
     // well (e95f575 of 2026-10-29), which made it two; that button was removed on 2026-12-11. What is checked is the
     // chat list: the opened chat is listed once in the sidebar of the bot now active.
     assert.equal(await chatRow(fixtures.research).count(), 1);
+    const selected = page.locator("#conversation-sidebar [aria-current=page]");
+    assert.equal(await selected.count(), 1, "the current conversation is the sidebar's only selection");
+    assert.equal(await selected.evaluate(node => node.closest("[data-conversation-id]")?.dataset.conversationId), fixtures.research);
   };
   // 2026-11-12: the page is rendered on the server, so "Search chats" is on screen before its click handler is attached,
   // and on a loaded machine the click below came first and opened nothing (the group run of 2026-11-12: no dialog in
   // 20 s; run alone, the check passed this line). The chat list is loaded by the page's own code (loadConversations in
   // app/page.tsx), so the seeded chat in the sidebar says the page is ready for input.
   await chatRow(fixtures.title).waitFor();
+  assert.equal(await page.locator("#conversation-sidebar .sp-new-chat").getAttribute("aria-current"), "page");
   await searchButton.click(); await dialog.waitFor();
   assert.equal(await input.evaluate(node => node === document.activeElement), true, "Opening search focuses its input");
   await search("Nebula", 2);

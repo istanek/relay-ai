@@ -76,11 +76,31 @@ try {
   });
   assert.equal(asset.status, 200); assert.equal(asset.type, "image/webp"); assert.deepEqual([asset.width, asset.height], [3840, 2160]);
   const light = await paint(); expectLight(light, "light");
+  const composer = page.locator(".sp-panel .sp-composer");
+  const composerPaint = () => composer.evaluate(el => {
+    const channel = color => Number(color.match(/\d+/)[0]);
+    const style = getComputedStyle(el);
+    return { surface: channel(style.backgroundColor), finish: style.backgroundImage, radius: style.borderRadius,
+      placeholder: channel(getComputedStyle(el.querySelector("textarea"), "::placeholder").color) };
+  });
+  const lightField = await composerPaint();
+  assert.ok(lightField.surface > lightField.placeholder, "light welcome composer has dark text");
+  await choose("Gradient");
+  const background = () => page.locator(".sp-panel").evaluate(panel => getComputedStyle(panel).backgroundImage);
+  const welcomeGradient = await background();
+  assert.match(welcomeGradient, /radial-gradient/);
+  const darkField = await composerPaint();
+  assert.ok(darkField.surface < darkField.placeholder, "gradient welcome composer has light text");
+  await choose("Light");
   await capture("light-empty.png");
   await box.fill("What can you do?");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("hello from Spark", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  assert.deepEqual(await composerPaint(), lightField, "composer keeps its floating surface after sending");
+  assert.match(await composer.evaluate(el => getComputedStyle(el).boxShadow), /inset/, "composer retains its raised edge");
+  const stream = await page.locator(".sp-stream").boundingBox();
+  assert.ok(stream.y + stream.height <= (await composer.boundingBox()).y, "conversation stays above the composer");
   await capture("light-chat.png");
   // System follows the OS while retaining the focused layout.
   await page.emulateMedia({ colorScheme: "light" });
@@ -99,7 +119,16 @@ try {
   assert.deepEqual([dark.sidebar, dark.main, dark.panel, dark.topbar], ["rgb(21, 23, 21)", "rgb(25, 27, 26)", "rgb(25, 27, 26)", "rgb(25, 27, 26)"], "dark has its own solid colours");
   assert.deepEqual(systemDark, dark, "System-dark and explicit Dark paint the same surfaces");
   await capture("dark-chat.png");
+  await choose("Gradient");
+  assert.deepEqual(await composerPaint(), darkField, "gradient chat retains the welcome composer's finish");
+  assert.equal(await background(), welcomeGradient, "the gradient stays the same from new chat to conversation");
+  assert.equal(await page.locator(".sp-stream").evaluate(stream => getComputedStyle(stream).backgroundColor), "rgba(0, 0, 0, 0)");
+  await capture("gradient-chat.png");
+  await page.reload(); await box.waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "gradient");
+  assert.match(await background(), /radial-gradient/);
   await choose("Black");
+  assert.equal(await background(), "none", "returning to Black removes the gradient");
   const black = await paint();
   assert.equal(black.shellImage, "none");
   // #080808 and #000: --sp-pane-side and --sp-bg of `:root[data-theme="black"]` (app/interface.css).
