@@ -22,10 +22,10 @@ export function asksForComparison(request: string) {
 /** Destination-last imperatives name the output after a description, never an arbitrary path in prose. */
 function destinationFirst(instruction: string) {
   const action = instruction.replace(/^follow (?:the |its )?instructions to /i, "");
-  const description = /^(?:write|save|export|restore) (?:[\w-]+ ){0,5}(?:configuration|config|original|report|result|output|document|data|file) /i;
-  if (!description.test(action) || /\b(?:not|never|instead|without|avoid|except)\b/i.test(action)) return instruction;
-  const match = /^(?:to|as|into) (.+)$/i.exec(action.replace(description, ""));
-  return match && literalPath(match[1]) ? "create " + match[1] : instruction;
+  const match = /^(?:write|save|export|restore) ((?:[\w-]+ ){1,6})(?:to|as|into|in) (.+)$/i.exec(action);
+  if (!match || /\b(?:not|never|instead|without|avoid|except)\b/i.test(action)) return instruction;
+  const noun = /\b(?:configuration|config|original|report|result|output|document|data|file|it|query|expression|regex|pattern|solution) $/i;
+  return noun.test(match[1]) && literalPath(match[2]) ? "create " + match[2] : instruction;
 }
 
 function literalPath(text: string) {
@@ -39,21 +39,29 @@ function literalPath(text: string) {
 export function outputInstructions(requests: readonly string[], key = (path: string) => path) {
   const paths = new Map<string, string>(), cancelled = new Set<string>();
   for (const request of requests) {
-    const text = outsideFences(request);
+    const text = outsideFences(request).replace(/\b[\w.+-]+@[\w.-]+\.[a-z]+\b/gi, "address");
     // A condition in the next sentence can make even an imperative conditional.
     // An alternative in a separate prohibition ("do not list or search") does not make an output optional.
     const directives = text.split(/[.!?;](?:\s+|$)|\n/u);
-    if (directives.some(part => conditional.test(part
+    const ambiguous = directives.some(part => conditional.test(part
       .replace(/\b\d+ or (?:higher|lower|more|less)\b/giu, "threshold")
       .replace(/\bagainst (?:the )?(?:supplied|provided) example\b/giu, "against the reference")
       .replace(/(?:^\s*(?:do not|don't|no)\b|,\s*(?:no|without)\b)[^,;]*/giu,
-      prohibition => prohibition.replace(/\bor\b/giu, " "))))) continue;
+      prohibition => prohibition.replace(/\bor\b/giu, " "))));
+    // A data rule can be conditional while a separate output instruction is absolute.
+    // A condition on the delivery itself, a choice, or a later exception still wins.
+    const scoped = ambiguous && !directives.some(part =>
+      /^\s*(?:example\s*:|optionally\b|instead\b)/i.test(part)
+      || /\b(?:if|unless|optional\w*|instead|example|or)\b/i.test(part)
+        && /\b(?:create|write|save|output|file|deliver|omit|skip|ignore|export|generate|produce|nothing)\b/i.test(part));
     let listing = false;
     for (const raw of directives) {
       const line = raw.trim().replace(/\s+/gu, " ");
       if (!line) continue;
       const bullet = /^[-*] +/.test(line);
-      const instruction = destinationFirst(line.replace(/^[-*] +/, "").replace(lead, "")
+      const statement = line.replace(/^[-*] +/, "").replace(lead, "");
+      if (ambiguous && !(scoped && /^(?:output\s*:|save\s)/i.test(statement) && !conditional.test(statement))) continue;
+      const instruction = destinationFirst(statement.replace(/^output:\s*(?=create |write |save )/i, "")
         .replace(/^(?:finally|then|at (?:the )?end|when (?:done|finished)|afterwards),? +/iu, "")
         .replace(/^(?:read|inspect|p[řr]e[čc]ti|na[čc]ti) .+? (?:and|then|a|pot[eé]) /iu, ""));
       const remove = cancel.test(instruction);

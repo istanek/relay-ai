@@ -11,6 +11,7 @@ import { beginRun } from "../lib/agent/runs.ts";
 import { executeRun } from "../lib/agent/execution.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { requestedOutputs } from "../lib/harness/requestedOutputs.ts";
+import { behavioralEvidence, deliveryRequirements } from "../lib/harness/deliveryRequirements.ts";
 import { requestedReadMarker, restrictedDiscovery } from "../lib/harness/requestLimits.ts";
 import { subjectMatches } from "../lib/memory/memoryRanking.ts";
 
@@ -46,6 +47,53 @@ async function run(steps, prepare = () => {}, request = "Write one.txt with the 
     notes: listMessages(conversation.id).map(row => row.runtime_note ?? "").filter(note => /^TASK NOT FINISHED/.test(note)) };
 }
 const write = (path, content, expected_hash) => ({ name: "write_file", args: { path, content, expected_hash } });
+
+test("independent data conditions preserve explicit output instructions and quoted source lists", () => {
+  const task = "Input: Documents (`events.dat`, `aux/reference.dat`) containing records.\n"
+    + "If two events coincide, prefer the earlier entry.\nOutput: Create `result.map` with the selected events.";
+  assert.deepEqual(requestedOutputs([task]), ["result.map"]);
+  assert.deepEqual(deliveryRequirements([task], ["result.map"]).inputs, ["events.dat", "aux/reference.dat"]);
+  assert.deepEqual(requestedOutputs(["Save your expression in `matcher.txt`. If data is absent, skip it."]), []);
+  assert.deepEqual(requestedOutputs(["Output: Create a.txt or b.txt."]), []);
+  assert.deepEqual(deliveryRequirements(["Read ../private.txt.\n```\nRead hidden.dat.\n```"], ["out.dat"]).inputs, []);
+});
+
+test("a declared input needs complete, current read receipts, even without an agent contract", async () => {
+  const request = "Read source.md. Save the result in brief.txt.";
+  const page = start_line => [{ name: "read_file", args: { path: "source.md", start_line, max_lines: 1 } }];
+  for (const mode of ["missing", "partial", "complete", "changed"]) {
+    const steps = mode === "missing" ? [] : [page(1)];
+    if (mode === "complete" || mode === "changed") steps.push(page(2));
+    steps.push([write("brief.txt", "a, b", "")], root => {
+      if (mode === "changed") writeFileSync(join(root, "source.md"), "a\nc");
+      return "The result is correct.";
+    });
+    const result = await run(steps, root => writeFileSync(join(root, "source.md"), "a\nb"), request, 10);
+    assert.equal(result.outcome.run.status, mode === "complete" ? "completed" : "needs_review", mode);
+    if (mode !== "complete") {
+      assert.equal(result.outcome.answer, "");
+      assert.match(result.outcome.run.error, /source\.md/);
+    }
+  }
+});
+
+test("behavioral evidence binds a real check to the requested file and the exact user test", () => {
+  const requests = ["Verify with `node probe.mjs output.data`."];
+  const check = { kind: "command", target: "node probe.mjs output.data" };
+  assert.equal(behavioralEvidence(requests, "output.data", [check]), true);
+  assert.equal(behavioralEvidence(requests, "put.data", [check]), false);
+  assert.equal(behavioralEvidence(requests, "output.data", [{ ...check, target: "echo output.data" }]), false);
+  assert.equal(behavioralEvidence(requests, "output.data", [{ kind: "file_contains", target: "output.data" }]), false);
+});
+
+test("a new constrained output without a runtime test stops once and withdraws a success claim", async () => {
+  const request = "Create choice.txt. The choice must satisfy the following constraints. Use the cheaper valid option.";
+  const result = await run([[write("choice.txt", "blue", "")], "All checks passed."], undefined, request, 20);
+  assert.equal(result.outcome.run.status, "needs_review");
+  assert.match(result.outcome.run.error, /independent behavior check/);
+  assert.equal(result.outcome.answer, "");
+  assert.equal(result.bodies.length, 2);
+});
 
 test("literal read boundaries come from explicit instructions, never examples or ordinary EOF", () => {
   assert.equal(requestedReadMarker("Scan the journal using read_file until you find the marker 'CLOSED_7'."), "CLOSED_7");

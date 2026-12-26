@@ -19,6 +19,7 @@ import { harnessVerification, recordedProjection, recordedReads, recordedTableIs
 import { FILE_WRITERS } from "../tools/toolRegistry";
 import { taskAttempts, taskMessages } from "../team/taskCoordinator";
 import { asksForComparison, outputInstructions } from "../harness/requestedOutputs";
+import { behavioralEvidence, deliveryRequirements, hasUserTest } from "../harness/deliveryRequirements";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 /** The largest file a manifest or an independent artifact check reads. */
@@ -133,8 +134,8 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
 
 /** Reconstruct unresolved tool failures from the same durable history used for deliverables.
  * A saved contract has its own verification path, including automatic verification and retries. */
-export function completionFailures(conversationId: string, runId: string | undefined, root: string, hasContract: boolean,
-  currentVerification?: Verification) {
+export async function completionFailures(conversationId: string, runId: string | undefined, root: string, hasContract: boolean,
+  currentVerification?: Verification, signal?: AbortSignal) {
   if (!runId) return {};
   const rows = taskMessages(conversationId, runId);
   const calls = new Map<string, { name: string; arguments: string }>(), missing = new Map<string, string>();
@@ -166,6 +167,8 @@ export function completionFailures(conversationId: string, runId: string | undef
   }
   const requests = rows.filter(row => row.role === "user").map(row => row.content);
   const { requested, cancelled } = outputInstructions(requests, artifactPathKey);
+  const requirements = deliveryRequirements(requests, requested, artifactPathKey);
+  const unreadInputs = await incompleteInputs(requirements.inputs, rows, root, runId, signal);
   for (const [file, path] of missing) if (cancelled.has(artifactPathKey(path).replace(/^\.\//, ""))) missing.delete(file);
   const delivered = new Map(outputReceipts(runId, requested).map(item => [artifactPathKey(item.path), item.sha256]));
   // A user may supply the missing file between attempts. Keep it when the live
@@ -192,6 +195,9 @@ export function completionFailures(conversationId: string, runId: string | undef
       && !comparisonRecorded(path, requested, currentVerification)) : [];
   const table = currentVerification?.passed ? compareTableEvidence(rows, requested, currentVerification) : undefined;
   const recordIssue = !missingRequested.length && requested.length ? projectionIssue(rows, delivered, root) : undefined;
+  const uncheckedBehavior = requirements.behavioral && !missingRequested.length && !unreadInputs.length
+    ? requested.filter(path => !behaviorVerified(requests, path, currentVerification)) : [];
+  const needsExternalCheck = uncheckedBehavior.some(path => !/\.html?$/i.test(path)) && !hasUserTest(requests);
   const awaitingTable = hasContract && missingRequested.length > 0 && rows.some(row =>
     row.name === "set_task_contract" && row.state === "done" && row.tool_call_id?.startsWith("recover_table_"));
   const reads = recordedReads(rows);
@@ -202,8 +208,44 @@ export function completionFailures(conversationId: string, runId: string | undef
     && readyToCreate(rows, requested[0]) && newOutputPaths(requested, root) ? requested[0] : undefined;
   const resumeRead = Boolean(untriedInput || reads?.last && reads.pending && !reads.problem
     && previous?.role === "tool" && previous.name === "read_file" && previous.state === "done");
-  return { neverWritten: [...missing.values()], missingRequested, failedVerificationTool, uncheckedOutputs,
-    reads, resumeRead, untriedInput, pendingCreation, awaitingTable, recordIssue, ...table };
+  return { neverWritten: [...missing.values()], missingRequested, failedVerificationTool, uncheckedOutputs, unreadInputs, uncheckedBehavior,
+    reads, resumeRead, untriedInput, pendingCreation, awaitingTable, recordIssue, needsExternalCheck, ...table };
+}
+
+/** Reuse the contract's paged, version-bound read proof. Never inspect a new
+ * source on the strength of a path inferred from prose. */
+async function incompleteInputs(inputs: string[], rows: ReturnType<typeof taskMessages>, root: string, runId: string, signal?: AbortSignal) {
+  if (!inputs.length) return [];
+  const observed = new Set<string>();
+  for (const row of rows) {
+    if (row.role !== "tool" || row.state !== "done" || row.name !== "read_file") continue;
+    try {
+      const { path } = JSON.parse(splitHandle(row.content).content);
+      if (typeof path === "string") observed.add(artifactPathKey(path));
+    } catch { /* Invalid evidence proves no exposure. */ }
+  }
+  const missing: string[] = [];
+  for (const target of inputs) {
+    if (missing.length >= 3) break;
+    if (!observed.has(artifactPathKey(target))) { missing.push(target); continue; }
+    const check = { kind: "source_read" as const, target, expected: "1", description: "Read the requested source" };
+    if (!(await sourceReadEvidence(check, root, runId, signal)).passed) missing.push(target);
+  }
+  return missing;
+}
+
+function behaviorVerified(requests: string[], path: string, verification?: Verification) {
+  if (!verification?.passed || !verification.artifacts?.some(file => artifactPathKey(file.path) === artifactPathKey(path))) return false;
+  return behavioralEvidence(requests, path, verification.results.filter(result => result.passed).map(result => result.check), artifactPathKey);
+}
+
+/** Recheck user obligations after asynchronous cleanup, including tasks without
+ * a model-authored contract. The normal verification fence checks the contract. */
+export async function deliveryIsCurrent(conversationId: string, runId: string, root: string, signal?: AbortSignal) {
+  const state = getAgentState(conversationId);
+  const gaps = await completionFailures(conversationId, runId, root, Boolean(state.contract), state.verification ?? undefined, signal);
+  return !gaps.unreadInputs?.length && !gaps.missingRequested?.length && !gaps.uncheckedBehavior?.length
+    && !gaps.recordIssue && !gaps.tableIssue && !gaps.uncheckedOutputs?.length;
 }
 
 /** Independent of contract authorship and automatic repair. The delivered hash was checked above. */

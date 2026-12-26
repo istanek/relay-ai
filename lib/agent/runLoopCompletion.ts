@@ -31,7 +31,7 @@ import { taskMessages, usableRequests } from "../team/taskCoordinator";
 import { noteTarget } from "../prompt/runContext";
 import { memoryObligation } from "../memory/memoryRecall";
 import { availableTools } from "../tools/tools";
-import { claimsDelivery, evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
+import { contradictsDelivery, evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
 import { closeRun, endRun, reviewDeadline, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters,
   type RunContext, type RunLedger, type Speaker } from "./runLoopState";
@@ -310,7 +310,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
       ...(review.status === "stale" && review.runId ? { after: review.runId } : {}) })),
     missingOutputs: missingSpecialistOutputs(ctx.runId),
     candidateAnswer: round.content,
-    ...completionFailures(ctx.conversationId, ctx.runId, ctx.root, Boolean(state.contract), fresh && saved ? saved : undefined),
+    ...await completionFailures(ctx.conversationId, ctx.runId, ctx.root, Boolean(state.contract), fresh && saved ? saved : undefined, ctx.signal),
     outputs: artifactPaths(ctx.conversationId, ctx.runId),
     unresolvedOperation: unresolvedOperation(ctx.runId),
     cleanupSettled: cleanup.settled,
@@ -348,19 +348,16 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
       model: deps.speaker.model, guard: "completion-blocked", variant: "" }, round.call);
     return "continue";
   }
-  // Keep the draft in the audit trail without returning it as a successful delivery to API callers.
-  if (rejectUndelivered && claimsDelivery(round.content)) round.retractCandidate(decision.reason);
-  else round.markCorrected(decision.reason);
-  endRun(verdict, "needs_review",
-    `${decision.reason} The task is unfinished: ${room ? "the same state was reported again without changes" : "no time or requests are left to continue"}.`);
-  ctx.emit({ type: "error", message: verdict.finalReason });
   guardFired(ctx.runId, "completion-stopped", { repeat: count });
-  return "break";
+  return stopUnfinished(deps, round,
+    `${decision.reason} The task is unfinished: ${room ? "the same state was reported again without changes" : "no time or requests are left to continue"}.`,
+    rejectUndelivered);
 }
 
-function stopUnfinished(deps: CompletionDeps, round: FinalAnswerRound, reason: string): "break" {
+function stopUnfinished(deps: CompletionDeps, round: FinalAnswerRound, reason: string, reject: boolean): "break" {
   const { ctx, verdict } = deps;
-  round.markCorrected(reason);
+  if (reject) round.retractCandidate(reason);
+  else round.markCorrected(reason);
   endRun(verdict, "needs_review", round.recordedOnly && verdict.finalReason ? `${verdict.finalReason} ${reason}` : reason);
   ctx.emit({ type: "error", message: verdict.finalReason });
   return "break";
@@ -406,18 +403,22 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   if (round.recordedOnly) {
     const recorded = getAgentState(ctx.conversationId).verification;
     if (!requiresArtifactVerification(speaker.bot) || !recorded?.artifacts?.length || !recorded.results.length) {
+      const failures = await completionFailures(ctx.conversationId, ctx.runId, ctx.root, false, undefined, ctx.signal);
+      if (contradictsDelivery(failures, round.content)) round.retractCandidate(verdict.finalReason || "Delivery remains unverified.");
       verdict.status = verdict.closingStatus;
       return "break";
     }
   }
 
   const initial = await completionSnapshot(deps, round);
+  let evidence = initial;
   let decision = evaluateCompletion(initial);
   if (decision.outcome === "verify") {
     const before = getAgentState(ctx.conversationId).verification?.checkedAt;
     const checked = await dispatchVerification(deps, "verify", round.storedId);
     ctx.signal?.throwIfAborted();
     const snapshot = await completionSnapshot(deps, round);
+    evidence = snapshot;
     // It just ran on exactly these inputs, so its result stands: running it again would only repeat it.
     // (A failed run is never "fresh", and a result whose inputs could not be read is saved without their digest.)
     const ran = getAgentState(ctx.conversationId).verification?.checkedAt !== before;
@@ -432,10 +433,11 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
         : { outcome: "blocked", reason, state: reason, actions: ["Resolve what verify_task reported, then run it again."] };
     }
   }
-  if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason);
+  const reject = contradictsDelivery(evidence, round.content);
+  if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason, reject);
   if (decision.outcome === "blocked") {
     const first = !blockedAnswers.has(ctx);
-    const next = handleBlocked(deps, round, decision, Boolean(initial.recordIssue || initial.missingRequested?.length));
+    const next = handleBlocked(deps, round, decision, reject);
     // A prose-only claim on an explicit save can otherwise repeat until the
     // repair budget expires. Never force another action after a tool refusal.
     if (first && next === "continue" && initial.memory === "save" && !deps.ledger.toolCount && !hasQueuedMessages(ctx.runId)

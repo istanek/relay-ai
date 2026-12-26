@@ -10,7 +10,7 @@ import { prepareRunLearning, type LearningSnapshot } from "../memory/learning";
 import { startRunLearning, recordLearningState } from "../memory/runLearning";
 import { backupAgentRun } from "../integrations/obsidian";
 import { isWorker, requiresArtifactVerification } from "../team/workerPolicy";
-import { verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { deliveryIsCurrent, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import type { ScheduledRunInfo } from "../team/taskTypes";
 import { getBot } from "../team/bots";
 import type { Emit, RunStats, RunStatus } from "../types";
@@ -155,11 +155,13 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
         // Owned writers were quiesced before final checks in the normal loop. An
         // external edit during title/cleanup can still invalidate the result; never
         // commit a stale success after the last asynchronous boundary.
+        const delivered = terminal.status !== "completed" || isWorker()
+          || await deliveryIsCurrent(run.conversation_id, run.id, run.workspace, controller.signal).catch(() => false);
         const verifiedCurrent = terminal.status === "completed" && verificationFence
           ? await verificationWithSourcesIsCurrent(run.conversation_id, run.workspace, controller.signal).catch(() => false) : true;
         const reviewChanged = terminal.status === "completed" && !isWorker() && getAgentState(run.conversation_id).contract?.reviews.length
           && !finalReviewEvidence(run.id).complete;
-        if (terminal.status === "completed" && (!verifiedCurrent || reviewChanged)) {
+        if (terminal.status === "completed" && (!delivered || !verifiedCurrent || reviewChanged)) {
           terminal = { status: "needs_review", reason: reviewChanged
             ? "The final reviewed files or review evidence changed before completion was committed. The required teammate must inspect the current version before this task is complete."
             : "The verified files or check inputs changed before completion was committed. The earlier checks do not verify the current output. Continue to inspect and verify the changed version." };

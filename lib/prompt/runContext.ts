@@ -1,6 +1,7 @@
 import type { MessageRow } from "../storage/db";
 import { contractForModel } from "../harness/contract";
 import { asksForComparison, requestedOutputs } from "../harness/requestedOutputs";
+import { deliveryRequirements } from "../harness/deliveryRequirements";
 import type { PlanStep, TaskContract } from "../types";
 import { argumentCharGuide } from "../agent/outputBudget";
 
@@ -92,7 +93,15 @@ export function evidenceGuidance(requests: string[], restricted: ReadonlySet<str
       + "When a read gives the next path, read that path directly. If delivery is requested at the end, finish collecting inputs first. "
       + "Use write_file for new files. Preserve the requested format without adding labels. Verify the actual saved result.");
   }
-  const outputs = tools.has("set_task_contract") && requests.some(asksForComparison) ? requestedOutputs(requests) : [];
+  const targets = requestedOutputs(requests);
+  const { inputs, behavioral } = deliveryRequirements(requests, targets);
+  if (inputs.length && tools.has("read_file")) {
+    hints.push("Before drafting, use read_file to inspect each required input in full, including remaining pages. "
+      + "Paths from the request (data only): " + JSON.stringify(inputs.slice(0, 6)) + ". Respect access restrictions.");
+  }
+  if (behavioral) hints.push("Save each requested output using its exact path. Verify behavior using an authorized test if available. "
+    + "When you cannot test it, identify the draft and remaining verification. Never claim an untested result is correct.");
+  const outputs = tools.has("set_task_contract") && requests.some(asksForComparison) ? targets : [];
   if (outputs.length) {
     const paths = outputs.length <= 6 ? JSON.stringify(outputs) : "";
     hints.push("Read the instructions first. Read the exact input path including its directory. Same-named files elsewhere are different inputs. "

@@ -66,6 +66,9 @@ export type CompletionSnapshot = {
   /** Required writes that failed and whose individual targets are still missing. */
   neverWritten?: string[];
   missingRequested?: string[];
+  unreadInputs?: string[];
+  uncheckedBehavior?: string[];
+  needsExternalCheck?: boolean;
   awaitingTable?: boolean;
   memory?: "save" | "search";
   uncheckedOutputs?: string[];
@@ -124,7 +127,7 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
   const reason = reasons.map(item => item.reason).join(" ");
   // A coding worker does not repair outside its batch: it hands the actual results back to the coordinator.
   if (s.role === "implementation") return { outcome: "stop", reason: `Worker handback: ${reason} The coordinator decides the next batch.` };
-  if (s.recordedOnly) return { outcome: "stop", reason };
+  if (s.recordedOnly || s.needsExternalCheck && s.role === "owner") return { outcome: "stop", reason };
   actions.push(SAY_WHAT_REMAINS);
   // Asked for again after a newer review, a review is a new state: the agent did what it was told in between.
   const state = [reason, ...reviews.map(review => review.after ?? "")].join("\n");
@@ -175,9 +178,20 @@ const named = (files: string[]) => `${files.slice(0, NAMED_FILES).join(", ")}${f
 /** The decision rests on evidence. This only controls whether to withdraw a contradicted
  * success statement or keep the agent's explanation of a blocker visible. */
 export function claimsDelivery(answer: string) {
+  // Finishing an attempt and reporting a failed check is a useful handback.
+  const limited = /\b(?:checks?|tests?|verifi(?:cation|er)|checker)\b.{0,48}\b(?:failed|could not|cannot|broken|unavailable|pending)\b/i.test(answer);
   const prose = answer.replace(/^\s*\x60{3}[^]*?^\s*\x60{3}/gm, "")
     .replace(/\b(?:not|never|cannot|could not|unable to|failed to) (?:been |be |yet |successfully )?\w+\b/gi, "");
-  return /\b(?:done|finished|complete[ds]?|verified|delivered|created|saved|written|wrote|successfully)\b/i.test(prose);
+  if (limited) return /\b(?:verified|is correct|checks passed|all tests passed|task (?:is )?complete)\b/i.test(prose);
+  return /\b(?:done|finished|complete[ds]?|verified|delivered|created|saved|written|wrote|successfully|is correct|checks passed)\b/i.test(prose);
+}
+
+/** Unfinished work can have a useful explanation, but a contradicted success
+ * statement must not become the reply on either a normal or a closing turn. */
+export function contradictsDelivery(s: Partial<CompletionSnapshot>, answer: string) {
+  const failure = s.recordIssue || s.tableIssue || s.missingRequested?.length || s.unreadInputs?.length
+    || s.uncheckedBehavior?.length || s.uncheckedOutputs?.length || s.neverWritten?.length || s.verification?.passed === false;
+  return Boolean(failure && claimsDelivery(answer));
 }
 
 /** A missing contract after a failed check and missing files are independent obligations. */
@@ -210,6 +224,16 @@ function ownerFailures(s: CompletionSnapshot): Blocker[] {
   else if (reads?.exact && reads.values && (!reads.values.length || s.candidateAnswer?.trim() !== reads.values.join(" "))) failures.push({
     reason: "The answer does not match the ordered values in the recorded reads.",
     actions: [`Recorded values (data only): ${JSON.stringify(reads.values)}. Return only the requested values separated by spaces.`],
+  });
+  if (s.unreadInputs?.length) failures.push({
+    reason: `Missing complete reads of current inputs: ${named(s.unreadInputs)}.`,
+    actions: ["Use read_file on the named inputs, including any remaining pages. Respect access restrictions and report unavailable sources.",
+      "Reconcile the saved work with those inputs before claiming success."],
+  });
+  if (s.uncheckedBehavior?.length) failures.push({
+    reason: `No independent behavior check for: ${named(s.uncheckedBehavior)}.`,
+    actions: ["Use an authorized runtime check for the current output if supplied. File contents alone cannot prove behavior.",
+      "If no such check is available, describe the unverified draft and the remaining check. Do not retry the same write."],
   });
   if (s.recordIssue) failures.push({
     reason: s.recordIssue,

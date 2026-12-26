@@ -154,7 +154,13 @@ sequenceDiagram
   Completion still requires the ordinary owner decision.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
-  The owner also checks named outputs against artifact records and live files, and explicit file-reading
+  The owner checks named outputs against artifact records and live files. The pure rules in
+  `lib/harness/deliveryRequirements.ts` identify named sources and behavioral tests from user instructions.
+  `completionFailures` reuses the task's `sourceReadEvidence` receipts and current verification. A fresh
+  write alone cannot certify behavior. The owner checks these obligations again after asynchronous cleanup
+  in `execution.ts`. On an unfinished task, the regular and closing answers share the same rule for withdrawing
+  a contradicted success claim. The audit trail retains the original draft and the reason.
+  The owner checks explicit file-reading
   stop markers against successful read receipts. For explicitly labeled file sequences, `recordedReads`
   in `lib/review/reviewEvidence.ts` feeds the same receipts into `lib/harness/readSequence.ts` for context
   checkpoints and completion. A premature answer can trigger a single read request through the existing

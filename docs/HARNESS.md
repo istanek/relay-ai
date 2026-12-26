@@ -17,6 +17,7 @@ Storage, file hashing and check execution are passed in by the caller, so anothe
 | `lib/harness/contract.ts` | The task contract: requirements, the check ledger, review obligations, and the status of each requirement given check results | `defineContract`, `reviseChecks`, `KIND_CORRECTION`, `contractStatus`, `correctedKinds`, `activeChecks`, `contractDigest`, `contractForModel`, `readContract` |
 | `lib/harness/requestedSpans.ts` | What the user wrote in backticks and the contract does not say word for word | `unquotedSpans`, `codeSpans`, `spansHint` |
 | `lib/harness/requestedOutputs.ts` | Literal output paths in direct user requests and amendments | `requestedOutputs` |
+| `lib/harness/deliveryRequirements.ts` | Declared input files and behavioral evidence for requested outputs | `deliveryRequirements`, `behavioralEvidence` |
 | `lib/harness/completion.ts` | The one decision about a final answer | `evaluateCompletion(snapshot)` |
 | `lib/harness/codingDeadEnd.ts` | The same checks failing again and again: across the batches of a coding task, and inside one batch | `detectCodingDeadEnd`, `DEAD_END_WARNING_STREAK`, `DEAD_END_STOP_STREAK`, `failureStreak`, `failedChecks`, `BATCH_REPEATED_FAILURE_LIMIT` |
 | `lib/harness/tokenBudget.ts` | Token counting, per-model calibration, the input budget of a request, compaction thresholds | `countMessages`, `TokenCalibration`, `contextBudget`, `shouldCompact` |
@@ -669,6 +670,20 @@ Delivery requires a recorded producer in the task and matching current bytes. A 
 attempts can also qualify when a fresh passing contract checked its content with `file_contains`.
 Existence or a model declaration alone cannot establish delivery. Delivery and correctness remain separate.
 An omission uses the existing repair loop and then `needs_review` if it persists.
+
+An explicit output section or save instruction can stand on its own when a condition describes the data.
+For recognized file jobs the owner checks literal input lists and direct read instructions against the same
+task-scoped, current, complete read receipts as `source_read`. A directory listing, stale bytes or a first page
+alone cannot prove exposure. The recognition rules grant no authority to read a file or run a command.
+
+For recognized functional specifications such as a query with selection criteria or a constrained result,
+the owner needs a passing browser check for the current page or the exact test named by the user with
+"Test with", "Check with" or "Verify with" and a command in backticks naming the output. Ordinary approval
+and command policy still apply. Text invented by the writer and read back from disk cannot prove behavior.
+When no suitable check is available the result remains a draft for review. This rule cannot infer the
+meaning of every natural-language request or certify the quality of a user-supplied test.
+The same evidence gates the final status after cleanup. At a blocked or closing answer the loop withdraws
+a conflicting success claim from the live reply and API result while retaining it in the audit history.
 
 A direct instruction to verify named outputs against the inputs adds a separate completion requirement.
 The run block can list a short set of exact workspace-relative output paths. A bare filename belongs at
