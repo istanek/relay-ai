@@ -39,13 +39,13 @@ async function modelServer(handler, health) {
   await on(); cleanup.push(off);
   return { url: `http://127.0.0.1:${port}/v1`, requests, looks, on, off };
 }
-async function owned(handler, env = {}, health) {
+async function owned(handler, env = {}, health, request = 'Create one.txt with the text Written once.') {
   const temp = tempWorkspace(); cleanup.push(() => { closeDb(); temp.cleanup(); });
   const server = await modelServer(handler, health);
   useProvider(server.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), LLM_MAX_TOKENS: '4096', SPARK_MCP_SERVERS: '', ...env });
   const entry = beginRun(createConversation('Outage', 'spark').id, temp.path, 'test', 'fixture', 60);
   cleanup.push(() => { if (getRun(entry.run.id)?.status === 'running') { stopRun(entry.run.id); finishRun(entry.run.id, 'stopped'); } entry.dispose(); });
-  addMessage(entry.run.conversation_id, 'user', 'Create one.txt with the text Written once.', { runId: entry.run.id });
+  addMessage(entry.run.conversation_id, 'user', request, { runId: entry.run.id });
   const events = [], file = () => existsSync(join(temp.path, 'one.txt')) ? readFileSync(join(temp.path, 'one.txt'), 'utf8') : null;
   const waits = () => events.filter(event => event.type === 'stage' && event.id.startsWith('connection_wait_'));
   const writes = () => listMessages(entry.run.conversation_id).filter(row => row.role === 'tool' && row.name === 'write_file').length;
@@ -140,10 +140,11 @@ test('a closing answer that breaks off is asked for again, so the finished work 
 });
 
 test('a model that is still loading is waited for by the first request too, by looking and not by asking', async () => {
+  // A file request now requires a recorded write. This scenario needs one answer and no tool round.
   const f = await owned((_body, response, count) => {
     if (count < 4) { response.writeHead(503, { 'content-type': 'application/json' }); return response.end('{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}'); }
-    answer(response);
-  }, {}, look => look < 2 ? 503 : 200);
+    reply(response, { content: 'Ready.' });
+  }, {}, look => look < 2 ? 503 : 200, 'Say Ready.');
   const outcome = await f.run();
   assert.equal(outcome.run.status, 'completed', outcome.run.error);
   assert.equal(f.server.requests.length, 4, 'three at once, and one when the model was ready'); assert.equal(f.server.looks.length, 2);

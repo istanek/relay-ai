@@ -20,7 +20,7 @@ import { assertGoogleConversationAccess, hasGoogleSources } from "../integration
 import { historicalArgumentReference } from "./historicalArguments";
 import { COMPACTED_LABEL, LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
 import { compactionTarget, requestBudget, sendsTools, shouldCompact, tokenCounter, type TokenCounter } from "./contextPolicy";
-import { COMPACTION, inputRoom, type ContextBudget } from "../harness/tokenBudget";
+import { COMPACTION, inputRoom, sourceRetentionCeiling, type ContextBudget } from "../harness/tokenBudget";
 import { contractForModel } from "../harness/contract";
 import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
 import { log } from "../platform/log";
@@ -108,7 +108,7 @@ function companionArchive(conversationId: string, result: MessageRow, content: s
 /** A unit as a compaction step packs it: its observations and its large recorded write/edit arguments as excerpts.
  * handles: observations it packs; archives: argument archives it creates or packs. */
 type Packing = { messages: Message[]; packed: number; handles: string[]; archives: ArgumentArchive[]; deferredImageIds?: string[]; retainedCallIds?: string[] };
-type SourceEvidence = { path: string; revision: string; callId: string; range?: [number, number]; historical?: boolean };
+type SourceEvidence = { path: string; revision: string; callId: string; range?: [number, number]; historical?: boolean; shortText?: string };
 /** key: what agent_state.omitted_ids records for the unit (its rows, or `block:<run>` for a run block of its own).
  * packed: observations in this unit sent as an excerpt instead of in full. pack: the unit packed, when something in it
  * is not packed yet. block: the unit carries a run context block; the current run's is a unit of its own and
@@ -402,8 +402,10 @@ function messageUnits(conversationId: string, count: TokenCounter, current?: Run
             ...(historical ? { historical: true } : {}) };
           if ((result.name === "read_file" || historical) && typeof value.content === "string" && value.content.length
             && Number.isSafeInteger(value.startLine) && value.startLine > 0
-            && shown.messages.find(message => message.tool_call_id === call.id)?.content === botToolText(result.name, content))
+            && shown.messages.find(message => message.tool_call_id === call.id)?.content === botToolText(result.name, content)) {
             source.range = [value.startLine, value.startLine + value.content.split(/\r?\n/).length - 1];
+            if (value.content.length <= 512) source.shortText = value.content;
+          }
           return [source];
         } catch { return []; }
       });
@@ -553,6 +555,44 @@ function contextWire(cfg: TurnConfig, workspace: string, conversationId: string,
   }, { humanContext });
 }
 
+/** Prefer short reads containing rare terms from the human request over repetitive records.
+ * Only admission priority changes. Keep the original tool role, journal order and source checks. */
+function optionalSourceOrder(units: Unit[], request: string, revisions: Map<string, string>) {
+  const newest = [...units].reverse();
+  if (!request || newest.length < 10) return newest;
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}_]{3,}/gu) ?? [];
+  const terms = new Set(words(request));
+  const matches = new Map<string, Set<Unit>>();
+  for (const unit of newest) for (const source of unit.sources ?? []) {
+    if (!source.shortText || revisions.get(source.path) !== source.revision) continue;
+    for (const word of words(source.shortText)) if (terms.has(word)) {
+      if (!matches.has(word)) matches.set(word, new Set());
+      matches.get(word)!.add(unit);
+    }
+  }
+  const preferred = new Set<Unit>();
+  for (const hits of matches.values()) if (hits.size <= newest.length / 10) {
+    for (const unit of hits) preferred.add(unit);
+  }
+  return preferred.size ? newest.sort((a, b) => Number(preferred.has(b)) - Number(preferred.has(a))) : newest;
+}
+
+/** Keep the immediate working exchanges together. A historical checkpoint after
+ * a read or between dependent reads can look like a new request to summarize.
+ * Never move across a user message, side effect or unrelated run. */
+const RECENT_EXCHANGES = 2;
+function checkpointAnchor(units: Unit[]): string {
+  const history = units.filter(unit => !unit.evidence);
+  const runId = history.at(-1)?.runId;
+  let index = history.length - 1;
+  for (let i = 0; i < RECENT_EXCHANGES && index >= 0; i++) {
+    const unit = history[index], calls = unit.messages[0]?.tool_calls;
+    if (unit.runId !== runId || !unit.sources?.length || !calls?.length || !calls.every(call => call.function.name === "read_file")) break;
+    index--;
+  }
+  return history[index]?.key ?? "";
+}
+
 /** Required input: latest user request, last complete tool group, current run block and durable task evidence. */
 function indispensable(units: Unit[]): (unit: Unit) => boolean {
   const keys = new Set([[...units].reverse().find(unit => unit.user)?.key, [...units].reverse().find(unit => !unit.evidence)?.key].filter(key => key !== undefined));
@@ -623,7 +663,7 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     const whole = echo && echoAt(newestMessageId(conversationId), []), full = messageUnits(conversationId, count, cfg.runContext, "full", whole, workspace);
     if (count.messages(wire(full)) <= COMPACTION.target * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; echo = whole; }
   }
-  const layout = (all: Unit[]) => {
+  const layout = (all: Unit[], optionalLimit?: number) => {
     const required = indispensable(all);
     // A bounded working horizon preserves an action's input alongside its next
     // exchange (including recovery metadata or a complementary read page).
@@ -633,7 +673,8 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     const currentRun = cfg.runContext?.runId ?? [...all].reverse().find(unit => unit.toolExchange)?.runId;
     let currentStart = 0;
     if (currentRun === undefined) for (let index = all.length - 1; index >= 0; index--) if (all[index].user) { currentStart = index; break; }
-    const recent = all.filter((unit, index) => index >= currentStart && unit.toolExchange && unit.runId === currentRun && !keysOf(unit).some(key => omittedKeys.has(key))).slice(-2);
+    const recent = all.filter((unit, index) => index >= currentStart && unit.toolExchange && unit.runId === currentRun
+      && !keysOf(unit).some(key => omittedKeys.has(key))).slice(-RECENT_EXCHANGES);
     const working = new Set<string>();
     // Match requiredInputReserve's useful-response floor. The configured output
     // setting is a ceiling; it is not a demand to discard usable source bytes.
@@ -718,9 +759,9 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     const withRecent = new Set([...working, ...recent.map(unit => unit.key)]);
     if (workingFits(withRecent)) for (const key of withRecent) working.add(key);
     let covered = new Map<string, [number, number][]>();
-    for (let index = scoped.length - 1; index >= 0; index--) {
-      const unit = scoped[index];
-      if (keysOf(unit).some(key => omittedKeys.has(key))) continue;
+    const visible = scoped.filter(unit => unit.sources?.length && !keysOf(unit).some(key => omittedKeys.has(key)));
+    const candidates = optionalLimit === undefined ? visible.reverse() : optionalSourceOrder(visible, request, revisions);
+    for (const unit of candidates) {
       let complementary = false;
       const candidateCoverage = new Map(covered);
       for (const source of unit.sources ?? []) {
@@ -739,7 +780,9 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
       const candidate = new Set([...working, unit.key]);
       // Optional sources must leave room for the compacted-history envelope,
       // preserving the reserved implementation reply budget.
-      if (workingFits(candidate, sourceCeiling - window.envelope)) { working.add(unit.key); covered = candidateCoverage; }
+      if (workingFits(candidate, Math.min(sourceCeiling, optionalLimit ?? Infinity) - window.envelope)) {
+        working.add(unit.key); covered = candidateCoverage;
+      }
     }
     const kept = (unit: Unit) => required(unit) || working.has(unit.key);
     const isOmitted = (unit: Unit) => !kept(unit) && keysOf(unit).some(key => omittedKeys.has(key));
@@ -771,12 +814,17 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     ? cfg.planningEvidence : createPlanningEvidence(conversationId, cfg.runContext?.runId);
   const { text, briefText } = projection.read();
   const checkpoint = text && cfg.runContext?.runId ? { runId: cfg.runContext.runId,
-    after: [...units].reverse().find(unit => !unit.evidence)?.key ?? "", text,
+    after: checkpointAnchor(units), text,
     briefText } : null;
-  ({ kept, selected, companions, omitted, margin, base } = layout(units = messageUnits(conversationId, count, cfg.runContext, "stored", echo, workspace, checkpoint)));
+  const optionalLimit = sourceRetentionCeiling(before, budget, previous, MEMORY_RESERVE_TOKENS);
+  units = messageUnits(conversationId, count, cfg.runContext, "stored", echo, workspace, checkpoint);
+  ({ kept, selected, companions, omitted, margin, base } = layout(units, optionalLimit));
   const shown = new Map(units.map(unit => [unit.key, unit.reasoning]));
   const horizon = (sent: Unit[]) => stepHorizon(conversationId, echo!, new Set(sent.flatMap(unit => unit.ids)));
-  if (!restore && echo) ({ kept, selected, companions, omitted, margin, base } = layout(units = messageUnits(conversationId, count, cfg.runContext, "stored", echoAt(horizon(selected), omittedKeys), workspace, checkpoint)));
+  if (!restore && echo) {
+    units = messageUnits(conversationId, count, cfg.runContext, "stored", echoAt(horizon(selected), omittedKeys), workspace, checkpoint);
+    ({ kept, selected, companions, omitted, margin, base } = layout(units, optionalLimit));
+  }
   const goal = compactionTarget(budget);
   let work = [...selected];
   const packs: Unit[] = [], fresh: Unit[] = [];

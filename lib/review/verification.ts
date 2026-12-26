@@ -103,6 +103,12 @@ export function verificationForModel(verification: Verification) {
         const { detail: _said, ...seen } = evidence.assertion as Record<string, unknown>;
         evidence.assertion = seen;
       }
+      if (evidence.lineBreakMismatch && !result.passed && result.checkId && !verification.cancelled) {
+        const { target, expected } = result.check;
+        if (expected && expected.length <= 1024) return { ...result, evidence,
+          reviseIfLineBreaksIntended: { checks: [{ check: result.checkId, reason: "The expectation encoded line breaks as literal text.",
+            kind: "file_contains", target, expected: expected.replaceAll("\\n", "\n") }] } };
+      }
       return { ...result, evidence };
     }),
     ...(verification.projectChecks ? { projectChecks: { notes: verification.projectChecks.notes } } : {}),
@@ -202,8 +208,14 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         const file = readWorkspaceFile(actualTarget, root);
         const found = file.content.includes(check.expected);
         passed = check.kind === "file_contains" ? found : !found;
-        evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), sha256: file.sha256, expected: check.expected };
-        detail = check.kind === "file_contains" ? (found ? "Expected text found" : "Expected text is missing") : (found ? "Forbidden text is present" : "Text is absent, as required");
+        // Diagnose double escaping without changing either the assertion or its result.
+        const mismatch = check.kind === "file_contains" && !found && check.expected.includes("\\n")
+          && file.content.includes(check.expected.replaceAll("\\n", "\n"));
+        evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}),
+          sha256: file.sha256, expected: check.expected, ...(mismatch ? { lineBreakMismatch: true } : {}) };
+        detail = mismatch ? "Expected text uses literal backslash-n where the file has line breaks. Confirm the intended format before revising this check."
+          : check.kind === "file_contains" ? (found ? "Expected text found" : "Expected text is missing")
+          : (found ? "Forbidden text is present" : "Text is absent, as required");
       } else if (check.kind === "file_unchanged") {
         const current = pathDigest(check.target, root);
         passed = Boolean(check.baseline) && current === check.baseline;

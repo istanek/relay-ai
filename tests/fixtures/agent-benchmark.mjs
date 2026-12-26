@@ -2,8 +2,13 @@
 const call = (name, args) => ({ name, args });
 const read = path => call("read_file", { path });
 const write = (path, content) => call("write_file", { path, content: typeof content === "string" ? content : JSON.stringify(content, null, 2) + "\n" });
-const contract = (objective, target, command) => call("set_task_contract", { objective, scope: [target], constraints: [], acceptance: [objective],
-  checks: [{ kind: "file_exists", target, description: "The requested output exists." }, ...(command ? [{ kind: "command", target: command, expected: "passed", description: "The supplied project checks pass." }] : [])], decisions: [], risks: [] });
+// Exercise the same contract schema as the app. A rejected legacy call leaves only automatic file checks.
+const contract = (objective, target, command) => call("set_task_contract", {
+  objective, requirements: [{ requirement: objective, kind: command ? "behavior" : "artifact", checks: [
+    { kind: "file_exists", target, description: "The requested output exists." },
+    ...(command ? [{ kind: "command", target: command, expected: "passed", description: "The supplied project checks pass." }] : []),
+  ] }],
+});
 const source = "exports.sortNumbers = values => values.sort();\n";
 const fixed = "exports.sortNumbers = values => [...values].sort((a, b) => a - b);\n";
 const projectTest = "const assert = require('node:assert/strict'); const {sortNumbers} = require('./sort.cjs'); const a = [10, 2, -1]; assert.deepEqual(sortNumbers(a), [-1, 2, 10]); assert.deepEqual(a, [10, 2, -1]); console.log('passed');\n";
@@ -14,7 +19,8 @@ const comparison = { a: { retentionDays: 30, encryption: "yes", source: "sources
 export const benchmarkCases = [
   { id: "en-code-repair", category: "coding", language: "en", initial: { "sort.cjs": source, "check.cjs": projectTest, "package.json": JSON.stringify({ scripts: { test: "node check.cjs" } }) },
     turns: [{ request: "Fix sort.cjs: sortNumbers must sort numbers ascending, including negatives and duplicates, without changing the input array. Keep the export and leave check.cjs unchanged. Run node check.cjs before reporting the result.",
-      mock: [read("sort.cjs"), contract("sortNumbers sorts numerically without mutating its input", "sort.cjs", "node check.cjs"), write("sort.cjs", fixed), call("run_command", { command: "node check.cjs" })], answer: "Fixed sort.cjs and ran the project checks; they passed.",
+      mock: [read("sort.cjs"), contract("sortNumbers sorts numerically without mutating its input", "sort.cjs", "node check.cjs"),
+        write("sort.cjs", fixed), call("run_command", { command: "node check.cjs", outputs: [] })], answer: "Fixed sort.cjs and ran the project checks; they passed.",
       checks: [{ kind: "sort-module", path: "sort.cjs" }, { kind: "text", path: "check.cjs", expected: projectTest }] }] },
   { id: "cs-json-transform", category: "data", language: "cs", initial: { "inventory.json": JSON.stringify(inventory) },
     turns: [{ request: "Přečti inventory.json a vytvoř totals.json: objekt, kde klíče jsou sku a hodnoty součty quantity pouze z řádků s enabled=true. Zachovej i nulový součet a vstupní soubor neměň.",

@@ -3,7 +3,8 @@ import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { harnessSettings } from "../storage/harnessSettings";
 import type { PlanStep, TaskContract } from "../types";
 import { assertRunMayAct } from "../agent/runLifecycle";
-import { contractDigest, readContract, type CorrectedKind, type Revision } from "../harness/contract";
+import { isContinuePrompt } from "../agent/continuePrompt";
+import { contractDigest, readContract, type Revision } from "../harness/contract";
 import { FILE_WRITERS } from "../tools/toolRegistry";
 import { needsAttention } from "../platform/attention";
 
@@ -99,6 +100,20 @@ export function taskContext(runId?: string): TaskContext | null {
   if (!runId) return null;
   const linked = binding(runId);
   return linked ? contextOf(linked) : null;
+}
+
+/** Explicit Continue links only. Workers share a budget but have separate work keys and instructions. */
+export function taskAttempts(conversationId: string, runId: string) {
+  const rows = db().prepare("SELECT run_id FROM task_attempts WHERE task_id=(SELECT task_id FROM task_attempts WHERE run_id=?) AND work_key=?")
+    .all(runId, conversationId) as { run_id: string }[];
+  return new Set([runId, ...rows.map(row => row.run_id)]);
+}
+
+export function taskMessages(conversationId: string, runId?: string, rows = listMessages(conversationId)) {
+  const attempts = runId && taskAttempts(conversationId, runId);
+  // Continue and the app's review brief can quote filenames. Neither is a user amendment.
+  return rows.filter(row => row.conversation_id === conversationId && (attempts ? attempts.has(row.run_id) : !row.run_id)
+    && !(row.role === "user" && isContinuePrompt(row.content)));
 }
 
 export const TASK_WORKING_NOTES_CHARS = 3000;
@@ -351,8 +366,8 @@ export function savedTaskContract(runId?: string): TaskContract | null {
 /**
  * Records a contract version. Only the task's active owner may do it; workers return findings instead.
  * What may change is decided by lib/harness/contract.ts before this is called; a contract that did not change
- * is not a new version, so retries never look like progress. `changes` are what this version revised: the checks it
- * replaced after work started and the requirement kinds it corrected. They are recorded with it and shown with the result.
+ * is not a new version, so retries never look like progress. Checks replaced after work started are recorded
+ * with the version and shown with the result.
  *
  * The active owner is the task's own root run in the task's chat, acting for the bot that owns the task.
  * `actingBotId` is the bot that speaks in the run now. The owner is who acts, not whose chat it is: a coding task is
@@ -361,9 +376,9 @@ export function savedTaskContract(runId?: string): TaskContract | null {
  * (recordTaskHandoff). Compared with the chat's bot, a coordinator in a colleague's chat could never record its
  * contract, and no worker would start. A call that names no bot is judged by the chat's bot.
  */
-export function recordTaskContract(runId: string | undefined, contract: TaskContract, changes: { revisions?: Revision[]; kinds?: CorrectedKind[] } = {},
+export function recordTaskContract(runId: string | undefined, contract: TaskContract, changes: { revisions?: Revision[] } = {},
   actingBotId?: string) {
-  const revisions = changes.revisions ?? [], kinds = changes.kinds ?? [];
+  const revisions = changes.revisions ?? [];
   const context = taskContext(runId);
   if (!context || !runId) return;
   return taskTransaction(db(), () => {
@@ -380,9 +395,8 @@ export function recordTaskContract(runId: string | undefined, contract: TaskCont
     const version = owner.contract_version + 1;
     db().prepare("INSERT INTO task_contracts VALUES (?,?,?,?,?,?)").run(context.taskId, version, hash, JSON.stringify(contract), runId, Date.now());
     db().prepare("UPDATE agent_tasks SET contract_version=? WHERE id=?").run(version, context.taskId);
-    appendTaskEvent(db(), context.taskId, runId, revisions.length ? "checks_revised" : kinds.length ? "kinds_corrected" : "contract_recorded",
-      { version, digest: hash, ...(owner.contract_version ? { previousVersion: owner.contract_version } : {}), ...(revisions.length ? { revisions } : {}),
-        ...(kinds.length ? { kinds } : {}) });
+    appendTaskEvent(db(), context.taskId, runId, revisions.length ? "checks_revised" : "contract_recorded",
+      { version, digest: hash, ...(owner.contract_version ? { previousVersion: owner.contract_version } : {}), ...(revisions.length ? { revisions } : {}) });
     saveContract(run.conversation_id, contract);
     return { version, unchanged: false };
   });

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "../storage/db";
 import { listAgentMemories, reviseAgentMemories, memorySafeText, memoryBotId, memoryTakes, movableAsRead } from "./agentMemory";
-import { messagesForMemoryBot, runMemoryBot } from "./agentMemory";
+import { messagesForMemoryBot, runMemoryBot, taskMemories } from "./agentMemory";
+import { currentMemoryRequest } from "./memoryRecall";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -139,7 +140,9 @@ export function prepareRunLearning(conversationId: string, runId: string, worksp
   const team = run.status === "completed" && botId === runMemoryBot(runId) ? teamRecord(runId) : "";
   if (team) evidence.push({ id: `team-record-${runId}`, tool: TEAM_RECORD, excerpt: team, kind: "team" });
   if (!evidence.length) return { saved: 0, retired: 0, status: run.status === "failed" ? "history-only" : "nothing-to-learn", ...leftOut };
-  const previous = listAgentMemories(workspace, "", botId);
+  // The extraction model can propose retiring only notes it was allowed to see.
+  // Keep the full database checks at commit time for concurrent writes and duplicates.
+  const previous = taskMemories(workspace, botId, currentMemoryRequest(conversationId, runId)).notes;
   return { conversationId, runId, workspace, endpoint: { ...endpoint }, model, botId, outcome: run.status,
     request: memorySafeText(rows.filter(row => row.role === "user").at(-1)?.content || "").slice(0, 1500), evidence, previous: structuredClone(previous),
     ...(outside ? { outside } : {}) };

@@ -1,6 +1,8 @@
 import { addAttachment, addMessage, db, getObservation, updateMessage, type MessageRow } from "../storage/db";
 import { archiveIfLarge, splitHandle, withHandle } from "../prompt/observations";
 import { availableTools, executeTool } from "../tools/tools";
+import { restrictedDiscovery } from "../harness/requestLimits";
+import { taskMessages } from "../team/taskCoordinator";
 import { STAGE_ICONS, STAGE_LABELS } from "../tools/toolMetadata";
 import { classifyFailure } from "../tools/failures";
 import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes";
@@ -52,8 +54,8 @@ export type RunCall = typeof RUN_CALLS[number];
 
 /** One call the run makes for itself, on a round of its own. Without a key the call is named after the row that holds it. */
 export function recordRunCall(ctx: Pick<RunContext, "conversationId" | "runId" | "emit">, speaker: { bot: BotIdentity }, kind: RunCall,
-  name: string, key?: string): ToolCall {
-  const call = (suffix: string): ToolCall => ({ id: `${kind}_${suffix}`, type: "function", function: { name, arguments: "{}" } });
+  name: string, key?: string, args: Record<string, unknown> = {}): ToolCall {
+  const call = (suffix: string): ToolCall => ({ id: `${kind}_${suffix}`, type: "function", function: { name, arguments: JSON.stringify(args) } });
   if (key !== undefined) {
     const made = call(key);
     recordRoundRow(ctx, speaker, { toolCalls: JSON.stringify([made]) });
@@ -121,6 +123,14 @@ function toolTaskPhase(name: string): RunTaskPhase {
   return "work";
 }
 
+function assertDiscoveryAllowed(ctx: RunContext, name: string) {
+  if (name !== "list_files" && name !== "search_files") return;
+  const requests = taskMessages(ctx.conversationId, ctx.runId).filter(row => row.role === "user").map(row => row.content);
+  if (restrictedDiscovery(requests).has(name)) {
+    throw new Error("The user excluded this discovery tool. Read known paths directly within the permitted scope.");
+  }
+}
+
 export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Promise<RecordedToolOutcome> {
   const { ctx, speaker, verdict, ledger } = deps;
   // Captured before executeTool so a handoff row keeps the sender's identity.
@@ -145,6 +155,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     args = parseArguments(call.function.arguments);
     ledger.toolCount += 1;
     assertReviewRecoveryTool(ctx, name, args);
+    assertDiscoveryAllowed(ctx, name);
     const toolRemainingMs = name === "x_search" ? ctx.remainingMs?.() : undefined;
     const toolSignal = toolRemainingMs !== undefined && Number.isFinite(toolRemainingMs)
       ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(toolRemainingMs - ctx.summaryReserveMs)))])

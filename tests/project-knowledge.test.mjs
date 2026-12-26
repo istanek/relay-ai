@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { db, closeDb, createConversation, addMessage, finishRun, deleteConversation, saveRunContextBlock, runContextBlocks } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { putAgentMemory, forgetAgentMemory } from "../lib/memory/agentMemory.ts";
+import { putAgentMemory, forgetAgentMemory, recordAgentJournal, listAgentMemories } from "../lib/memory/agentMemory.ts";
 import { listProjectKnowledge, saveProjectKnowledge, shareProjectKnowledge, deleteProjectKnowledge, projectKnowledgeWorkspace, projectKnowledgeReference } from "../lib/memory/projectKnowledge.ts";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS } from "../lib/prompt/promptHead.ts";
 import { localMemorySelection, runMemoryActivity } from "../lib/memory/memoryRecall.ts";
@@ -238,4 +238,88 @@ test("project API returns revision conflicts and protects mutation origin and ev
   assert.equal(checkHttpRequest(guarded("DELETE"), { session, development: false }).status, 405);
   process.env.SPARK_PORTABLE_FIXER = "1";
   assert.equal(checkHttpRequest(guarded("GET"), { session, development: false }).status, 404);
+});
+
+test("named projects isolate snapshots, journals, changed notes and tool lookups within one workspace", async () => {
+  const root = setup();
+  const old = task(root, "spark", "Save project Aspen release code OAK-741.");
+  const source = { conversationId: old.conversation.id, runId: old.run.id };
+  const secret = putAgentMemory({ scope: "workspace", key: "release code", value: "OAK-741" }, root, source);
+  recordAgentJournal(old.run.id);
+  const own = putAgentMemory({ scope: "workspace", key: "project_aspen2_code", value: "ELM-123" }, root);
+  putAgentMemory({ scope: "global", key: "style", value: "Use short sentences" }, root);
+  save(root, "Project Aspen", "Approved violet");
+  save(root, "Project Aspen2", "Approved yellow");
+  const conversation = createConversation("Project change", "spark");
+  const entry = beginRun(conversation.id, root, "test", "test", undefined, { botId: "spark" });
+  const t = { conversation, run: entry.run };
+  addMessage(conversation.id, "user", "Recall the release code for project Aspen2.", { runId: t.run.id });
+  const context = { workspace: root, conversationId: t.conversation.id, runId: t.run.id, bot: getBot("spark") };
+  const head = () => conversationHead(t.conversation.id, root, "spark", MAX_MEMORY_CHANGE_CHARS, t.run.id);
+  const snapshot = head();
+  assert.match(snapshot.memory, /ELM-123/);
+  assert.match(snapshot.memory, /Use short sentences/);
+  assert.match(memory(snapshot), /Approved yellow/);
+  assert.doesNotMatch(memory(snapshot), /OAK-741|Approved violet/);
+  const later = putAgentMemory({ scope: "workspace", key: "learned:project_aspen_color", value: "violet" }, root);
+  const after = head();
+  assert.equal(after.memory, snapshot.memory);
+  assert.doesNotMatch(after.changes, /violet/);
+  const listed = (await executeTool("memory", { action: "list" }, context)).result;
+  assert.ok(listed.notes.some(note => note.id === own.id));
+  assert.ok(!listed.notes.some(note => note.id === secret.id || note.id === later.id));
+  const shared = (await executeTool("memory", { action: "list", scope: "project" }, context)).result;
+  assert.deepEqual(shared.projectNotes.map(note => note.content), ["Approved yellow"]);
+  for (const args of [{ query: "OAK", scope: "all" }, { message_id: secret.source_message_id, offset: 25 }]) {
+    const found = (await executeTool("session_search", args, context)).result;
+    assert.deepEqual(found.matches, []);
+  }
+  await assert.rejects(executeTool("memory", {
+    action: "remember", scope: "workspace", key: secret.key, value: "Replacement", expected_updated: secret.updated,
+  }, context), /requested project/);
+  await assert.rejects(executeTool("memory", {
+    action: "forget", id: secret.id, expected_updated: secret.updated,
+  }, context), /requested project/);
+  assert.equal(listAgentMemories(root).length, 4);
+  assert.equal(listAgentMemories(root).find(note => note.id === secret.id)?.value, "OAK-741");
+  finishRun(t.run.id, "completed"); entry.dispose();
+  const next = beginRun(t.conversation.id, root, "test", "test", undefined, { botId: "spark" });
+  addMessage(t.conversation.id, "user", "What is the code for project Birch?", { runId: next.run.id });
+  finishRun(next.run.id, "completed"); next.dispose();
+  const changed = conversationHead(t.conversation.id, root, "spark", MAX_MEMORY_CHANGE_CHARS, next.run.id);
+  assert.doesNotMatch(memory(changed), /OAK-741|ELM-123|violet|yellow/);
+  assert.match(changed.memory, /Use short sentences/);
+});
+
+test("project comparisons admit only named subjects and never split mixed records", () => {
+  const root = setup();
+  const add = (key, value) => putAgentMemory({ scope: "workspace", key, value }, root);
+  add("project_atlas_id", "AAA-111");
+  add("project_vega_id", "BBB-222");
+  add("project_pine_id", "CCC-333");
+  add("learned:format", "For project fields like codes use the usual format. EEE-555");
+  add("combined", "Project Atlas and project Pine use DDD-444");
+  const source = task(root, "spark", "Remember the unit for project Atlas.");
+  putAgentMemory({ scope: "workspace", key: "preferred unit", value: "Litres" }, root,
+    { conversationId: source.conversation.id, runId: source.run.id });
+  const combined = task(root, "spark", "Recall the fields for the Atlas and Vega projects.");
+  const result = memory(conversationHead(combined.conversation.id, root, "spark"));
+  const { notes } = JSON.parse(result.split("\n").find(line => line.startsWith('{"notes":')));
+  assert.deepEqual(notes.find(note => note.key === "preferred unit").projects, ["atlas"]);
+  assert.deepEqual(notes.find(note => note.key === "project_vega_id").projects, ["vega"]);
+  assert.match(result, /AAA-111/);
+  assert.match(result, /BBB-222/);
+  assert.doesNotMatch(result, /CCC-333|DDD-444|EEE-555/);
+});
+
+test("quoted project names and single-letter projects have separate recall", () => {
+  const root = setup();
+  for (const [key, value] of [["Project A", "Almond"], ["Project B", "Basil"], ['Project "Red Hill"', "Hilltop"], ['Project "Red Lake"', "Lakeside"]]) {
+    putAgentMemory({ scope: "workspace", key, value }, root);
+  }
+  const t = task(root, "spark", 'Show a preference for project "Red Lake" and project B.');
+  const result = memory(conversationHead(t.conversation.id, root, "spark"));
+  assert.match(result, /Basil/);
+  assert.match(result, /Lakeside/);
+  assert.doesNotMatch(result, /Almond|Hilltop/);
 });

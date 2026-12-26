@@ -153,6 +153,25 @@ test("a final review from a local service records the model that answered, witho
   assert.equal(sent.headers.authorization, undefined); assert.ok(!("model" in sent.body));
 });
 
+test("Continue reviews the original request and user amendments, excluding the app's Continue instruction", async () => {
+  const server = await decisionServer();
+  const temp = setup({ jevService: "local", jevLocalUrl: server.url });
+  const conv = db.createConversation("Review on Continue", "spark");
+  const first = beginRun(conv.id, temp.path, "test", "fixture");
+  db.addMessage(conv.id, "user", "Compare both libraries and include licensing.", { runId: first.run.id });
+  db.finishRun(first.run.id, "needs_review"); first.dispose();
+  const next = beginRun(conv.id, temp.path, "test", "fixture", undefined, { resume: true });
+  cleanups.push(() => { db.finishRun(next.run.id, "stopped"); next.dispose(); });
+  const { CONTINUE_PROMPT } = await import("../lib/agent/continuePrompt.ts");
+  db.addMessage(conv.id, "user", CONTINUE_PROMPT, { runId: next.run.id });
+  db.addMessage(conv.id, "user", "Also compare speed.", { runId: next.run.id });
+  await reviewAnswer(conv.id, next.run.id, "Both are fast.");
+  const { state, questions } = server.requests.at(-1).body;
+  assert.match(state.user_request, /include licensing[\s\S]*compare speed/);
+  assert.ok(!state.user_request.includes(CONTINUE_PROMPT));
+  assert.match(questions.addresses_request.instructions, /every explicit outcome/);
+});
+
 function downScenario() {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const { conv, entry } = buildReviewScenario({ db, beginRun }, { id: "local-down", request: "Say hello.", tools: [], answer: "Hello." }, temp.path);

@@ -1,10 +1,14 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { db, closeDb, createConversation, addMessage, finishRun, setSetting, saveReceipt, deleteConversation } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { CONTINUE_PROMPT } from "../lib/agent/continuePrompt.ts";
+import { rankMemory } from "../lib/memory/memoryRanking.ts";
+import { requiredRunEvidence } from "../lib/prompt/runEvidenceContext.ts";
+import { recordRunArtifacts } from "../lib/review/artifactRegistry.ts";
 import { putAgentMemory, listAgentMemories, forgetAgentMemory, conversationMemories, recordAgentJournal } from "../lib/memory/agentMemory.ts";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS } from "../lib/prompt/promptHead.ts";
 import { currentMemoryRequest, recallTaskMemory, runMemoryActivity } from "../lib/memory/memoryRecall.ts";
@@ -143,6 +147,74 @@ test("procedures require genuine matching check records; revisions, bot scope an
   assert.throws(() => readLearnedProcedure(checked.id, root, "spark"), /No applicable|no longer/);
 });
 
+test("a later checked run can substantiate a candidate, preserving revisions and archive choice", () => {
+  const root = setup(), first = task(root);
+  const source = result(first, '{"stdout":"renderer output matches","exitCode":0}');
+  const candidate = saveLearnedProcedure(procedure(source), root, "spark", first.run.id);
+  assert.equal(candidate.status, "candidate");
+  function learn() {
+    const t = task(root, "spark", "running");
+    const evidence = result(t, '{"stdout":"renderer output matches","exitCode":0}');
+    const verification = { passed: true, checkedAt: Date.now(), results: [{ passed: true, check: { description: "Renderer heading exists" } }] };
+    result(t, JSON.stringify(verification), "verify_task");
+    saveReceipt(t.run.id, { verification }); finishRun(t.run.id, "completed"); t.entry.dispose();
+    return saveLearnedProcedure(procedure(evidence), root, "spark", t.run.id);
+  }
+  const checked = learn();
+  assert.equal(checked.id, candidate.id);
+  assert.equal(checked.revision, 2);
+  assert.notEqual(checked.sourceRunId, candidate.sourceRunId);
+  assert.match(readLearnedProcedure(checked.id, root, "spark").content, /Renderer heading exists/);
+  reviseLearnedProcedure(checked.id, root, "spark", 2, "archive");
+  assert.equal(learn(), null);
+  const restored = reviseLearnedProcedure(checked.id, root, "spark", 3, "restore");
+  assert.equal(restored.status, "checked");
+  assert.equal(restored.sourceRunId, checked.sourceRunId);
+});
+
+test("memory and both checkpoints retain the original goal through multiple attempts but isolate a new task", () => {
+  const root = setup(), first = task(root, "spark", "needs_review", "Create renderer.txt and details.md.");
+  const chat = first.conversation.id;
+  writeFileSync(join(root, "renderer.txt"), "rendered");
+  recordRunArtifacts(first.run.id, root, ["renderer.txt"], "write_file");
+  for (let i = 0; i < 3; i++) {
+    const next = beginRun(chat, root, "test", "test", undefined, { resume: true });
+    addMessage(chat, "user", CONTINUE_PROMPT, { runId: next.run.id });
+    if (!i) addMessage(chat, "user", "Skip details.md.", { runId: next.run.id });
+    assert.equal(currentMemoryRequest(chat, next.run.id), "Create renderer.txt and details.md.\nSkip details.md.");
+    for (const brief of [true, false]) {
+      const checkpoint = requiredRunEvidence(chat, next.run.id, brief);
+      assert.match(checkpoint, /Create renderer\.txt/);
+      assert.match(checkpoint, /"namedOutputs":\["renderer\.txt"\]/);
+      assert.match(checkpoint, /Skip details\.md/);
+      if (i > 0) {
+        assert.match(checkpoint, /olderWritesToRecheck/);
+        assert.ok(checkpoint.includes(first.run.id));
+      }
+    }
+    finishRun(next.run.id, "needs_review"); next.dispose();
+  }
+  const next = beginRun(chat, root, "test", "test");
+  addMessage(chat, "user", "New request", { runId: next.run.id });
+  assert.equal(currentMemoryRequest(chat, next.run.id), "New request");
+  assert.doesNotMatch(requiredRunEvidence(chat, next.run.id), /renderer\.txt/);
+  finishRun(next.run.id, "completed"); next.dispose();
+});
+
+test("recall finds an exact file late in a long note and includes the relevant passage in the journal", () => {
+  const long = Array.from({ length: 240 }, (_, index) => "text" + index).join(" ");
+  const solution = long + " Řešení chyb v src/renderer.ts je použít původní konfiguraci.";
+  const query = "reseni src/renderer.ts";
+  assert.equal(rankMemory(["renderer src ts reseni", solution], query, item => item)[0].item, solution);
+  const root = setup(), old = task(root);
+  addMessage(old.conversation.id, "assistant", solution, { runId: old.run.id });
+  recordAgentJournal(old.run.id);
+  const next = task(root, "spark", "completed", query);
+  const head = conversationHead(next.conversation.id, root, "spark");
+  assert.match(head.memory, /původní konfiguraci/);
+  assert.ok(head.memory.includes(old.run.id));
+});
+
 test("cached procedure references recheck source protection before another task", () => {
   const root = setup(), sourceTask = task(root, "spark", "running");
   const source = result(sourceTask, '{"stdout":"renderer output matches","exitCode":0}');
@@ -216,4 +288,44 @@ test("Obsidian retains procedure evidence and explicit Forget removes all proced
   deleteConversation(t.conversation.id, { forgetMemories: true });
   assert.equal(db().prepare("SELECT count(*) AS n FROM agent_procedures").get().n, 0);
   assert.equal(db().prepare("SELECT count(*) AS n FROM agent_procedure_versions").get().n, 0);
+});
+
+test("project filtering precedes semantic ranking and excludes superseded journal answers", async () => {
+  const root = setup();
+  const prior = task(root, "spark", "completed", "Project Finch used PAST-590.");
+  recordAgentJournal(prior.run.id);
+  const add = (key, value) => putAgentMemory({ scope: "workspace", key, value }, root);
+  add("project_finch_release", "CURRENT-419");
+  add("project_finch_timezone", "Europe/Rome");
+  add("project_finch-beta_release", "FOREIGN-123");
+  const t = task(root, "spark", "completed", "Recall the current release for project Finch.");
+  setSetting("memory.semanticRecall.spark", "true");
+  const requests = await model('{"numbers":[1,2]}');
+  const picked = await recallTaskMemory({ root, botId: "spark", conversationId: t.conversation.id,
+    runId: t.run.id, endpoint: resolveEndpoint("test"), model: "test" });
+  assert.equal(picked.method, "semantic");
+  assert.doesNotMatch(JSON.stringify(requests), /FOREIGN-123/);
+  const head = conversationHead(t.conversation.id, root, "spark", MAX_MEMORY_CHANGE_CHARS, t.run.id, picked);
+  assert.match(head.memory, /CURRENT-419/);
+  assert.doesNotMatch(head.memory + head.changes, /PAST-590|FOREIGN-123/);
+  const history = task(root, "spark", "completed", "Show the release history for project Finch.");
+  assert.match(conversationHead(history.conversation.id, root, "spark").memory, /PAST-590/);
+});
+
+test("the learning model cannot see or retire another named project's notes", async () => {
+  const root = setup();
+  const prior = task(root, "spark", "completed", "Remember project Juniper.");
+  const privateNote = putAgentMemory({ scope: "workspace", key: "project_juniper_code", value: "PRIVATE-521" }, root,
+    { conversationId: prior.conversation.id, runId: prior.run.id });
+  const own = putAgentMemory({ scope: "workspace", key: "project_cedar_code", value: "VISIBLE-430" }, root);
+  const t = task(root, "spark", "completed", "Check the renderer for project Cedar.");
+  const evidence = result(t, "New renderer output matches the reference.");
+  const requests = await model(JSON.stringify({ lessons: [], retire: [{ id: privateNote.id, reason: "The renderer configuration changed.",
+    sourceId: evidence.id, quote: "New renderer output matches the reference." }], procedures: [] }));
+  const outcome = await learnFromRun(t.conversation.id, t.run.id, root, resolveEndpoint("test"), "test");
+  const input = JSON.parse(requests[0].messages.at(-1).content);
+  assert.deepEqual(input.existing.map(note => note.id), [own.id]);
+  assert.doesNotMatch(JSON.stringify(requests), /PRIVATE-521/);
+  assert.equal(outcome.retired, 0);
+  assert.ok(listAgentMemories(root).some(note => note.id === privateNote.id));
 });

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { extname, posix } from "node:path";
 import { Script } from "node:vm";
 import { db, getAgentState, listMessages, listRuns } from "../storage/db";
@@ -10,11 +10,15 @@ import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type Proj
 import { codingArtifactPaths, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { activeChecks, contractDigest as digestContract, contractStatus, type Outcomes } from "../harness/contract";
 import { coordinatorProjectChecks } from "./codingVerification";
-import { artifactPathKey, deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
+import { artifactPathKey, deliverableArtifactPaths, outputReceipts, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 import { sourceReadEvidence } from "./sourceReadEvidence";
+import { harnessVerification, recordedProjection, recordedReads, recordedTableIssue,
+  recordedTablePlan, reviewToolCalls, readyToCreate, untriedInputPath } from "./reviewEvidence";
 import { FILE_WRITERS } from "../tools/toolRegistry";
+import { taskAttempts, taskMessages } from "../team/taskCoordinator";
+import { asksForComparison, outputInstructions } from "../harness/requestedOutputs";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 /** The largest file a manifest or an independent artifact check reads. */
@@ -73,16 +77,12 @@ function producedPaths(conversationId: string, activeRun: string | undefined, de
   const messages = listMessages(conversationId);
   const contractRun = getAgentState(conversationId).contract?.runId;
   const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
-  const attempts = new Set<string>();
-  if (!contractRun && activeRun) {
-    attempts.add(activeRun);
-    for (const row of db().prepare("SELECT run_id FROM task_attempts WHERE task_id=(SELECT task_id FROM task_attempts WHERE run_id=?) AND work_key=?").all(activeRun, conversationId) as { run_id: string }[]) attempts.add(row.run_id);
-  }
+  const attempts = !contractRun && activeRun ? taskAttempts(conversationId, activeRun) : null;
   for (const row of messages) {
     if (row.role !== "tool" || !FILE_WRITERS.includes(row.name)) continue;
     // Include earlier attempts of the same contract, but do not validate unrelated old chats.
     if (start && row.created < start) continue;
-    if (!contractRun && activeRun && !attempts.has(row.run_id ?? "")) continue;
+    if (attempts && !attempts.has(row.run_id ?? "")) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Archived/missing evidence is not invented. */ }
   }
   return paths;
@@ -131,27 +131,147 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
   return uniqueArtifactPaths([...deliverables]).filter(path => !removed.has(key(path)));
 }
 
-/** Failures of a write that are the model's own to repair, not a refusal of the user, a policy or a setting. */
-const OWN_WRITE_ERRORS = ["tool_error", "invalid_arguments"];
-/**
- * The files a run tried to create and did not: every write_file and edit_file of the run failed by the model's own
- * mistake, and the files are not in the workspace. Empty as soon as one write went through, since a run may choose
- * another name on the way, and for a file that something else made meanwhile.
- */
-export function filesNeverWritten(conversationId: string, runId: string | undefined, root: string): string[] {
-  const rows = listMessages(conversationId).filter(row => row.run_id === runId), tried = new Map<string, string>();
-  const writes = rows.filter(row => row.role === "tool" && FILE_WRITERS.includes(row.name));
-  if (!runId || !writes.length || writes.some(row => row.state !== "error")) return [];
-  for (const row of rows) if (row.role === "assistant" && row.tool_calls) {
-    for (const call of JSON.parse(row.tool_calls) as { id: string; function: { arguments: string } }[]) tried.set(call.id, call.function.arguments);
+/** Reconstruct unresolved tool failures from the same durable history used for deliverables.
+ * A saved contract has its own verification path, including automatic verification and retries. */
+export function completionFailures(conversationId: string, runId: string | undefined, root: string, hasContract: boolean,
+  currentVerification?: Verification) {
+  if (!runId) return {};
+  const rows = taskMessages(conversationId, runId);
+  const calls = new Map<string, { name: string; arguments: string }>(), missing = new Map<string, string>();
+  let failedVerificationTool: "set_task_contract" | "verify_task" | undefined;
+  for (const row of rows) {
+    if (row.role === "assistant" && row.tool_calls) {
+      for (const [id, call] of reviewToolCalls([row])) {
+        if (FILE_WRITERS.includes(call.name)) calls.set(`${row.run_id}:${id}`, call);
+      }
+    }
+    if (row.role !== "tool") continue;
+    // Automatic format checks cannot replace a contract the owner tried and failed to save.
+    if (!hasContract && row.name === "set_task_contract" && row.state === "error") failedVerificationTool = row.name;
+    if (!hasContract && row.name === "verify_task" && !harnessVerification(row) && failedVerificationTool !== "set_task_contract") {
+      if (row.state === "error") failedVerificationTool = row.name;
+      if (row.state === "done") failedVerificationTool = undefined;
+    }
+    if (row.state !== "error" || !FILE_WRITERS.includes(row.name)) continue;
+    const call = calls.get(`${row.run_id}:${row.tool_call_id}`);
+    if (!call || call.name !== row.name) continue;
+    try {
+      const error = JSON.parse(splitHandle(row.content).content);
+      if (error.class !== "tool_error" && error.class !== "invalid_arguments") continue;
+      const { path, purpose } = JSON.parse(call.arguments);
+      if (typeof path !== "string" || (row.name === "write_file" && purpose === "temporary")) continue;
+      const file = resolveInside(path, root);
+      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) missing.set(artifactPathKey(file), path);
+    } catch { /* Malformed arguments or a path outside the workspace do not identify a deliverable. */ }
   }
-  const missing = new Set<string>();
-  for (const row of writes) try {
-    const path = JSON.parse(tried.get(row.tool_call_id) ?? "").path;
-    const own = OWN_WRITE_ERRORS.includes(JSON.parse(splitHandle(row.content).content).class);
-    if (own && typeof path === "string" && !existsSync(resolveInside(path, root))) missing.add(path);
-  } catch { /* Arguments that are no JSON, or a path outside the workspace, name no file of the task. */ }
-  return [...missing];
+  const requests = rows.filter(row => row.role === "user").map(row => row.content);
+  const { requested, cancelled } = outputInstructions(requests, artifactPathKey);
+  for (const [file, path] of missing) if (cancelled.has(artifactPathKey(path).replace(/^\.\//, ""))) missing.delete(file);
+  const delivered = new Map(outputReceipts(runId, requested).map(item => [artifactPathKey(item.path), item.sha256]));
+  // A user may supply the missing file between attempts. Keep it when the live
+  // contract verified its content. A declaration or existence check alone is insufficient.
+  if (currentVerification?.passed && hasContract) {
+    const checked = new Set(currentVerification.results.flatMap(({ check, passed }) =>
+      passed && check.kind === "file_contains" && check.expected?.trim() ? [artifactPathKey(check.target)] : []));
+    for (const file of currentVerification.artifacts ?? []) {
+      if (checked.has(artifactPathKey(file.path))) delivered.set(artifactPathKey(file.path), file.sha256);
+    }
+  }
+  const missingRequested = requested.filter(path => {
+    let file: string;
+    try { file = resolveInside(path, root); }
+    catch { return false; } // Never direct the agent outside the workspace.
+    if (missing.has(artifactPathKey(file))) return false;
+    const recorded = delivered.get(artifactPathKey(path));
+    if (!recorded) return true;
+    try { return artifactManifest([path], root)[0]?.sha256 !== recorded; }
+    catch { return true; } // Removed, unreadable or no longer a file.
+  });
+  const uncheckedOutputs = requests.some(asksForComparison)
+    ? requested.filter(path => delivered.has(artifactPathKey(path)) && !missingRequested.includes(path)
+      && !comparisonRecorded(path, requested, currentVerification)) : [];
+  const table = currentVerification?.passed ? compareTableEvidence(rows, requested, currentVerification) : undefined;
+  const recordIssue = !missingRequested.length && requested.length ? projectionIssue(rows, delivered, root) : undefined;
+  const awaitingTable = hasContract && missingRequested.length > 0 && rows.some(row =>
+    row.name === "set_task_contract" && row.state === "done" && row.tool_call_id?.startsWith("recover_table_"));
+  const reads = recordedReads(rows);
+  const previous = rows.at(-1)?.role === "assistant" ? rows.at(-2) : rows.at(-1);
+  // Only the first answer after a read or a discovery-only attempt can request a tool retry.
+  const untriedInput = missingRequested.length ? untriedInputPath(rows) : undefined;
+  const pendingCreation = !hasContract && requested.length === 1 && missingRequested.length === 1
+    && readyToCreate(rows, requested[0]) && newOutputPaths(requested, root) ? requested[0] : undefined;
+  const resumeRead = Boolean(untriedInput || reads?.last && reads.pending && !reads.problem
+    && previous?.role === "tool" && previous.name === "read_file" && previous.state === "done");
+  return { neverWritten: [...missing.values()], missingRequested, failedVerificationTool, uncheckedOutputs,
+    reads, resumeRead, untriedInput, pendingCreation, awaitingTable, recordIssue, ...table };
+}
+
+/** Independent of contract authorship and automatic repair. The delivered hash was checked above. */
+function projectionIssue(rows: ReturnType<typeof taskMessages>, delivered: ReadonlyMap<string, string | null>, root: string) {
+  const projection = recordedProjection(rows);
+  if (!projection) return;
+  const { target, plan } = projection;
+  if (!plan) return "Cannot verify " + target + " from the recorded inputs. Read each complete source and resolve ambiguous records.";
+  try {
+    for (const source of plan.sources) {
+      if (artifactManifest([source.path], root)[0]?.sha256 !== source.sha256) return "The recorded source changed: " + source.path;
+    }
+  } catch { return "A source needed to verify " + target + " is unavailable."; }
+  const text = plan.expected.get(target)!;
+  const hash = delivered.get(artifactPathKey(target));
+  if (hash && (coversText(text, hash) || coversText(text.replaceAll("\n", "\r\n"), hash))) return;
+  return "The delivered " + target + " differs from the result computed from the recorded inputs. Expected data: " + JSON.stringify(text);
+}
+
+/** A create-only contract must not direct a writer to replace a user's existing file. */
+export function newOutputPaths(paths: Iterable<string>, root: string) {
+  try {
+    for (const path of paths) if (statSync(resolveInside(path, root), { throwIfNoEntry: false })) return false;
+    return true;
+  } catch { return false; }
+}
+
+/** Reconcile only an observed single input with verified full-file expectations.
+ * Instruction files must be named directly by the user. Nothing here opens a path. */
+function compareTableEvidence(rows: ReturnType<typeof taskMessages>, requested: string[], verification: Verification) {
+  const sources = verification.results.filter(({ passed, check }) =>
+    passed && check.kind === "source_read" && /\.(csv|tsv)$/i.test(check.target));
+  if (sources.length !== 1) return;
+  const outputs = new Map<string, string>();
+  for (const { check, passed } of verification.results) {
+    if (!passed || check.kind !== "file_contains" || !check.expected) continue;
+    const target = artifactPathKey(check.target);
+    if (!requested.some(path => artifactPathKey(path) === target)) continue;
+    const file = verification.artifacts?.find(item => artifactPathKey(item.path) === target);
+    if (file && coversText(check.expected, file.sha256)) outputs.set(target, check.expected);
+  }
+  const tableIssue = recordedTableIssue(rows, outputs, sources[0].check.target);
+  const automatic = rows.some(row => row.name === "set_task_contract" && row.tool_call_id?.startsWith("recover_table_"));
+  if (!automatic || tableIssue || outputs.size !== requested.length) return { tableIssue };
+  const plan = recordedTablePlan(rows);
+  const matches = plan && [...plan.expected].every(([path, text]) => outputs.get(artifactPathKey(path))?.replaceAll("\r\n", "\n") === text);
+  return { verifiedTable: [...outputs.values()], tableMethod: matches ? plan.method : undefined };
+}
+
+const coversText = (text: string, hash: string) => ["", "\n", "\r\n"].some(end => digest(text + end) === hash);
+
+/** A readback confirms writes, not the transformation. Require a current contract
+ * check of both source and output, or a passing executable check naming the output. */
+function comparisonRecorded(path: string, requested: string[], verification?: Verification) {
+  if (!verification?.passed) return false;
+  const checks = verification.results.filter(result => result.passed).map(result => result.check);
+  const key = artifactPathKey(path);
+  const file = verification.artifacts?.find(item => artifactPathKey(item.path) === key);
+  if (!file) return false;
+  const sources = checks.filter(check => !requested.some(output => artifactPathKey(output) === artifactPathKey(check.target))
+    && (check.kind === "source_read" || check.kind === "file_unchanged" || (check.kind === "file_contains" && check.expected?.trim())));
+  if (!sources.length) return false;
+  return checks.some(check => {
+    if (check.kind === "command") return artifactPathKey(check.target).includes(key);
+    if (check.kind !== "file_contains" || !check.expected?.trim() || artifactPathKey(check.target) !== key) return false;
+    // A header or a single matching row cannot certify the whole file.
+    return coversText(check.expected, file.sha256);
+  });
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());

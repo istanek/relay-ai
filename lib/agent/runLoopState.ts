@@ -37,7 +37,11 @@ export type ProseState = { hadProse: boolean; visibleProse: string };
 export type ClosingCause = "stagnation" | "worker_handback" | "limit";
 /** How the run ends: the reason, the status a closing turn adopts, and the final status.
  * repairNote: an evidence-backed semantic recovery instruction, retained until a request actually sees it. */
-export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: ClosingCause; repairNote?: string };
+export type LoopVerdict = {
+  finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: ClosingCause; repairNote?: string;
+  /** A named tool for a single recovery request. Never carries arguments or grants permission. */
+  repairTool?: string;
+};
 
 /** The status a closing answer adopts unless its evidence decides more: a limit leaves the work unfinished for want of
  * budget; a stalled run and a worker's handback leave it for someone to review. */

@@ -19,6 +19,65 @@ afterEach(async () => {
   for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
   Object.assign(process.env, original);
 });
+test('an unsaved check loop survives cosmetic changes and resets on evidence or user steering', () => {
+  const progress = new RunProgress();
+  const refuse = () => progress.observe('revise_checks', {}, { saved: false, notSaved: [{ at: 'checks[0]' }] }, 'done');
+  const verify = () => progress.observe('verify_task', {}, { passed: false, results: [] }, 'error');
+  assert.ok(verify().fresh);
+  for (const reset of [
+    () => progress.observe('revise_checks', {}, { saved: true, version: 2 }, 'done'),
+    () => progress.observe('edit_file', { path: 'notes.md' }, { sha256: sha('edited') }, 'done'),
+    () => progress.resetForUserMessage(),
+  ]) {
+    assert.equal(refuse().warning, false);
+    assert.equal(verify().fresh, false);
+    assert.equal(progress.observe('set_task_contract', {}, { saved: false }, 'done').warning, true);
+    assert.match(progress.instruction(), /one corrected revise_checks item/);
+    for (let i = 0; i < 4; i++) assert.equal(refuse().stop, false, 'delivery is required');
+    progress.correctionDelivered();
+    assert.equal(refuse().stop, false);
+    progress.correctionDelivered();
+    assert.ok(progress.observe('revise_checks', {}, { error: 'Invalid arguments' }, 'error').stop);
+    assert.match(progress.reason(), /revise checks/);
+    reset();
+    assert.equal(progress.shouldStop(), false);
+    assert.equal(progress.instruction(), '');
+  }
+});
+
+for (const repair of [false, true]) test(`repeated refused checks in the run loop: ${repair ? 'a valid repair resumes verification' : 'stop before exhaustion'}`, async () => {
+  const temp = tempWorkspace();
+  cleanup.push(() => { closeDb(); temp.cleanup(); });
+  useProvider('http://127.0.0.1:1/v1', { SPARK_CHAT_DB: join(temp.path, 'profile.sqlite'), LLM_MAX_ROUNDS: '30', LLM_CONTEXT_TOKENS: '32768' });
+  process.env.SPARK_CHAT_CONFIG_FILE = join(temp.path, 'config.env');
+  process.env.SPARK_AGENT_HOME = join(temp.path, 'agent');
+  writeFileSync(join(temp.path, 'sample.txt'), 'verified sample');
+  const chat = createConversation('Refused revisions'), entry = beginRun(chat.id, temp.path, 'test', 'test-model');
+  cleanup.push(() => { if (getRun(entry.run.id)?.status === 'running') finishRun(entry.run.id, 'stopped'); entry.dispose(); });
+  addMessage(chat.id, 'user', 'Check that sample.txt contains verified sample.', { runId: entry.run.id });
+  let rounds = 0, warned = false, fixed = false;
+  const provider = await fakeProvider((body, response) => {
+    if (!body.tools?.length) return reply(response, { content: 'The file check is missing and verification is incomplete.' });
+    rounds++;
+    if (rounds === 1) return reply(response, { calls: [{ name: 'set_task_contract', args: { objective: 'Check sample',
+      requirements: [{ kind: 'artifact', requirement: 'sample.txt contains verified sample', checks: [] }] } }] });
+    if (fixed) return reply(response, { content: 'The sample.txt content check passed.' });
+    warned ||= JSON.stringify(body.messages).includes('one corrected revise_checks item');
+    fixed = warned && repair;
+    const check = { kind: 'file_contains', target: 'sample.txt', expected: 'verified sample', description: 'Check ' + rounds };
+    reply(response, { calls: [{ name: 'revise_checks', args: { checks: [fixed ? { ...check, requirement: 'r1' } : check] } },
+      ...(fixed ? [{ name: 'verify_task', args: { outputs: ['sample.txt'] } }] : [])] });
+  });
+  cleanup.push(() => provider.close());
+  process.env.LLM_TEST_URL = provider.url;
+  const result = await runChat(chat.id, () => {}, { runId: entry.run.id, workspace: temp.path, endpoint: 'test', model: 'test-model', signal: entry.controller.signal });
+  assert.ok(warned);
+  assert.ok(rounds <= 5);
+  assert.equal(result.status, repair ? 'completed' : 'needs_review');
+  assert.equal(getAgentState(chat.id).verification?.passed === true, repair);
+  assert.equal(provider.requests.filter(body => !body.tools?.length).length, repair ? 0 : 1);
+});
+
 function receipt(clock = '12:31:05', source = sha('current HTML')) {
   return { passed: true, checksPassed: true, acceptanceCoverage: { complete: true, requirements: [{ requirement: 'Purchased product appears in history', status: 'covered' }], errors: [] },
     contractHash: sha('same criteria'), artifacts: [{ path: 'index.html', sha256: source, bytes: 123 }], checkedAt: Date.now(),

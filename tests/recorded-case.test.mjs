@@ -155,8 +155,9 @@ test("the recorded suite runs a case through the application and judges it by th
   const temp = tempWorkspace();
   try {
     const cases = join(temp.path, "cases"), out = join(temp.path, "out");
-    const contract = { objective: "total.md holds the sum", scope: ["total.md"], constraints: [], acceptance: ["total.md holds the sum"],
-      checks: [{ kind: "file_exists", target: "total.md", description: "The total exists." }], decisions: [], risks: [] };
+    // The app checks existence under the current schema. The recorded grader separately checks the actual sum.
+    const contract = { objective: "total.md holds the sum", requirements: [{ requirement: "total.md holds the sum", kind: "artifact",
+      checks: [{ kind: "file_exists", target: "total.md", description: "The total exists." }] }] };
     const scripted = { schema: "recorded-case-v1", id: "sum", turns: [{ request: "PRIVATE-REQUEST Sum the amounts of data/input.csv into total.md.",
       checks: [{ id: "c1", kind: "file_exists", target: "total.md" }, { id: "c2", kind: "file_contains", target: "total.md", expected: "42" },
         { id: "c3", kind: "file_unchanged", target: "data/input.csv" }, { id: "c4", kind: "command", target: "node -e \"console.log('checks-ok')\"", expected: "checks-ok" }],
@@ -180,6 +181,7 @@ test("the recorded suite runs a case through the application and judges it by th
     assert.equal(byId.sum.passed, true, JSON.stringify(byId.sum));
     assert.deepEqual(byId.sum.turns[0].checks.map(check => [check.path, check.passed]), [["total.md", true], ["total.md", true], ["data/input.csv", true], ["command c4", true]]);
     assert.equal(byId.sum.turns[0].status, "completed");
+    assert.equal(byId.sum.turns[0].verification.passed, true);
     assert.equal(byId["wrong-sum"].passed, false);
     assert.deepEqual(byId["wrong-sum"].turns[0].checks.map(check => check.passed), [true, false, true, true], "the app's own verification passed; the recorded check did not");
     assert.equal(byId.unscripted.passed, false); assert.equal(byId.unscripted.failure, "no_mock_plan");

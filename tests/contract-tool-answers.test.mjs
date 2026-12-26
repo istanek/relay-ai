@@ -74,24 +74,42 @@ test("a call saved in part still names the requirement that no saved check can p
 test("a call in the shape of add and replace, copied from an earlier run, is told the one list it takes", async () => {
   const { context } = setup();
   await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
-  // The tool takes kinds since the owner decision of 2026-11-25 (a requirement's kind can be corrected), so the list names it.
-  for (const old of ["add", "replace"])
+  // Earlier versions let the model weaken its own proof via kinds.
+  for (const old of ["add", "replace", "kinds"])
     await assert.rejects(executeTool("revise_checks", { [old]: [{ requirement: "r1", kind: "file_exists", target: "notes.md" }] }, context),
-      new RegExp(`revise_checks\\.${old} is unknown\\. Allowed: checks, kinds, projectChecks, reviews\\.`));
+      new RegExp(`revise_checks\\.${old} is unknown\\. Allowed: checks, projectChecks, reviews\\.`));
 });
 
-// Owner decision of 2026-11-25. The one correction of a kind is said where the model writes the call, in the words
-// set_task_contract uses for the kinds, and the schema offers the one value it can take.
-test("revise_checks says which kind can be corrected, to what, and that a behavior that can be used stays one", () => {
+test("rejected check shapes give a minimal repair example without saving or linking the wrong check", async () => {
+  const { context } = setup();
+  await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
+  const check = { kind: "file_contains", target: "notes.md", expected: "Notes" };
+  for (const invalid of [check, { ...check, requirement: "r1", assertion: "visible" }]) {
+    const { result } = await executeTool("revise_checks", { checks: [invalid] }, context);
+    assert.equal(result.saved, false);
+    assert.match(result.repair, /one corrected check/);
+    assert.deepEqual(Object.keys(result.exampleShape.checks[0]), ["requirement", "kind", "target", "expected"]);
+  }
+  const corrected = await executeTool("revise_checks", { checks: [{ ...check, requirement: "r1" }] }, context);
+  assert.equal(corrected.result.saved, true);
+  assert.equal(corrected.result.repair, undefined);
+});
+
+test("a repair example points at the uncovered file requirement without linking it automatically", async () => {
+  const { context } = setup();
+  await executeTool("set_task_contract", { objective: "Keep the notes",
+    requirements: [...requirements, { requirement: "Include a closing line", kind: "artifact", checks: [] }] }, context);
+  const { result } = await executeTool("revise_checks", { checks: [{ kind: "file_contains", target: "notes.md", expected: "End" }] }, context);
+  assert.equal(result.saved, false);
+  assert.equal(result.exampleShape.checks[0].requirement, "r2");
+  assert.equal(getAgentState(context.conversationId).contract.checks.length, 1);
+});
+
+test("revise_checks fixes tests without changing requirement kinds", () => {
   for (const allowCommands of [true, false]) {
     const tool = contractToolDefinitions(allowCommands).find(item => item.function.name === "revise_checks").function;
-    assert.ok(tool.description.endsWith("kinds: a requirement recorded as behavior that is about a file or its content, which nothing done with the page or program could "
-      + "show (a value that is computed, not written as a constant), is corrected to artifact with the reason; the correction stays visible in the result. "
-      + "A behavior that can be used stays a behavior."), tool.description);
-    const kinds = tool.parameters.properties.kinds;
-    assert.deepEqual(kinds.items.properties.kind.enum, ["artifact"]);
-    assert.deepEqual(kinds.items.required, ["requirement", "kind", "reason"]);
-    assert.deepEqual(Object.keys(tool.parameters.properties), ["checks", "kinds", "projectChecks", "reviews"]);
+    assert.match(tool.description, /Requirement kinds stay fixed/);
+    assert.deepEqual(Object.keys(tool.parameters.properties), ["checks", "projectChecks", "reviews"]);
   }
 });
 
