@@ -10,7 +10,8 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 3.6.0. A change made after a release is listed here until the next one.
+**3.7.0** improves the chat and agent list, project memory, long tasks and checks on delivered files.
+See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
 
 ## Published releases
 

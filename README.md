@@ -10,11 +10,11 @@ pass on the current files.
 
 ## Status and platforms
 
-The current version is **3.6.0**: see the [release notes](docs/releases/RELEASE-3.6.0.md) and the
-[tester guide](docs/releases/TESTING-3.6.0.md). The [release index](docs/releases/README.md) lists every earlier
+This branch prepares **3.7.0**. See the [release notes](docs/releases/RELEASE-3.7.0.md) and the
+[tester guide](docs/releases/TESTING-3.7.0.md). The [release index](docs/releases/README.md) lists every earlier
 release.
 
-| Platform | 3.6.0 package | Notes |
+| Platform | Published 3.6.0 package | Notes |
 | --- | --- | --- |
 | Windows ARM64 | Installer | Unsigned. Built on Windows ARM64; desktop checks ran on this platform. |
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Cross-built on Windows ARM64 and checked for its target architecture; native validation of this package is outstanding. |
@@ -93,7 +93,7 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 
 ![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation on two levels with the team board, the coding loop, what the contract and a finished result say about themselves, the limits on work without the user, the chats that go on after the app was closed, the review of commands in Auto mode and the refusal where nobody answers, scheduled tasks and reasoning control), tools, persisted state and the experience the app counts and acts on, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2026-12.svg)
 
-*Component overview of release 3.6.0, 25 December 2026
+*Component overview of version 3.7.0, 26 December 2026
 ([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark what was added since release 3.5.0.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on

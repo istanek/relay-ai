@@ -1194,6 +1194,10 @@ Point the app at whatever you have:
   field never closes Settings. Saved models appear in the picker without restarting. Manual URLs work even when
   local device discovery is unavailable. See [setup and troubleshooting](TAILSCALE.md).
 
+Open **Agents** to search by name, description, model, connection or status. Each card opens the agent’s
+chat or settings. **Settings → Appearance → Gradient** gives the welcome page and the conversation the same
+dark background. The active chat is highlighted, and a long task plan follows the current step.
+
 The model picker is per bot, and remembers. Differences between backends — whether a server
 accepts a named tool choice, a thinking field, a reasoning budget — are detected once per endpoint
 and worked around, not configured by you. For local thinking models the reasoning level
