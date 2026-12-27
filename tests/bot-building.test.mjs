@@ -4,11 +4,42 @@ import { wantsBotBuilding } from "../lib/team/botBuilding.ts";
 import { availableTools } from "../lib/tools/tools.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { addMessage, closeDb, createConversation } from "../lib/storage/db.ts";
-import { bots } from "../lib/team/bots.ts";
+import { bots, getBot, saveBot } from "../lib/team/bots.ts";
 import bundled from "../lib/team/defaultBots.ts";
 import { withOutputFolders } from "../lib/prompt/outputConventions.ts";
 
 afterEach(() => closeDb());
+
+test("editing a named teammate reads only its instructions and refuses stale or unrelated replacements", async () => {
+  const { id } = createConversation("Translate instructions");
+  const context = { conversationId: id, bot: getBot() };
+  const target = getBot("coder");
+  const request = "Please translate the instructions of bot Forge into English.";
+  addMessage(id, "user", request);
+  const tools = availableTools(context.bot, id).map(tool => tool.function.name);
+  assert.ok(tools.includes("read_bot_instructions") && tools.includes("update_bot"));
+  const args = { id: target.id, instructions: "Help with implementation and debugging." };
+  const read = () => executeTool("read_bot_instructions", { id: target.id }, context);
+  await assert.rejects(executeTool("update_bot", args, context), /read_bot_instructions/);
+  await assert.rejects(executeTool("read_bot_instructions", { id: "reviewer" }, context), /named/);
+  await assert.rejects(executeTool("read_bot_instructions", { id: target.id },
+    { ...context, bot: { ...context.bot, teammates: [] } }), /named/);
+  const receipt = async () => {
+    const { result } = await read();
+    assert.deepEqual(result, { id: target.id, instructions: getBot(target.id).instructions });
+    addMessage(id, "tool", JSON.stringify(result), { name: "read_bot_instructions", state: "done" });
+  };
+  await receipt();
+  saveBot({ ...target, instructions: "Edited from settings." });
+  await assert.rejects(executeTool("update_bot", args, context), /read_bot_instructions/);
+  await receipt();
+  await executeTool("update_bot", args, context);
+  const after = getBot(target.id);
+  assert.ok(after.instructions.startsWith(args.instructions));
+  assert.deepEqual({ ...after, instructions: target.instructions }, target);
+  addMessage(id, "user", "Translate a file about a bot.");
+  await assert.rejects(read(), /Ask the user/);
+});
 const names = (conversationId) => availableTools(undefined, conversationId).map(tool => tool.function.name);
 
 test("asking for a bot is recognised in either language; describing a need is not", () => {

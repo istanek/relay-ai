@@ -242,6 +242,10 @@ Known debt: some evidence rules still name the tools whose results they read (se
   it goes through `writeBotProfiles`, which keeps a version of each bot it changed (`bot_profile_versions`: who changed
   it, in which run, and the profile after the change; the newest 50 of a bot). `restoreBotVersion` brings a version
   back through the same checks as a save and as a new version; it never changes a bot's computer access.
+  When the user asks to translate or rewrite a named teammate's instructions, the on-demand catalog offers
+  `read_bot_instructions`. It returns only the target ID and text, checks teammate scope and refuses protected
+  profiles and known secrets. `update_bot` checks this run's read against the saved wording before replacing it.
+  Both operations use the existing roster and history. No filesystem or database access by the model is needed.
 - **Routing** (`lib/team/botRouting.ts`, `lib/team/taskRouting.ts`) picks the bot for a new task; **handoff**
   (`lib/agent/runLoopHandoff.ts`, `lib/team/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
 - **Delegation** (`delegate_tasks`, `lib/team/delegation.ts`) runs teammates as child runs under one role each

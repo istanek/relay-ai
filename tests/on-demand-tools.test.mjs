@@ -27,7 +27,9 @@ function chat(...said) {
 test("every name held back is a tool that exists", () => {
   // A typo here would remove a tool from every catalog for ever, and nothing else would notice: the gate would
   // simply never match a name nothing is called.
-  const real = new Set(availableTools(undefined, chat("Create a bot, install an MCP server, add a skill and remind me every morning.")).map(tool => tool.function.name));
+  // Reading teammate instructions has its own narrower trigger than creating a bot.
+  const request = "Create a bot, rewrite agent Scout's instructions, install an MCP server, add a skill and remind me every morning.";
+  const real = new Set(availableTools(undefined, chat(request)).map(tool => tool.function.name));
   for (const name of ON_DEMAND_NAMES) assert.equal(real.has(name), true, `${name} is a real tool`);
   assert.ok(ON_DEMAND_TOOLS.every(entry => entry.names.length && entry.why.length > 10));
 });

@@ -1,4 +1,6 @@
-import { db } from "../storage/db";
+import { db, listMessages } from "../storage/db";
+import { maskKnownSecrets } from "../security/secretValues";
+import type { BotProfile } from "./botTypes";
 
 /**
  * Whether this conversation has asked for a new bot, which decides if create_bot travels with it.
@@ -32,8 +34,79 @@ const SUBJECT = /\b(bot(?:[aeiouyů]|[uů]m|ovi|em|ech)?|agent(?:[aeiouy]|ovi)?|
  * "Změň", the Czech imperative, ends in a letter of its own and is listed beside "změn" ("změnit", "zmenit"). */
 const INTENT = /\b(vytvo[rř]|ud[eě]l|zalo[zž]|vyrob|p[rř]idej|nov[yýaáeéiíoé]|uprav|zm[eě][nň]|p[rř]ejmenuj|nastav|create|make|build|add|set\s?up|new|change|edit|update|rename|configure)/i;
 
+const instructionField = /\b(?:instructions?|persona(?:lity)?|system prompt|instrukc\w*|pokyn\w*|osobnost\w*)\b/i;
+const rewriteIntent = /\b(?:translat\w*|rewrit\w*|rephras\w*|revise|prepis\w*|preps\w*|preloz\w*|preklad\w*)\b/i;
+
+export function wantsBotInstructions(text: string): boolean {
+  const plain = text.normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  return SUBJECT.test(plain) && instructionField.test(plain) && (INTENT.test(text) || rewriteIntent.test(plain));
+}
+
 export function wantsBotBuilding(text: string): boolean {
-  return SUBJECT.test(text) && INTENT.test(text);
+  return (SUBJECT.test(text) && INTENT.test(text)) || wantsBotInstructions(text);
+}
+
+function namesBot(request: string, target: BotProfile) {
+  return [target.id, target.name].some(value => {
+    const literal = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}_-])${literal}(?![\\p{L}\\p{N}_-])`, "iu").test(request);
+  });
+}
+
+export function instructionTarget(request: string, actor: BotProfile, roster: BotProfile[]) {
+  if (!wantsBotInstructions(request)) return;
+  const targets = roster.filter(target => actor.teammates.includes(target.id) && !target.computerAccess && namesBot(request, target));
+  if (targets.length === 1) return targets[0].id;
+}
+
+/** Reading the source and announcing a change do not establish that it was saved. */
+export function pendingInstructionEdit(conversationId: string, runId: string | undefined, actor: BotProfile, roster: BotProfile[]) {
+  if (!runId || !db().prepare("SELECT 1 FROM messages WHERE conversation_id=? AND run_id=? AND name='read_bot_instructions' LIMIT 1")
+    .get(conversationId, runId)) return;
+  const rows = listMessages(conversationId).reverse();
+  const user = rows.findIndex(row => row.role === "user");
+  const request = rows[user]?.content ?? "";
+  const target = instructionTarget(request, actor, roster);
+  if (!target || /\b(?:draft|preview|suggest\w*|only|do not|don't|never|just show|navrh\w*|pouze|jen|neuklad\w*)\b/i
+    .test(request.normalize("NFD").replace(/\p{Diacritic}/gu, ""))) return;
+  for (const row of rows.slice(0, user)) {
+    if (row.role !== "tool" || row.state !== "done" || row.run_id !== runId) continue;
+    if (row.name !== "read_bot_instructions" && row.name !== "update_bot") continue;
+    try {
+      const result = JSON.parse(row.content);
+      if (result.id !== target) continue;
+      if (row.name === "update_bot" && result.changed?.includes("instructions")) return;
+      if (row.name === "read_bot_instructions") return target;
+    } catch { /* No usable receipt. */ }
+  }
+}
+
+/** The catalog stays stable across the chat. Permission to inspect a particular teammate does not. */
+export function instructionEdit(conversationId: string, runId: string | undefined, actor: BotProfile | undefined,
+  target: BotProfile, mode: "read" | "replace") {
+  const rows = listMessages(conversationId).reverse();
+  const user = rows.findIndex(row => row.role === "user");
+  const request = rows[user]?.content ?? "";
+  if (!wantsBotInstructions(request)) {
+    if (mode === "replace") return false;
+    throw new Error("Ask the user which teammate's instructions to edit.");
+  }
+  if (!namesBot(request, target) || !actor?.teammates.includes(target.id) || target.computerAccess || actor.id === target.id) {
+    throw new Error("Only edit the named, allowed teammate. Ask for clarification or use Agents > Settings > Instructions.");
+  }
+  if (maskKnownSecrets(target.instructions) !== target.instructions) {
+    throw new Error("The instructions contain a configured secret. Edit them locally in Agents > Settings > Instructions.");
+  }
+  if (mode === "read") return true;
+  const read = rows.slice(0, user).find(row => row.role === "tool" && row.name === "read_bot_instructions"
+    && row.state === "done" && row.run_id === (runId ?? ""));
+  if (read) {
+    try {
+      const saved = JSON.parse(read.content);
+      if (saved.id === target.id && saved.instructions === target.instructions) return true;
+    } catch { /* An incomplete read cannot authorize a replacement. */ }
+  }
+  throw new Error("Call read_bot_instructions for this teammate first. Use the current text and retry if it changed.");
 }
 
 export function botBuildingRequested(conversationId?: string): boolean {

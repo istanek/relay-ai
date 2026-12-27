@@ -1,5 +1,5 @@
 import { db } from "../storage/db";
-import { wantsBotBuilding } from "../team/botBuilding";
+import { wantsBotBuilding, wantsBotInstructions } from "../team/botBuilding";
 
 /**
  * Tools that join a conversation only once it has asked for them.
@@ -72,6 +72,7 @@ const NEW_CHAT = new RegExp([
 ].join("|"));
 
 export const ON_DEMAND_TOOLS: readonly OnDemandTool[] = [
+  { names: ["read_bot_instructions"], asked: wantsBotInstructions, why: "the user wants to edit a teammate's instructions" },
   { names: ["create_bot", "update_bot"], asked: wantsBotBuilding, why: "a conversation has asked for or about a bot" },
   { names: ["install_mcp_server", "mcp_list_servers"], asked: text => INSTALLING.test(plain(text)), why: "a conversation has asked to connect or install something" },
   { names: ["install_skill"], asked: text => SKILLS.test(plain(text)) || INSTALLING.test(plain(text)), why: "a conversation has asked about skills or installing" },

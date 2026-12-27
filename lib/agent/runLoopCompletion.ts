@@ -30,6 +30,7 @@ import { markGuardMoment, type ModelCall } from "../models/sentRequest";
 import { taskMessages, usableRequests } from "../team/taskCoordinator";
 import { noteTarget } from "../prompt/runContext";
 import { memoryObligation } from "../memory/memoryRecall";
+import { pendingInstructionEdit } from "../team/botBuilding";
 import { availableTools } from "../tools/tools";
 import { contradictsDelivery, evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
@@ -295,6 +296,8 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
   return {
     role: executionRole(),
     artifactDuty,
+    pendingInstructionEdit: executionRole() === "owner"
+      ? pendingInstructionEdit(ctx.conversationId, ctx.runId, speaker.bot, ctx.roster) : undefined,
     memory: memory === "search" && !availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "session_search")
       ? undefined : memory,
     verificationRequired: Boolean(state.contract) || hasVerifiableArtifacts(ctx.conversationId, ctx.runId),

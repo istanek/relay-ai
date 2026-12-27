@@ -4,6 +4,7 @@ import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
 import { availableTools } from "../tools/tools";
+import { instructionTarget } from "../team/botBuilding";
 import { restrictedDiscovery } from "../harness/requestLimits";
 import { toolExecutionPolicy } from "../tools/toolRegistry";
 import { codingInstruction, codingIntakeInstruction } from "../team/codingOrchestrationState";
@@ -512,10 +513,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
     baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), handoffReference: blockParts.handoffReference,
       limit: earlierLimit ? Infinity : undefined, self: selfLine(), team };
-    const guidance = isWorker() ? "" : evidenceGuidance(requests, excluded,
-      new Set(availableTools(speaker.bot, conversationId).map(tool => tool.function.name)),
+    const offered = new Set(availableTools(speaker.bot, conversationId).map(tool => tool.function.name));
+    const guidance = isWorker() ? "" : evidenceGuidance(requests, excluded, offered,
       memoryObligation(conversationId, options.runId, root, speaker.bot.id, "") === "save");
-    firstNote = [baseline.correction, guidance].filter(Boolean).join("\n");
+    const target = offered.has("read_bot_instructions") && instructionTarget(users.at(-1)?.content ?? "", speaker.bot, roster);
+    const editing = target && `First call read_bot_instructions with ${JSON.stringify({ id: target })}. Use update_bot to save the edited text.`;
+    firstNote = [baseline.correction, guidance, editing].filter(Boolean).join("\n");
     setBlock(null);
     statements = [{ told: { ...baseline } }];
     // One closing answer is allowed after the bounded action budget. The shared
