@@ -1044,14 +1044,18 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       const instructions = typeof args.instructions === "string"
         ? rewriting ? args.instructions : withOutputFolders(args.instructions, !groups || groups.length === 0 || toolsInGroups(groups).includes("write_file"))
         : current.instructions;
-      const changed = Object.keys(args).filter(key => key !== "id" && args[key] !== undefined);
       const bot = saveBot({ ...current, ...(avatarImage ? { avatarImage } : {}), id: current.id, instructions,
         ...(args.name !== undefined ? { name: args.name } : {}), ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.avatar !== undefined ? { avatar: args.avatar } : {}), ...(args.color !== undefined ? { color: args.color } : {}),
         ...(args.teammates !== undefined ? { teammates: args.teammates } : {}),
         ...(groups ? { tools: toolsInGroups(groups) } : {}) }, { author: "agent", runId: context.runId, note: context.bot?.name ?? "" });
       context.emit?.({ type: "bots" });
-      return { result: { ...botIdentity(bot, false), description: bot.description, changed }, detail: `Updated ${bot.name}${changed.length ? ` (${changed.join(", ")})` : ""}${iconNote}` };
+      const changed = Object.keys(args).filter(key => key !== "id" && args[key] !== undefined
+        && (key !== "instructions" || current.instructions !== bot.instructions));
+      const receipt = rewriting ? { instructionEdit: current.instructions === bot.instructions
+        ? "The submitted text already matches the saved instructions." : "The revised instructions replaced the original text and were saved." } : {};
+      return { result: { ...botIdentity(bot, false), description: bot.description, changed, ...receipt },
+        detail: changed.length ? `Updated ${bot.name} (${changed.join(", ")})${iconNote}` : `No changes to ${bot.name}` };
     }
     case "edit_file": {
       validateExpectedHash(args.expected_hash);

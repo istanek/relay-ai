@@ -202,3 +202,16 @@ test("a request for a preview can read the original but cannot save an edit", as
   await assert.rejects(executeTool("update_bot", { id: target.id, instructions: "Draft" }, context), /preview/);
   assert.equal(getBot(target.id).instructions, target.instructions);
 });
+
+test("the instruction receipt distinguishes a text change from an identical submission", async () => {
+  const { id } = createConversation("Instruction receipt");
+  const context = { conversationId: id, bot: getBot() };
+  addMessage(id, "user", "Rewrite the instructions of bot Forge.");
+  for (const expected of [true, false]) {
+    const { result } = await executeTool("read_bot_instructions", { id: "coder" }, context);
+    addMessage(id, "tool", JSON.stringify(result), { name: "read_bot_instructions", state: "done" });
+    const saved = await executeTool("update_bot", { id: "coder", instructions: "Review changes carefully." }, context);
+    assert.deepEqual(saved.result.changed, expected ? ["instructions"] : []);
+    assert.match(saved.result.instructionEdit, expected ? /were saved/ : /already matches/);
+  }
+});
