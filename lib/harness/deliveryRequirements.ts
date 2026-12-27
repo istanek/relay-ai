@@ -8,17 +8,26 @@ const constraints = /\b(?:satisf(?:y|ies|ying)|meet(?:s|ing)?|obey|respect)\b[^.
 const unsafe = /\b(?:unless|optional(?:ly)?|instead|if|do not read|don't read|never read|ask first|permission|approval)\b/i;
 const listed = /(?:^|[\s,(])([\x60"']?)((?:[\w.-]+\/)*[\w.-]+\.[a-z][\w-]{0,11})\1(?=$|[\s,):])/gi;
 
-function sources(line: string) {
+/** Endings of files people name as a source. "Three.js", "Node.js" or "docs.python.org" look like files and are none. */
+const sourceKinds = new Set(("csv tsv txt md markdown json jsonl ndjson geojson xml yaml yml toml ini cfg conf log sql db sqlite sqlite3 parquet avro dat "
+  + "xls xlsx xlsm xlsb ods doc docx odt rtf pdf ppt pptx odp htm html ipynb eml ics png jpg jpeg gif webp bmp svg tif tiff zip gz tar").split(" "));
+
+function sources(line: string, exists?: (path: string) => boolean) {
   if (unsafe.test(line) || /\bor\b/i.test(line)) return [];
   const clause = sourceList.test(line) ? line.replace(sourceList, "")
     : /^(?:create|save|write)\b.*?\s(?:using|from)\s+(.+)$/i.exec(line)?.[1];
   if (!clause) return [];
   const list = clause.split(/\s+(?:and (?:create|write|save|then)|to (?:create|write)|showing|containing|including)\b/i)[0];
-  return Array.from(list.matchAll(listed), match => match[2])
-    .filter(path => !path.split("/").some(part => part === "." || part === ".."));
+  return Array.from(list.matchAll(listed))
+    .filter(([, quote, path]) => !path.split("/").some(part => part === "." || part === "..")
+      && (!exists || quote || path.includes("/") || sourceKinds.has(path.split(".").at(-1)!.toLowerCase()) || exists(path)))
+    .map(match => match[2]);
 }
 
-export function deliveryRequirements(requests: readonly string[], outputs: readonly string[], key = (path: string) => path) {
+/** exists: whether a file stands at a workspace path. With it, a bare dotted word that is no file there and has no
+ * file's ending is taken for the name of a library, a version or a site, which nobody can read as an input. */
+export function deliveryRequirements(requests: readonly string[], outputs: readonly string[], key = (path: string) => path,
+  exists?: (path: string) => boolean) {
   const inputs = new Map<string, string>();
   const targets = new Set(outputs.map(key));
   let behavioral = false;
@@ -29,7 +38,7 @@ export function deliveryRequirements(requests: readonly string[], outputs: reado
       const instruction = /^(?:please )?(?:write|create|generate|produce|build|save|implement|design)\s/i.test(line);
       if ((instruction && functional.test(line)) || constraints.test(line)
         || /^(?:(?:functional|behavioral|acceptance) (?:requirements|criteria|tests)|hard constraints)\s*:/i.test(line)) behavioral = true;
-      for (const path of sources(line)) {
+      for (const path of sources(line, exists)) {
         const id = key(path);
         if (!targets.has(id) && path.length <= 240) inputs.set(id, path);
       }

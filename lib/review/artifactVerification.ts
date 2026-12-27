@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { extname, posix } from "node:path";
 import { Script } from "node:vm";
-import { db, getAgentState, listMessages, listRuns } from "../storage/db";
+import { db, getAgentState, listAttachments, listMessages, listRuns } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { resolveInside } from "../tools/workspace";
 import type { CheckResult, Verification } from "../types";
@@ -17,14 +17,17 @@ import { sourceReadEvidence } from "./sourceReadEvidence";
 import { harnessVerification, recordedProjection, recordedReads, recordedTableIssue,
   recordedTablePlan, reviewToolCalls, readyToCreate, untriedInputPath } from "./reviewEvidence";
 import { FILE_WRITERS } from "../tools/toolRegistry";
-import { taskAttempts, taskMessages } from "../team/taskCoordinator";
+import { taskAttempts, taskMessages, taskWorkRows } from "../team/taskCoordinator";
 import { asksForComparison, outputInstructions } from "../harness/requestedOutputs";
 import { behavioralEvidence, deliveryRequirements, hasUserTest } from "../harness/deliveryRequirements";
+import { callUsesInput, type RecordedCall } from "../harness/inputUse";
 import type { CompletionSnapshot } from "../harness/completion";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 /** The largest file a manifest or an independent artifact check reads. */
 const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
+/** The largest script whose text is searched for the name of an input. */
+const MAX_SCRIPT_BYTES = 1024 * 1024;
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 /** Identity of the conversation's current contract; a verification is only valid for the contract it ran against. */
 export const contractDigest = (conversationId: string) => {
@@ -168,7 +171,7 @@ export async function completionFailures(conversationId: string, runId: string |
   }
   const requests = rows.filter(row => row.role === "user").map(row => row.content);
   const { requested, cancelled } = outputInstructions(requests, artifactPathKey);
-  const requirements = deliveryRequirements(requests, requested, artifactPathKey);
+  const requirements = deliveryRequirements(requests, requested, artifactPathKey, path => standsInside(path, root));
   const unreadInputs = await incompleteInputs(requirements.inputs, rows, root, runId, signal);
   for (const [file, path] of missing) if (cancelled.has(artifactPathKey(path).replace(/^\.\//, ""))) missing.delete(file);
   const delivered = new Map(outputReceipts(runId, requested).map(item => [artifactPathKey(item.path), item.sha256]));
@@ -213,24 +216,66 @@ export async function completionFailures(conversationId: string, runId: string |
     reads, resumeRead, untriedInput, pendingCreation, awaitingTable, recordIssue, needsExternalCheck, ...table };
 }
 
-/** Reuse the contract's paged, version-bound read proof. Never inspect a new
- * source on the strength of a path inferred from prose. */
-async function incompleteInputs(inputs: string[], rows: ReturnType<typeof taskMessages>, root: string, runId: string, signal?: AbortSignal) {
-  if (!inputs.length) return [];
-  const observed = new Set<string>();
-  for (const row of rows) {
-    if (row.role !== "tool" || row.state !== "done" || row.name !== "read_file") continue;
+export function standsInside(path: string, root: string) {
+  try { return Boolean(statSync(resolveInside(path, root), { throwIfNoEntry: false })?.isFile()); } catch { return false; }
+}
+
+/** What the runs of the task did: the files read_file returned, the other successful calls, and the text of scripts. */
+function inputWork(runId: string, root: string) {
+  const made = new Map<string, { name: string; arguments: string }>(), written = new Map<string, string>(), texts = new Map<string, string>();
+  const read = new Set<string>(), calls: RecordedCall[] = [];
+  for (const row of taskWorkRows(runId)) {
+    if (row.role === "assistant") { for (const [id, call] of reviewToolCalls([row])) made.set(`${row.run_id}:${id}`, call); continue; }
+    if (row.state !== "done") continue;
+    const call = made.get(`${row.run_id}:${row.tool_call_id}`), result = splitHandle(row.content).content;
+    if (call?.name !== row.name) continue;
     try {
-      const { path } = JSON.parse(splitHandle(row.content).content);
-      if (typeof path === "string") observed.add(artifactPathKey(path));
+      if (row.name === "read_file") {
+        const { path } = JSON.parse(result);
+        if (typeof path === "string") read.add(artifactPathKey(path));
+      } else if (FILE_WRITERS.includes(row.name)) {
+        const { path, content, new_text } = JSON.parse(call.arguments), file = artifactPathKey(String(path));
+        written.set(file, [written.get(file), content, new_text].filter(text => typeof text === "string").join("\n"));
+      } else calls.push({ ...call, result });
     } catch { /* Invalid evidence proves no exposure. */ }
   }
+  // A script as it stands and as the task wrote it: a helper is often removed before the answer.
+  const text = (path: string) => {
+    const file = artifactPathKey(path), known = texts.get(file);
+    if (known !== undefined) return known;
+    let current = "";
+    try {
+      const full = resolveInside(path, root);
+      if (statSync(full).size <= MAX_SCRIPT_BYTES) current = readFileSync(full, "utf8");
+    } catch { /* None there. */ }
+    texts.set(file, current + "\n" + (written.get(file) ?? ""));
+    return texts.get(file)!;
+  };
+  return { read, calls, text };
+}
+
+/** The inputs the user named that nothing of the task worked with: no complete, current read_file pages (the contract's
+ * paged, version-bound proof), no command or other tool that opened the file, no attachment that brought it. Every
+ * input must have a way out of this list, or a finished task could never end. Never inspect a new source on the
+ * strength of a path inferred from prose: only its presence is looked at. */
+async function incompleteInputs(inputs: string[], rows: ReturnType<typeof taskMessages>, root: string, runId: string, signal?: AbortSignal) {
+  if (!inputs.length) return [];
+  const { read, calls, text } = inputWork(runId, root);
+  const attached = new Set(listAttachments(rows.filter(row => row.role === "user").map(row => row.id))
+    .filter(file => file.text.trim() || file.data).map(file => artifactPathKey(file.name)));
   const missing: string[] = [];
   for (const target of inputs) {
     if (missing.length >= 3) break;
-    if (!observed.has(artifactPathKey(target))) { missing.push(target); continue; }
-    const check = { kind: "source_read" as const, target, expected: "1", description: "Read the requested source" };
-    if (!(await sourceReadEvidence(check, root, runId, signal)).passed) missing.push(target);
+    const file = artifactPathKey(target), present = standsInside(target, root);
+    if (attached.has(posix.basename(file)) || calls.some(call => callUsesInput(call, target, { root, present, text }))) continue;
+    // With nothing at the named place, the file of that name in a folder below is the one the user meant.
+    let complete = false;
+    for (const path of present ? [file] : read) {
+      if (complete || !read.has(path) || !`/${path}`.endsWith(`/${file}`)) continue;
+      const check = { kind: "source_read" as const, target: path, expected: "1", description: "Read the requested source" };
+      complete = (await sourceReadEvidence(check, root, runId, signal)).passed;
+    }
+    if (!complete) missing.push(target);
   }
   return missing;
 }
