@@ -1,4 +1,4 @@
-import { db } from "@/lib/storage/db";
+import { integrationBusy } from "@/lib/storage/integrationState";
 import { sameOriginJson } from "@/lib/security/http";
 import { publicMcpServers, saveMcpServer, removeMcpServer, listMcpTools, startMcpSignIn, cancelMcpSignIn,
   signOutMcpServer } from "@/lib/integrations/mcpServers";
@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     if (body.action === "read-skill") return Response.json(previewSkill(String(body.id), typeof body.file === "string" ? body.file : undefined), { headers });
     if (body.action === "mcp-oauth-cancel") { cancelMcpSignIn(String(body.id)); return Response.json(summary(), { headers }); }
     // A completed sign-in or a sign-out replaces the server's session, so neither runs under an active agent.
-    if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) return Response.json({ error: "Finish or stop active agents before changing integrations." }, { status: 409 });
+    if (integrationBusy()) return Response.json({ error: "Finish or stop active agents before changing integrations." }, { status: 409 });
     if (body.action === "mcp-oauth-start") { const started = await startMcpSignIn(String(body.id)); return Response.json({ ...summary(), authorizationUrl: started.authorizationUrl }, { headers }); }
     if (body.action === "mcp-oauth-signout") { const result = await signOutMcpServer(String(body.id)); return Response.json({ ...summary(), revoked: result.revoked }, { headers }); }
     // Saving or removing a server rewrites the saved configuration: the answer says what that did to the revisions the
