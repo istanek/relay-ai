@@ -13,6 +13,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 **3.7.0** improves the chat and agent list, project memory, long tasks and checks on delivered files.
 See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
 
+After 3.7.0:
+
+- **Your agents remember again when you talk about "the project".** In a request such as "Review the project structure and
+  tell me how we deploy", Relay took the word after "project" for the name of another project and gave the agent none of its
+  notes. A note called "project_deploy_steps" had the same effect on every question with the word "deploy". Notes of
+  projects you really name are still kept apart.
+
 ## Published releases
 
 The date is that of the tagged commit (`git log -1 --format=%ad --date=short v<version>`). A row without a tag has
