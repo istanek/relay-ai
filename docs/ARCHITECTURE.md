@@ -44,6 +44,14 @@ model's measured speed and the engine line, none of which fills a field being ty
 read again only until a read has succeeded, and the recommendations are not read on a return: they read when
 **Get models** first opens, when the server context window changes and on **Refresh recommendations**.
 
+**[Telegram](TELEGRAM.md)** is an opt-in desktop integration. Its pane polls status only while visible. The same-origin
+integrations route starts a five-minute, single-use pairing challenge or revokes the link. After key recovery,
+`desktopServices` restores one long poller per server process. The portable profile stays disconnected. The OS storage
+bridge seals the token, private account binding and cursor together in the desktop profile, outside database backups.
+Without that bridge the link lives in memory. An incoming private text goes through `sendToChat` with its own
+conversation and a command ID derived from the link and update. The normal chat route owns admission and approvals.
+Only the matching command's run can be stopped or answered. `runAnswer` supplies final text for the Telegram transport.
+
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
 The desktop shows `SessionPanel` beside the chat whenever the task panel is closed, until the user hides it for
@@ -518,7 +526,7 @@ in its root. The modules to open first in each area:
 | `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |
 | `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelAvailability.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | `lib/memory/` | What the agent remembers between runs | `agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
-| `lib/integrations/` | The built-in browser, the user's Chrome, Google Workspace, MCP, screen sharing, speech, the portable Fixer | `browserTool.ts`, `browserSchema.ts`, `browserPolicy.ts`, `chromeTab.ts`, `googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts`, `portable*.ts` |
+| `lib/integrations/` | The built-in browser, the user's Chrome, Google Workspace, MCP, Telegram, screen sharing, speech, the portable Fixer | `browserTool.ts`, `browserSchema.ts`, `browserPolicy.ts`, `chromeTab.ts`, `googleWorkspace*.ts`, `mcp*.ts`, `telegram*.ts`, `obsidian.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts`, `portable*.ts` |
 | `lib/storage/` | Persistence: the database, schemas, backups, settings, receipts | `db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
 | `lib/security/` | The perimeter: what may run, be reached or be read (section 9) | `httpPerimeter.ts` (called by `proxy.ts`), `commandSafety.ts`, `powershellChains.ts`, `commandEnvironment.ts`, `secretStore.ts`, `credentials.ts`, `computerAccessPolicy.ts` |
 | `lib/platform/` | Low-level helpers: logging, limits, processes, files | `log.ts`, `limits.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `removeTree.ts`, `sse.ts` |

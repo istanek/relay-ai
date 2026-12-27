@@ -1,0 +1,85 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+type Status = {
+  state: "checking" | "pairing" | "connected" | "disconnected";
+  expired?: boolean; username?: string; account?: string; persistent: boolean; working: boolean; expires?: number; command?: string; error?: string;
+};
+
+async function telegram(operation: "status" | "pair" | "disconnect", token?: string, signal?: AbortSignal): Promise<Status> {
+  const response = await fetch("/api/integrations", {
+    method: "POST", headers: { "content-type": "application/json" }, signal,
+    body: JSON.stringify({ action: "telegram", operation, token }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Could not read Telegram settings.");
+  return result;
+}
+
+export default function TelegramSettings({ active }: { active: boolean }) {
+  const [status, setStatus] = useState<Status>();
+  const [token, setToken] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!active || busy) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const next = await telegram("status", undefined, controller.signal);
+        if (!controller.signal.aborted) setStatus(old => old?.expires && next.expires === old.expires ? { ...next, command: old.command } : next);
+      } catch {
+        if (!controller.signal.aborted) setStatus(undefined);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(read, 2500);
+      }
+    }
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [active, busy]);
+
+  async function act(operation: "pair" | "disconnect") {
+    setBusy(true); setError(""); setCopied(false); setToken("");
+    try { setStatus(await telegram(operation, operation === "pair" ? token.trim() : undefined)); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  const connected = status?.state === "connected", pairing = status?.state === "pairing";
+  const canPair = status?.state === "disconnected" && !status.error;
+  const command = status?.command;
+  return <fieldset className="sp-integration-settings" disabled={busy || !status}>
+    <p className="sp-modal-note">Chat with Spark from your phone while Relay is running. Telegram handles the messages and replies.</p>
+    <p role="status"><strong>{busy ? "Updating…" : !status ? "Checking connection…" : connected ? "Connected to @" + status.username
+      : pairing ? "Pair with @" + status.username : canPair ? "Not connected" : status.state === "checking" ? "Checking bot…" : "Disconnected"}</strong>
+      {connected && <> · Account {status.account} · {status.working ? "Working" : "Ready"}</>}</p>
+    {status && !status.persistent && <p className="sp-modal-warn">Secure storage is unavailable. Pairing lasts until Relay closes.</p>}
+    {status?.expired && <p className="sp-modal-warn">Pairing expired. Start again for a fresh code.</p>}
+    {canPair && <>
+      <p className="sp-modal-note">Create a dedicated bot with /newbot in @BotFather on Telegram. Paste its token here only.</p>
+      <label className="sp-agent-field"><span>Bot token</span>
+        <input type="password" autoComplete="off" spellCheck={false} value={token} onChange={event => setToken(event.target.value)} />
+      </label>
+      <div className="sp-integration-actions">
+        <button type="button" disabled={!token.trim()} onClick={() => void act("pair")}>Start pairing</button>
+      </div>
+    </>}
+    {pairing && <><p className="sp-modal-note">{command
+      ? "Send this command in a private chat with your bot within five minutes. Anyone with this code can pair. Keep it private."
+      : "Pairing is in progress. If you lost the code, cancel and start again."}</p>
+      {command && <p><code>{command}</code></p>}</>}
+    {connected && <p className="sp-modal-note">Send text to chat. Use /new for a fresh conversation, /status to check progress and /stop to stop a task.</p>}
+    {status && !canPair && <div className="sp-integration-actions">
+      {command && <button type="button" onClick={() => void navigator.clipboard.writeText(command)
+        .then(() => setCopied(true), () => setError("Select the command and copy it manually."))}>{copied ? "Copied" : "Copy command"}</button>}
+      <button type="button" onClick={() => void act("disconnect")}>{pairing ? "Cancel pairing" : "Disconnect"}</button>
+    </div>}
+    {(error || status?.error) && <p role="alert" className="sp-modal-warn">{error || status?.error}</p>}
+    <p className="sp-modal-note">The paired account can use Spark's tools and workspace. Your approval rules still apply. Approve requests on the desktop.</p>
+    {connected && <p className="sp-modal-note">Disconnect removes the saved link and stops replies. Running tasks continue on the desktop.</p>}
+  </fieldset>;
+}

@@ -18,6 +18,7 @@ const groups = [
   ["Integrations", [
     ["google", "Google Workspace", "accounts permissions mail Gmail Drive calendar documents sign in OAuth access"],
     ["mcp", "MCP servers", "accounts and MCP tools connections external services OAuth HTTP stdio SSE"],
+    ["telegram", "Telegram", "remote chat bot phone pair gateway messages"],
     ["obsidian", "Obsidian", "vault markdown export snapshots history backup"]
   ]],
   ["Application", [
