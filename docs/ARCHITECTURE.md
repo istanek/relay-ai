@@ -160,7 +160,8 @@ sequenceDiagram
   a command, a script or another tool of the task opened (`lib/harness/inputUse.ts`). A fresh
   write alone cannot certify behavior. The owner checks these obligations again after asynchronous cleanup
   in `execution.ts`. On an unfinished task, the regular and closing answers share the same rule for withdrawing
-  a contradicted success claim. The audit trail retains the original draft and the reason.
+  a contradicted success claim. The audit trail retains the original draft and the reason. A result that no check
+  here can test completes with a note under the answer instead.
   The owner checks explicit file-reading
   stop markers against successful read receipts. For explicitly labeled file sequences, `recordedReads`
   in `lib/review/reviewEvidence.ts` feeds the same receipts into `lib/harness/readSequence.ts` for context

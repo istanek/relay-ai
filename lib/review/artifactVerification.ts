@@ -199,9 +199,11 @@ export async function completionFailures(conversationId: string, runId: string |
       && !comparisonRecorded(path, requested, currentVerification)) : [];
   const table = currentVerification?.passed ? compareTableEvidence(rows, requested, currentVerification) : undefined;
   const recordIssue = !missingRequested.length && requested.length ? projectionIssue(rows, delivered, root) : undefined;
-  const uncheckedBehavior = requirements.behavioral && !missingRequested.length && !unreadInputs.length
+  const unproven = requirements.behavioral && !missingRequested.length && !unreadInputs.length
     ? requested.filter(path => !behaviorVerified(requests, path, currentVerification)) : [];
-  const needsExternalCheck = uncheckedBehavior.some(path => !/\.html?$/i.test(path)) && !hasUserTest(requests);
+  // A page is opened in the browser and a test the user named is run. Without either, no check here can show it.
+  const checkable = (path: string) => /\.html?$/i.test(path) || hasUserTest(requests);
+  const uncheckedBehavior = unproven.filter(checkable), untested = unproven.filter(path => !checkable(path));
   const awaitingTable = hasContract && missingRequested.length > 0 && rows.some(row =>
     row.name === "set_task_contract" && row.state === "done" && row.tool_call_id?.startsWith("recover_table_"));
   const reads = recordedReads(rows);
@@ -213,7 +215,7 @@ export async function completionFailures(conversationId: string, runId: string |
   const resumeRead = Boolean(untriedInput || reads?.last && reads.pending && !reads.problem
     && previous?.role === "tool" && previous.name === "read_file" && previous.state === "done");
   return { neverWritten: [...missing.values()], missingRequested, failedVerificationTool, uncheckedOutputs, unreadInputs, uncheckedBehavior,
-    reads, resumeRead, untriedInput, pendingCreation, awaitingTable, recordIssue, needsExternalCheck, ...table };
+    untested, triedOut: triedOut(untested, root, runId), reads, resumeRead, untriedInput, pendingCreation, awaitingTable, recordIssue, ...table };
 }
 
 export function standsInside(path: string, root: string) {
@@ -223,8 +225,10 @@ export function standsInside(path: string, root: string) {
 /** What the runs of the task did: the files read_file returned, the other successful calls, and the text of scripts. */
 function inputWork(runId: string, root: string) {
   const made = new Map<string, { name: string; arguments: string }>(), written = new Map<string, string>(), texts = new Map<string, string>();
-  const read = new Set<string>(), calls: RecordedCall[] = [];
+  const read = new Set<string>(), calls: (RecordedCall & { at: number })[] = [], lastWrite = new Map<string, number>();
+  let at = 0;
   for (const row of taskWorkRows(runId)) {
+    at += 1;
     if (row.role === "assistant") { for (const [id, call] of reviewToolCalls([row])) made.set(`${row.run_id}:${id}`, call); continue; }
     if (row.state !== "done") continue;
     const call = made.get(`${row.run_id}:${row.tool_call_id}`), result = splitHandle(row.content).content;
@@ -236,7 +240,8 @@ function inputWork(runId: string, root: string) {
       } else if (FILE_WRITERS.includes(row.name)) {
         const { path, content, new_text } = JSON.parse(call.arguments), file = artifactPathKey(String(path));
         written.set(file, [written.get(file), content, new_text].filter(text => typeof text === "string").join("\n"));
-      } else calls.push({ ...call, result });
+        lastWrite.set(file, at);
+      } else calls.push({ ...call, result, at });
     } catch { /* Invalid evidence proves no exposure. */ }
   }
   // A script as it stands and as the task wrote it: a helper is often removed before the answer.
@@ -251,7 +256,16 @@ function inputWork(runId: string, root: string) {
     texts.set(file, current + "\n" + (written.get(file) ?? ""));
     return texts.get(file)!;
   };
-  return { read, calls, text };
+  return { read, calls, text, lastWrite };
+}
+
+/** The files a command of this task used in the version that is delivered. Showing a file on the screen is no try. */
+function triedOut(targets: string[], root: string, runId: string) {
+  if (!targets.length) return [];
+  const { calls, text, lastWrite } = inputWork(runId, root), shown = /^\s*(?:cat|type|gc|Get-Content|less|more)\s[^|;&]*$/i;
+  const commands = calls.filter(call => call.name === "run_command" && !shown.test(String(JSON.parse(call.arguments).command)));
+  return targets.filter(target => commands.some(call => call.at > (lastWrite.get(artifactPathKey(target)) ?? 0)
+    && callUsesInput(call, target, { root, present: true, text })));
 }
 
 /** The inputs the user named that nothing of the task worked with: no complete, current read_file pages (the contract's

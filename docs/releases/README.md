@@ -20,6 +20,9 @@ After 3.7.0:
   right. It happened when a script worked with the source, when the source was an Excel or another binary file or larger
   than 2 MB, when a teammate read it, when you attached it, and when a library such as Three.js was taken for a file. A
   bot that never opened the source is still stopped.
+- **A SQL query, a search pattern or another result Relay cannot try out is shown again.** The task ended as **Needs
+  review** and the answer was taken back. Now it finishes, and a note under the answer says that the result was not tested.
+  An answer that claims it was tested when nothing ran is still stopped.
 
 ## Published releases
 
