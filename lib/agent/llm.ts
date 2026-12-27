@@ -517,7 +517,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const guidance = isWorker() ? "" : evidenceGuidance(requests, excluded, offered,
       memoryObligation(conversationId, options.runId, root, speaker.bot.id, "") === "save");
     const target = offered.has("read_bot_instructions") && instructionTarget(users.at(-1)?.content ?? "", speaker.bot, roster);
-    const editing = target && `First call read_bot_instructions with ${JSON.stringify({ id: target })}. Use update_bot to save the edited text.`;
+    const editing = target && "First call read_bot_instructions with " + JSON.stringify({ id: target.id }) + ". "
+      + (target.preview ? "Show a draft only. Do not change the bot." : "Use update_bot to save the edited text.");
     firstNote = [baseline.correction, guidance, editing].filter(Boolean).join("\n");
     setBlock(null);
     statements = [{ told: { ...baseline } }];

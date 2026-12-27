@@ -296,7 +296,8 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
   return {
     role: executionRole(),
     artifactDuty,
-    pendingInstructionEdit: executionRole() === "owner"
+    pendingInstructionEdit: executionRole() === "owner" && availableTools(speaker.bot, ctx.conversationId)
+      .some(tool => tool.function.name === "read_bot_instructions")
       ? pendingInstructionEdit(ctx.conversationId, ctx.runId, speaker.bot, ctx.roster) : undefined,
     memory: memory === "search" && !availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "session_search")
       ? undefined : memory,
@@ -453,6 +454,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       && !round.recordedOnly && !hasQueuedMessages(ctx.runId)) {
       if (initial.resumeRead) verdict.repairTool = "read_file";
       else if (initial.pendingCreation) verdict.repairTool = "write_file";
+      else if (initial.pendingInstructionEdit) verdict.repairTool = initial.pendingInstructionEdit.read ? "update_bot" : "read_bot_instructions";
     }
     return next;
   }

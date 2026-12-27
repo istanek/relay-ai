@@ -245,7 +245,8 @@ Known debt: some evidence rules still name the tools whose results they read (se
   When the user asks to translate or rewrite a named teammate's instructions, the on-demand catalog offers
   `read_bot_instructions`. It returns only the target ID and text, checks teammate scope and refuses protected
   profiles and known secrets. `update_bot` checks this run's read against the saved wording before replacing it.
-  Both operations use the existing roster and history. No filesystem or database access by the model is needed.
+  Both operations use the existing roster and history. Completion checks for the read and write receipts and can
+  request the missing tool through the existing bounded recovery path. Preview requests must leave the profile unchanged.
 - **Routing** (`lib/team/botRouting.ts`, `lib/team/taskRouting.ts`) picks the bot for a new task; **handoff**
   (`lib/agent/runLoopHandoff.ts`, `lib/team/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
 - **Delegation** (`delegate_tasks`, `lib/team/delegation.ts`) runs teammates as child runs under one role each

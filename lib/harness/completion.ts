@@ -71,7 +71,7 @@ export type CompletionSnapshot = {
   needsExternalCheck?: boolean;
   awaitingTable?: boolean;
   memory?: "save" | "search";
-  pendingInstructionEdit?: string;
+  pendingInstructionEdit?: { id: string; read: boolean };
   uncheckedOutputs?: string[];
   tableIssue?: string;
   recordIssue?: string;
@@ -199,11 +199,17 @@ export function contradictsDelivery(s: Partial<CompletionSnapshot>, answer: stri
 function ownerFailures(s: CompletionSnapshot): Blocker[] {
   if (s.role !== "owner") return [];
   const failures: Blocker[] = [];
-  if (s.pendingInstructionEdit) failures.push({
-    reason: "The agent instructions were read but the requested change has not been saved.",
-    actions: [`If authorized, call update_bot now with id ${JSON.stringify(s.pendingInstructionEdit)} and the full revised instructions.`,
-      "Respect refusals. If saving is blocked, report the limitation. Do not promise a future change."],
-  });
+  if (s.pendingInstructionEdit) {
+    const { id, read } = s.pendingInstructionEdit;
+    failures.push(read ? {
+      reason: "The agent instructions were read but the requested change has not been saved.",
+      actions: [`If authorized, call update_bot now with id ${JSON.stringify(id)} and the full revised instructions.`,
+        "Respect refusals. If saving is blocked, report the limitation. Do not promise a future change."],
+    } : {
+      reason: "The original instructions are available through the team tool and have not yet been read.",
+      actions: [`Call read_bot_instructions now with ${JSON.stringify({ id })}. Use the result as source text for the requested edit.`],
+    });
+  }
   if (s.memory === "save") failures.push({
     reason: "The requested durable facts have no complete, current saved note for this task.",
     actions: ["Before confirming a private workspace save, call memory now. A promise or a note in chat cannot persist a fact.",

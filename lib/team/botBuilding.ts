@@ -53,32 +53,40 @@ function namesBot(request: string, target: BotProfile) {
   });
 }
 
+function previewOnly(request: string) {
+  const plain = request.normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  return /\b(?:draft|preview|suggest\w*|(?:just|only) show|navrh\w*|neuklad\w*|neprepis\w*|bez ulozeni)\b/i.test(plain)
+    || /\b(?:do not|don['’]t|never|without) (?:sav\w*|chang\w*|edit\w*|updat\w*|apply\w*|replac\w*|writ\w*|rewrit\w*|translat\w*)\b/i.test(plain)
+    || /\b(?:how (?:can|do|would|should)|what if|before (?:saving|applying)|ask (?:me )?first|jak (?:mohu|mam|se da))\b/i.test(plain);
+}
+
 export function instructionTarget(request: string, actor: BotProfile, roster: BotProfile[]) {
   if (!wantsBotInstructions(request)) return;
   const targets = roster.filter(target => actor.teammates.includes(target.id) && !target.computerAccess && namesBot(request, target));
-  if (targets.length === 1) return targets[0].id;
+  if (targets.length === 1) return { id: targets[0].id, preview: previewOnly(request) };
 }
 
-/** Reading the source and announcing a change do not establish that it was saved. */
+/** A model may overlook its read tool, promise an edit without saving it, or read back a successful save. */
 export function pendingInstructionEdit(conversationId: string, runId: string | undefined, actor: BotProfile, roster: BotProfile[]) {
-  if (!runId || !db().prepare("SELECT 1 FROM messages WHERE conversation_id=? AND run_id=? AND name='read_bot_instructions' LIMIT 1")
-    .get(conversationId, runId)) return;
+  if (!runId) return;
   const rows = listMessages(conversationId).reverse();
   const user = rows.findIndex(row => row.role === "user");
   const request = rows[user]?.content ?? "";
   const target = instructionTarget(request, actor, roster);
-  if (!target || /\b(?:draft|preview|suggest\w*|only|do not|don't|never|just show|navrh\w*|pouze|jen|neuklad\w*)\b/i
-    .test(request.normalize("NFD").replace(/\p{Diacritic}/gu, ""))) return;
+  if (!target || target.preview || rows[user]?.run_id !== runId) return;
+  let read = false;
   for (const row of rows.slice(0, user)) {
-    if (row.role !== "tool" || row.state !== "done" || row.run_id !== runId) continue;
+    if (row.role !== "tool" || row.run_id !== runId) continue;
     if (row.name !== "read_bot_instructions" && row.name !== "update_bot") continue;
+    if (row.state !== "done") return; // A refusal or failed attempt must not trigger another approval.
     try {
       const result = JSON.parse(row.content);
-      if (result.id !== target) continue;
+      if (result.id !== target.id) continue;
       if (row.name === "update_bot" && result.changed?.includes("instructions")) return;
-      if (row.name === "read_bot_instructions") return target;
+      if (row.name === "read_bot_instructions") read = true;
     } catch { /* No usable receipt. */ }
   }
+  return { id: target.id, read };
 }
 
 /** The catalog stays stable across the chat. Permission to inspect a particular teammate does not. */
@@ -98,6 +106,7 @@ export function instructionEdit(conversationId: string, runId: string | undefine
     throw new Error("The instructions contain a configured secret. Edit them locally in Agents > Settings > Instructions.");
   }
   if (mode === "read") return true;
+  if (previewOnly(request)) throw new Error("Show the proposed instructions in chat. This request is for a preview.");
   const read = rows.slice(0, user).find(row => row.role === "tool" && row.name === "read_bot_instructions"
     && row.state === "done" && row.run_id === (runId ?? ""));
   if (read) {

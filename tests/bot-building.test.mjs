@@ -192,3 +192,13 @@ test("asking to change a teammate's specialty reaches the tools without the word
   addMessage(conversation.id, "user", "Muzes zmenit Elonovi specializaci na celkovy research?");
   assert.ok(names(conversation.id).includes("update_bot"), "the conversation is offered the tool that changes a bot");
 });
+
+test("a request for a preview can read the original but cannot save an edit", async () => {
+  const { id } = createConversation("Preview");
+  const context = { conversationId: id, bot: getBot() }, target = getBot("coder");
+  addMessage(id, "user", "Translate the instructions of bot Forge. Show a preview without saving.");
+  const { result } = await executeTool("read_bot_instructions", { id: target.id }, context);
+  addMessage(id, "tool", JSON.stringify(result), { name: "read_bot_instructions", state: "done" });
+  await assert.rejects(executeTool("update_bot", { id: target.id, instructions: "Draft" }, context), /preview/);
+  assert.equal(getBot(target.id).instructions, target.instructions);
+});
