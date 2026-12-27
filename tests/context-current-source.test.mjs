@@ -181,6 +181,48 @@ function fixture(requestBytes = 8733, requestText, prior) {
   return { temp, chat, cfg, runId, request, content, read, record, prepare, recover, earlier };
 }
 
+test('compaction keeps the newest read after the frozen checkpoint and preserves its call pair on reload', async () => {
+  const f = fixture(0, 'Read the records in order and collect the findings.');
+  let previous;
+  for (let i = 0; i < 25; i++) {
+    writeFileSync(join(f.temp.path, `record-${i}.txt`), sized(`Record ${i} with source material. `, 4100));
+    previous = await f.read({ path: `record-${i}.txt` }, i + 1);
+  }
+  writeFileSync(join(f.temp.path, 'latest.txt'), 'Continue with the next record.');
+  const read = await f.read({ path: 'latest.txt' }, 26);
+  const prepared = await f.prepare(27);
+  const history = prepared.messages.filter(message => message.role !== 'system');
+  const checkpoint = history.findIndex(message => String(message.content).includes('[Historical task checkpoint]'));
+  assert.ok(checkpoint >= 0 && prepared.omittedIds.length > 0);
+  assert.equal(history.at(-4).tool_calls[0].id, previous.id);
+  assert.equal(history.at(-3).tool_call_id, previous.id);
+  assert.equal(history.at(-2).tool_calls[0].id, read.id);
+  assert.equal(history.at(-1).tool_call_id, read.id);
+  assert.equal(history.at(-1).content, read.payload);
+  closeDb();
+  assert.deepEqual((await f.prepare(28)).messages, prepared.messages);
+});
+
+test('a short matching observation survives many repetitive reads without changing their order', async () => {
+  const f = fixture(0, 'Read the inspection logs and collect every exception code.');
+  const log = async (i, text) => {
+    const path = `sensor-${i}.txt`;
+    // Equal-size records prevent a tiny control observation filling leftover space by chance.
+    writeFileSync(join(f.temp.path, path), text.padEnd(460, '.'));
+    return f.read({ path }, i);
+  };
+  const ordinary = await log(1, 'Reading nominal.');
+  const exception = await log(2, 'Exception code QX-320.');
+  let last;
+  for (let i = 3; i <= 180; i++) last = await log(i, 'Reading nominal.');
+  const prepared = await f.prepare(181);
+  const history = prepared.messages.filter(message => message.role === 'tool');
+  assert.ok(prepared.omittedIds.length > 0);
+  assert.ok(!history.some(row => row.tool_call_id === ordinary.id));
+  assert.equal(history.find(row => row.tool_call_id === exception.id)?.content, exception.payload);
+  assert.equal(history.at(-1).tool_call_id, last.id);
+});
+
 test('owner compaction preserves a complete earlier human brief across a new-task continue and prioritizes its current referenced source', async () => {
   const brief = 'Implement ./brief.txt exactly, including working uploads and ZIP exports. Preserve these human requirements.\n'
     + sized('Do not replace functional file storage or archive contents with placeholders. ', 2007);

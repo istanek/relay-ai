@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Conversation } from "@/lib/types";
 import RelayMark from "./RelayMark";
 
 const paths = {
+  chat: "M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 3V7a3 3 0 0 1 3-3ZM8 9h8m-8 4h5",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
   tasks: "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-12 5h4", new: "M5 12h14M12 5v14",
   team: "M15 20v-1a6 6 0 0 0-12 0v1M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M16 4a3 3 0 0 1 0 6M18 14q4 1 3 6",
@@ -74,7 +75,7 @@ function HistoryRow({ chat, actions }: { chat: Conversation; actions: HistoryPro
       : <>
         <button type="button" className="sp-rail-item" data-navigate aria-current={current === chat.id ? "page" : undefined}
           onClick={() => actions.onOpen(chat.id)} disabled={actions.locked}>
-          {chat.delegation && <small aria-label="Delegated session">↳</small>}
+          {chat.delegation ? <small aria-label="Delegated session">↳</small> : <LineIcon name="chat" />}
           <span>{chat.title}</span>
           {chat.awaitingApproval || chat.lastRunStatus === "needs_review"
             ? <small data-waiting="true" aria-label="Needs your review">●</small>
@@ -98,10 +99,17 @@ function HistoryRow({ chat, actions }: { chat: Conversation; actions: HistoryPro
 
 export default function ChatHistory(props: HistoryProps) {
   const actions = { ...props, ...useRename(props.refresh) };
+  const history = useRef<HTMLDivElement>(null);
+  const current = props.chats.find(chat => chat.id === props.current)?.id;
+  // Search and agent switching can open a conversation outside the visible part of the list.
+  useEffect(() => {
+    if (current) history.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [current]);
   return <nav id="conversation-sidebar" className="sp-sidebar" aria-label="Chats">
     <div className="rs-brand"><RelayMark />Relay</div>
     <div className="sp-rail">
-      <button type="button" className="sp-rail-item sp-new-chat" data-navigate onClick={props.onNew} disabled={props.locked}>
+      <button type="button" className="sp-rail-item sp-new-chat" data-navigate onClick={props.onNew} disabled={props.locked}
+        aria-current={!props.current && !props.tasks && !props.agents ? "page" : undefined}>
         <LineIcon name="new" /><span>New chat</span>
       </button>
       <button type="button" className="sp-rail-item sp-search-chats" data-navigate aria-label="Search chats"
@@ -110,8 +118,12 @@ export default function ChatHistory(props: HistoryProps) {
         onClick={props.onTasks}><LineIcon name="tasks" /><span>Tasks</span></button>
       <button type="button" className="sp-rail-item" data-navigate aria-current={props.agents ? "page" : undefined}
         onClick={props.onAgents}><LineIcon name="team" /><span>Agents</span></button>
-      {props.chats.length > 0 && <div className="sp-rail-label">Recent chats</div>}
-      {props.chats.map(chat => <HistoryRow key={chat.id} chat={chat} actions={actions} />)}
+      {props.chats.length > 0 && <>
+        <div className="sp-rail-label">Recent chats</div>
+        <div className="rs-history" ref={history}>
+          {props.chats.map(chat => <HistoryRow key={chat.id} chat={chat} actions={actions} />)}
+        </div>
+      </>}
     </div>
     <div className="sp-rail-bottom">
       <button className="sp-agent-settings-button" data-navigate type="button" onClick={props.onSettings}>

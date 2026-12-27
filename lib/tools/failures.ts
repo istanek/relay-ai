@@ -60,6 +60,16 @@ export function classifyFailure(message: string): { class: FailureClass; recover
   if (/DuckDuckGo (?:refused this search|sent a page without a result list)/.test(message)) return { class: "configuration",
     recovery: "Do not search again in this run. Read pages whose address you already know, and do not say that nothing was found. "
       + "If the task needs a search, tell the user once that it was refused and that Settings > Search offers other providers." };
+  if (message === "The file changed since it was read. Read it again before writing.") return {
+    class: "environment_changed",
+    recovery: 'Read the current file and reconcile any changes. For an authorized replacement use expected_hash "last_read" after that read. '
+      + 'An empty expected_hash only creates a new file.' };
+  if (/^edit_file\.expected_hash must be/.test(message)) return { class: "invalid_arguments",
+    recovery: "Read the existing file before editing. For an authorized new file use write_file with complete content and an empty expected_hash." };
+  if (/^memory\.expected_updated must be/.test(message)) return { class: "invalid_arguments",
+    recovery: "Omit expected_updated for a new note. To update a private note, list it and copy its exact updated number. Never guess a timestamp." };
+  if (/^Shared project knowledge is read-only/.test(message)) return { class: "tool_error",
+    recovery: "Shared knowledge cannot be changed here. For a private workspace preference, list with scope workspace and use that same scope for remember." };
   // AbortSignal.timeout says "aborted due to timeout". The limit, not a user
   // cancellation, is the cause; receipts and recovery guidance must agree.
   if (/time.?limit|timed? ?out/i.test(message)) return { class: "budget", recovery: "Narrow the action or adjust the relevant limit before retrying." };

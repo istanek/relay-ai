@@ -20,6 +20,8 @@ test("theme, pins and sidebar width survive database reopen and independent pref
   assert.deepEqual(uiPreferences(), { theme: "dark", pinnedModels: pins, sidebarWidth: 360, modelReasoning: [], teamViewOnTask: false });
   saveUiPreferences({ pinnedModels: [pins[1]] }); assert.equal(uiPreferences().theme, "dark");
   saveUiPreferences({ theme: "black" }); assert.equal(uiPreferences().theme, "black", "the black appearance is a saved choice like the others");
+  saveUiPreferences({ theme: "gradient" }); closeDb();
+  assert.equal(uiPreferences().theme, "gradient", "the gradient is restored independently of solid black");
   saveUiPreferences({ theme: "system" }); assert.deepEqual(uiPreferences().pinnedModels, [pins[1]]);
 });
 // Owner's decision of 2026-12-18, said again for the redesigned interface on 2026-12-19: Team stays closed until the

@@ -1,4 +1,4 @@
-.panel { border: 1px solid var(--sp-line-strong); border-radius: 12px; min-width: 0; }
+.panel { border: 1px solid var(--sp-raised-edge); border-radius: 16px; min-width: 0; background: var(--sp-raised-surface); box-shadow: var(--sp-card-shadow); }
 .heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 16px 18px; border: 0; border-radius: 12px; background: transparent; color: var(--sp-ink); text-align: left; cursor: pointer; }
 .heading strong { font-size: 14px; font-weight: 600; }
 .heading small { display: block; margin-top: 4px; color: var(--sp-muted); font-size: 12px; }

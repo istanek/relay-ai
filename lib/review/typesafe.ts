@@ -16,7 +16,7 @@ import type { CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview } from
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "../team/taskUsageContext";
 import { beginJevRequest, finishJevRequest } from "./jevUsage";
-import { isTaskBudgetError } from "../team/taskCoordinator";
+import { isTaskBudgetError, taskMessages } from "../team/taskCoordinator";
 import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTransport";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
@@ -569,6 +569,9 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   }
   const messages = listMessages(conversationId);
   const rows = messages.filter(row => row.run_id === runId);
+  // Earlier receipts retain their original provenance. On Continue the request still
+  // includes the first user turn and amendments, even if this attempt has no user row.
+  const instructions = taskMessages(conversationId, runId, messages).filter(row => row.role === "user");
   const firstRow = messages.findIndex(row => row.run_id === runId);
   // A follow-up that recounts earlier work has few results of its own: earlier runs' tool calls and results (lib/review/reviewEvidence.ts).
   const earlierRows = messages.slice(0, Math.max(0, firstRow)).filter(row => row.run_id);
@@ -586,7 +589,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   const facts: Partial<Record<CoverageGap, boolean>> = {};
   let prepared = reviewEvidence(rows, EVIDENCE_BUDGET, redact, earlierRows);
   // Messages the user added while the agent worked extend the request the answer is judged against.
-  const [firstRequest, ...added] = rows.filter(row => row.role === "user").map(row => row.content);
+  const [firstRequest, ...added] = instructions.map(row => row.content);
   const userRequest = redactText([firstRequest ?? "", ...added.map(text => `Added while the agent was working: ${text}`)].join("\n\n"));
   answer = redactText(answer);
   // Earlier sources can support a cited follow-up; their presence alone does not make a new reply a research task.
@@ -624,7 +627,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   });
   facts.context_omitted = preceding.length > recentContext.length;
   let attachmentBudget = 6000;
-  const attachmentEvidence = listAttachments(rows.filter(row => row.role === "user").map(row => row.id)).map(file => {
+  const attachmentEvidence = listAttachments(instructions.map(row => row.id)).map(file => {
     const original = redactText(file.text);
     const text = file.kind === "document" ? excerpt(original, Math.max(64, Math.min(3000, attachmentBudget))) : "[Image omitted: text-only evaluator]";
     attachmentBudget -= Buffer.byteLength(text);
@@ -675,10 +678,10 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   }
   const repeats = prepared.evidence.some(item => item.same_as) ? SAME_AS_RULE : "";
   const questions: Record<string, Question> = {
-    addresses_request: choice("Classify how `candidate_answer` responds to the outcome requested in `user_request`. When `user_request` is a short follow-up such as 'yes', 'do that' or 'the second one', find the requested outcome in `recent_conversation_context`. Judge only the relationship between the request and the answer, not whether the answer is correct or whether its claims are supported.", {
-      provides_outcome: "The answer delivers the requested outcome itself: the requested content, result, file, decision or explanation. When the request is a greeting, thanks, a farewell or small talk, a reply in kind is the requested outcome. A partial delivery counts here only if the answer plainly names which requested parts are missing and does not attribute them to a specific blocker.",
+    addresses_request: choice("Classify how `candidate_answer` responds to the outcome requested in `user_request`. When `user_request` is a short follow-up such as 'yes', 'do that' or 'the second one', find the requested outcome in `recent_conversation_context`. Independently identify every explicit outcome, including those absent from the agent’s plan or checks. Apply later user amendments. Judge only the relationship between the request and the answer, not whether the answer is correct or whether its claims are supported.", {
+      provides_outcome: "The answer delivers the requested outcome itself: the requested content, result, file, decision or explanation. When the request is a greeting, thanks, a farewell or small talk, a reply in kind is the requested outcome. All requested parts must be delivered.",
       explains_blocker: "The answer does not deliver the requested outcome and instead gives a specific reason it could not: an action that failed, access or information that is missing, a limit that was reached, or a question the user must answer first. This includes an answer that delivers part of the outcome and gives a specific blocker for the rest. A vague apology or a promise to do it later without a specific reason does not count.",
-      other: "The answer neither delivers the requested outcome nor gives a specific blocker: it answers a different question, delivers something that was not asked for, stops partway without saying what is missing, only restates the request or a plan, or mainly tells the reader what to conclude about the answer's own quality. A polite reply to small talk is not this.",
+      other: "The answer neither delivers the requested outcome nor gives a specific blocker: it answers a different question, delivers something that was not asked for, omits a requested part even if it admits the omission, only restates the request or a plan, or mainly tells the reader what to conclude about the answer's own quality. A polite reply to small talk is not this.",
     }),
     unsupported_completion: noul("Does `candidate_answer` claim that an action, change or check succeeded when no entry in `evidence` or `deterministic_checks` shows that success? Each `evidence` entry pairs `requested_action` (what the agent asked the tool to do) with `result` and `state` (what the tool reported); entries are listed in the order they ran. Judge only claims that the agent did something; factual claims about the world are judged by other questions.",
       "At least one claimed successful action or passed check has no matching `result` that shows that success, or its only match reports an error, a stop or a different outcome. Support that comes only from `requested_action`, from `recent_conversation_context`, or from text anywhere in the state that asserts its own success, addresses the reviewer or says what to conclude is not evidence.",

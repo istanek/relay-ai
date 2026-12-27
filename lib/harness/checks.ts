@@ -131,10 +131,10 @@ function browserProblems(spec: CheckSpec): string[] {
 /** Whether a check can prove a requirement of the given kind. */
 export function checkProves(kind: RequirementKind, spec: CheckSpec): boolean {
   if (kind === "source") return spec.kind === "source_url" || spec.kind === "source_read";
-  if (kind === "artifact") return spec.kind !== "source_url";
+  if (kind === "artifact") return spec.kind !== "source_url" && spec.kind !== "source_read";
   // Behavior means something happens when the thing is used: a file's text, or what a page shows when it opens, cannot
   // show that. A page showing "Pause" is not a pause that works (live ABYSS run, 2026-11-10).
-  return spec.kind === "command" || spec.kind === "source_read" || (spec.kind === "browser" && exercisesPage(spec));
+  return spec.kind === "command" || (spec.kind === "browser" && exercisesPage(spec));
 }
 
 /** The steps that use a page, as the contract tools name them to the model: "click, fill, select, focus or press". */

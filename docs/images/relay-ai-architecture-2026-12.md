@@ -1,7 +1,6 @@
 # Relay AI architecture diagram
 
-Snapshot: **25 December 2026**, release 3.6.0. The labels were checked against the code at commit `b0641442`. The
-commits after it change the version, the documents and the guide generated from them.
+This diagram shows **3.7.0** on 26 December 2026. The runtime changes are in commit `d81acb15`.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
@@ -10,9 +9,10 @@ commits after it change the version, the documents and the guide generated from 
 - Boxes inside the dashed desktop boundary are logical components of the app. The Electron main process hosts the
   backend; this is not a separate-backend design. The boundary reaches around **Experience** at the lower right,
   which is part of the app.
-- **Green boxes** mark what was added since release 3.5.0 (the diagram of 24 December 2026). They are the larger
+- **Green boxes** mark what was added since release 3.6.0 (25 December 2026). They are the larger
   additions, not a complete list of changes.
-- **Desktop.** The interface is that of release 3.3.0, which redesigned it; since 3.5.0 the work of a bot is one line
+- **Desktop.** In 3.7.0 the model picker groups results by connection, the agent cards are searchable and the
+  sidebar highlights the active chat. The interface is that of release 3.3.0, which redesigned it; since 3.5.0 the work of a bot is one line
   in the chat that can be opened, and since 3.6.0 **Agents** opens a page of all agents with their settings. The Team
   view is a map of the task's runs, grouped by task or by agent, that follows each handoff of a task's ownership. It
   stays closed until the user opens it or turns on the choice at its foot, and **Session** stands beside the chat
@@ -43,14 +43,14 @@ commits after it change the version, the documents and the guide generated from 
   source, failed checks feed the repair, and Stop, approvals, budgets and the no-progress guard stay in force. The
   contract's requirements are fixed; its checks can be revised with a stated reason. The diagram does not promise
   that every task completes.
-- **The contract and the request.** When the agent writes the contract, the app compares it with
-  the inline code of the user's messages (text in backticks) and names to the agent what the contract does not say
-  word for word. A finished task also says two things about its result, to the user and not to the model: that no
-  check ran on the files it made, and that the contract was written only after five or more actions, so that it may
-  describe what was done and not what was asked. All three are notes. None refuses a contract or a result. New in this
-  release: an agent that works without a contract is asked for one, once in a run, with the result of its third
-  action, with the user's exact words and not from what it has done so far. That action has run already, and a task
-  that needs no contract goes on without one.
+- **The contract and the request.** Alongside the agent's checks, Relay keeps track of files named in the
+  user request. A delivery must match the current file on disk. A named input needs a complete read of
+  the current version. For supported calculations the owner can recompute the expected values, correct
+  a fresh draft and verify the result independently. Some behavioral requests need a separate test.
+  If that proof is missing the owner can hold the job for review and withdraw a conflicting success claim.
+- **Project memory and long tasks.** A named project limits which stored notes and earlier conversations
+  can supply facts. A checkpoint keeps track of requested files and progress through a reading sequence
+  when the model context gets shorter. Unchanged evidence limits repeat attempts.
 - **Commands in Auto mode.** Auto mode runs commands and still asks before a recursive deletion that reaches
   outside the working folder. Since 3.4.0 it asks in three more cases: a step up (`..`) in the middle or at
   the end of a path, a place outside the folder right after a comma, a semicolon, a pipe, `&`, an opening brace or
@@ -70,7 +70,7 @@ commits after it change the version, the documents and the guide generated from 
 - **Work without the user** has a pause, **Stop everything** and an hourly limit of model requests. One channel
   says that something waits for the user. A scheduled run that stopped continues once by itself only where the user
   turned that on.
-- **A chat the app itself cut off.** New in this release: a chat whose run ended because the app was closed or died goes
+- **A chat the app itself cut off.** Since 3.6.0 a chat whose run ended because the app was closed or died goes
   on by itself at the next start, as if the user had pressed **Continue**: from the saved work, with the permissions of
   the chat, one chat after another, and with a model on this computer only once it is loaded. It does not go on after
   Stop, after a day, after an action whose outcome is unknown, while a message of the user waits undelivered, while
@@ -134,7 +134,7 @@ commits after it change the version, the documents and the guide generated from 
   connection is made again by itself for about two minutes. After that, after **Pause** and after a restart of the
   app, what has arrived is kept until the user presses **Continue** or **Remove**; nothing continues by itself after
   a restart. The digest is checked over the whole file in any case.
-- **A model server that is away.** New in this release: a run that has done something waits up to ten minutes for a
+- **A model server that is away.** Since 3.6.0 a run that has done something waits up to ten minutes for a
   server that dropped the connection, restarts or is overloaded, says so in the chat, and sends the same request
   again. An answer that broke off is asked for again, three times at most. What the model had already said is not kept
   as an answer, and no action is repeated. When the app's own `llama-server` ended by itself, the app loads the model
@@ -176,7 +176,7 @@ Windows PowerShell 5.1; the state of a local server that ended while it was read
 told that nobody answers, the reliability suite's excepted; the one line that shows a bot's work in the chat; a web
 search that DuckDuckGo refused, which is an error and not an empty result; the name `python3`, which a bot is told
 where only `python` is missing; Windows PowerShell, which does not look through the installed modules before a
-command; and, new in this release, the empty chat that says a local model is loading; the model types the installed
+command; and, since 3.6.0, the empty chat that says a local model is loading; the model types the installed
 llama.cpp does not know, which are named before a download and after a failed load; a refusal by a network on the way,
 which is not reported as a wrong key; and the default time of a run, which is two hours.
 
@@ -187,25 +187,9 @@ panel](../TEAM-ACTIVITY-PANEL.md), [run health](../RUN-HEALTH.md), [the agent be
 
 ## Source and checks
 
-The SVG is the source: text that is edited by hand, with no image generation. This version replaced the diagram of
-release 3.5.0 (24 December 2026) in the same file; that one is in the history: `git show
-v3.5.0:docs/images/relay-ai-architecture-2026-12.svg`, the one of release 3.4.0 before it: `git show
-v3.4.0:docs/images/relay-ai-architecture-2026-12.svg`, the one of release 3.3.0: `git show
-v3.3.0:docs/images/relay-ai-architecture-2026-12.svg`, the one of release 3.2.0: `git show
-v3.2.0:docs/images/relay-ai-architecture-2026-12.svg`, the one of release 3.1.0: `git show
-d33a3c1:docs/images/relay-ai-architecture-2026-12.svg`, and the one of 11 December 2026: `git show
-aaac822:docs/images/relay-ai-architecture-2026-12.svg`. What changed with this version:
-
-- The green boxes of the 3.5.0 diagram became ordinary text, and there are four new ones: a model that stops by itself
-  and is loaded again (in the managed local runtime), a run that waits for a server that is away (under availability),
-  the contract an agent is asked for after its third action, and the chat that goes on after the app was closed or
-  died (both in the harness).
-- The desktop's list of pages names Agents.
-- The picture is 78 taller (1600 by 1802). The model layer and the harness grew; what stands below them moved down, and
-  so did the arrows between them.
-- The picture was rendered in Microsoft Edge on Windows (Arial) and read there; a script measured every label and box:
-  no label overlaps another or runs out of its box, and no two boxes cross. The only overlap it reports is the title's
-  bounding box with its subtitle, as before.
+The SVG is the editable source. It keeps the 1600 × 1802 layout of 3.6.0 and highlights the updated
+desktop, completion checks and project memory. The previous drawing is available with
+`git show v3.6.0:docs/images/relay-ai-architecture-2026-12.svg`.
 
 The diagram of 5 November 2026 was a generated PNG. It is in the history: `git show
 bb3d280:docs/images/relay-ai-architecture-spectre-en.png`. The [architecture overview of

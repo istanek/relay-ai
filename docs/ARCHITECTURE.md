@@ -126,13 +126,60 @@ sequenceDiagram
   model's capacity once, set budgets (`lib/agent/runBudget.ts`, `lib/team/taskCoordinator.ts`).
 - **Round preparation.** `prepareMessages` (`lib/prompt/assembly.ts`) rebuilds the conversation from SQLite, including tool
   rows, fits it into the token budget (`lib/harness/tokenBudget.ts`, `lib/prompt/contextPolicy.ts`) and compacts old history
-  when needed.
+  when needed. A checkpoint precedes the last one or two consecutive file reads so their results stay
+  together at the end of the conversation history.
+  If a near-full compaction overflows again, the token budget limits older optional source retention to leave
+  space for subsequent turns. Named inputs and immediate working exchanges keep their existing priority.
+  Among optional sources, short observations containing uncommon terms from the user's request receive
+  preference. Admission keeps the original tool roles, chronological order and file revision checks.
 - **Model turn.** `streamTurn` (`lib/models/provider.ts`) sends the request (section 8) and streams text, reasoning and tool
   calls back.
 - **Tool calls.** `dispatchToolCall` (`lib/agent/runLoopDispatch.ts`) → `executeTool` (`lib/tools/tools.ts`). The result is saved
-  as a tool row; the next round reads it back from the database.
+  as a tool row. The next round reads it back from the database. The same progress guard tracks repeated
+  unsuccessful contract revisions and ordinary inspection stalls. It checks for a repair across the whole batch
+  before requesting a closing answer.
+  After a table read or the creation of a table, text or JSON file, the owner calls
+  `advanceTableTask` in `lib/agent/runLoopCompletion.ts`. For supported requests, `recordedTablePlan`
+  in `lib/review/reviewEvidence.ts` collects complete input receipts. Pure rules in
+  `lib/harness/tableComparison.ts` derive the output rows and contract independently of any drafts.
+  For a new text or JSON output, `recordedProjection` also handles bounded log and release checks.
+  `lib/harness/recordComparison.ts` filters timestamped events before grouping them by request and
+  resolves required status checks by attempt number. Policy paths can only select existing complete
+  read receipts. The completion gate independently compares source versions and the delivered hash
+  with the recomputed result, even if a repair was unavailable or a model supplied its own checks.
+  With no prior contract attempt the owner can dispatch `set_task_contract` as soon as the inputs
+  are available. After a write, `recordedTableRepair` compares fresh drafts with the same projection.
+  The owner checks live versions, dispatches at most one versioned `write_file` correction per file
+  and waits for all outputs before dispatching `verify_task`. All calls use the ordinary recorded tool path.
+  Completion still requires the ordinary owner decision.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
+  The owner checks named outputs against artifact records and live files. The pure rules in
+  `lib/harness/deliveryRequirements.ts` identify named sources and behavioral tests from user instructions.
+  `completionFailures` reuses the task's `sourceReadEvidence` receipts and current verification. A fresh
+  write alone cannot certify behavior. The owner checks these obligations again after asynchronous cleanup
+  in `execution.ts`. On an unfinished task, the regular and closing answers share the same rule for withdrawing
+  a contradicted success claim. The audit trail retains the original draft and the reason.
+  The owner checks explicit file-reading
+  stop markers against successful read receipts. For explicitly labeled file sequences, `recordedReads`
+  in `lib/review/reviewEvidence.ts` feeds the same receipts into `lib/harness/readSequence.ts` for context
+  checkpoints and completion. A premature answer can trigger a single read request through the existing
+  provider repair path. The same path can request a direct read when the user explicitly named an
+  input and the model has only tried directory discovery. After reading every directly named input,
+  the provider can request a single write for a missing new text deliverable. A previous write,
+  an existing target or a failed read prevents that request. The model chooses the arguments
+  under ordinary tool policy. Small plain tables
+  can include bounded group counts and sums from `lib/tools/tableSummary.ts` in the read result.
+  For an explicit single-table comparison, `compareTableEvidence` in `lib/review/artifactVerification.ts`
+  pairs complete observations with the current verification's full-file text checks. The same
+  `recordedTableIssue` adapter in `lib/review/reviewEvidence.ts` can flag a discrepancy on a small
+  `write_file` result so the model can correct it early. The pure rules in `lib/harness/tableComparison.ts`
+  can flag contradictions even when all model-authored checks pass. For automatically checked tables
+  the same projection produces an ordered explanation for the final report. The owner can request
+  a reply-only correction for inconsistent quoted rows or an explicit reversal of filtering and
+  last-row selection. The method check requires a fresh match against the original projection.
+  The request comes from `taskMessages` in `lib/team/taskCoordinator.ts`. It follows explicit attempts in one chat, excluding
+  the app's Continue prompts. Contract feedback, recovery checkpoints, final review and recall share that scope.
 - **Closing.** At a limit (rounds, time, shared requests) or on stagnation the run gets one closing answer without
   tools, judged on recorded evidence.
 
@@ -230,6 +277,28 @@ Known debt: some evidence rules still name the tools whose results they read (se
 - **Scheduled tasks** (`lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`) start runs through the same `executeRun`.
 - **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
   `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
+  Recall combines the original task with recent user changes. Within one workspace, `lib/memory/projectRecall.ts`
+  resolves explicit project labels and known project names from the user's task. `taskMemories` uses note keys,
+  values and linked user messages for attribution. Local ranking, optional semantic selection, snapshots, later
+  changes, automatic lesson extraction and the memory, learned procedure and session tools apply the same boundary.
+  A change of named projects invalidates the cached memory snapshot between tasks.
+  General global preferences remain available. Mixed records require all recognized projects to be requested.
+  Multi-project prompts include the recognized names on individual notes, even when a note has a generic key.
+  Current project notes take precedence over journal excerpts
+  unless the user asks for history. Explicitly shared project knowledge retains its existing workspace and user controls.
+  This retrieval rule depends on recognizable names. It leaves the visible chat, identity documents and stored records intact.
+  Requests without a recognized project keep normal workspace recall. Workspace and bot access checks remain separate.
+  Local ranking considers the whole candidate and exact
+  identifiers. A long journal excerpt retains its header and a relevant passage within the existing size bound.
+  Explicit recall of multiple named subjects first selects distinct eligible requests in the same workspace.
+  The selected journal excerpts share a 2,000-character allowance. If the answer still contains unknowns, the
+  completion decision can request a scoped session search. Explicit durable saves are checked against active
+  notes linked to the requesting user message. The memory tool remains responsible for all writes and conflicts.
+  The initial evidence guidance in `lib/prompt/runContext.ts` explains applicable tool and verification requirements
+  in the run block. It leaves the cached persona and system message intact.
+  An identical candidate procedure learned again on the same platform from another run with matching successful
+  checks can gain a checked revision. Archiving takes precedence and restoring retains the last active revision's
+  evidence. A checked procedure still requires verification on each new task.
   A lesson about how to work is kept with the situation it applies to, and gives way to a
   procedure that says the same. A lesson that a note already says is not kept again, while one that corrects a note's
   value is, in the place of the note its answer retires (`lib/memory/lessonShape.ts`; [SELF-ADJUSTMENT.md](SELF-ADJUSTMENT.md)).
@@ -250,17 +319,19 @@ loop, a small API, and a header that explains every outcome. Another harness can
   reload. The steps that use a page are one list (`PAGE_INTERACTIONS` in `electron/browser-acceptance-contract.js`),
   shared with the verifier, which looks at the page before each of them to tell whether a step made an assertion true.
   The fields a `fill` step takes are one list as well (`FILL_INPUT_TYPES` in the same module), handed to the verifier
-  and to the browser tool, so a check fills what the tool fills.
+  and to the browser tool, so a check fills what the tool fills. Source checks establish only source coverage.
 - **`contract.ts`: requirements and a check ledger.** `set_task_contract` records the user's request as requirements
   (artifact, behavior, source), each with checks. Once work starts the requirements are fixed. Checks are never
   deleted: `revise_checks` adds checks or replaces a wrong one with a stated reason, and the old one stays visible as
-  superseded. It also corrects a requirement's kind in the one direction there is, from behavior to artifact, with a
-  reason that stays on the requirement. Decisions read only active checks (`activeChecks`). A teammate review the user asked for is recorded in
-  `reviews` at once and must be current before the task ends.
+  superseded. The original proof requirement also applies when rechecking a legacy contract that reclassified
+  a behavior as an artifact. Decisions read only active checks (`activeChecks`). Requested teammate reviews
+  go in `reviews` and must be current before the task ends.
 - **`completion.ts`: one decision per final answer.** `evaluateCompletion(snapshot)` returns `completed`, `verify`
   (run verification now), `blocked` with concrete actions, or `stop` (nothing the agent does can change the outcome;
   the run ends as needs-review). Roles: owner, coding worker (its answer is a handback; what its own `verify_task`
   finds it repairs with its tools before it answers), consultant, specialist (finished when its files exist).
+  `completionFailures` in `lib/review/artifactVerification.ts` gathers missing writes and unresolved verification
+  attempts for the snapshot. The pure completion decision asks the owner to repair them before finishing.
 - **`codingDeadEnd.ts`: the same checks failing again and again.** `failureStreak` counts how many of the latest
   verification outcomes in a row failed the exact same set of checks under the same contract. `detectCodingDeadEnd`
   applies it to the work batches of a coding task: it warns after two and stops further coding worker dispatches

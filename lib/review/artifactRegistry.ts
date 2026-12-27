@@ -322,6 +322,14 @@ export function registeredArtifacts(runId: string, includeTask = false): Registe
   return [...latest.values()];
 }
 
+/** Historical receipts for named outputs across the owner's attempts and delegated work.
+ * The caller still needs to check live bytes at completion. */
+export function outputReceipts(runId: string, paths: readonly string[]) {
+  const wanted = new Set(paths.map(artifactPathKey));
+  return wanted.size ? registeredArtifacts(runId, true).filter(item => wanted.has(artifactPathKey(item.path))
+    && !item.temporary && item.producer !== "declared_output" && item.sha256) : [];
+}
+
 /** The files among `paths` that this run itself wrote (its write_file, edit_file and generate_image results); a file that merely exists is not one. */
 export function writtenByRun(runId: string | undefined, paths: readonly string[]): string[] {
   if (!runId) return [];

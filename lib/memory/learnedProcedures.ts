@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
+import type { ProjectRecall } from "./projectRecall";
 import { db, getRun } from "../storage/db";
 import { memoryBotId, memorySafeText, messagesForMemoryBot } from "./agentMemory";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
@@ -33,9 +34,15 @@ export function listLearnedProcedures(root: string, botId: string): LearnedProce
       revision: row.revision, sourceRunId: row.source_run_id, updated: row.updated }));
 }
 
-export function readLearnedProcedure(id: string, root: string, botId: string) {
+export function procedureInProject(item: LearnedProcedure, projects: ProjectRecall) {
+  return projects.accepts([item.title, item.when, ...item.steps, ...item.checks, ...item.validation?.descriptions ?? []].join("\n"));
+}
+
+export function readLearnedProcedure(id: string, root: string, botId: string, projects?: ProjectRecall) {
   const item = listLearnedProcedures(root, botId).find(item => item.id === id && item.status === "checked" && item.sourceRunId);
-  if (!item || item.platform !== process.platform || item.arch !== process.arch) throw new Error("No applicable checked-source procedure for this bot and workspace.");
+  if (!item || item.platform !== process.platform || item.arch !== process.arch || (projects && !procedureInProject(item, projects))) {
+    throw new Error("No applicable checked-source procedure for this bot and workspace.");
+  }
   const run = getRun(item.sourceRunId!);
   if (!run || hasGoogleSources(run.conversation_id)) throw new Error("The source evidence is no longer available for recall.");
   return { id: `learned:${id}`, file: "SKILL.md", revision: item.revision, root,
@@ -81,7 +88,13 @@ export function saveLearnedProcedure(input: Record<string, unknown>, root: strin
   // New learned variants never silently overwrite a user's chosen or checked version.
   const topic = createHash("sha256").update(normalize(JSON.stringify({ title: body.title, when: body.when, steps: body.steps, checks: body.checks }))).digest("hex").slice(0, 24);
   const existing = listLearnedProcedures(root, botId).find(item => item.topic === topic);
-  if (existing) return null;
+  if (existing) {
+    // A repeat observation can finally supply the missing verification. Keep the
+    // old evidence intact and never resurrect an archive or demote a checked skill.
+    if (!checked || existing.status !== "candidate" || existing.sourceRunId === runId
+      || existing.platform !== body.platform || existing.arch !== body.arch) return null;
+    return appendRevision(existing, body, runId);
+  }
   const id = randomUUID(), now = Date.now();
   db().exec("BEGIN IMMEDIATE");
   try {
@@ -96,16 +109,22 @@ export function saveLearnedProcedure(input: Record<string, unknown>, root: strin
 export function reviseLearnedProcedure(id: string, root: string, botId: string, expectedRevision: number, action: "archive" | "restore") {
   const current = listLearnedProcedures(root, botId).find(item => item.id === id);
   if (!current || current.revision !== expectedRevision) throw new Error("This procedure changed. Refresh before editing it.");
-  const previous = db().prepare("SELECT body FROM agent_procedure_versions WHERE procedure_id=? AND revision=?").get(id, action === "restore" ? 1 : current.revision) as { body: string };
+  const previous = db().prepare(`SELECT body FROM agent_procedure_versions WHERE procedure_id=?
+    AND json_extract(body, '$.status') != 'archived' ORDER BY revision DESC LIMIT 1`).get(id) as { body: string };
   const body = JSON.parse(previous.body) as ProcedureBody;
   if (action === "archive") body.status = "archived";
+  return appendRevision(current, body, current.sourceRunId);
+}
+
+function appendRevision(current: LearnedProcedure, body: ProcedureBody, sourceRunId: string | null) {
+  const { id, revision: expectedRevision } = current;
   const revision = current.revision + 1, now = Date.now();
   db().exec("BEGIN IMMEDIATE");
   try {
     const changed = db().prepare("UPDATE agent_procedures SET revision=?,updated=? WHERE id=? AND revision=?").run(revision, now, id, expectedRevision);
     if (!changed.changes) throw new Error("Procedure changed concurrently.");
-    db().prepare("INSERT INTO agent_procedure_versions VALUES(?,?,?,?,?)").run(id, revision, JSON.stringify(body), current.sourceRunId, now);
+    db().prepare("INSERT INTO agent_procedure_versions VALUES(?,?,?,?,?)").run(id, revision, JSON.stringify(body), sourceRunId, now);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
-  return { ...current, ...body, revision, updated: now };
+  return { ...current, ...body, sourceRunId, revision, updated: now };
 }

@@ -1,8 +1,7 @@
 /**
  * The two contract tools the model uses, connected to this app's storage:
  *  - set_task_contract: what the user asked for (requirements) and the checks that prove each one;
- *  - revise_checks: add checks, replace a wrong check with a reason, correct a requirement's kind, link project checks,
- *    add reviewers.
+ *  - revise_checks: add checks, replace a wrong check with a reason, link project checks, add reviewers.
  *
  * The rules live in lib/harness/contract.ts and lib/harness/checks.ts. This file only gathers what those pure
  * modules need (the saved contract, whether work has started, the role, the workspace) and saves the result.
@@ -11,14 +10,15 @@ import { BROWSER_ASSERTIONS, BROWSER_LIMITS, BROWSER_STEP_ACTIONS, MAX_STEP_WAIT
 import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
 import { bots, getBot } from "../team/bots";
 import { behaviorProofInWords, CHECK_KINDS, CHECK_LIMITS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
-import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, correctedKinds, defineContract, KIND_CORRECTION, reviseChecks,
+import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, defineContract, reviseChecks,
   type ContractUpdate, type DefineInput, type Rejection, type ReviseInput, type TaskContract } from "../harness/contract";
 import { spansHint, unquotedSpans } from "../harness/requestedSpans";
+import { requestedOutputs } from "../harness/requestedOutputs";
 import { pathDigest } from "./pathDigest";
 import { codingChildren, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { planProjectChecks, projectCheckHelp } from "./projectChecks";
-import { recordTaskContract, savedTaskContract, taskContext } from "../team/taskCoordinator";
+import { recordTaskContract, savedTaskContract, taskContext, taskMessages } from "../team/taskCoordinator";
 import { toolExecutionPolicy } from "../tools/toolRegistry";
 import { assertGoogleConversationAccess } from "../integrations/googleWorkspacePolicy";
 import { resolveInside } from "../tools/workspace";
@@ -73,7 +73,7 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
     { type: "function", function: { name: "set_task_contract",
       description: "Record what the user asked for and how each part will be checked, before changing anything. "
         + "requirements: the user's request in short items (behavior = a program or page that must work when run; artifact = a file or its content, including its length or wording; "
-        + "source = cited web sources), each with checks that prove it. "
+        + "source = cited web sources or files to read in full), each with checks that prove it. "
         // A role without command checks is not told about them (audit 2026-11-11, A12): the coding coordinator has none.
         + `A behavior is proven only by a check that uses it: ${behaviorProofInWords({ allowCommands })}. `
         + "Negative wishes use negative checks (file_not_contains, absent). A teammate review the user asked for goes in reviews now. "
@@ -95,21 +95,13 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         + "for a requirement, or replaces a check that is itself wrong (bad selector or expectation), with the reason; "
         + "the old check stays visible as replaced. "
         + "Never replace a correct check to hide a real defect: fix the work instead. "
-        // The one correction of a kind (KIND_CORRECTION in lib/harness/contract.ts), in the words set_task_contract uses for the kinds.
-        + `kinds: a requirement recorded as ${KIND_CORRECTION.from} that is about a file or its content, which nothing done with the page or program could `
-        + `show (a value that is computed, not written as a constant), is corrected to ${KIND_CORRECTION.to} with the reason; the correction stays `
-        + `visible in the result. A ${KIND_CORRECTION.from} that can be used stays a ${KIND_CORRECTION.from}.`,
+        + "Requirement kinds stay fixed. Reading a file proves source coverage only.",
       parameters: { type: "object", properties: {
         checks: { type: "array", maxItems: CONTRACT_LIMITS.reviseItems, items: { type: "object", properties: {
           requirement: text("New check: the requirement id it proves, e.g. r2.", CONTRACT_LIMITS.requirement),
           check: text("Replacement: id of the wrong check, e.g. c3.", CONTRACT_LIMITS.checkId),
           reason: text("Replacement: why the old check was wrong.", CONTRACT_LIMITS.reason),
           ...check.properties }, required: ["kind", "target"] } },
-        kinds: { type: "array", maxItems: CONTRACT_LIMITS.kindCorrections, items: { type: "object", properties: {
-          requirement: text("Requirement id, e.g. r3.", CONTRACT_LIMITS.requirement),
-          kind: { type: "string", enum: [KIND_CORRECTION.to] },
-          reason: text("Why nothing done with the page or program could show it.", CONTRACT_LIMITS.reason) },
-        required: ["requirement", "kind", "reason"] } },
         projectChecks: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckLinks, items: { type: "object", properties: {
           requirement: text("Requirement id.", CONTRACT_LIMITS.requirement),
           names: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckNames, items: { type: "string", maxLength: CONTRACT_LIMITS.projectCheckName } } },
@@ -166,10 +158,8 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const replacedBefore = (check: TaskContract["checks"][number]) => previous?.checks.some(old => old.id === check.id && old.replaces === check.replaces);
   const revisions = contract.checks.filter(check => check.revisedAfterFreeze && check.replaces && !replacedBefore(check))
     .map(check => ({ check: check.id, replaces: check.replaces!, reason: check.reason ?? "" }));
-  // Kinds corrected in this call: a requirement keeps its id, so the one before it is the same row of the saved contract.
-  const kinds = correctedKinds(contract.requirements.filter(requirement => !previous?.requirements.find(old => old.id === requirement.id)?.corrected));
   const recorded = update.changed
-    ? context.runId ? recordTaskContract(context.runId, contract, { revisions, kinds }, context.bot?.id) : saveContract(context.conversationId, contract)
+    ? context.runId ? recordTaskContract(context.runId, contract, { revisions }, context.bot?.id) : saveContract(context.conversationId, contract)
     : undefined;
   if (update.changed) context.emit?.({ type: "contract", contract });
 
@@ -192,11 +182,11 @@ export async function runContractTool(name: string, args: Record<string, unknown
       saved: update.changed,
       ...(recorded && typeof recorded === "object" ? { version: recorded.version } : {}),
       contract: contractForModel(contract),
-      ...(rejected.length ? { notSaved: rejected } : {}),
+      ...(rejected.length ? { notSaved: rejected, ...checkRepair(rejected, needsChecks.find(item => item.kind === "artifact")?.id) } : {}),
       note,
     },
     detail: `${contract.requirements.length} requirements, ${activeChecks(contract).length} checks`
-      + (revisions.length ? `; ${revisions.length} replaced` : "") + (kinds.length ? `; ${kinds.length} kind${kinds.length === 1 ? "" : "s"} corrected` : "")
+      + (revisions.length ? `; ${revisions.length} replaced` : "")
       + (rejected.length ? `; ${rejected.length} not saved` : ""),
   };
 }
@@ -214,19 +204,31 @@ function currentContract(context: ContractToolContext): TaskContract | null {
  * once: a span the saved contract already lacked was named when that one was set, and the agent decided about it.
  */
 function lostSpans(contract: TaskContract, previous: TaskContract | null, context: ContractToolContext): string[] {
-  const requests = userRequests(context), known = previous ? unquotedSpans(requests, previous, context.root) : [];
-  return unquotedSpans(requests, contract, context.root).filter(span => !known.includes(span));
+  const requests = userRequests(context), outputs = requestedOutputs(requests);
+  const known = previous ? unquotedSpans(requests, previous, context.root, outputs) : [];
+  // Warn while the requirements can still be corrected, even for an unquoted filename.
+  return unquotedSpans(requests, contract, context.root, outputs).filter(span => !known.includes(span));
+}
+
+/** Small models sometimes repeat an entire rejected batch. Show one minimal
+ * revision without inferring an association or relaxing validation. */
+function checkRepair(rejected: Rejection[], uncoveredArtifact?: string) {
+  const shape = rejected.some(item => item.problems.some(problem =>
+    problem.includes("browser checks only") || problem.includes("name the requirement this check proves")));
+  if (!shape) return {};
+  return {
+    repair: "Send one corrected check at a time. In revise_checks give the real requirement id on each new check. "
+      + "To replace an incorrect check, give its check id and a reason instead of a requirement id. "
+      + "For file checks omit all browser fields including assertion, minCount and steps. "
+      + "For source_read expected is the file count. Never repeat an unchanged refused batch.",
+    exampleShape: { checks: [{ requirement: uncoveredArtifact ?? "<requirement id>",
+      kind: "file_contains", target: "<output path>", expected: "<expected text>" }] },
+  };
 }
 
 /** The chat's rows of this task: all of its attempts, or this run alone where it belongs to no task. */
 function taskRows(context: ContractToolContext) {
-  const task = taskContext(context.runId)?.taskId, ofTask = new Map<string, boolean>();
-  const belongs = (runId: string) => {
-    if (!task || !runId) return (runId || undefined) === context.runId;
-    if (!ofTask.has(runId)) ofTask.set(runId, taskContext(runId)?.taskId === task);
-    return ofTask.get(runId)!;
-  };
-  return listMessages(context.conversationId).filter(row => belongs(row.run_id));
+  return taskMessages(context.conversationId, context.runId);
 }
 const userRequests = (context: ContractToolContext): string[] => taskRows(context).filter(row => row.role === "user").map(row => row.content);
 /** The task's calls so far that could change the workspace or the world, commands included: nothing says that one only read. */

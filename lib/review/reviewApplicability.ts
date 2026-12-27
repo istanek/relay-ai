@@ -6,6 +6,7 @@ import { taskContext } from "../team/taskCoordinator";
 import { splitHandle } from "../prompt/observations";
 import { readWorkspaceFile, resolveInside } from "../tools/workspace";
 import { sourceReadCoverage } from "./sourceReadCoverage";
+import { harnessVerification } from "./reviewEvidence";
 import type { RunReceipt } from "../types";
 import { BOOKKEEPING_TOOLS, RUN_RECORDS, SCREEN_TOOLS, WORKSPACE_READERS } from "../tools/toolRegistry";
 
@@ -144,8 +145,7 @@ export function scheduledTaskApplicability(runId?: string): RunReceipt["jevRevie
   type Row = { name: string; tool_call_id: string };
   const own = (row: Row, kinds: readonly string[]) => kinds.some(kind => row.tool_call_id.startsWith(`${kind}_`));
   const appFrame = (row: Row) => SCREEN_TOOLS.includes(row.name) && own(row, ["screen_context"]);
-  const harnessCheck = (row: Row) => row.name === "verify_task" && own(row, ["verify", "resume_verify", "inspect_verify"]);
-  const noWork = (row: Row) => NO_EVIDENCE_TOOLS.has(row.name) || appFrame(row) || harnessCheck(row);
+  const noWork = (row: Row) => NO_EVIDENCE_TOOLS.has(row.name) || appFrame(row) || harnessVerification(row);
   if (rows.some(row => row.name !== "schedule_task" && (row.state === "error" || !noWork(row)))) return undefined;
   const scheduled = rows.some(row => row.name === "schedule_task" && row.state === "done" && created(row.content));
   return scheduled ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined;

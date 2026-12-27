@@ -4,6 +4,10 @@ import { RECALL_PAGE_BYTES } from "../prompt/observations";
 import { BOOKKEEPING_TOOLS, FILE_WRITERS } from "../tools/toolRegistry";
 
 const MAX_NEUTRAL_BOOKKEEPING = 2;
+const CONTRACT_STALLS = 2;
+const CONTRACT_CORRECTION = "Repeated contract calls saved no changes. Stop resending the batch. Read the saved requirements and the last refusal. "
+  + "For a missing check, send one corrected revise_checks item with its requirement id and only fields for its kind. "
+  + "If already saved, use the existing checks. If blocked, state what remains unverified. Never weaken a requirement.";
 /** Calls without new evidence before the correction is shown, and after its delivery before the run closes. */
 const STALLS_BEFORE_CORRECTION = 4, STALLS_AFTER_CORRECTION = 3;
 /** How many of the latest calls the correction quotes. */
@@ -136,9 +140,9 @@ export class RunProgress {
   private lines = new Map<string, string>();
   private sourceColumns = new Map<string, [number, number][]>();
   private stalled = 0;
-  /** Consecutive plan or contract saves without new evidence. */
   private bookkeeping = 0;
-  private warned = false;
+  private unchangedContracts = 0;
+  private correction?: "contract" | "inspection";
   private correctedAt: number | null = null;
   private recent: string[] = [];
   private archives = new Map<string, { pages: number[]; lines: { start: number; end: number; key: string }[] }>();
@@ -440,36 +444,51 @@ export class RunProgress {
       add(`evidence:${name}:${hash(stableResult(evidence))}`);
     }
     const restored = !fresh && state === "done" && this.restoredContext(name, result);
+    return this.recordProgress(name, args, fresh, restored);
+  }
+
+  private recordProgress(name: string, args: RecordValue, fresh: boolean, restored: boolean) {
     if (fresh) this.newEpisode();
-    // Bookkeeping neither proves progress nor counts against it: a refused or unchanged contract save is the model
-    // fixing its own record, which the harness asks it to do. Only a few in a row, though: endless plan rewrites
-    // without new evidence are still a loop.
-    this.bookkeeping = fresh ? 0 : BOOKKEEPING_TOOLS.includes(name) ? this.bookkeeping + 1 : 0;
-    const neutral = !fresh && BOOKKEEPING_TOOLS.includes(name) && this.bookkeeping <= MAX_NEUTRAL_BOOKKEEPING;
+    // A refused batch can change wording or alternate with an unchanged verification.
+    // Count attempts against the current evidence, regardless of the rejected payload.
+    const contract = name === "revise_checks" || name === "set_task_contract";
+    if (!fresh && contract) this.unchangedContracts++;
+    const neutral = !fresh && !contract && BOOKKEEPING_TOOLS.includes(name) && ++this.bookkeeping <= MAX_NEUTRAL_BOOKKEEPING;
     this.stalled = fresh ? 0 : restored || neutral ? this.stalled : this.stalled + 1;
     this.recent.push(`${name}${args.path ? ` ${String(args.path).slice(0, 120)}` : ""}: ${fresh ? "new evidence" : restored ? "restored evicted evidence" : neutral ? "bookkeeping" : "no new evidence"}`);
     this.recent = this.recent.slice(-RECENT_ACTIVITY);
-    const warning = !this.warned && this.stalled >= STALLS_BEFORE_CORRECTION;
-    if (warning) this.warned = true;
+    const repeatedContract = this.unchangedContracts >= CONTRACT_STALLS;
+    const warning = !this.correction && (repeatedContract || this.stalled >= STALLS_BEFORE_CORRECTION);
+    if (warning) this.correction = repeatedContract ? "contract" : "inspection";
     return { fresh, warning, stop: this.shouldStop(), stalled: this.stalled, ...(restored ? { restored: true } : {}) };
   }
 
   /** A complete action-capable response to the retained correction, not a UI
    * warning, rejected request or partial stream. Re-delivery cannot renew it. */
-  correctionDelivered() { if (this.warned && this.correctedAt === null) this.correctedAt = this.stalled; }
+  correctionDelivered() { if (this.correction && this.correctedAt === null) this.correctedAt = this.stalled; }
   /** Commit only after the whole tool batch: a later edit/new result in the
    * same response can still resolve its preceding repeated inspections. */
-  shouldStop() { return this.correctedAt !== null && this.stalled - this.correctedAt >= STALLS_AFTER_CORRECTION; }
+  shouldStop() {
+    const allowance = this.correction === "contract" ? CONTRACT_STALLS : STALLS_AFTER_CORRECTION;
+    return this.correctedAt !== null && this.stalled - this.correctedAt >= allowance;
+  }
 
   /** A message from the user during the run changes what counts as progress; earlier stalls no longer apply. */
   resetForUserMessage() { this.stalled = 0; this.newEpisode(); }
   /** A new progress episode: the correction and the bounded restoring of evicted context start again. */
   private newEpisode() {
-    this.version++; this.warned = false; this.correctedAt = null; this.recovered.clear(); this.recoveryImages = 0; this.recoveryBytes = 0;
+    this.bookkeeping = this.unchangedContracts = 0;
+    this.correction = undefined;
+    this.version++; this.correctedAt = null; this.recovered.clear(); this.recoveryImages = 0; this.recoveryBytes = 0;
   }
   /** Changes only for measured evidence/output or an explicit new user instruction. */
   revision() { return this.version; }
 
-  instruction() { return this.warned && this.stalled > 0 ? `\n\n${PROGRESS_CORRECTION}\nRecent measured activity: ${JSON.stringify(this.recent)}` : ""; }
-  reason() { return INSPECTION_STALL_REASON; }
+  correctionText() { return this.correction === "contract" ? CONTRACT_CORRECTION : PROGRESS_CORRECTION; }
+  instruction() { return this.correction ? `\n\n${this.correctionText()}\nRecent measured activity: ${JSON.stringify(this.recent)}` : ""; }
+  reason() {
+    return this.correction === "contract"
+      ? "Stopped repeated attempts to revise checks without a saved change or new evidence. Report the remaining verification gaps."
+      : INSPECTION_STALL_REASON;
+  }
 }

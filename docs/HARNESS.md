@@ -16,6 +16,8 @@ Storage, file hashing and check execution are passed in by the caller, so anothe
 | `lib/harness/checks.ts` | The check vocabulary: the kinds, whether a check is well formed, which kind of requirement it can prove | `CHECK_KINDS`, `checkProblems`, `checkProves`, `normalizeCheck` |
 | `lib/harness/contract.ts` | The task contract: requirements, the check ledger, review obligations, and the status of each requirement given check results | `defineContract`, `reviseChecks`, `KIND_CORRECTION`, `contractStatus`, `correctedKinds`, `activeChecks`, `contractDigest`, `contractForModel`, `readContract` |
 | `lib/harness/requestedSpans.ts` | What the user wrote in backticks and the contract does not say word for word | `unquotedSpans`, `codeSpans`, `spansHint` |
+| `lib/harness/requestedOutputs.ts` | Literal output paths in direct user requests and amendments | `requestedOutputs` |
+| `lib/harness/deliveryRequirements.ts` | Declared input files and behavioral evidence for requested outputs | `deliveryRequirements`, `behavioralEvidence` |
 | `lib/harness/completion.ts` | The one decision about a final answer | `evaluateCompletion(snapshot)` |
 | `lib/harness/codingDeadEnd.ts` | The same checks failing again and again: across the batches of a coding task, and inside one batch | `detectCodingDeadEnd`, `DEAD_END_WARNING_STREAK`, `DEAD_END_STOP_STREAK`, `failureStreak`, `failedChecks`, `BATCH_REPEATED_FAILURE_LIMIT` |
 | `lib/harness/tokenBudget.ts` | Token counting, per-model calibration, the input budget of a request, compaction thresholds | `countMessages`, `TokenCalibration`, `contextBudget`, `shouldCompact` |
@@ -80,9 +82,8 @@ requirement) and `reviews` (teammates the user asked to review, and the files th
    transaction that starts its run: `POST` in `app/api/chat/route.ts` for a message that is not a continuation, and
    the scheduler's claim of an occurrence (`claimTask` in `lib/team/scheduledTasks.ts`), which runs in a conversation
    that exists when the task keeps to one chat ([AUTONOMY.md](AUTONOMY.md), section 6). A continuation keeps the
-   contract and the plan (section 7, **Continue**). A requirement's kind says how it is proven, and one correction
-   of it exists: from behavior to artifact, with a reason (`kinds` of `revise_checks`, below). The kind it had
-   stays on the requirement.
+   contract and the plan (section 7, **Continue**). A requirement's kind determines the evidence needed to prove it.
+   Revising a check cannot change that kind. A repeated definition during planning cannot downgrade the same behavior.
 2. Checks are a ledger: added at any time, replaced with a stated reason, never deleted. Every decision reads active
    checks only (`activeChecks`), and whether a check passes is computed by running it.
 3. A requirement is **covered** only when at least one active check can prove it (section 4) and every active check
@@ -110,7 +111,7 @@ is refused with a pointer to `revise_checks`. A requirement whose kind was corre
 the kind it has and under the kind it had. A replacement made after that point is marked `revisedAfterFreeze` and
 is always shown with the result (`ContractStatus.revisions`).
 
-**`revise_checks`** (`reviseChecks`) takes four lists that refer to requirements and checks by id. Each item of
+**`revise_checks`** (`reviseChecks`) takes three lists that refer to requirements and checks by id. Each item of
 `checks` is one check, taken in the order given; the check's fields appear once in the tool's schema, which keeps the
 coordinator's tool definitions about 600 tokens smaller than two lists would:
 
@@ -118,7 +119,6 @@ coordinator's tool definitions about 600 tokens smaller than two lists would:
 |---|---|
 | `checks`, an item with `requirement` | A new check for that requirement. A check equal in every field to an active one (`sameSpec`) is a no-op. One that asserts the same thing as an active check after different steps (`sameSubject`) is added, and the answer says that both stay active and the older one should be replaced if it is outdated |
 | `checks`, an item with `check` and `reason` | Replaces that check: a reason of at least 10 characters, and the new check. The old check must be active and the new one must differ. A superseded one answers with the check now in force for it (`inForce`: the active end of its replacements) and both ways on: replace that check, or add a check to the requirement. One wrong check is often corrected into two, both sent as its replacement, and the second is the one refused. It stays with the old check's requirement; naming another requirement as well is refused. The old check becomes `superseded` with `supersededBy`; the new one records `replaces` and `reason`. When an identical active check already exists for that requirement, it becomes the replacement, so no scenario runs twice. An item with neither field is refused |
-| `kinds` | Corrects a requirement's kind: `requirement`, `kind` and a `reason` of at least 10 characters. One correction exists (`KIND_CORRECTION`): a requirement recorded as a **behavior** becomes an **artifact**. The schema offers `artifact` only; the other direction and a source requirement are refused, and correcting an artifact is a no-op. The requirement keeps its text and gains `corrected: { from, reason }`; the contract gets a new version and the task an event (`kinds_corrected`). It is for a requirement that is about a file or its content, which nothing done with the page or program could show: "the total is computed, not written as a constant" is 100 in every state, so a browser check of it is true before its steps, and a check of the source proves an artifact only. In three live runs the model got around that: it changed the page's visible text (2026-11-20), covered the requirement with a check that read another element (2026-11-24), and had a worker add an attribute nobody asked for, after two extra batches (2026-11-25). The harness records the reason and does not judge it; the correction is always shown with the result (below) |
 | `projectChecks` | Links project checks the harness discovered (section 9) to a requirement by name. A name the workspace does not have is refused with the list of available ones. Only a project *test* proves a behavior requirement; a build or typecheck proves an artifact only (`projectCheckRunsBehavior`) |
 | `reviews` | Adds review obligations. A reviewer must be a teammate of the owner, the owner must have `delegate_tasks`, and the paths must be exact files inside the workspace (`mergeReviews`, `dropInvalidReviews`) |
 
@@ -128,8 +128,8 @@ spelled, inherits the first baseline, so replacing a check after an edit cannot 
 
 **Limits.** 64 requirements of up to 300 characters; 200 active checks (`MAX_CHECKS`; a replacement keeps the
 number, so a full contract can still be corrected); 2,000 ledger entries including superseded ones (`MAX_LEDGER`);
-12 reviewers with 1 to 32 paths each. One call carries up to 32 checks per requirement, or 32 checks and 16 kind
-corrections of `revise_checks`. Each bound is defined once, where it is enforced: `CONTRACT_LIMITS` (`lib/harness/contract.ts`),
+12 reviewers with 1 to 32 paths each. One call carries up to 32 checks per requirement, or 32 checks in a
+`revise_checks` call. Each bound is defined once, where it is enforced: `CONTRACT_LIMITS` (`lib/harness/contract.ts`),
 `CHECK_LIMITS` (`lib/harness/checks.ts`) and `BROWSER_LIMITS` (`electron/browser-acceptance-contract.js`); the tool
 schemas (`contractToolDefinitions`) read them, and the argument validator enforces the schema.
 
@@ -171,7 +171,9 @@ report ("The requirements were written down only after 63 actions, ...", `lateCo
 `lib/harness/contract.ts`). It is said to the user and refuses nothing: a late contract is not always wrong. What the
 model reads is unchanged (`statusForModel` leaves the number out).
 
-**Where a corrected kind is shown.** The contract listing marks the requirement (`r3 [artifact, was behavior]`). The
+**Legacy corrections.** Older contracts allowed the model to reclassify a behavior as an artifact.
+When those contracts are checked again, the original behavior still needs proof. The listing preserves
+the change for audit (`r3 [artifact, was behavior]`). The
 requirement's row of a saved status carries `corrected` (`RequirementStatus`), which a completed run turns into a note
 beside the replaced checks ("Requirement kinds corrected during the task: r3 from behavior to artifact (reason)",
 `completionNotes` in `lib/harness/completion.ts`), Run details lists under the requirements, and the Obsidian report
@@ -256,8 +258,9 @@ assertions need one. Apart from `absent` and `count`, an assertion fails when it
 elements. One page has 5 s without steps, or 15 s plus every explicit wait with steps, at most 90 s
 (`browserCheckTimeoutMs`, `PAGE_BUDGET_MS`); steps whose waits add up to more are refused when the check is saved.
 
-**What can prove a requirement** (`checkProves`). A **source** requirement: `source_url` or `source_read`. An
-**artifact** requirement: any check except `source_url`. A **behavior** requirement: a `command`, a `source_read`, a
+**What can prove a requirement** (`checkProves`). Only **source** requirements can be proven by
+`source_url` or `source_read`. These checks establish access to a source. An **artifact** needs a check
+other than those two. A **behavior** needs a `command`, a
 linked project test, or a browser check that exercises the page (`exercisesPage`): one with a step that uses the
 page's controls (`PAGE_INTERACTIONS`: `click`, `fill`, `select`, `focus`, `press`), a page-level assertion,
 `no_horizontal_overflow` after a `viewport` step, or `webgl_rendered` with `animated: true`. The reason: behavior means
@@ -280,10 +283,9 @@ assertion held at every look and passes after the steps, the result stays a pass
 check does not prove a **behavior** requirement (`requirementStatus`): when every check that could prove one held
 before its steps, the requirement stays unverified and "needs a check whose steps make it true", naming the checks to
 replace. For any other requirement it is a fact for the task owner, not a gate. A value that no step changes (a total
-that is the same in every state) is true at every look, so it cannot be proven this way. When such a requirement is
-about how a file is written, its owner corrects its kind to artifact with a reason (`kinds` of `revise_checks`,
-section 3), and a check of the file proves it. The "needs a check" sentences do not point there: the tool's
-description does, so that a behavior that is merely hard to prove is not invited to become an artifact.
+that is the same in every state) is true at every look, so it cannot be proven this way. Classify requests
+about file content as artifacts when defining the contract. If a behavior cannot be demonstrated, report
+the missing evidence and leave it for review.
 
 ## 5. Roles
 
@@ -564,12 +566,34 @@ The causes of an unusable response, one row of `STREAM_RECOVERY` each:
 | `text_call` | the answer consists of a tool call written as text (`onlyTextToolCalls`) | call the tool itself instead of writing the call |
 | `discarded` | the response is text, and a server of one's own counted at least 64 generated tokens beyond what that text can account for at one token a byte (`DISCARDED_AFTER_TEXT_FROM`): the model said what it would do and the call that followed was dropped | as for discarded output after `empty`. Like `text_call`, a second such response is not recovered again: its text stands as the answer (`standsAsAnswer`) |
 
+**Explicit read boundaries.** For a direct English instruction to read with `read_file` until a literal
+uppercase marker, `requestedReadMarker` in `lib/harness/requestLimits.ts` extracts the stopping condition.
+For example, “Scan the logs with read_file until CLOSED” requires the token CLOSED in a successful read
+after that request. Only the latest human message is considered. File names, failed tools, earlier requests
+and assistant prose cannot establish it. Bare EOF and EOL refer to stream boundaries. The ordinary owner
+completion decision requests a correction when the marker is missing, with the same repeated-block limit.
+For explicit sequences such as "Open index.txt, then follow each ROUTE path with read_file until CLOSED",
+`lib/harness/readSequence.ts` additionally checks consecutive complete reads from the named starting file.
+A missing link, conflicting path, cycle or changed record prevents completion. The next path and collected
+values are data in the checkpoint. They confer no permissions. The first premature answer after a successful
+read may prompt one named tool request through the provider's existing repair mechanism. The model still
+supplies the arguments. New verified progress gives a new blocker state. Repeating the same read does not.
+For a literal instruction to collect a labeled field and return only those values separated by spaces,
+the owner checks the answer against up to 64 recorded tokens in order. Other answer formats remain free-form.
+A plain stop marker alone establishes neither traversal order nor the accuracy of the answer.
+Optional source retention reserves space for the memory allowance when calculating append headroom.
+
 **The progress guard** (`RunProgress` in `lib/agent/runProgress.ts`). Every tool result is reduced to keys of the
 evidence it carries: file lines by path and content hash, search matches, browser page text and pixels, check
 outcomes, contract versions. Request spelling, ids, timings and process ids are not evidence, and a refused
 `verify_task` or `run_command` that ran nothing has no outcome. A result that adds no new key counts as stalled.
-Saving the plan or the contract is neutral, for at most two calls in a row (`MAX_NEUTRAL_BOOKKEEPING`), and so is
-re-reading evidence that compaction removed, within a bound per episode. After 4 stalled results in a row the next
+Up to two plan rewrites per evidence episode are neutral (`MAX_NEUTRAL_BOOKKEEPING`), as are bounded
+re-reads of evicted evidence. An unchanged or refused contract call counts as stalled. Two such calls without
+new evidence trigger a focused correction. Once delivered in a complete action-capable turn, two more stalled
+results bring the run to a closing answer. A fresh outcome, saved revision or new user message resets the
+episode. The loop decides after the whole batch so a later repair in the same response still counts.
+
+For ordinary inspections, after 4 stalled results the next
 request carries `PROGRESS_CORRECTION`, which tells the model to stop repeating reads and names its options. Once a
 complete response to that request has arrived (`correctionDelivered`), 3 more stalled results make the run
 **stagnate** (`shouldStop`): it logs the `stagnation` guard and gets a closing turn with `INSPECTION_STALL_REASON`.
@@ -616,7 +640,7 @@ flowchart TD
   fresh -- "no: otherwise" --> verify["verify (stop in a closing turn)"]
   fresh -- "yes, every requirement covered" --> reviews
   fresh -- "yes, something uncovered" --> reasons
-  reviews{"owner with reviews that are not<br/>current, or that wrote nothing it tried?"} -- yes --> reasons
+  reviews{"owner with outstanding reviews,<br/>missing writes or failed verification setup?"} -- yes --> reasons
   reviews -- "no, and no reasons" --> completed["completed"]
   reasons --> who{"coding worker,<br/>or a closing turn?"}
   who -- yes --> stop
@@ -630,14 +654,147 @@ flowchart TD
 | `blocked` | Something is missing that the agent can still fix; `actions` is never empty | `handleBlocked` |
 | `stop` | Nothing the agent does can change the outcome now: an unknown action outcome, a process that has not stopped, a checker that could not run, a coding worker's handback, any unfinished state in a closing turn | Ends the run as `needs_review` with the reason |
 
-**A run that wrote nothing it tried to write** (`neverWritten` in the snapshot, `filesNeverWritten` in
-`lib/review/artifactVerification.ts`). Every `write_file` and `edit_file` of the run failed by the model's own mistake
-(`tool_error`, `invalid_arguments`; a refusal of the user, a policy or a setting is no such mistake), files it wanted to
-create are not in the workspace, and no other output is recorded. The answer is then blocked with the names of the
-files. A 4B model had the same three writes refused five times over, answered "Here are the three files", and the run
-was completed (2026-12-25). One write that went through ends the rule, because a run may choose another name on the
-way. The refusal it kept meeting said to read the file first; for a file that does not exist it now says how to create
-it (`lastReadHash` in `lib/tools/fileReadVersion.ts`).
+**Unresolved attempts** (`completionFailures` in `lib/review/artifactVerification.ts`, `ownerFailures` in
+`lib/harness/completion.ts`). The snapshot includes previous attempts of this task in this chat on Continue.
+A failed write with a recoverable model error (`tool_error` or `invalid_arguments`) counts while its target
+is missing. A later write or command can create that file. Creating a different file leaves the missing
+one outstanding. Explicit temporary helpers and policy or user refusals are excluded.
+
+The owner also compares explicit file requests with delivery records even when the agent never mentioned
+the file. `requestedOutputs` recognizes a narrow set of English and Czech creation instructions, output lists
+and cancellations. It leaves fenced examples, conditional instructions and ambiguous prose to review.
+The same paths inform the contract hint and the bounded recovery checkpoint. The checkpoint retains the
+original message ID and recent steering across Continue. A hint or checkpoint grants no permission.
+
+Delivery requires a recorded producer in the task and matching current bytes. A file supplied between
+attempts can also qualify when a fresh passing contract checked its content with `file_contains`.
+Existence or a model declaration alone cannot establish delivery. Delivery and correctness remain separate.
+An omission uses the existing repair loop and then `needs_review` if it persists.
+
+An explicit output section or save instruction can stand on its own when a condition describes the data.
+For recognized file jobs the owner checks literal input lists and direct read instructions against the same
+task-scoped, current, complete read receipts as `source_read`. A directory listing, stale bytes or a first page
+alone cannot prove exposure. The recognition rules grant no authority to read a file or run a command.
+
+For recognized functional specifications such as a query with selection criteria or a constrained result,
+the owner needs a passing browser check for the current page or the exact test named by the user with
+"Test with", "Check with" or "Verify with" and a command in backticks naming the output. Ordinary approval
+and command policy still apply. Text invented by the writer and read back from disk cannot prove behavior.
+When no suitable check is available the result remains a draft for review. This rule cannot infer the
+meaning of every natural-language request or certify the quality of a user-supplied test.
+The same evidence gates the final status after cleanup. At a blocked or closing answer the loop withdraws
+a conflicting success claim from the live reply and API result while retaining it in the audit history.
+
+A direct instruction to verify named outputs against the inputs adds a separate completion requirement.
+The run block can list a short set of exact workspace-relative output paths. A bare filename belongs at
+the workspace root even when an input is in another directory. Check feedback repeats this distinction.
+The current passing verification must include evidence about an input and cover each output with an executable
+check naming it or a complete expected text matching its recorded hash (allowing a terminal newline).
+A successful write, a header match or a file existence check alone cannot satisfy this requirement.
+A model can still derive a wrong expectation. These checks do not prove arbitrary transformations correct.
+For supported timestamped request logs and numbered release checks, `lib/harness/recordComparison.ts`
+recomputes the result from complete, hash-matched reads. It applies the UTC time window before selecting
+the latest event per ID. For a release, each mandatory check contributes its highest numbered attempt.
+A conflicting latest result or a missing observation prevents acceptance. A structurally matching new
+draft can use the same single version-checked correction as a table. Explicitly requested output paths
+retain their delivery role even if the model calls them temporary, unless the user requested helper files.
+A temporary write still requires an absent target. A reference to a supplied example or an output threshold
+does not by itself make a deliverable optional. After directory discovery alone the owner can request a
+direct read of a literal input path. If every named input was read but the only new output is
+still missing, one request can prompt the model to use the writer. All recovery steps remain subject
+to the normal tool policy. When a missing delivery or failed record comparison exhausts the retry
+allowance, the run reports `needs_review` and its reason. The last candidate stays in the journal.
+Relay retracts a conflicting completion claim while keeping a blocker explanation visible.
+
+When an explicit comparison involves a small, fully read plain CSV or TSV, `lib/tools/tableSummary.ts`
+can include counts and bounded integer sums by category in the normal read result. For repeated identifiers
+it identifies the last record per key and marks the scope of the calculation. When space permits, a
+low-cardinality column partitions the totals into complete groups. Each group includes a row count
+and sorted sums for the remaining categories. The summary uses only already returned text,
+fits within the source page allowance and never supplies a passing check. Partial, quoted and malformed
+tables are skipped. The requested transformation still determines which rows to count.
+
+For a single explicit English last-record-per-key rule and an unambiguous categorical filter, the read
+summary can highlight the included group and retain counts for the excluded groups. Raw rows stay visible.
+The user may name an instruction document with "instructions in" or "instructions from" and a plain
+text or Markdown path. Only previously read text supplies these hints. References cannot initiate reads.
+
+A focused read can suggest how to check inputs and outputs. A small named text or table write can
+report a discrepancy against already observed data. That feedback is advisory. The write stays
+recorded, and changing the file still requires the ordinary tool policy.
+
+If a request explicitly starts by asking to read a table and the model has only listed or searched
+the workspace, the first premature answer can trigger a single read request for that path. An actual
+read attempt, even a failed one, rules out this retry.
+
+For a narrower class of tasks the owner can make one automatic correction per newly created output. One human request must ask to create the named files and compare them to the input.
+The projection requires a complete plain table, a repeated key, an explicit last-record rule, one
+categorical filter, an integer sum by group, a named two-column header and ascending group order.
+An optional text companion can report explicitly labeled distinct-key counts. Read instructions can
+supply calculation rules but cannot authorize additional targets.
+
+When no contract has been attempted, a complete table read can trigger `set_task_contract` before
+the model writes anything. The owner checks each source with `source_read` and `file_unchanged`,
+including any instruction document. Each deliverable gets a `file_contains` check with the complete
+expected text calculated from the input. The owner also requires full file coverage at completion.
+The same projection applies when a model batches reads and writes together. Repeated reads do not
+create duplicate contracts or replace the original input hashes. Pre-existing targets are excluded
+from automatic planning.
+
+The model must first create each file with the expected structure. A table can be corrected while
+companion counts are outstanding. The owner never supplies a missing file. A premature answer
+with missing outputs prompts delivery before the owner runs the automatic checks.
+Replacements by the model, temporary outputs, unrelated writes and unsupported projections stay on
+the model-led path. A rejected version check on a fresh output is safe to reconsider only while
+the recorded original content still matches the live file.
+
+The owner checks recorded hashes against the workspace before each action, including the input
+and any instruction document. Only changed values need a version-checked replacement. Cancellation,
+steering, pending operations and exhausted budgets stop recovery. An existing contract stays in force.
+Once all files have been delivered, an automatic contract can use a recorded `revise_checks` call
+to match Windows line endings while preserving every expected row. The owner leaves model-authored
+or revised criteria alone. After ordinary `verify_task` succeeds, the model receives the verified
+values and a short explanation derived from the same projection. It describes keeping the last row
+per key, applying the filter to those rows, summing and sorting. Explicit user formatting takes priority.
+
+A conflicting two-column quotation under the matching header can trigger a bounded reply correction.
+When the verified text still matches the input-derived projection, the same correction path also catches
+explicit reversals in English prose and numbered steps. A brief acknowledgement need not restate the
+method. The check cannot establish the truth of arbitrary prose. A reply correction alone does not
+trigger an automatic write or another verification.
+
+A separate contradiction check runs on a current passing verification for a single human request. It uses
+a successful `source_read` for one CSV or TSV and the complete read receipt to recompute the groups.
+It compares the designated input path, two-column sums as a multiset and explicitly named distinct-key
+counts with the full verified output texts. The contract still owns sort order and formatting. A conflict
+blocks completion even when the model used the same wrong answer for writing and verification.
+Unsupported filters, multiple input tables, ambiguous grouping and free-form calculations still need
+independent evidence. Agreement here never creates a verification pass.
+
+When a contract check lacks a requirement link or mixes file and browser fields, the tool response includes
+a minimal revision example. This does not save, relink or reinterpret a refused check. When a positive
+text assertion would match after replacing literal backslash-n pairs with line breaks, the verifier
+reports the mismatch. A short assertion also gets an optional replacement with its check ID. It still
+fails until the owner corrects the work or explicitly revises the expectation and verifies again.
+
+The task's direct prohibitions on directory listing and file search are parsed in `lib/harness/requestLimits.ts`.
+The attempt starts with a filtered tool catalog. Dispatch checks the task's user messages again before either tool
+runs, including later restrictions and Continue. The model's summary and workspace files cannot grant permission.
+A later relaxation can lift the dispatch restriction. Tools omitted at the start reappear on a new attempt.
+
+Explicit requests for durable memory are matched to the bot's active notes and their source message.
+Literal identifiers and quoted values must survive. This is a conservative check of common identifiers,
+not a semantic proof of a free-form preference. A missing save follows the same bounded correction path.
+A missing historical fact on explicit recall can prompt a workspace session search through the existing tool.
+A previous search attempt ends this extra recovery step even when it found nothing.
+On a prose-only save claim, the first correction can request the available memory tool by name on
+compatible chat endpoints. The model still supplies the arguments and ordinary dispatch applies all
+scope and approval checks. The preference expires on the next turn or user steering. An endpoint that
+rejects named selection can retry the same request without it before any action runs.
+
+A failed `set_task_contract` or `verify_task` without a saved contract also blocks the owner's answer.
+When the agent supplies a valid contract the usual verification rules apply. Ordinary chat with no
+verification attempt has no additional requirement.
 
 **A blocked answer** (`handleBlocked`). The reason and the actions are appended to the answer as a note that starts
 "TASK NOT FINISHED." and lists "What you can do", and the loop continues. How often is the loop's policy, not the
@@ -901,6 +1058,12 @@ answers, each cited claim against its source passage. `reviewVerdict` turns the 
 `uncertain`, `concern` or `unavailable` at the thresholds of `REVIEW_THRESHOLDS` (`lib/review/reviewPresentation.ts`),
 which are stored with every review.
 
+On Continue, the request includes the original user message and later amendments from this task in this chat.
+Automatic continuation instructions are excluded. Earlier tools retain their earlier-run provenance.
+`addresses_request` asks Jev to identify all requested outcomes independently of the contract and plan.
+Partial delivery without a concrete blocker falls under `other`, including when the answer admits the omission.
+The usual review settings, evidence limits and connected-account exclusions still apply.
+
 **How a review routes a run** (`reviewRoute`, applied in `reviewAnswerWithJev`):
 
 | Route | When | The run |
@@ -1004,8 +1167,6 @@ know today:
 | Limit | Detail |
 |---|---|
 | Check strength is not judged | A check proves what it asserts and nothing more. The "already true before the steps" note exists only for browser checks with steps that use the page's controls; it keeps such a check from proving a behavior and is advice otherwise. A weak check of another kind passes without comment |
-| `source_read` proves behavior | `checkProves` accepts it for behavior and artifact requirements as well as source ones. Whether it should is an open decision |
-| A corrected kind is not judged | `kinds` of `revise_checks` turns a behavior requirement into an artifact for any reason of 10 characters or more. A behavior that is merely hard to prove can be corrected too, and then passes on a check of a file. What limits it: one direction, the model is told that a behavior that can be used stays one, and the correction with its reason is shown with every result. In the ten live runs after it was added it was used once, rightly, at the third `revise_checks` of that run, and no behavior was corrected to avoid proving it; that is one model and few tasks, not a rule. The "needs a check" sentences do not mention it |
 | The dead-end rule counts failed checks, not progress | `failureStreak` compares which checks failed after each batch (and after each `verify_task` inside one), not the files or what the checks saw. A task whose checks can pass only after several batches is warned after the second and stopped after the third although the work moved. The texts therefore say what was counted ("the same checks failed in N consecutive batches"), the warning tells the coordinator that the next batch has to change what fails, and reporting to the user is named before `revise_checks`, which is otherwise the cheapest way to be allowed another batch. Whether the rule should also look at the files or at what a check saw is an open decision |
 | The order of a coding contract is an instruction | Nothing refuses a browser check written before its page exists; the coordinator is told when to write it (section 10, "When the checks are written"). A worker's first batch for a new page is therefore checked by the worker's own use of the page and by the page-load check only: a defect that an early check caught and the worker repaired inside that batch (two of ten live runs had one) now costs a repair batch. Checks written with the page in view can also be fitted to what the page does instead of what was asked; the requirements, fixed in the user's words before dispatch, and the proof rule of section 4 stand against that. The order was measured on two tasks with one pair of models; the coordinator followed it in three of the four runs that had it, and where it did not, the run went as before the change |
 | What a page shows when it opens is often recorded as a behavior | "Starts at 0.0" or "three cards with these prices" is true on the fresh page, so a check of it proves an artifact and not a behavior, and a model that recorded it as a behavior then adds an interaction the requirement has nothing to do with (a focus, a click on another control). It cost one to three verification rounds in five live runs. The description of the kinds in `set_task_contract` does not say where a page's initial state belongs; whether it should is an open decision |

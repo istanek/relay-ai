@@ -44,7 +44,8 @@ test('real verifier records source evidence and async completion rejects changed
   const f = fixture(); f.read('inputs/a.txt'); f.read('inputs/b.txt');
   saveContract(f.chat.id, { objective: 'Inspect inputs', scope: [], constraints: [], acceptance: ['All files read individually with read_file'],
     checks: [f.check], decisions: [], risks: [], proposedBy: 'agent', runId: f.entry.run.id, coverageVersion: 1,
-    coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [0] }] });
+    // Reading is a source obligation. It can no longer certify program behavior.
+    coverage: [{ acceptanceIndex: 0, kind: 'source', checkIndexes: [0] }] });
   const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
   assert.equal(result.passed, true, JSON.stringify(result));
   assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false, 'A synchronous caller cannot certify fresh source bytes');

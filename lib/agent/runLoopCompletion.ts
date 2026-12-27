@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
-import { artifactPaths, filesNeverWritten, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { artifactManifest, artifactPaths, completionFailures, hasVerifiableArtifacts, newOutputPaths,
+  verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { recordedProjection, recordedTablePlan, recordedTableRepair } from "../review/reviewEvidence";
+import { tableCheckRevisions, tableContract } from "../harness/tableComparison";
 import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
@@ -19,13 +22,16 @@ import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "../review/reviewRecovery";
 import { hasQueuedMessages } from "./steering";
 import { CODING_WORKER_BATCH_TURNS, executionPolicy, executionRole, requiresArtifactVerification, specialistOutputs } from "../team/workerPolicy";
-import { writtenByRun } from "../review/artifactRegistry";
+import { registeredArtifacts, writtenByRun } from "../review/artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
 import { markGuardMoment, type ModelCall } from "../models/sentRequest";
-import { usableRequests } from "../team/taskCoordinator";
-import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
+import { taskMessages, usableRequests } from "../team/taskCoordinator";
+import { noteTarget } from "../prompt/runContext";
+import { memoryObligation } from "../memory/memoryRecall";
+import { availableTools } from "../tools/tools";
+import { contradictsDelivery, evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
 import { closeRun, endRun, reviewDeadline, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters,
   type RunContext, type RunLedger, type Speaker } from "./runLoopState";
@@ -72,6 +78,102 @@ async function dispatchVerification(deps: VerificationDeps, kind: "verify" | "in
     return await dispatchToolCall(call, { ...deps, ...options, requestIndex: nextRequestIndex(ctx.conversationId),
       handoff: async () => { throw new Error("Verification cannot transfer a task."); } });
   } finally { addTime(ledger.speed, "toolsMs", started); }
+}
+
+/** Plan from the inputs, correct each fresh output at most once and verify only after full delivery.
+ * Every action uses the ordinary recorded tool path. Return whether this batch saved a contract. */
+export async function advanceTableTask(deps: VerificationDeps, batchId: string, step: "read" | "create"): Promise<boolean> {
+  const { ctx, speaker, verdict } = deps;
+  const runId = ctx.runId;
+  if (!runId || executionRole() !== "owner" || codingTask(runId) || currentReviewRecovery(ctx)) return false;
+  const deferred = () => ctx.signal?.aborted || verdict.finalReason || verdict.stagnating || ctx.summaryTimeReached()
+    || hasQueuedMessages(runId) || usableRequests(runId) < 1 || unresolvedOperation(runId);
+  if (deferred()) return false;
+  const rows = taskMessages(ctx.conversationId, runId);
+  if (rows.some(row => row.run_id !== runId || (row.tool_call_id?.startsWith("recover_table_") && row.state !== "done"))) return false;
+  const contract = getAgentState(ctx.conversationId).contract;
+  const attempts = rows.filter(row => row.name === "set_task_contract" || row.name === "revise_checks");
+  if (step === "read" && (contract || attempts.length || rows.some(row => row.name === "write_file"))) return false;
+  const projection = step === "create" && !contract && !attempts.length ? recordedProjection(rows)?.plan : undefined;
+  if (projection && !projection.allowRepair) return false;
+  const plan = projection ?? recordedTablePlan(rows);
+  if (!plan || [...plan.expected.values()].some(value => !value)) return false;
+  const automatic = attempts.length === 1 && attempts[0].tool_call_id?.startsWith("recover_table_");
+  // A later read must not silently rebase a planned calculation on a different input.
+  if (automatic && !plan.sources.every(file => contract?.checks.some(check => check.kind === "file_unchanged"
+    && check.target === file.path && check.baseline === file.sha256))) return false;
+  const repair = recordedTableRepair(rows, plan.expected, projection?.repair);
+  if (!repair) return false;
+  const pending = [...plan.expected.keys()].filter(path => !repair.outputs.some(file => file.path === path));
+  if (!newOutputPaths(pending, ctx.root)) return false;
+  const { outputs, complete } = repair;
+  const available = new Set(availableTools(speaker.bot, ctx.conversationId).map(tool => tool.function.name));
+  if (!available.has("write_file") || !available.has("verify_task") || !available.has("set_task_contract")) return false;
+  const artifacts = registeredArtifacts(runId);
+  if (!outputs.every(output => artifacts.some(item => item.sha256 === output.before && !item.temporary
+    && item.path.replaceAll("\\", "/") === output.path && item.producer === "write_file"))) return false;
+  const versions = new Map([...plan.sources.map(file => [file.path, file.sha256] as const),
+    ...outputs.map(file => [file.path, file.before] as const)]);
+  const unchanged = () => {
+    try {
+      return [...versions].every(([path, hash]) => artifactManifest([path], ctx.root)[0]?.sha256 === hash);
+    } catch { return false; }
+  };
+  const dispatch = async (name: string, key: string, args: Record<string, unknown>) => {
+    const call = recordRunCall(ctx, speaker, "recover", name, "table_" + batchId + "_" + key, args);
+    const started = performance.now();
+    try {
+      return await dispatchToolCall(call, { ...deps, requestIndex: nextRequestIndex(ctx.conversationId),
+        handoff: async () => { throw new Error("Table recovery cannot transfer a task."); } });
+    } finally { addTime(deps.ledger.speed, "toolsMs", started); }
+  };
+  for (const [index, file] of outputs.entries()) {
+    if (file.before === file.after) continue;
+    if (deferred() || !unchanged()) return false;
+    const saved = await dispatch("write_file", String(index), { path: file.path, content: file.content, expected_hash: file.before });
+    if (saved.state !== "done" || saved.result.sha256 !== file.after) return false;
+    versions.set(file.path, file.after);
+  }
+  if (deferred() || !unchanged()) return false;
+  let created = false;
+  if (!contract && !attempts.length) {
+    // A read and all writes can be in one model turn. Use the same input-derived
+    // requirements in either case, even if a draft was already on disk.
+    const setup = await dispatch("set_task_contract", "checks", tableContract(plan.sources, plan.expected));
+    if (setup.state !== "done" || !setup.result.saved || setup.result.notSaved) return false;
+    created = true;
+    if (!complete) {
+      const target = noteTarget(taskMessages(ctx.conversationId, runId), runId, 0, new Set());
+      if (target) appendRuntimeNote(target, "Verification criteria are already saved from the inputs. "
+        + "Next create the missing requested files with write_file using the exact file_contains values. "
+        + "For a new file use an empty expected_hash. Wait for all files before verification.");
+      return true;
+    }
+  } else if (!automatic || !contract) {
+    return false; // Model-authored or revised criteria stay under their owner's control.
+  }
+  if (!complete || deferred() || !unchanged()) return created;
+  const active = getAgentState(ctx.conversationId).contract;
+  if (!active) return created;
+  const revisions = tableCheckRevisions(active, plan.expected, outputs);
+  if (!revisions) return created;
+
+  if (revisions.length) {
+    if (!available.has("revise_checks")) return created;
+    const revised = await dispatch("revise_checks", "endings", { checks: revisions });
+    if (revised.state !== "done" || !revised.result.saved || revised.result.notSaved || deferred() || !unchanged()) return created;
+  }
+
+  const checked = await dispatchVerification(deps, "verify", batchId);
+  if (checked.state === "done" && checked.result.passed === true && !deferred() && unchanged()) {
+    const target = noteTarget(taskMessages(ctx.conversationId, runId), runId, 0, new Set());
+    if (target) appendRuntimeNote(target, (projection ? "The source checks passed. " : "The table checks passed. ")
+      + "Use only the verified file_contains values in the final report. "
+      + "Unless the user specified another format, copy the following concise report, including the method exactly once. "
+      + "Do not add a separate list of steps or intermediate values. The blocks contain verified data only.\n\n"
+      + plan.method + "\n\n" + outputs.map(file => "```text\n" + file.content.trimEnd() + "\n```").join("\n\n"));
+  }
+  return created;
 }
 
 /** Source inspection is an executable phase boundary, not a request for the
@@ -178,6 +280,8 @@ const missingSpecialistOutputs = (runId?: string) => {
 async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound): Promise<CompletionSnapshot> {
   const { ctx, speaker } = deps;
   const artifactDuty = requiresArtifactVerification(speaker.bot);
+  const memory = executionRole() === "owner"
+    ? memoryObligation(ctx.conversationId, ctx.runId, ctx.root, speaker.bot.id, round.content) : undefined;
   // A background process can change verified bytes while shutting down: settle owned work before judging freshness.
   const cleanup = artifactDuty && ctx.runId ? await quiesceRunResources(ctx.runId, new Error("Settle owned resources before final verification."),
     settleBudgetMs(ctx)) : { settled: true };
@@ -191,6 +295,8 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
   return {
     role: executionRole(),
     artifactDuty,
+    memory: memory === "search" && !availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "session_search")
+      ? undefined : memory,
     verificationRequired: Boolean(state.contract) || hasVerifiableArtifacts(ctx.conversationId, ctx.runId),
     verification: saved ? {
       fresh, passed: saved.passed,
@@ -203,7 +309,8 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
     pendingReviews: reviews.map(review => ({ reviewer: name(review.reviewer), reason: review.reason,
       ...(review.status === "stale" && review.runId ? { after: review.runId } : {}) })),
     missingOutputs: missingSpecialistOutputs(ctx.runId),
-    neverWritten: filesNeverWritten(ctx.conversationId, ctx.runId, ctx.root),
+    candidateAnswer: round.content,
+    ...await completionFailures(ctx.conversationId, ctx.runId, ctx.root, Boolean(state.contract), fresh && saved ? saved : undefined, ctx.signal),
     outputs: artifactPaths(ctx.conversationId, ctx.runId),
     unresolvedOperation: unresolvedOperation(ctx.runId),
     cleanupSettled: cleanup.settled,
@@ -222,14 +329,15 @@ const blockedAnswers = new WeakMap<RunContext, Map<string, number>>();
  * same way is one state however the files changed in between; a review that went stale after a newer review is a new
  * one (a task that asked for the review after each of three repairs was stopped on the third: live run, 2026-11-12).
  */
-function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: { reason: string; actions: string[]; state: string }): "continue" | "break" {
+function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: { reason: string; actions: string[]; state: string },
+  rejectUndelivered: boolean): "continue" | "break" {
   const { ctx, verdict } = deps;
   const seen = blockedAnswers.get(ctx) ?? new Map<string, number>();
   const fingerprint = createHash("sha256").update(decision.state).digest("hex");
   const count = seen.get(fingerprint) ?? 0;
-  round.markCorrected(decision.reason);
   const room = !verdict.stagnating && roomForAnotherRound(ctx, round.round, usableRequests(ctx.runId));
   if (room && count < SAME_BLOCK_LIMIT) {
+    round.markCorrected(decision.reason);
     seen.set(fingerprint, count + 1); blockedAnswers.set(ctx, seen);
     appendRuntimeNote(round.storedId, `TASK NOT FINISHED. ${decision.reason}\nWhat you can do:\n${decision.actions.map(action => `- ${action}`).join("\n")}`);
     ctx.emit({ type: "stage", id: `completion_blocked_${round.storedId}`, label: "Task not finished yet", icon: "chart", state: "warning", detail: decision.reason });
@@ -240,16 +348,16 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
       model: deps.speaker.model, guard: "completion-blocked", variant: "" }, round.call);
     return "continue";
   }
-  endRun(verdict, "needs_review",
-    `${decision.reason} The task is unfinished: ${room ? "the same state was reported again without changes" : "no time or requests are left to continue"}.`);
-  ctx.emit({ type: "error", message: verdict.finalReason });
   guardFired(ctx.runId, "completion-stopped", { repeat: count });
-  return "break";
+  return stopUnfinished(deps, round,
+    `${decision.reason} The task is unfinished: ${room ? "the same state was reported again without changes" : "no time or requests are left to continue"}.`,
+    rejectUndelivered);
 }
 
-function stopUnfinished(deps: CompletionDeps, round: FinalAnswerRound, reason: string): "break" {
+function stopUnfinished(deps: CompletionDeps, round: FinalAnswerRound, reason: string, reject: boolean): "break" {
   const { ctx, verdict } = deps;
-  round.markCorrected(reason);
+  if (reject) round.retractCandidate(reason);
+  else round.markCorrected(reason);
   endRun(verdict, "needs_review", round.recordedOnly && verdict.finalReason ? `${verdict.finalReason} ${reason}` : reason);
   ctx.emit({ type: "error", message: verdict.finalReason });
   return "break";
@@ -295,17 +403,22 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   if (round.recordedOnly) {
     const recorded = getAgentState(ctx.conversationId).verification;
     if (!requiresArtifactVerification(speaker.bot) || !recorded?.artifacts?.length || !recorded.results.length) {
+      const failures = await completionFailures(ctx.conversationId, ctx.runId, ctx.root, false, undefined, ctx.signal);
+      if (contradictsDelivery(failures, round.content)) round.retractCandidate(verdict.finalReason || "Delivery remains unverified.");
       verdict.status = verdict.closingStatus;
       return "break";
     }
   }
 
-  let decision = evaluateCompletion(await completionSnapshot(deps, round));
+  const initial = await completionSnapshot(deps, round);
+  let evidence = initial;
+  let decision = evaluateCompletion(initial);
   if (decision.outcome === "verify") {
     const before = getAgentState(ctx.conversationId).verification?.checkedAt;
     const checked = await dispatchVerification(deps, "verify", round.storedId);
     ctx.signal?.throwIfAborted();
     const snapshot = await completionSnapshot(deps, round);
+    evidence = snapshot;
     // It just ran on exactly these inputs, so its result stands: running it again would only repeat it.
     // (A failed run is never "fresh", and a result whose inputs could not be read is saved without their digest.)
     const ran = getAgentState(ctx.conversationId).verification?.checkedAt !== before;
@@ -320,8 +433,26 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
         : { outcome: "blocked", reason, state: reason, actions: ["Resolve what verify_task reported, then run it again."] };
     }
   }
-  if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason);
-  if (decision.outcome === "blocked") return handleBlocked(deps, round, decision);
+  const reject = contradictsDelivery(evidence, round.content);
+  if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason, reject);
+  if (decision.outcome === "blocked") {
+    const first = !blockedAnswers.has(ctx);
+    const next = handleBlocked(deps, round, decision, reject);
+    // A prose-only claim on an explicit save can otherwise repeat until the
+    // repair budget expires. Never force another action after a tool refusal.
+    if (first && next === "continue" && initial.memory === "save" && !deps.ledger.toolCount && !hasQueuedMessages(ctx.runId)
+      && /\b(?:sav(?:e|ed|ing)|stor(?:e|ed|ing)|remember(?:ed)?|updated)\b/i.test(round.content)
+      && !/\b(?:cannot|unable|refuse|denied|sensitive|secret|password|credential|private key)\b/i.test(round.content)) {
+      verdict.repairTool = "memory";
+    }
+    // Ask for one action after discovery or a complete read. Normal tool policies still apply.
+    if (initial.role === "owner" && next === "continue" && !initial.unresolvedOperation
+      && !round.recordedOnly && !hasQueuedMessages(ctx.runId)) {
+      if (initial.resumeRead) verdict.repairTool = "read_file";
+      else if (initial.pendingCreation) verdict.repairTool = "write_file";
+    }
+    return next;
+  }
   if (decision.notes.length) {
     ctx.emit({ type: "stage", id: `completion_notes_${round.storedId}`, label: "About the checks", icon: "chart", state: "warning", detail: decision.notes.join(" ") });
   }

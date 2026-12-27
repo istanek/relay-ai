@@ -21,7 +21,7 @@ const groups = [
     ["obsidian", "Obsidian", "vault markdown export snapshots history backup"]
   ]],
   ["Application", [
-    ["appearance", "Appearance", "theme dark light system black color"],
+    ["appearance", "Appearance", "theme dark light system black gradient background color"],
     ["transfer", "Import & export", "bots tasks transfer portable Fixer USB keys migration"],
     ["backups", "Backup & restore", "recover database chats deletion adjustments undo"],
     ["diagnostics", "Diagnostics", "support logs health report speed usage error"],

@@ -3,11 +3,23 @@ import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
   CALIBRATION, COMPACTION, CONTEXT_MARGIN_TOKENS, MAX_IMAGE_TOKENS, MESSAGE_OVERHEAD_TOKENS, OUTPUT_RESERVE_TOKENS, TokenCalibration,
-  compactionTarget, contextBudget, countMessages, countTools, imageSize, imageTokens, inputRoom, outputReserve, shouldCompact, textTokens, utf8Bytes,
+  compactionTarget, contextBudget, countMessages, countTools, imageSize, imageTokens, inputRoom, outputReserve, shouldCompact, sourceRetentionCeiling,
+  textTokens, utf8Bytes,
 } from "../lib/harness/tokenBudget.ts";
 import { estimateTokens, observePromptTokens } from "../lib/prompt/assembly.ts";
 import { requestBudget, responseRole, sendsTools, tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
+
+test("optional sources leave append space only after a near-full step overflows again in the same window", () => {
+  const tight = { budget: 20001, afterTokens: 19950 };
+  assert.equal(sourceRetentionCeiling(20001, 20000, tight), 17000);
+  assert.equal(sourceRetentionCeiling(20001, 20000, tight, 1700), 15300);
+  assert.equal(sourceRetentionCeiling(20001, 20000, tight, 9000), compactionTarget(20000));
+  assert.equal(sourceRetentionCeiling(20000, 20000, tight), Infinity);
+  assert.equal(sourceRetentionCeiling(20001, 20000, null), Infinity);
+  assert.equal(sourceRetentionCeiling(20001, 20000, { ...tight, afterTokens: 17000 }), Infinity);
+  assert.equal(sourceRetentionCeiling(20001, 20000, { ...tight, budget: 25000 }), Infinity);
+});
 
 /**
  * lib/harness/tokenBudget.ts: counting as the model reads it, per-model calibration, and the input budget a request may

@@ -50,10 +50,17 @@ try {
   const row = name => agents.getByRole("article", { name, exact: true }), dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
   const profiles = async () => (await page.evaluate(async () => (await fetch("/api/bots")).json())).bots;
   const team = (await profiles()).map(bot => bot.name);
+  const surface = locator => locator.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.backgroundImage, style.borderRadius, style.boxShadow];
+  });
+  await message.blur();
+  const composer = await surface(page.locator(".sp-composer"));
 
   // The sidebar opens the page in the chat's place and says where the user is; the draft waits in the chat.
   await message.fill("Keep this unsent draft.");
   await sidebar("Agents").click(); await agents.waitFor();
+  assert.deepEqual(await surface(row("Spark")), composer, "agent cards share the floating chat surface");
   assert.equal(await sidebar("Agents").getAttribute("aria-current"), "page");
   assert.equal(await message.isVisible(), false);
   assert.equal(await page.locator(".sp-header-context").innerText(), "Agents");
@@ -62,6 +69,13 @@ try {
   assert.match(await row("Spark").innerText(), /App default\s+fixture-model\s+All tools\s+Works with \d agents\s+Ready/);
   assert.match(await row("Fixer").innerText(), /Computer access\s+Commands off/);
   await overflow("wide window"); await capture("agents.png");
+  const search = agents.getByRole("searchbox", { name: "Search agents" });
+  await search.fill("  mIa ");
+  assert.deepEqual(await agents.getByRole("heading", { level: 3 }).allTextContents(), ["Mia"]);
+  await search.fill("no-such-agent");
+  await agents.getByText("No matching agents.").waitFor();
+  await search.fill("");
+  assert.deepEqual(await agents.getByRole("heading", { level: 3 }).allTextContents(), team);
 
   // Settings of a row: the editor of today over the page, and the row says what was saved.
   await row("Mia").getByRole("button", { name: "Settings · Mia", exact: true }).click(); await dialog.waitFor();
@@ -71,6 +85,9 @@ try {
   await dialog.getByRole("combobox", { name: "Model", exact: true }).selectOption("second-model");
   await dialog.getByRole("button", { name: "Save bot", exact: true }).click(); await dialog.waitFor({ state: "hidden" });
   await agents.waitFor(); assert.match(await row("Mia").innerText(), /second-model\s+Fixture/);
+  await search.fill("second-model");
+  assert.deepEqual(await agents.getByRole("heading", { level: 3 }).allTextContents(), ["Mia"]);
+  await search.fill("");
   assert.equal((await profiles()).find(bot => bot.name === "Mia").model, "second-model");
 
   // Tasks and Agents take turns in the same place.

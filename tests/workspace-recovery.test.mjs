@@ -7,7 +7,7 @@ import { archiveIfLarge, withHandle } from '../lib/prompt/observations.ts';
 import { beginRun } from '../lib/agent/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { readWorkspaceFile } from '../lib/tools/workspace.ts';
-import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from '../lib/tools/failures.ts';
+import { ActionNotStarted, classifyFailure, NO_ACCEPTANCE_CHECKS } from '../lib/tools/failures.ts';
 import { imageGenerationFailure } from '../lib/tools/imageGenerationError.ts';
 import { acquireWorkspaceWriter, operationsForRun, releaseReviewedOperations, releaseWorkspaceWriter, runToolOperation, workspaceBlockers } from '../lib/tools/toolOperations.ts';
 import { GET as blockersRoute } from '../app/api/runs/[id]/workspace-blockers/route.ts';
@@ -147,6 +147,12 @@ test('last_read preserves HTML conflict versioning and does not repair an explic
   writeFileSync(join(root, 'file.txt'), 'original');
   await recordedRead(owner, 'file.txt');
   await assert.rejects(executeTool('write_file', { path: 'file.txt', content: 'replacement', expected_hash: '0'.repeat(64) }, owner.ctx), /changed since it was read/);
+  await assert.rejects(executeTool('write_file', { path: 'file.txt', content: 'replacement', expected_hash: '' }, owner.ctx), error => {
+    const advice = classifyFailure(error.message);
+    assert.equal(advice.class, 'environment_changed');
+    assert.match(advice.recovery, /Read the current file.*last_read/);
+    return true;
+  });
   assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'original');
 });
 

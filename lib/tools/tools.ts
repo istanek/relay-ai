@@ -19,7 +19,10 @@ import { lastReadHash } from "./fileReadVersion";
 import { repeatedWriteHint } from "./repeatedWrites";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
-import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
+import { markTaskAction, recordedTaskPlan, taskMessages, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
+import { asksForComparison } from "../harness/requestedOutputs";
+import { tableSummary } from "./tableSummary";
+import { recordedTableIssue, requestedDelivery, tableInstructions } from "../review/reviewEvidence";
 import { testFailureGuidance } from "./testFailureGuidance";
 import { missingRuntime, missingRuntimeGuidance, python3Guidance } from "./missingRuntime";
 import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
@@ -58,7 +61,8 @@ import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime"
 import { commandPython3 } from "./runtimePaths";
 import { installSkill, skillInstallPlan } from "./skillInstall";
 import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "../integrations/mcpSetup";
-import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "../memory/agentMemory";
+import { agentDocument, saveAgentDocument, forgetAgentMemory, taskMemories, putAgentMemory, searchSessions } from "../memory/agentMemory";
+import { currentMemoryRequest } from "../memory/memoryRecall";
 import { listProjectKnowledge } from "../memory/projectKnowledge";
 import { googleToolDefinitions, googleToolService, executeGoogleTool } from "../integrations/googleWorkspaceTools";
 import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "../integrations/googleWorkspacePolicy";
@@ -726,6 +730,10 @@ type AdmittedCall = { name: string; args: Record<string, unknown>; context: Tool
   computerAccess: ReturnType<typeof assertComputerToolAccess>; parentCoding: ReturnType<typeof codingTask>;
   verificationPlan?: ReturnType<typeof prepareVerificationPlan> };
 
+function recallForTool(root: string, context: ToolContext) {
+  return taskMemories(root, context.bot?.id ?? "spark", currentMemoryRequest(context.conversationId, context.runId));
+}
+
 /** The call's own work, inside its workspace operation (runToolOperation). */
 async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
   const { name, args, context, root, computerAccess, parentCoding, verificationPlan } = call;
@@ -771,7 +779,8 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       return { result: output, detail: `${args.server} / ${args.tool}${saved}` };
     }
     case "read_skill": return { result: String(args.id).startsWith("learned:")
-      ? readLearnedProcedure(String(args.id).slice(8), root, context.bot?.id ?? "spark") : readSkill(String(args.id), args.file as string | undefined), detail: `Skill: ${args.file || "SKILL.md"}` };
+      ? readLearnedProcedure(String(args.id).slice(8), root, context.bot?.id ?? "spark", recallForTool(root, context).projects)
+      : readSkill(String(args.id), args.file as string | undefined), detail: `Skill: ${args.file || "SKILL.md"}` };
     case "generate_image": {
       const requestedPath = typeof args.path === "string" && args.path.trim() ? args.path.trim() : undefined;
       // A specialist may regenerate its own assigned image; anyone else never writes an image over an existing file.
@@ -867,7 +876,23 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       // A targeted read after compaction must return the exact text needed for an edit.
       if (again?.note) return { result: { path: file.path, sha256: file.sha256, bytes: file.bytes, totalLines: file.totalLines, unchanged: true,
         ...("pageLimited" in file ? { pageLimited: file.pageLimited, startLine: file.startLine, endLine: file.endLine, requestedEndLine: file.requestedEndLine, next: file.next } : {}), ...inspected, note: again.note }, detail: `${file.path} - unchanged since your earlier read` };
-      return { result: { ...file, ...inspected, ...(again?.contextRecovery ? { contextRecovery: again.contextRecovery } : {}) }, detail: `${file.path} - ${file.bytes} bytes` };
+      const result = { ...file, ...inspected, ...(again?.contextRecovery ? { contextRecovery: again.contextRecovery } : {}) };
+      if (/\.(?:csv|tsv)$/i.test(file.path) && !("pageLimited" in file) && context.runId) {
+        const rows = taskMessages(context.conversationId, context.runId);
+        const request = rows.filter(row => row.role === "user" && asksForComparison(row.content)).at(-1);
+        const summary = request && tableSummary(file, tableInstructions(rows, request.content));
+        if (summary) {
+          const hint = "focus" in summary && request && /\bcreate\b/i.test(request.content) && !getAgentState(context.conversationId).contract
+            ? { verificationHint: "For newly requested files, use focus.kept.groupedSums and the distinct row counts if they match the instructions. "
+              + "Write the requested outputs first. Check the returned verification before adding checks. "
+              + "Use source_read for inputs and file_contains for complete output values. Unchanged inputs must still exist." }
+            : {};
+          const evidence = { summary, ...hint };
+          if (sourcePageWireBytes({ ...result, ...evidence }) <= (context.sourcePageBytes ?? Infinity)) Object.assign(result, evidence);
+          else if (sourcePageWireBytes({ ...result, summary }) <= (context.sourcePageBytes ?? Infinity)) Object.assign(result, { summary });
+        }
+      }
+      return { result, detail: `${file.path} - ${file.bytes} bytes` };
     }
     case "view_image": {
       // Pixels a text-only model cannot take would be sent again on every later turn and break the chat, as Gmail and
@@ -910,6 +935,10 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
         assertTemporaryArtifact(context.runId, root, String(args.path));
         if (args.expected_hash !== undefined && args.expected_hash !== "") throw new Error("A temporary helper must be a new file, with expected_hash empty. Edit your existing helper normally; its purpose is retained.");
         args.expected_hash = "";
+        // Keep the new-file-only constraint even if the user explicitly requested this output.
+        if (context.runId && requestedDelivery(taskMessages(context.conversationId, context.runId), String(args.path))) {
+          args.purpose = "deliverable";
+        }
       }
       const recovery = htmlEditRecovery(String(args.path), args.expected_hash, root, listMessages(context.conversationId), context.runId);
       if (recovery) {
@@ -929,6 +958,15 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
           writeWorkspaceFile(args.path as string, args.content as string, root, args.expected_hash as string | undefined ?? expectedHash));
         const again = repeatedWrite(file, context);
         const saved = `${file.replaced ? "Replaced" : "Created"} ${file.path}; readback verified`;
+        if (context.runId && /\.(?:csv|tsv|txt)$/i.test(file.path) && typeof args.content === "string" && args.content.length <= 32_768) {
+          const mismatch = recordedTableIssue(taskMessages(context.conversationId, context.runId), new Map([[file.path, args.content]]));
+          if (mismatch) {
+            const hint = 'Compare the computed data with the request before verifying. If wrong, correct the contents with write_file '
+              + 'using expected_hash="last_read" for this saved file. An empty hash is only for new files.';
+            const result = { ...file, sourceMismatch: mismatch, hint };
+            return finishMutation(result, saved + ". Source comparison needs attention.");
+          }
+        }
         if (!again) return finishMutation(file, saved);
         const hinted = { ...file, hint: again.hint };
         return finishMutation(hinted, `${saved}; whole write ${again.count} of this file in this run`);
@@ -1064,17 +1102,24 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       return { result: { document, saved: true, appliesTo: "New runs in every chat" }, detail: "Saved About you (USER.md)" };
     }
     case "memory": {
+      const { projects, notes: visible } = recallForTool(root, context);
       if (args.scope === "project" && args.action !== "list") throw new Error("Shared project knowledge is read-only for agents. The user manages it in Settings.");
       if (args.action === "list") {
-        const project = listProjectKnowledge(root), query = String(args.query || "");
+        const project = listProjectKnowledge(root).filter(item => projects.accepts(item.title + "\n" + item.content));
+        const query = String(args.query || "");
         if (args.scope === "project") {
           const filter = query.normalize("NFC").toLocaleLowerCase("en-US").trim();
           const projectNotes = project.filter(note => !filter || `${note.title}\n${note.content}`.normalize("NFC").toLocaleLowerCase("en-US").includes(filter));
           return { result: { projectNotes, total: project.length, matched: projectNotes.length, readOnly: true },
             detail: `${projectNotes.length} of ${project.length} shared project notes` };
         }
-        const notes = listAgentMemories(root, query, context.bot?.id);
+        const notes = visible.filter(note => `${note.key} ${note.value}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
         return { result: { notes, sharedProjectKnowledge: { total: project.length, readWith: { action: "list", scope: "project" } } }, detail: `${notes.length} saved private notes; ${project.length} shared project notes available` };
+      }
+      if (projects.key && (args.action === "forget" || args.expected_updated !== undefined)) {
+        const found = visible.some(note => args.action === "forget" ? note.id === args.id
+          : note.key === args.key && (note.scope === "global") === (args.scope === "global"));
+        if (!found) throw new Error("No matching note in the requested project. List the current notes first.");
       }
       if (args.action === "forget") {
         const result = forgetAgentMemory(String(args.id || ""), root, Number(args.expected_updated), context.bot?.id); return { result, detail: "Forgot a saved note" };
@@ -1083,9 +1128,10 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       return { result: { note }, detail: `Remembered ${note.key}` };
     }
     case "session_search": {
-      const result = searchSessions({ botId: context.bot?.id || "spark", excludeConversations: googleHistoryExclusions(context.bot?.id), query: args.query as string | undefined, conversationId: args.conversation_id as string | undefined,
+      const { projects } = recallForTool(root, context);
+      const result = searchSessions({ projects, botId: context.bot?.id || "spark", excludeConversations: googleHistoryExclusions(context.bot?.id), query: args.query as string | undefined, conversationId: args.conversation_id as string | undefined,
         messageId: args.message_id as string | undefined, offset: args.offset as number | undefined,
-        page: args.page as number | undefined, ...(args.scope !== "all" ? { workspace: root } : {}) });
+        page: args.page as number | undefined, ...(projects.key || args.scope !== "all" ? { workspace: root } : {}) });
       result.matches = result.matches.filter(row => {
         const source = (row as { conversation_id?: string }).conversation_id;
         if (!source || !canRecallGoogleConversation(source, context.bot?.id)) return false;

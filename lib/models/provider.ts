@@ -45,6 +45,8 @@ export type ContentPart = { type: "text"; text: string } | { type: "image_url"; 
  */
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string; reasoning_content?: string };
 export type TurnConfig = {
+  /** Request a named, already offered tool on one correction turn. */
+  repairTool?: string;
   /** A request sent without a tool catalog (the closing answer); its budget gets the catalog's room back (lib/prompt/contextPolicy.ts). */
   withoutTools?: boolean;
   endpoint: Endpoint; model: string; enableThinking: boolean; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; skipAuxiliaryReduction?: boolean;
@@ -221,6 +223,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   // the grammar-friendly projection from the first request instead of learning
   // it from a rejection; a gateway hiding that metadata still gets one retry.
   const llamaServer = () => !hosted && !ollama && (Boolean(cfg.systemMessagesFirst) || llamaGrammarEndpoints.has(cfg.endpoint.baseUrl));
+  let choice = stream && !hosted && !ollama && cfg.repairTool && toolDefinitions?.some(tool => tool.function.name === cfg.repairTool)
+    ? cfg.repairTool : undefined;
   const resolved = reasoningFor(cfg).wire;
   let retries = 0, resent = false;
   for (let attempt = 0; attempt < optional.length + 7; attempt += 1) {
@@ -235,6 +239,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, ...(temperatureRejected.has(effortKey(cfg)) ? {} : { temperature: cfg.temperature }) }),
       ...(stream ? { stream_options: { include_usage: true } } : {}),
       ...(toolDefinitions ? { tools: projected ? compatibleTools!.tools : toolDefinitions } : {}),
+      ...(choice ? { tool_choice: { type: "function", function: { name: choice } } } : {}),
       ...reasoningFields(reasoning, known),
     };
     // The body as it goes over the wire, said once: a run's chat request is also held for the record of a moment a
@@ -268,6 +273,10 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     // A placeholder key such as "local" would mangle the message; only a plausible credential is masked.
     const detail = cfg.endpoint.apiKey.length >= 8 && cfg.endpoint.apiKey !== "not-needed" ? text.replaceAll(cfg.endpoint.apiKey, "[redacted]") : text;
     const grammarRejected = /failed to (?:initialize samplers|parse grammar)/i.test(text);
+    if (choice && (response.status === 400 || response.status === 422) && (/tool[_ ]choice/i.test(text) || grammarRejected)) {
+      choice = undefined;
+      continue;
+    }
     const systemFirstRejected = /system message must be at the beginning/i.test(text);
     // An error naming reasoning_effort is about that field, even when it also echoes the template fields.
     const effortOffender = body.reasoning_effort !== undefined && EFFORT_REJECTED.test(text.toLowerCase());

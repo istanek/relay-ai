@@ -27,6 +27,25 @@ const contract = { objective: "Create verified report", requirements: [{ require
 /** The same requirement, but no checks: after work started this can add nothing and remove nothing. */
 const withoutChecks = { ...contract, requirements: [{ ...contract.requirements[0], checks: [] }] };
 
+test("double escaping remains a failure until the owner explicitly revises the expectation", async () => {
+  const { context } = setup();
+  const definition = structuredClone(contract);
+  definition.requirements[0].checks[0].expected = "verified\\nresult";
+  await executeTool("set_task_contract", definition, context);
+  const target = join(context.workspace, "report.txt");
+  writeFileSync(target, "different\nresult");
+  const wrong = (await executeTool("verify_task", {}, context)).result;
+  assert.equal(wrong.results[0].reviseIfLineBreaksIntended, undefined);
+  writeFileSync(target, "verified\nresult");
+  const failed = (await executeTool("verify_task", {}, context)).result;
+  assert.equal(failed.passed, false);
+  assert.equal(failed.results[0].evidence.expected, "verified\\nresult");
+  const revision = failed.results[0].reviseIfLineBreaksIntended;
+  assert.equal(revision.checks[0].check, failed.results[0].checkId);
+  assert.equal((await executeTool("revise_checks", revision, context)).result.saved, true);
+  assert.equal((await executeTool("verify_task", {}, context)).result.passed, true);
+});
+
 test("failed-model receipts export the terminal error even from an older saved record", async () => {
   const { entry } = setup();
   const error = "Model endpoint returned 500. System message must be at the beginning.";
@@ -121,7 +140,9 @@ test("MCP mutations invalidate prior acceptance and cannot weaken the task contr
 });
 
 test("a Jev concern retains the original answer and raw review without an automatic corrective model request", async () => {
-  const { conv, entry, options } = setup();
+  // Isolate advisory review. An omitted file now triggers deterministic repair before Jev runs.
+  const { conv, entry, options, context } = setup();
+  await executeTool("write_file", { path: "report.txt", content: "verified result" }, context);
   const model = await fakeProvider((_body, response, count) => reply(response, { content: `Claimed success attempt ${count}` }));
   cleanups.push(() => model.close()); process.env.LLM_TEST_URL = model.url;
   const judge = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .99 }, "jev-test"))));

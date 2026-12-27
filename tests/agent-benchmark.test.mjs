@@ -98,6 +98,8 @@ test("the executable mock benchmark drives the application and emits separate ou
     assert.match(report.interpretation, /not measured/);
     const followup = report.results.find(row => row.id === "cs-followup-edit");
     assert.equal(followup.turns.length, 2);
+    // The independent grade alone missed invalid contract calls in the scripted task.
+    assert.ok(followup.turns.every(turn => turn.status === "completed" && turn.toolErrors === 0));
     assert.ok(followup.turns.every(turn => turn.checks.every(check => check.passed) && turn.verification.passed));
     assert.ok(followup.usage.requests > 0);
     assert.equal(report.results.find(row => row.id === "en-missing-input").turns[0].verification, null);

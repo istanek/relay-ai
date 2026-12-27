@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1802" width="1600" height="1802" font-family="'Noto Sans', 'Liberation Sans', Arial, Helvetica, sans-serif" role="img" aria-labelledby="diagram-title">
-  <title id="diagram-title">Relay AI agent system architecture, release 3.6.0, 25 December 2026</title>
+  <title id="diagram-title">Relay AI agent system architecture, release 3.7.0, 26 December 2026</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c77dff"/></marker>
     <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22d3ee"/></marker>
@@ -28,12 +28,12 @@
 
   <!-- Title and badge -->
   <text x="36" y="78" class="h1">RELAY <tspan fill="#a855f7">AI</tspan></text>
-  <text x="38" y="108" fill="#e9e4f5" font-size="22">Agent system architecture</text>
+  <text x="38" y="119" fill="#e9e4f5" font-size="22">Agent system architecture</text>
   <rect x="1150" y="26" width="420" height="70" rx="12" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
-  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.6.0 • 25 DEC 2026</text>
-  <text x="1170" y="80" class="s">labels checked at main (SHASHA)</text>
+  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.7.0 • 26 DEC 2026</text>
+  <text x="1170" y="80" class="s">Runtime changes through d81acb15</text>
   <rect x="1150" y="106" width="420" height="34" rx="8" class="new"/>
-  <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.5.0 (24 Dec 2026)</text>
+  <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.6.0 (25 Dec 2026)</text>
 
   <!-- Desktop app boundary: the app, and at the lower right its experience loop -->
   <path d="M406 150 H1144 Q1170 150 1170 176 V1262 Q1170 1288 1196 1288 H1560 Q1586 1288 1586 1314 V1680 Q1586 1706 1560 1706 H406 Q380 1706 380 1680 V176 Q380 150 406 150 Z" fill="none" stroke="#e879f9" stroke-width="2" stroke-dasharray="9 7"/>
@@ -43,9 +43,9 @@
   <!-- Desktop UI -->
   <rect x="410" y="185" width="730" height="104" rx="12" class="box"/>
   <text x="430" y="216" class="h2">DESKTOP</text>
-  <rect x="592" y="196" width="236" height="26" rx="6" class="chip"/>
-  <text x="710" y="214" text-anchor="middle" class="s">Team map by task or by agent</text>
-  <text x="430" y="241" class="t">Chat • Session • Team • Browser • Files</text>
+  <rect x="592" y="196" width="236" height="26" rx="6" class="new"/>
+  <text x="710" y="214" text-anchor="middle" class="s g">Agent cards • model picker</text>
+  <text x="430" y="241" class="t">Chat • Session • Team map • Browser • Files</text>
   <text x="430" y="259" class="t">Tasks • Agents • Settings • Experience</text>
   <text x="430" y="280" class="sub">Electron + React • Next.js on 127.0.0.1</text>
   <rect x="840" y="200" width="282" height="76" rx="10" class="inner"/>
@@ -161,19 +161,19 @@
 
   <!-- What the contract lost of the request, and what a finished result says about itself -->
   <rect x="428" y="970" width="696" height="41" rx="8" class="chip"/>
-  <text x="438" y="987" class="s">words in backticks that the contract lost are named to the agent • a finished result says when</text>
-  <text x="438" y="1003" class="s">no check ran on its files, and when the contract was written only after the work</text>
+  <text x="438" y="987" class="s">User request → named sources and outputs → current reads and saved file versions</text>
+  <text x="438" y="1003" class="s">Compare supported calculations • verify behavior • correct a draft or ask for review</text>
 
   <rect x="428" y="1018" width="696" height="24" rx="8" class="new"/>
-  <text x="436" y="1034" class="tag">NEW</text><text x="472" y="1034" class="s g">work without a contract: the agent is asked for it once, with the result of its third action</text>
+  <text x="436" y="1034" class="tag">NEW</text><text x="472" y="1034" class="s g">Hold unsupported results for review and withdraw conflicting success claims</text>
 
   <rect x="428" y="1048" width="696" height="40" rx="6" class="chip"/>
   <text x="438" y="1064" class="s">work without the user: a pause, Stop everything and an hourly limit of model requests</text>
   <text x="438" y="1081" class="s">one channel says what waits for the user • a stopped scheduled run can continue once</text>
   <!-- New in 3.6.0: a chat whose run the app itself cut off -->
-  <rect x="428" y="1095" width="696" height="41" rx="8" class="new"/>
-  <text x="436" y="1112" class="tag">NEW</text><text x="472" y="1112" class="s g">a chat cut off when the app closed or died goes on at the next start, from its saved work •</text>
-  <text x="472" y="1128" class="s g">not after Stop, an unknown outcome or a second such death • one switch turns it off</text>
+  <rect x="428" y="1095" width="696" height="41" rx="8" class="chip"/>
+  <text x="438" y="1112" class="s">a chat cut off when the app closed or died goes on at the next start, from its saved work •</text>
+  <text x="438" y="1128" class="s">not after Stop, an unknown outcome or a second such death • one switch turns it off</text>
 
   <rect x="428" y="1148" width="340" height="208" rx="10" class="inner"/>
   <text x="440" y="1172" class="h3">SCHEDULED TASKS</text>
@@ -221,7 +221,7 @@
   <text x="804" y="1454" class="h2">STATE &amp; CONTEXT</text>
   <rect x="802" y="1468" width="320" height="32" rx="7" class="chip"/><text x="962" y="1489" text-anchor="middle" class="t">SQLite • tasks • events • memory</text>
   <rect x="802" y="1506" width="320" height="32" rx="7" class="chip"/><text x="962" y="1527" text-anchor="middle" class="t">Original request + source evidence</text>
-  <rect x="802" y="1544" width="320" height="32" rx="7" class="chip"/><text x="962" y="1565" text-anchor="middle" class="t">Bounded context + exact recall</text>
+  <rect x="802" y="1544" width="320" height="32" rx="7" class="new"/><text x="962" y="1565" text-anchor="middle" class="s g">Project recall • task checkpoints</text>
   <rect x="802" y="1582" width="320" height="32" rx="7" class="chip"/><text x="962" y="1603" text-anchor="middle" class="t">Learned procedures • project knowledge</text>
   <rect x="802" y="1620" width="320" height="28" rx="7" class="chip"/>
   <text x="962" y="1639" text-anchor="middle" class="s">kept bot versions • set-aside notes</text>
@@ -270,9 +270,9 @@
   <text x="60" y="573" class="s">GPU's free memory, with room for a</text>
   <text x="60" y="589" class="s">question of 32,768, 16,384 or 8,192</text>
   <text x="60" y="605" class="s">tokens • no room: only Run starts it</text>
-  <rect x="50" y="620" width="282" height="36" rx="7" class="new"/>
-  <text x="58" y="635" class="tag">NEW</text><text x="94" y="635" class="s g">a model that stops by itself is loaded</text>
-  <text x="94" y="650" class="s g">again, once in half an hour at most</text>
+  <rect x="50" y="620" width="282" height="36" rx="7" class="chip"/>
+  <text x="64" y="635" class="s">a model that stops by itself is loaded</text>
+  <text x="64" y="650" class="s">again, once in half an hour at most</text>
   <rect x="42" y="674" width="298" height="242" rx="10" class="inner"/>
   <text x="54" y="704" class="h3">Model library</text>
   <text x="54" y="728" class="s">GGUF and Safetensors • memory fit check</text>
@@ -303,9 +303,9 @@
   <text x="54" y="1259" class="s">is refused with what it does offer;</text>
   <text x="54" y="1276" class="s">Continue picks a served model</text>
 
-  <rect x="50" y="1286" width="282" height="42" rx="7" class="new"/>
-  <text x="58" y="1303" class="tag">NEW</text><text x="94" y="1303" class="s g">a run waits up to ten minutes for a</text>
-  <text x="94" y="1320" class="s g">server that is away, then goes on</text>
+  <rect x="50" y="1286" width="282" height="42" rx="7" class="chip"/>
+  <text x="64" y="1303" class="s">a run waits up to ten minutes for a</text>
+  <text x="64" y="1320" class="s">server that is away, then goes on</text>
 
   <path class="flow" d="M340 440 H426" marker-end="url(#a)"/>
   <path class="flow" d="M340 963 H392 V470 H426" marker-end="url(#a)"/>
@@ -380,5 +380,5 @@
   <path class="flow" d="M60 1751 H130" marker-end="url(#a)"/><text x="144" y="1756" class="lbl">Execution / data</text>
   <path class="obs" d="M420 1751 H490" marker-end="url(#c)"/><text x="504" y="1756" class="lbl">Observation / diagnostics</text>
   <path class="adv" d="M800 1751 H870" marker-start="url(#y)" marker-end="url(#y)"/><text x="884" y="1756" class="lbl">Advisory checks</text>
-  <rect x="1130" y="1738" width="48" height="26" rx="6" class="new"/><text x="1140" y="1756" class="tag">NEW</text><text x="1190" y="1756" class="lbl">Since release 3.5.0</text>
+  <rect x="1130" y="1738" width="48" height="26" rx="6" class="new"/><text x="1140" y="1756" class="tag">NEW</text><text x="1190" y="1756" class="lbl">Since release 3.6.0</text>
 </svg>

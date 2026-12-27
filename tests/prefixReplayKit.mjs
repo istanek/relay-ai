@@ -62,12 +62,13 @@ export function firstRunSteps({ cutoff = true, steer, notes = NOTES } = {}) {
   return [
     { label: "list_files", reply: call("list_files", {}) },
     { label: "read_file 20 KB", reply: call("read_file", { path: "notes.txt" }) },
-    { label: "set_task_contract", reply: call("set_task_contract", { objective: "Count lines and words in notes.txt with a Node script.", scope: ["notes.txt", "script.mjs"], constraints: ["No dependencies"], requirements: [
+    // Use the current schema so a refused contract cannot turn the replay into an unverified run.
+    { label: "set_task_contract", reply: call("set_task_contract", { objective: "Count lines and words in notes.txt with a dependency-free Node script.", requirements: [
       { requirement: "Print exact line and word counts", kind: "behavior", checks: [
         { kind: "command", target: "node script.mjs", expected, description: "Exact counts." },
         { kind: "file_exists", target: "script.mjs", description: "Script exists." },
       ] },
-    ], finalReviews: [], decisions: [], risks: [] }) },
+    ] }) },
     { label: "update_plan", reply: call("update_plan", { steps: [{ step: "Inspect notes.txt", status: "completed" }, { step: "Write script.mjs", status: "in_progress" }, { step: "Run and verify", status: "pending" }] }) },
     ...(cutoff ? [{ label: "write_file CUT OFF (length)", reply: { content: "", calls: [{ name: "write_file", args: '{"path":"script.mjs","content":"// script.mjs - counts' }], finish: "length" } }] : []),
     { label: "write_file 6.5 KB" + (steer ? " (+ steering queued)" : ""), before: steer,

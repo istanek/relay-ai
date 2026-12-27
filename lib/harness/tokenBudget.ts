@@ -293,5 +293,17 @@ export function shouldCompact(tokens: number, budget: number, previous?: Compact
   return tokens > (tight ? budget : COMPACTION.trigger * budget);
 }
 
+/** If the last step left the window near full, reserve append space on the next overflow.
+ * Only optional older sources yield. A coherent batch may still borrow unused output space
+ * until it actually overflows the input budget. */
+export function sourceRetentionCeiling(tokens: number, budget: number, previous: CompactionRecord | null, memoryReserve = 0): number {
+  const trigger = Math.floor(COMPACTION.trigger * budget);
+  // Include space for the rebuilt memory. Otherwise its arrival immediately consumes
+  // the headroom just freed by eviction and the next step reprocesses the prefix.
+  const ceiling = Math.max(compactionTarget(budget), trigger - memoryReserve);
+  return tokens > budget && previous && Math.abs(previous.budget - budget) <= COMPACTION.sameBudget * budget
+    && previous.afterTokens > ceiling ? ceiling : Infinity;
+}
+
 /** The token level a compaction step aims for. */
 export const compactionTarget = (budget: number): number => Math.floor(COMPACTION.target * budget);

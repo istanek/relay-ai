@@ -45,7 +45,7 @@
   width: 100%;
   min-height: 36px;
   border: 1px solid var(--sp-line-strong);
-  border-radius: 6px;
+  border-radius: 9px;
   background: var(--sp-surface);
   color: var(--sp-ink);
   padding: 6px 10px;
@@ -66,8 +66,8 @@
   align-items: center;
   width: 100%;
   gap: 8px;
-  padding: 6px 9px;
-  border-radius: 5px;
+  padding: 6px 11px;
+  border-radius: 9px;
   color: var(--sp-ink);
   font-size: 14px;
   min-height: 34px;
@@ -75,9 +75,7 @@
 }
 .relay-settings-nav .sp-settings-unsaved { margin-left: auto; color: var(--sp-accent); }
 .relay-settings .relay-settings-nav button[aria-current] {
-  background: var(--sp-selected);
-  color: var(--sp-accent);
-  font-weight: 600;
+  color: var(--sp-ink);
 }
 .relay-settings .relay-settings-nav button.relay-back {
   width: fit-content;
@@ -131,7 +129,7 @@
   font-size: 14px;
   background: var(--sp-surface);
   color: var(--sp-ink);
-  border-radius: 6px;
+  border-radius: 9px;
   min-height: 36px;
   max-width: 100%;
 }
@@ -149,7 +147,18 @@
 .sp-settings-card.relay-settings .sp-settings-body .sp-lm button.sp-lm-dismiss { min-height: auto; font-size: 16px; line-height: 1; }
 .relay-settings .sp-agent-fields { gap: 14px; }
 .relay-settings .sp-add-connection select { max-width: 160px; }
-.relay-settings .sp-connections-list, .relay-settings .sp-integration-card, .relay-settings .sp-lm-now { border-radius: 8px; }
+.relay-settings :is(.sp-connections-list, .sp-integration-card, .sp-lm-now),
+.relay-settings .sp-settings-body .sp-appearance .sp-theme-options > button {
+  border-radius: 16px;
+  border-color: var(--sp-raised-edge);
+  background: var(--sp-raised-surface);
+  box-shadow: var(--sp-card-shadow);
+}
+.relay-settings .sp-settings-body .sp-theme-options > button:hover { border-color: var(--sp-line-strong); }
+.relay-settings .sp-settings-body .sp-theme-options > button[aria-pressed=true] {
+  border-color: var(--sp-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sp-accent) 20%, transparent), var(--sp-card-shadow);
+}
 .relay-settings .sp-connection-heading strong { font-size: 15px; }
 .relay-settings :is(.sp-connection-symbol, .sp-account-symbol) { color: var(--sp-muted); background: transparent; }
 .relay-settings .sp-connection-editor { padding-block: 20px; }
@@ -176,7 +185,7 @@
   font-size: 14px;
   padding: 7px 14px;
   min-height: 36px;
-  border-radius: 6px;
+  border-radius: 9px;
   cursor: pointer;
   box-shadow: none;
 }
@@ -223,7 +232,8 @@
 .relay-settings .sp-theme-preview small { text-decoration: underline; }
 .relay-settings .sp-theme-preview.dark { background: #202322; color: #f9f7f1; }
 .relay-settings .sp-theme-preview.black { background: #000; color: #f9f7f1; }
-.relay-settings .sp-theme-preview:is(.dark,.black) > i { background: #131514; }
+.relay-settings .sp-theme-preview.gradient { background: #000 var(--sp-gradient); color: #f9f7f1; }
+.relay-settings .sp-theme-preview:is(.dark,.black,.gradient) > i { background: #131514; border-color: #36363a; }
 @media (prefers-color-scheme: dark) {
   .relay-settings .sp-theme-preview.system { background: #202322; color: #f9f7f1; }
   .relay-settings .sp-theme-preview.system > i { background: #131514; }
@@ -235,30 +245,62 @@
 .relay-settings .sp-recommendation-list .sp-recommendation h4 { font-size: 15px; }
 .relay-settings .sp-diagnostics :is(table,dl) { font-size: 13px; }
 .relay-settings .sp-diagnostics { overflow-wrap: anywhere; }
-.sp-modal-card.sp-bot-settings { width: min(788px, calc(100vw - 32px)); padding: clamp(16px, 2.4vw, 30px); border-radius: 12px; }
+.sp-modal-card.sp-bot-settings { width: min(788px, calc(100vw - 32px)); padding: clamp(16px, 2.4vw, 30px); }
+.sp-bot-settings > footer { background: transparent; }
 .sp-bot-settings .sp-editor-tabs { gap: clamp(12px, 1.7vw, 24px); }
 .sp-bot-settings .sp-editor-tabs button { font-size: 14px; }
 .sp-bot-settings textarea[aria-label="Personality and instructions"] { min-height: min(28vh, 300px); line-height: 1.55; }
 .sp-model-control .sp-model-menu {
-  display: flex;
-  flex-direction: column;
-  max-height: min(680px, calc(100dvh - 146px));
-  border-radius: 10px;
-  border-color: var(--sp-line-strong);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  display: flex; flex-direction: column; max-height: min(590px, calc(100dvh - 120px));
+  overflow-y: auto; overscroll-behavior: contain;
 }
-.sp-model-menu .sp-model-options { min-height: 100px; max-height: none; padding: 0 10px 10px; overflow-y: auto; }
+.sp-model-menu .sp-model-options { min-height: 84px; max-height: none; padding: 0 10px 8px; overflow-y: auto; }
 .sp-model-menu :is(.sp-model-search, .sp-model-reasoning, footer, .relay-model-scope) { flex-shrink: 0; }
-.sp-model-menu .sp-model-search { margin: 0 12px 8px; border-radius: 6px; padding: 8px 10px; }
-.sp-model-menu footer { flex-wrap: wrap; font-size: 13px; padding: 8px 12px; }
-.sp-model-menu footer button { min-height: 32px; }
-.sp-model-menu :is(.sp-model-option strong, .sp-model-search input, .sp-model-server) { font-size: 14px; }
-.sp-model-menu :is(.sp-model-group-title small, .sp-model-option small, .sp-model-reasoning-note, .sp-model-empty) { font-size: 13px; }
-.sp-model-menu :is(.sp-pinned-models h3, .sp-picker-section) { font-size: 13px; font-weight: 600; text-transform: none; letter-spacing: normal; }
-.relay-model-scope { margin: 0; padding: 12px 16px; font-size: 14px; line-height: 1.5; font-weight: 600; color: var(--sp-ink); }
+.relay-model-scope { margin: 0; padding: 13px 16px 10px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.sp-model-menu .sp-model-search { margin: 0 12px 6px; border-radius: 8px; padding: 8px 10px; border-color: var(--sp-line); }
+.sp-model-menu .sp-model-search:focus-within { outline: none; border-color: var(--sp-accent); }
+.sp-model-menu .sp-model-search input { font-size: 14px; min-width: 0; }
+.sp-model-menu .sp-model-search input::placeholder { color: var(--sp-faint); }
 .relay-model-choice { display: grid; padding: 6px 10px 10px; font-size: 14px; overflow-wrap: anywhere; }
 .relay-model-choice small { font-size: 13px; color: var(--sp-muted); }
+.sp-model-menu :is(.sp-pinned-models h3, .sp-picker-section) {
+  font-size: 11px; font-weight: 600; letter-spacing: .07em; margin: 9px 8px 4px;
+}
+.sp-pinned-models + .sp-picker-section { padding-top: 12px; border-top: 1px solid var(--sp-line); }
+.sp-model-menu .sp-model-group-bar { display: flex; align-items: center; }
+.sp-model-menu .sp-model-group-title { min-width: 0; min-height: 36px; padding: 6px 9px; gap: 8px; }
+.sp-model-menu .sp-model-server { font-size: 13px; font-weight: 600; }
+.sp-model-menu .sp-model-group-title small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.sp-model-menu .sp-model-group + .sp-model-group { border-top: 0; }
+.sp-model-menu .sp-model-chevron { color: var(--sp-muted); }
+.sp-model-menu .sp-model-group-manage {
+  display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin: 0; color: var(--sp-muted); border-radius: 7px;
+}
+.sp-model-menu .sp-model-group-manage:hover { background: var(--sp-inset); color: var(--sp-ink); }
+.sp-model-menu .sp-model-row { min-height: 36px; }
+.sp-model-menu .sp-model-option { padding: 7px 9px; min-height: 36px; }
+.sp-model-menu .sp-model-option strong { font-size: 13px; line-height: 1.45; }
+.sp-model-menu .sp-model-group .sp-model-option { padding-left: 29px; }
+.sp-pinned-models .sp-model-option > span:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.sp-pinned-models .sp-model-option small { margin-left: auto; max-width: 100%; }
+.sp-model-menu .sp-model-pin[aria-pressed=true] svg { fill: currentColor; }
+.sp-model-menu .sp-model-row:has([aria-selected=true]) { background: var(--sp-selected); }
+.sp-model-menu .sp-model-option[aria-selected=true] { background: transparent; }
+.sp-model-menu .sp-model-option[aria-selected=true] strong { font-weight: 600; white-space: normal; }
+.sp-model-menu .sp-model-option:hover:not(:focus-visible) { outline: none; }
+.sp-model-menu .sp-model-reasoning {
+  margin: 0; padding: 10px 16px; border: 0; border-top: 1px solid var(--sp-line); border-radius: 0; background: transparent;
+}
+.sp-model-reasoning-row > div { min-width: 0; flex: 1; }
+.sp-model-menu .sp-model-reasoning label { font-size: 13px; }
+.sp-model-menu .sp-model-reasoning select { font-size: 12px; background: var(--sp-inset); border-color: var(--sp-line); }
+.sp-model-menu .sp-model-reasoning-target { display: block; }
+.sp-model-menu:has(.sp-model-option[aria-selected=true]) .sp-model-reasoning-target { display: none; }
+.sp-model-menu :is(.sp-model-reasoning-note, .sp-model-empty) { font-size: 13px; }
+.sp-model-menu footer { flex-wrap: wrap; font-size: 13px; padding: 6px 12px; }
+.sp-model-menu footer button { display: flex; align-items: center; gap: 6px; min-height: 32px; color: var(--sp-muted); }
+.sp-model-menu footer button:last-child, .sp-model-menu footer button:hover { color: var(--sp-accent); }
+.sp-model-menu footer button .rs-line { width: 15px; height: 15px; }
 @media (max-width: 860px) {
   .sp-settings-card.relay-settings { padding: 0 18px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 0; }
   .relay-settings > nav.relay-settings-nav {

@@ -1,6 +1,6 @@
 .transfer { display: grid; gap: 20px; width: 100%; max-width: 760px; min-width: 0; font-size: 13px; line-height: 1.6; }
 .transfer > p { margin: 0; color: var(--sp-muted); max-width: 62ch; }
-.card { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 20px; border: 1px solid var(--sp-line); border-radius: 12px; background: var(--sp-surface); }
+.card { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 20px; border: 1px solid var(--sp-raised-edge); border-radius: 16px; background: var(--sp-raised-surface); box-shadow: var(--sp-card-shadow); }
 .card > h3, .transfer .card > h3:first-child { margin: 0; padding: 0; border: 0; color: var(--sp-ink); font-size: 15px; font-weight: 600; }
 .card > p { margin: 0; max-width: 64ch; color: var(--sp-muted); }
 .transfer .button { display: inline-flex; justify-content: center; align-items: center; gap: 8px; width: fit-content; min-height: 40px; max-width: 100%; padding: 9px 14px; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-inset); color: var(--sp-ink); font-size: 12px; line-height: 1.5; text-align: center; white-space: normal; cursor: pointer; }

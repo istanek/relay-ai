@@ -1,6 +1,7 @@
 import type { ModelReasoningChoice } from "../models/reasoning";
 export type ModelReference = { endpoint: string; model: string };
-export type Theme = "light" | "dark" | "black" | "system";
+export const THEMES = ["light", "dark", "black", "gradient", "system"] as const;
+export type Theme = typeof THEMES[number];
 export const SIDEBAR_WIDTH = { default: 222, min: 222, max: 360 } as const;
 /** A model's own Reasoning choice from the model menu; a model without one uses its connection's (lib/models/modelReasoning.ts). */
 export type ModelReasoning = ModelReference & { reasoning: ModelReasoningChoice };

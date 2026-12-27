@@ -44,10 +44,12 @@ afterEach(async () => {
 /** Pasted first messages, in KiB, that compact after a steering message. */
 const PASTE = { at32k: 56, at16k: 14 };
 /** SOUL.md (then USER.md) lines, 95 bytes each, that put a 16k request where each scenario needs it. */
-const SOUL_LINES = { compact: 120, retry: 70 };
+// The replay now saves a real behavior contract and retains its full verification (~1,700 bytes).
+// Replace filler with that evidence while preserving the original 16k window and retry limits.
+const SOUL_LINES = { compact: 120, retry: 56 };
 /** Catalog bytes plus identity bytes at the retry's 0.65 pressure (counted 1/0.65): the 16k final answer's retry then
  * lands just below 1 KiB. */
-const SUB_1K_LOAD = 32500;
+const SUB_1K_LOAD = 30500;
 /** Bytes of catalog plus pasted message that leave a 16k request's third response at the edge (128 to 1,023 tokens). */
 const EDGE_LOAD = 41500;
 /** The default bot's catalog as JSON: the scenarios balance it against their own padding. */
@@ -259,8 +261,11 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
 // 1 KiB, with padding calibrated to the actual catalog; the precondition below guards the intended boundary.
 for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer"], true]])
   for (const [llama, path] of [[true], [false], [true, LONG_PATH], [false, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}${deep(path)}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
-    const { captured, statuses, errors } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? "sub-1k" : "retry" });
+    const { captured, conversationId, statuses, errors } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? "sub-1k" : "retry" });
     assert.deepEqual(statuses, ["completed", "completed"], JSON.stringify(errors));
+    const results = listMessages(conversationId).filter(row => row.role === "tool");
+    assert.ok(results.some(row => row.name === "set_task_contract" && JSON.parse(row.content).saved));
+    assert.ok(results.some(row => row.name === "verify_task" && JSON.parse(row.content).acceptanceCoverage?.complete));
     assertStatedLimits(captured);
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
     assert.deepEqual(rejected.map(([, retry]) => retry.step), retried);

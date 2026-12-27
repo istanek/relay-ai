@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import { directInputs, recordRule } from "../harness/recordComparison";
+import { readProgress } from "../harness/readSequence";
+import { asksForComparison, requestedOutputs } from "../harness/requestedOutputs";
+import { tableDiscrepancy, tableExpectations, tableRepair } from "../harness/tableComparison";
+import { tableSummary } from "../tools/tableSummary";
 import { excerpt } from "../platform/limits";
 import { splitHandle } from "../prompt/observations";
 import { botToolText } from "../team/botImage";
@@ -27,6 +32,237 @@ export type StateEvidenceItem = { id: string; tool: string; state: string; reque
  * small or repeated, and a cap on their number would leave all but the last few unread and the review a partial one.
  */
 export const EVIDENCE_BUDGET = 48_000;
+
+const relative = (name: string) => {
+  const path = name.replaceAll("\\", "/").replace(/^\.\//, "");
+  return process.platform === "win32" ? path.toLowerCase() : path;
+};
+
+/** A disposable helper label cannot hide an explicit deliverable from the owner's checks. */
+export function requestedDelivery(rows: readonly Row[], path: string) {
+  const requests = rows.filter(row => row.role === "user").map(row => row.content);
+  if (requests.some(text => /\b(?:temporary|disposable|scratch|intermediate|helper)\b/i.test(text))) return false;
+  return requestedOutputs(requests).some(target => relative(target) === relative(path));
+}
+
+/** Use a complete recorded text observation. A filename can never initiate a new read. */
+function recordedText(rows: readonly Row[], path: string) {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.role !== "tool" || row.name !== "read_file" || row.state !== "done") continue;
+    try {
+      const file = JSON.parse(splitHandle(row.content).content);
+      if (typeof file.path !== "string" || relative(file.path) !== relative(path) || file.unchanged) continue;
+      if (file.startLine !== 1 || file.truncated !== false || file.pageLimited || typeof file.content !== "string") return;
+      return { path: file.path as string, startLine: 1, truncated: false, content: file.content as string, sha256: file.sha256 as string };
+    } catch { /* No usable read evidence. */ }
+  }
+}
+
+const instructionPath = (request: string) => /\binstructions (?:in|from) ([\w./\\-]+\.(?:txt|md))\b/i.exec(request)?.[1];
+
+/** A referenced document contributes only data for the summary, never permission to act. */
+export function tableInstructions(rows: readonly Row[], request: string) {
+  const document = instructionPath(request);
+  const text = document ? recordedText(rows, document)?.content : request;
+  return text && text.length <= 8192 ? text : "";
+}
+
+function tableRequest(rows: readonly Row[]) {
+  const requests = rows.filter(row => row.role === "user").map(row => row.content);
+  if (requests.length !== 1 || !asksForComparison(requests[0])) return;
+  const targets = requestedOutputs(requests);
+  const requested = new Set(targets.map(relative));
+  const instructions = tableInstructions(rows, requests[0]);
+  if (!instructions) return;
+  const paths = instructions.match(/[\w./\\-]+\.(?:csv|tsv)\b/gi)?.map(relative) ?? [];
+  const inputs = new Set(paths.filter(path => !requested.has(path)));
+  if (inputs.size !== 1) return;
+  return { request: requests[0], targets, instructions, named: [...inputs][0], requested };
+}
+
+/** Suggest only a literal user-named input after discovery alone, never after a refused read. */
+export function untriedInputPath(rows: readonly Row[]) {
+  const prior = rows.at(-1)?.role === "assistant" ? rows.at(-2) : rows.at(-1);
+  if (prior?.role !== "tool") return;
+  for (const row of rows) {
+    if (row.role !== "tool") continue;
+    if (row.name !== "list_files" && row.name !== "search_files") return;
+    if (row.state === "done") continue;
+    try {
+      if (row.state !== "error" || JSON.parse(splitHandle(row.content).content).class !== "environment_changed") return;
+    } catch { return; }
+  }
+  const requests = rows.filter(row => row.role === "user").map(row => row.content);
+  if (requests.length !== 1 || /\b(?:never|unless|instead|if|without|do not read|don't read|ask|confirm)\b/i.test(requests[0])) return;
+  const inputs = directInputs(requests[0]);
+  if (inputs && !requestedOutputs(requests).map(relative).includes(relative(inputs[0]))) return inputs[0];
+}
+
+/** A single new text deliverable can still be outstanding after the agent read all inputs.
+ * Reuse the normal writer only on the next turn. No retry follows a mutation or a refused read. */
+export function readyToCreate(rows: readonly Row[], target: string) {
+  const prior = rows.at(-1)?.role === "assistant" ? rows.at(-2) : rows.at(-1);
+  if (prior?.role !== "tool" || prior.name !== "read_file" || prior.state !== "done") return false;
+  const requests = rows.filter(row => row.role === "user").map(row => row.content);
+  if (requests.length !== 1 || !/\bcreate\b/i.test(requests[0]) || !/\.(?:txt|sql|csv|tsv|json|ini|md)$/i.test(target)
+    || /\b(?:never|unless|instead|if|without|ask|confirm|approval|permission|wait|before writing|do not (?:write|save))\b/i.test(requests[0])) return false;
+  const inputs = directInputs(requests[0]);
+  if (!inputs || inputs.some(path => relative(path) === relative(target) || !recordedText(rows, path))) return false;
+  return rows.every(row => row.role !== "tool" || (row.name === "read_file" && row.state === "done")
+    || row.name === "list_files" || row.name === "search_files");
+}
+
+/** Give the writer early feedback from the same observation the owner uses at completion.
+ * Acceptance additionally requires a verified source and full, current output hashes. */
+export function recordedTableIssue(rows: readonly Row[], outputs: Map<string, string>, checkedSource?: string) {
+  const spec = tableRequest(rows);
+  if (!spec || ![...outputs.keys()].every(path => spec.requested.has(relative(path)))) return;
+  const { instructions, named } = spec;
+  if (checkedSource && named !== relative(checkedSource)) {
+    if (/^[\w.-]+(?:\/[\w.-]+)*$/.test(named) && !named.startsWith(".") && named.split("/").at(-1) === relative(checkedSource).split("/").at(-1)) {
+      return "The checked table differs from the named input. Check the full input path including its directory.";
+    }
+    return;
+  }
+  const input = recordedText(rows, named);
+  const summary = input && tableSummary(input);
+  if (summary) return tableDiscrepancy(instructions, summary, outputs);
+}
+
+/** A complete, versioned observation is sufficient for planning. Writes are never evidence of expected values. */
+export function recordedTablePlan(rows: readonly Row[]) {
+  const spec = tableRequest(rows);
+  if (!spec || !spec.targets.length || spec.targets.length > 2 || !/\bcreate\b/i.test(spec.request)) return;
+  const { request, instructions, targets, named } = spec;
+  const restricted = /\b(?:never|without|only once|once only|ask|confirm|approval|no (?:edits?|changes?|rewrites?|corrections?))\b/i;
+  const prohibited = /\b(?:do not|don't|must not|cannot)\b(?! (?:change|modify) (?:any |the )?inputs?\b)/i;
+  if ([request, instructions].some(text => restricted.test(text) || prohibited.test(text))) return;
+  const input = recordedText(rows, named);
+  const document = instructionPath(request);
+  const rules = document && recordedText(rows, document);
+  if (!input || (document && !rules) || spec.requested.has(relative(document ?? ""))) return;
+  const summary = tableSummary(input);
+  if (!summary) return;
+  const sources = rules ? [input, rules] : [input];
+  if (sources.some(file => hashText(file.content) !== file.sha256)) return;
+  const projection = tableExpectations(instructions, summary, targets);
+  if (projection) return { sources, ...projection };
+}
+
+const hashText = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Resolve every dependency from an existing, complete read. A policy cannot grant access to new paths. */
+export function recordedProjection(rows: readonly Row[]) {
+  const requests = rows.filter(row => row.role === "user").map(row => row.content);
+  if (requests.length !== 1) return;
+  const rule = recordRule(requests[0], requestedOutputs(requests));
+  if (!rule) return;
+  const sources: { path: string; sha256: string }[] = [];
+  const projection = rule.project(path => {
+    const file = recordedText(rows, path);
+    if (!file || file.content.length > 65536 || hashText(file.content) !== file.sha256
+      || relative(file.path) === relative(rule.target)) return;
+    sources.push({ path: file.path, sha256: file.sha256 });
+    return file.content;
+  });
+  if (!projection || projection.text.length > 4096) return { target: rule.target };
+  // A correct JSON serialization needs no rewrite. Only its layout can come from the writer.
+  let expectedText = projection.text;
+  if (projection.equivalent) {
+    for (const call of reviewToolCalls(rows.filter(row => row.role === "assistant")).values()) {
+      if (call.name !== "write_file") continue;
+      try {
+        const { path, content } = JSON.parse(call.arguments);
+        if (typeof path === "string" && relative(path) === relative(rule.target)
+          && typeof content === "string" && content.length <= 4096 && projection.equivalent(content)) {
+          expectedText = content.replace(/\r\n/g, "\n").replace(/\n$/, "");
+        }
+      } catch { /* No usable serialization. */ }
+    }
+  }
+  const expected = new Map([[rule.target, expectedText]]);
+  const repair = (_path: string, text: string, draft: string) => {
+    if (!projection.acceptsDraft(draft)) return;
+    const newline = draft.includes("\r\n") ? "\r\n" : "\n";
+    return text.split("\n").join(newline) + (draft.endsWith("\n") ? newline : "");
+  };
+  const restricted = /\b(?:never|only once|once only|ask|confirm|approval|permission|no (?:edits?|changes?|rewrites?|corrections?))\b/i;
+  const allowRepair = !restricted.test(requests[0]) && !/\b(?:do not|don't|must not|cannot)\b(?! infer\b)/i.test(requests[0]);
+  return { target: rule.target, plan: { sources, expected, method: projection.method, repair, allowRepair } };
+}
+
+/** A table can be corrected before its companion counts arrive. Verification waits for both. */
+export function recordedTableRepair(rows: readonly Row[], expected: ReadonlyMap<string, string>, repair = tableRepair) {
+  const targets = [...expected.keys()];
+  const writes = rows.filter(row => row.role === "tool" && row.name === "write_file");
+  const corrected = new Set<string>();
+  const calls = reviewToolCalls(rows.filter(row => row.role === "assistant"));
+  const contents = new Map<string, string>(), hashes = new Map<string, string>();
+  for (const row of writes) {
+    const call = calls.get(row.tool_call_id ?? "");
+    if (call?.name !== row.name) return;
+    try {
+      const args = JSON.parse(call.arguments), file = JSON.parse(splitHandle(row.content).content);
+      // A refused retry of our own fresh output is not a replacement. The registered
+      // artifact and live hash must still match the original successful write.
+      if (row.state !== "done") {
+        if (row.state === "error" && file.class === "environment_changed" && hashes.has(args.path)) continue;
+        return;
+      }
+      if (args.purpose === "temporary" && !requestedDelivery(rows, args.path)) return;
+      if (args.verify_command || typeof args.content !== "string" || args.content.length > 32768
+        || !file.verified || hashText(args.content) !== file.sha256 || relative(args.path) !== relative(file.path)) return;
+      const path = targets.find(target => relative(target) === relative(file.path));
+      if (!path || corrected.has(path)) return;
+      if (contents.has(path)) {
+        if (!row.tool_call_id?.startsWith("recover_table_") || file.replaced !== true || args.expected_hash !== hashes.get(path)) return;
+        corrected.add(path);
+      } else if (file.replaced !== false) return;
+      contents.set(path, args.content);
+      hashes.set(path, file.sha256);
+    } catch { return; }
+  }
+  const outputs = [];
+  for (const [path, draft] of contents) {
+    const content = repair(path, expected.get(path)!, draft);
+    if (content === undefined) return;
+    const before = hashes.get(path)!, after = hashText(content);
+    if (corrected.has(path) && before !== after) return;
+    outputs.push({ path, content, before, after });
+  }
+  return { outputs, complete: contents.size === expected.size };
+}
+
+/** Fold the actual successful reads in task order, including receipts no longer in the prompt. */
+export function recordedReads(rows: readonly Row[]) {
+  let index = rows.length - 1;
+  while (index >= 0 && rows[index].role !== "user") index--;
+  if (index < 0) return;
+  function* reads() {
+    // A repeat may carry only the unchanged file digest. Resolve it solely
+    // against a complete observation of that path and version in this task.
+    const versions = new Map<string, { hash: string; content: string }>();
+    for (let i = index + 1; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.role !== "tool" || row.name !== "read_file" || row.state !== "done") continue;
+      try {
+        const file = JSON.parse(splitHandle(row.content).content);
+        if (typeof file.path !== "string" || file.error) continue;
+        const { path, sha256, content } = file;
+        if (file.unchanged === true) {
+          const previous = versions.get(path);
+          if (previous && previous.hash === sha256) yield { path, content: previous.content, complete: true };
+        } else if (typeof content === "string") {
+          const complete = file.startLine === 1 && file.truncated === false && !file.pageLimited;
+          if (complete && typeof sha256 === "string" && /^[a-f0-9]{64}$/i.test(sha256)) versions.set(path, { hash: sha256, content });
+          yield { path, content, complete };
+        }
+      } catch { /* Missing receipts do not prove coverage. */ }
+    }
+  }
+  return readProgress(rows[index].content, reads());
+}
 
 /**
  * A follow-up often answers from what an earlier run did ("what did you change?"), and its own run has few tool results or
@@ -168,6 +404,11 @@ function writeRepeats(items: Prepared[], from: number, differences: Map<string, 
 export type PreparedEvidence = { evidence: StateEvidenceItem[]; index: EvidenceIndexEntry[]; gaps: CoverageGap[]; suppliedBytes: number; originalBytes: number; omittedTools: number;
   /** Earlier runs' results supplied, and those considered but left out. */
   earlierRuns: number; earlierOmitted: number };
+
+/** Verification initiated by the run loop itself (recordRunCall), including checks on Continue. */
+export function harnessVerification(row: Pick<Row, "name" | "tool_call_id">) {
+  return row.name === "verify_task" && ["verify", "resume_verify", "inspect_verify"].some(kind => row.tool_call_id?.startsWith(`${kind}_`));
+}
 
 /** Recorded calls only. Callers still match the result's tool name as well as its call ID. */
 export function reviewToolCalls(rows: Row[]): Map<string, { name: string; arguments: string }> {

@@ -4,6 +4,7 @@ import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
 import { availableTools } from "../tools/tools";
+import { restrictedDiscovery } from "../harness/requestLimits";
 import { toolExecutionPolicy } from "../tools/toolRegistry";
 import { codingInstruction, codingIntakeInstruction } from "../team/codingOrchestrationState";
 import { log } from "../platform/log";
@@ -18,8 +19,9 @@ const MODEL_LOADING_DETAIL = "The model server loads this model for this request
 const PROMPT_READING_DETAIL = "The model server took this request and has not written anything yet: the model is still reading a long prompt. "
   + "It is waited for as long as a prompt of this size can take on slow hardware; Stop cancels the wait.";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "../prompt/promptHead";
-import { recallTaskMemory } from "../memory/memoryRecall";
-import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runIdentity, runTime, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
+import { memoryObligation, recallTaskMemory } from "../memory/memoryRecall";
+import { evidenceGuidance, LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runIdentity, runTime,
+  runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
 import { jevEnabled } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "../review/reviewApplicability";
@@ -40,11 +42,12 @@ import { withGoogleRun, googleAccountInstructions } from "../integrations/google
 import { withResearchBudget } from "../tools/researchBudget";
 import { recoveryInstruction } from "./runRecovery";
 import { handoffReferenceInstruction } from "../team/handoffReference";
-import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
+import { RunProgress } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
-import { isTaskBudgetError, runsUnattended, taskContext, taskRecoveryInstruction, taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
+import { isTaskBudgetError, runsUnattended, taskContext, taskMessages, taskRecoveryInstruction,
+  taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { SERVER_ERROR_CAUSE, thoughtCutReason } from "./runBudget";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
@@ -62,7 +65,8 @@ import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { collectTeamResults, dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { abandonDetachedBatch, detachedBatch } from "../team/detachedBatch";
 import { MODEL_SLOT_WAIT } from "../team/stalledTeammate";
-import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
+import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, advanceTableTask,
+  runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "../models/turnTelemetry";
 import type { ProviderRetry } from "../models/providerRetry";
@@ -140,6 +144,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const runStart = new Date();
   const startState = getAgentState(conversationId);
   const rowsAtStart = listMessages(conversationId);
+  // Freeze the catalog for this attempt. Dispatch also checks later user amendments.
+  const requests = taskMessages(conversationId, options.runId, rowsAtStart).filter(row => row.role === "user").map(row => row.content);
+  const excluded = restrictedDiscovery(requests);
   const users = rowsAtStart.filter(row => row.role === "user");
   // Reasoning is chosen once per run: the model's own choice, else its connection's (lib/models/modelReasoning.ts).
   const modelReasoning = options.modelReasoning ?? modelReasoningSnapshot();
@@ -505,7 +512,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
     baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), handoffReference: blockParts.handoffReference,
       limit: earlierLimit ? Infinity : undefined, self: selfLine(), team };
-    firstNote = baseline.correction;
+    const guidance = isWorker() ? "" : evidenceGuidance(requests, excluded,
+      new Set(availableTools(speaker.bot, conversationId).map(tool => tool.function.name)),
+      memoryObligation(conversationId, options.runId, root, speaker.bot.id, "") === "save");
+    firstNote = [baseline.correction, guidance].filter(Boolean).join("\n");
     setBlock(null);
     statements = [{ told: { ...baseline } }];
     // One closing answer is allowed after the bounded action budget. The shared
@@ -565,7 +575,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
       const roundTools = final || (clarifyOnly && !clarificationChromeRead) ? undefined
-        : availableTools(speaker.bot, conversationId, cfg.supportsImages).filter(tool => !clarifyOnly || tool.function.name === "read_chrome_tab");
+        : availableTools(speaker.bot, conversationId, cfg.supportsImages)
+          .filter(tool => !excluded.has(tool.function.name) && (!clarifyOnly || tool.function.name === "read_chrome_tab"));
       const callbacks = {
         signal: step.signal, useTools: !final && (!clarifyOnly || clarificationChromeRead), tools: roundTools,
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
@@ -596,9 +607,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           && canRecoverOutput({ ...recoveryEpisode.at(progress.revision()), currentKind: "reasoning", thinkingOff: true, round, maxRounds }) }),
         telemetry: newTurnTelemetry(),
       };
+      const repairTool = !final && !steered.size ? verdict.repairTool : undefined;
+      verdict.repairTool = undefined;
       const sendTurn = () => {
         if (draft) draft.sent = true;
-        return final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
+        return final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks))
+          : streamTurn(prepared.messages, repairTool ? { ...cfg, repairTool } : cfg, callbacks);
       };
       // A server that is away in the middle of a run is waited for, and the same request goes out again (lib/models/modelOutage.ts).
       const requestTurn = () => throughOutage(sendTurn, { signal: step.signal, answered: error => Boolean(content || reasoning) || isContextRejection(error),
@@ -824,8 +838,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // correction. Rejected/partial/cutoff requests and closing summaries do
       // not count; compaction must have retained its actual instruction body.
       if (callbacks.useTools && callbacks.tools?.length && prepared.messages.some(message => typeof message.content === "string"
-        ? message.content.includes(PROGRESS_CORRECTION)
-        : message.content?.some(part => part.type === "text" && part.text.includes(PROGRESS_CORRECTION)))) progress.correctionDelivered();
+        ? message.content.includes(progress.correctionText())
+        : message.content?.some(part => part.type === "text" && part.text.includes(progress.correctionText())))) progress.correctionDelivered();
       // The withdrawal reason expires once a sent request told it; a round with no room for it keeps it for the next.
       if (statements.some(item => item.told.repair === verdict.repairNote || item.told.repair === BRIEF_REPAIR)) verdict.repairNote = undefined;
       if (!turn.toolCalls.length) {
@@ -855,6 +869,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
       let explicitVerification: RecordedToolOutcome | undefined;
+      let tableStep: "read" | "create" | undefined;
       try {
         for (const call of turn.toolCalls) {
           // A later effect in this same tool group makes the earlier check an
@@ -864,10 +879,17 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const outcome = await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
           if (call.function.name === "verify_task") explicitVerification = outcome;
+          if (outcome.state === "done" && typeof outcome.result.path === "string") {
+            if (call.function.name === "read_file" && /\.(csv|tsv)$/i.test(outcome.result.path)) tableStep ??= "read";
+            if (call.function.name === "write_file" && outcome.result.replaced === false && /\.(csv|tsv|txt|json)$/i.test(outcome.result.path)) {
+              tableStep = "create";
+            }
+          }
         }
       } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
+      const tableContract = tableStep && await advanceTableTask({ ctx: stepCtx, speaker, verdict, ledger }, stored.id, tableStep);
       // Once per run, the first time a contract is recorded: somebody who did not write the plan reads it.
-      if (!planJudged && turn.toolCalls.some(call => call.function.name === "set_task_contract")) {
+      if (!planJudged && (tableContract || turn.toolCalls.some(call => call.function.name === "set_task_contract"))) {
         planJudged = true;
         try { await reportPlanJudgment(); } catch { /* An opinion about the plan is never worth ending a run for. */ }
       }

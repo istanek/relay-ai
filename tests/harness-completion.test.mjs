@@ -59,10 +59,10 @@ test('a run whose every write failed is not done: the missing files are named, a
   const nothing = { verificationRequired: false, verification: null, outputs: [], neverWritten: ['one.txt', 'two.txt', 'three.txt', 'four.txt'] };
   const decision = evaluateCompletion(snapshot(nothing));
   assert.equal(decision.outcome, 'blocked');
-  assert.match(decision.reason, /^No file was written: every write of this run failed, and one\.txt, two\.txt, three\.txt and 1 more do not exist\.$/);
-  assert.equal(evaluateCompletion(snapshot({ ...nothing, neverWritten: ['one.txt'] })).reason, 'No file was written: every write of this run failed, and one.txt does not exist.');
-  // A command that made the files, and a teammate whose files its coordinator looks after.
-  assert.equal(evaluateCompletion(snapshot({ ...nothing, outputs: ['one.txt'] })).outcome, 'completed');
+  assert.equal(decision.reason, 'Missing after failed writes: one.txt, two.txt, three.txt and 1 more.');
+  assert.equal(evaluateCompletion(snapshot({ ...nothing, neverWritten: ['one.txt'] })).reason, 'Missing after failed writes: one.txt.');
+  // A command that made one file no longer excuses the other missing files.
+  assert.equal(evaluateCompletion(snapshot({ ...nothing, outputs: ['other.txt'] })).outcome, 'blocked');
   assert.equal(evaluateCompletion(snapshot({ ...nothing, role: 'consultation' })).outcome, 'completed');
   assert.equal(evaluateCompletion(snapshot({ ...nothing, neverWritten: [] })).outcome, 'completed');
 });

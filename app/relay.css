@@ -29,36 +29,58 @@
 .rs-brand { display: flex; align-items: center; gap: 8px; padding-left: 9px; font-size: 19px; font-weight: 650;
   letter-spacing: -.5px; flex: 0 0 var(--rs-bar); }
 .rs-brand svg { width: 25px; height: 25px; fill: var(--sp-accent); }
-.sp-sidebar .sp-rail { gap: 2px; padding: 8px 3px 4px; margin-inline: -3px; }
+.sp-sidebar .sp-rail { gap: 3px; padding: 8px 3px 4px; margin-inline: -3px; }
 .sp-sidebar .sp-rail > .sp-rail-item, .sp-sidebar .sp-rail-bottom button {
   display: flex; justify-content: flex-start; align-items: center; gap: 10px; padding: 8px 10px;
-  font: inherit; font-weight: 500; color: var(--sp-ink); background: transparent; border: 0; border-radius: 6px;
+  font: inherit; font-weight: 500; color: var(--sp-ink); background: transparent; border: 0; border-radius: 9px;
   min-height: 37px; flex: none; box-shadow: none;
 }
-.sp-sidebar .sp-rail > .sp-rail-item:hover:enabled, .sp-sidebar .sp-rail-bottom button:hover:enabled,
-.sp-sidebar .sp-rail > .sp-rail-item[aria-current] { background: var(--sp-surface); }
+.sp-sidebar .sp-rail > .sp-rail-item:not([aria-current]):hover:enabled,
+.sp-sidebar .sp-rail-bottom button:hover:enabled { background: var(--sp-inset); }
 .sp-sidebar .sp-rail > button.sp-new-chat {
   border: 1px solid var(--sp-line); background: var(--sp-surface); padding: 9px 10px; margin-bottom: 6px;
 }
 .sp-sidebar .sp-rail > button.sp-new-chat:hover:enabled { border-color: var(--sp-line-strong); }
 .sp-sidebar .sp-new-chat .rs-line { color: var(--sp-accent); stroke-width: 2; }
 .sp-sidebar .sp-search-chats kbd {
-  flex-shrink: 0; white-space: nowrap; margin-left: auto; font: inherit; font-size: 12px; font-weight: 400; color: var(--sp-muted);
+  flex-shrink: 0; white-space: nowrap; margin-left: auto; font: inherit; font-size: 11px; font-weight: 500; color: var(--sp-muted);
+  border: 1px solid var(--sp-line); border-radius: 5px; padding: 1px 5px;
 }
 .sp-sidebar .sp-rail-label {
-  text-transform: none; padding: 19px 10px 6px; font-size: 12px; font-weight: 600; color: var(--sp-muted); letter-spacing: .01em;
+  margin-top: 12px; border-top: 1px solid var(--sp-line); padding: 15px 10px 3px;
+  text-transform: none; font-size: 13px; font-weight: 600; color: var(--sp-muted); letter-spacing: .01em;
 }
-.sp-sidebar .sp-rail-row { align-items: center; border-radius: 6px; flex-wrap: wrap; flex-shrink: 0; }
+.sp-sidebar .rs-history { display: flex; flex-direction: column; gap: 3px; padding: 3px; margin-inline: -3px; }
+/* Keep navigation within reach in long histories. Short windows use the rail's single scrollbar. */
+@media (min-height: 500px) {
+  .sp-sidebar .rs-history { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 4px; }
+}
+.sp-sidebar .sp-rail-row { align-items: center; border-radius: 9px; flex-wrap: wrap; flex-shrink: 0; }
 .sp-sidebar .sp-rail-row :is(.sp-rail-item, .rs-more) {
-  border: 0; background: transparent; border-radius: 6px; color: var(--sp-muted);
-  font-size: 13px; font-weight: 400; min-height: 34px; padding: 7px 4px 7px 10px; gap: 6px; box-shadow: none;
+  border: 0; background: transparent; border-radius: 8px; color: var(--sp-ink);
+  font-size: 14px; font-weight: 400; min-height: 40px; padding: 9px 2px 9px 10px; gap: 9px; box-shadow: none;
 }
-.sp-sidebar .sp-rail-row:is(.active, :hover, :focus-within) { background: var(--sp-surface); }
-.sp-sidebar .sp-rail-row.active .sp-rail-item, .sp-sidebar .sp-rail-row .sp-rail-item:hover:enabled {
-  background: transparent; color: var(--sp-ink); font-weight: 500;
+.sp-sidebar .sp-rail-row .sp-rail-item > span { min-width: 0; line-height: 1.4; }
+.sp-sidebar .sp-rail-row .sp-rail-item > .rs-line { display: block; flex-basis: 17px; color: var(--sp-muted); fill: none; }
+.sp-sidebar .sp-rail-row:not(.active):is(:hover, :focus-within) { background: var(--sp-inset); }
+.sp-sidebar .sp-rail > .sp-rail-item[aria-current], .sp-sidebar .sp-rail-row.active,
+.relay-settings .relay-settings-nav button[aria-current] {
+  background: var(--sp-selected);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sp-accent) 24%, transparent);
 }
-.sp-sidebar .sp-rail-row .rs-more { width: 30px; padding: 4px; letter-spacing: 1px; opacity: 0; font-size: 12px; }
-.sp-rail-row:is(:hover, :focus-within, .active) .rs-more, .sp-sidebar .rs-more[aria-expanded=true] { opacity: 1; }
+.sp-sidebar .sp-rail .sp-rail-item[aria-current], .relay-settings .relay-settings-nav button[aria-current] { position: relative; font-weight: 600; }
+.sp-sidebar .sp-rail .sp-rail-item[aria-current]::before, .relay-settings .relay-settings-nav button[aria-current]::before {
+  content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 3px; background: var(--sp-accent);
+}
+.sp-sidebar .sp-rail .sp-rail-item[aria-current] .rs-line { color: var(--sp-accent); }
+.sp-sidebar .sp-rail-row .rs-more {
+  width: 30px; min-height: 30px; margin-right: 4px; padding: 4px; letter-spacing: 1px; color: var(--sp-faint); font-size: 12px;
+}
+.sp-sidebar .sp-rail-row .rs-more:is(:hover, :focus-visible, [aria-expanded=true]) {
+  color: var(--sp-ink); background: color-mix(in srgb, var(--sp-ink) 10%, transparent);
+}
+.sp-sidebar .sp-rail-row.active .rs-more { color: var(--sp-accent); }
+.sp-shell .sp-sidebar .sp-rail-row .sp-rail-item:focus-visible { outline-offset: -2px; }
 .sp-rail-row .rs-history-tools { display: flex; width: 100%; padding: 0 5px 5px; gap: 4px; }
 .rs-history-tools button { background: none; border: 0; border-radius: 5px; font-size: 13px; padding: 6px; flex: 1; }
 .rs-history-tools button:last-child { color: var(--sp-danger); }
@@ -76,7 +98,7 @@
 .sp-header-context .sp-folder-icon { width: 17px; height: 17px; }
 .sp-folder .sp-folder-menu, .sp-header-actions .sp-team-popover, .rs-options > div, .rs-auto {
   position: absolute; top: calc(100% + 6px); bottom: auto; z-index: 44;
-  border-radius: 10px; border: 1px solid var(--sp-line); background: var(--sp-surface); box-shadow: var(--sp-lift);
+  border-radius: 14px; border: 1px solid var(--sp-raised-edge); background: var(--sp-overlay-surface); box-shadow: var(--sp-raised-shadow);
 }
 .sp-header-actions .sp-team-popover { left: auto; right: 0; }
 .sp-folder .sp-folder-menu :is(small, .sp-folder-heading), .sp-header-actions .sp-team-row small { font-size: 12px; }
@@ -154,8 +176,11 @@
 .sp-panel .sp-reply th { background: var(--sp-inset); }
 .sp-panel .sp-reply a { color: var(--sp-accent); text-underline-offset: .15em; }
 .sp-panel .sp-reply :is(pre, pre code) { font-size: 13px; line-height: 1.6; }
+.sp-panel :is(.sp-composer-wrap, .sp-agent-plan, .sp-context-note) {
+  width: min(calc(100% - 64px), var(--rs-text)); min-width: 0;
+}
 .sp-panel .sp-composer-wrap {
-  width: min(calc(100% - 64px), var(--rs-text)); padding: 8px 0 12px; min-width: 0;
+  padding: 8px 0 12px;
 }
 .sp-panel.sp-chat-empty > .sp-composer-wrap { width: min(calc(100% - 64px), 696px); padding: 24px 0 36px; }
 .rs-start { margin-bottom: 20px; color: var(--sp-muted); overflow-wrap: anywhere; }
@@ -171,14 +196,22 @@
 .rs-start:not([data-loading]) button:first-child, .rs-auto button:last-child {
   background: var(--sp-accent); border-color: var(--sp-accent); color: var(--sp-on-accent);
 }
-.sp-panel .sp-composer {
-  position: relative; border: 1px solid var(--sp-line-strong); border-radius: 10px;
-  background: var(--sp-surface); box-shadow: 0 2px 6px #191b1a06;
+/* Keep the floating surface in flow so messages and popovers remain visible. */
+.sp-panel .sp-composer { position: relative; }
+.sp-panel .sp-composer, .sp-agent-grid .sp-task-card {
+  border-radius: var(--sp-raised-radius);
+  border: 1px solid var(--sp-raised-edge);
+  background: var(--sp-raised-surface);
+  background-clip: padding-box;
+  box-shadow: var(--sp-raised-shadow);
 }
-.sp-panel .sp-composer:focus-within { border-color: var(--sp-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--sp-accent) 10%, transparent); }
+.sp-panel .sp-composer:focus-within {
+  border-color: var(--sp-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sp-accent) 15%, transparent), var(--sp-raised-shadow);
+}
 .sp-panel .sp-input { font: 400 16px/24px var(--sp-font-ui); min-height: 58px; max-height: min(26dvh, 214px);
-  border-radius: 10px; padding: 15px 16px 7px; color: var(--sp-ink); }
-.sp-chat-empty .sp-input { min-height: 80px; }
+  border-radius: 19px 19px 0 0; padding: 15px 16px 7px; color: var(--sp-ink); }
+.sp-chat-empty .sp-input { min-height: 80px; padding: 18px 19px 7px; }
 .sp-panel .sp-composer-actions { padding: 6px 10px 10px; gap: 5px; flex-wrap: wrap; }
 .rs-fill { flex: 1; }
 .sp-composer-actions .sp-approval-mode, .sp-composer-actions .rs-now,
@@ -189,11 +222,11 @@
 }
 .sp-composer-actions .sp-approval-mode svg { width: 16px; height: 16px; }
 .sp-composer-actions .sp-dictate[data-state=recording] { color: var(--sp-danger); background: var(--sp-danger-bg); }
-.sp-composer-actions .sp-send { background: var(--sp-accent); color: var(--sp-on-accent); font-weight: 600; padding: 0 13px; }
+.sp-composer-actions .sp-send { background: var(--sp-accent); color: var(--sp-on-accent); font-weight: 600; padding: 0 13px; border-radius: 11px; }
 .sp-composer-actions .sp-send .rs-line { width: 16px; height: 16px; stroke-width: 2; }
 .sp-composer-actions .sp-send:hover:enabled { background: var(--sp-accent-hover); box-shadow: none; }
 .sp-composer-actions .sp-send[data-stop=true] { background: var(--sp-danger); color: var(--sp-on-accent); }
-.sp-composer-actions .sp-send:disabled { background: var(--sp-inset); color: var(--sp-faint); opacity: 1; }
+.sp-composer-actions .sp-send:disabled { background: var(--sp-composer-disabled); color: var(--sp-muted); opacity: 1; }
 .sp-composer-actions :is(.rs-now, .sp-dictate, .sp-approval-mode):enabled:hover { background: var(--sp-inset); color: var(--sp-ink); }
 .sp-panel .sp-composer-meta {
   display: flex; padding: 6px 1px 0; margin: 0; font-size: 12px; line-height: 18px; color: var(--sp-faint); min-height: 24px;
@@ -209,7 +242,44 @@
 .rs-auto button { margin-right: 5px; }
 .sp-composer-actions .sp-approval-mode-error { color: var(--sp-danger); }
 .sp-panel :is(.sp-staged, .sp-queued) { max-height: 15dvh; overflow-y: auto; }
-.sp-panel .sp-agent-plan { max-height: min(14dvh, 150px); }
+/* The plan has its own scrolling list. The header stays available even on long runs. */
+.sp-panel .sp-agent-plan {
+  display: flex; flex-direction: column; overflow: hidden; max-height: min(26dvh, 248px);
+  border-color: var(--sp-raised-edge); border-radius: 17px; font-size: 14px;
+  background: var(--sp-raised-surface); box-shadow: inset 0 0 0 1px var(--sp-raised-edge), var(--sp-card-shadow);
+  margin-bottom: 6px;
+}
+.sp-panel:has(> .sp-delegated-session) .sp-agent-plan {
+  max-height: min(34dvh, 320px); margin-bottom: clamp(14px, 3dvh, 32px); box-shadow: inset 0 0 0 1px var(--sp-raised-edge), var(--sp-raised-shadow);
+}
+.sp-agent-plan > button {
+  display: flex; align-items: center; gap: 9px; flex: none; width: 100%; padding: 6px 16px;
+  background: none; border: 0; font: inherit; color: var(--sp-muted); white-space: nowrap;
+}
+.sp-shell .sp-agent-plan > button:focus-visible { outline-offset: -3px; border-radius: 12px; }
+.sp-agent-plan > button strong { font-weight: 600; color: var(--sp-ink); }
+.sp-agent-plan > button .rs-line:first-child, .sp-agent-plan > button:hover .rs-line { color: var(--sp-accent); }
+.sp-agent-plan > button[aria-expanded=true] .rs-line:last-child { transform: rotate(180deg); }
+.sp-plan-current { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sp-agent-plan progress { width: clamp(40px, 15cqw, 120px); height: 5px; appearance: none; border: 0; }
+.sp-agent-plan progress::-webkit-progress-bar { background: color-mix(in srgb, var(--sp-ink) 15%, transparent); border-radius: 5px; }
+.sp-agent-plan progress::-webkit-progress-value { background: var(--sp-accent); border-radius: 5px; }
+.sp-agent-plan ol {
+  margin: 4px 0 0; padding: 0 8px 2px; overflow-y: auto; overscroll-behavior: contain; list-style: none;
+}
+.sp-agent-plan li {
+  display: flex; align-items: flex-start; gap: 10px; padding: 7px 9px; border-radius: 9px;
+  color: var(--sp-muted); overflow-wrap: anywhere;
+}
+.sp-agent-plan li .rs-line { margin-top: 1px; }
+.sp-agent-plan li[data-status=completed] svg { color: var(--sp-success); }
+.sp-agent-plan li[aria-current] { color: var(--sp-ink); background: var(--sp-selected); font-weight: 600; }
+.sp-agent-plan li[aria-current] svg { color: var(--sp-accent); }
+.sp-panel:has(.sp-tool-approval) > .sp-agent-plan {
+  max-height: min(14dvh, 150px); margin-bottom: 0; overflow-y: auto; font-size: 12px;
+}
+.sp-panel:has(.sp-tool-approval) .sp-agent-plan > button { padding-block: 0; }
+.sp-panel:has(.sp-tool-approval) .sp-agent-plan ol { flex: none; }
 .sp-panel .sp-context-note { max-height: 4.5em; overflow-y: auto; }
 .sp-shell .sp-session :is(p, small, button) { font-size: 13px; }
 .sp-shell .sp-session h2 { font: 400 22px/1.3 var(--sp-font-heading); }
@@ -276,7 +346,9 @@
 .sp-shell .sp-undo-toast { width: max-content; }
 .sp-undo-toast details[open] { flex-basis: 100%; }
 @container chat (max-width: 590px) {
-  .sp-panel > .sp-composer-wrap, .sp-panel.sp-chat-empty > .sp-composer-wrap { width: calc(100% - 30px); }
+  .sp-panel > :is(.sp-composer-wrap, .sp-agent-plan, .sp-context-note), .sp-panel.sp-chat-empty > .sp-composer-wrap { width: calc(100% - 30px); }
+  .sp-agent-plan > button { gap: 6px; padding-inline: 10px; }
+  .sp-agent-plan .sp-plan-current { visibility: hidden; }
   .sp-panel .sp-reply, .sp-panel .sp-reply :is(p, li) { font-size: 15px; line-height: 23px; }
   .sp-composer-actions .sp-approval-mode, .sp-composer-actions .rs-now, .sp-composer-actions .sp-send { padding-inline: 8px; }
   .sp-panel .sp-composer-actions { gap: 3px; padding-inline: 7px; }
@@ -284,6 +356,9 @@
   .sp-tool-approval > footer button, .rs-allow-task button { padding: 8px; }
   .sp-tool-approval > .rs-allow-task { flex-direction: column; align-items: flex-start; min-height: 104px; }
   .sp-tool-approval > header strong { font-size: 18px; }
+}
+@container chat (max-width: 315px) {
+  .sp-agent-plan progress { display: none; }
 }
 @media (max-height: 620px) {
   .sp-panel.sp-chat-empty > .sp-composer-wrap { padding-block: 12px; }
@@ -295,7 +370,8 @@
 }
 @media (pointer: coarse) {
   .sp-shell :is(.sp-rail-item, .sp-agent-settings-button, .sp-composer-actions button, .sp-mobile-navigation, .sp-folder-menu button) { min-height: 44px; }
-  .sp-sidebar .sp-rail-row .rs-more { opacity: 1; width: 44px; min-height: 44px; }
+  .sp-sidebar .sp-rail-row .sp-rail-item, .sp-sidebar .sp-rail-row .rs-more { min-height: 44px; }
+  .sp-sidebar .sp-rail-row .rs-more { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sp-shell *, .sp-shell *::before, .sp-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
@@ -303,7 +379,7 @@
 /* State-specific controls share the same type scale, including capability notes and run metadata. */
 .sp-main > .rs-screen-actions { flex: 0 0 auto; padding: 6px 12px; margin: 0; border-bottom: 1px solid var(--sp-line); }
 .sp-panel .sp-coding-routing-notice, .sp-shell :is(.sp-tool-approval, .sp-bot-settings, .sp-session, .sp-model-control) small,
-.sp-shell :is(.sp-lm-count, .sp-fit-badge, .sp-profile-path, .sp-model-reasoning-target, .sp-context-note, .sp-agent-plan),
+.sp-shell :is(.sp-lm-count, .sp-fit-badge, .sp-profile-path, .sp-model-reasoning-target, .sp-context-note),
 .sp-shell .sp-model-control .sp-model-reasoning, .sp-shell .sp-model-control .sp-model-reasoning > span,
 .sp-shell .relay-settings-pane :is(label > small, .sp-lm-runtime-choice) { font-size: 12px; }
 .sp-panel .sp-coding-routing-notice { margin: 6px 1px; color: var(--sp-muted); }

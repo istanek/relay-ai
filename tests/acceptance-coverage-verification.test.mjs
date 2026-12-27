@@ -21,14 +21,14 @@ afterEach(async () => {
   for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
   Object.assign(process.env, original);
 });
-function setup({ coding = false, persistent = false } = {}) {
+function setup({ coding = false, persistent = false, request = 'Create report.txt containing the requested verified result.' } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
   useProvider('http://127.0.0.1:1/v1');
   Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'),
     SPARK_CHAT_DB: persistent ? join(temp.path, 'profile.sqlite') : ':memory:', SPARK_MCP_SERVERS: '' });
   const chat = createConversation('Acceptance coverage'), entry = beginRun(chat.id, temp.path, 'test', 'fixture');
   cleanups.push(() => { if (getRun(entry.run.id)?.status === 'running') finishRun(entry.run.id, 'stopped'); entry.dispose(); });
-  addMessage(chat.id, 'user', 'Create report.txt containing the requested verified result.', { runId: entry.run.id });
+  addMessage(chat.id, 'user', request, { runId: entry.run.id });
   if (coding) pinCodingConfig(entry.run.id, prepareCodingConfig(undefined, { endpoint: 'test', model: 'fixture' }));
   writeFileSync(join(temp.path, 'report.txt'), 'verified result');
   const contract = { objective: 'Create the requested report', scope: ['report.txt'], constraints: [], acceptance: ['The report contains verified result'], decisions: [], risks: [],
@@ -180,7 +180,8 @@ test('completion points at revise_checks for an unproven requirement; adding a c
 });
 
 test('greenfield implementation creates real tests before linking them as behavior evidence in the same loop', async () => {
-  const f = setup();
+  // The original request is checked independently. This task has no report deliverable.
+  const f = setup({ request: 'Implement numeric sorting without changing the input.' });
   assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for project npm checks');
   setSetting('development.node', process.env.SPARK_TEST_NODE || process.execPath);
   const initial = { objective: 'Implement numeric sorting', requirements: [{ requirement: 'Sort [10,2,1] numerically as [1,2,10] without changing the input', kind: 'behavior',
@@ -207,10 +208,8 @@ test('greenfield implementation creates real tests before linking them as behavi
   assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
 });
 
-// Owner decision of 2026-11-25. A requirement about how a file is written, recorded as a behavior, could not be proven
-// by anything: no step changes what it says, and a check of the file proves an artifact only. In the live run of that
-// day it cost four minutes of ten, two extra batches and an attribute added to the page for the verifier's sake.
-test('a requirement recorded as a behavior that is about a file is corrected with revise_checks, proven by its file check, and the correction stays on record', async () => {
+// An agent must repair its check without weakening the original requirement.
+test('a reason and a passing file assertion cannot turn a behavior into an artifact', async () => {
   const f = setup();
   writeFileSync(join(f.temp.path, 'report.txt'), 'total = design + build + test');
   const text = 'The total is computed from the three values, not written as a constant';
@@ -222,28 +221,18 @@ test('a requirement recorded as a behavior that is about a file is corrected wit
   assert.ok(before.acceptanceCoverage.requirements[0].detail.startsWith('needs a check that uses it'), before.acceptanceCoverage.requirements[0].detail);
 
   const reason = 'The total is the same in every state, so nothing done with the report could show how the line is written.';
-  const corrected = await executeTool('revise_checks', { kinds: [{ requirement: 'r1', kind: 'artifact', reason }] }, f.context);
-  assert.equal(corrected.result.saved, true); assert.equal(corrected.result.notSaved, undefined);
-  assert.equal(corrected.result.note, 'Saved. Run verify_task once the work is ready; it runs every active check.');
-  assert.equal(corrected.detail, '1 requirements, 1 checks; 1 kind corrected');
-  assert.ok(corrected.result.contract.includes(`r1 [artifact, was behavior] ${text}`), corrected.result.contract);
-  assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
-
+  await assert.rejects(executeTool('revise_checks', { kinds: [{ requirement: 'r1', kind: 'artifact', reason }] }, f.context),
+    /revise_checks\.kinds is unknown/);
   const after = (await executeTool('verify_task', {}, f.context)).result;
-  assert.equal(after.passed, true);
-  // The model gave the reason itself; a verification does not send it back.
-  assert.deepEqual(after.acceptanceCoverage.requirements, [{ id: 'r1', text, kind: 'artifact', state: 'covered', detail: '1 check passed' }]);
-  // The record keeps it: in the contract, in the saved verification the receipt shows, and in the task's events.
-  const state = getAgentState(f.chat.id);
-  assert.deepEqual(state.contract.requirements, [{ id: 'r1', text, kind: 'artifact', corrected: { from: 'behavior', reason } }]);
-  assert.deepEqual(state.verification.acceptanceCoverage.requirements[0].corrected, { from: 'behavior', reason });
-  const event = taskEvents(f.entry.run.id).find(row => row.type === 'kinds_corrected');
-  assert.deepEqual(JSON.parse(event.payload).kinds, [{ requirement: 'r1', from: 'behavior', to: 'artifact', reason }]);
+  assert.equal(after.passed, false);
+  assert.equal(after.checksPassed, true);
+  assert.equal(getAgentState(f.chat.id).contract.requirements[0].kind, 'behavior');
+  assert.equal(taskEvents(f.entry.run.id).some(row => row.type === 'kinds_corrected'), false);
 
-  // What is asked stays fixed: the text cannot change, and no other correction of a kind exists.
+  // The text and kind stay fixed.
   await assert.rejects(executeTool('set_task_contract', { objective: 'Write the report', requirements: [{ requirement: 'The total is shown', kind: 'artifact' }] }, f.context),
     error => error.message.includes('requirements are fixed'));
   await assert.rejects(executeTool('revise_checks', { kinds: [{ requirement: 'r1', kind: 'behavior', reason }] }, f.context),
-    error => error.message.includes('revise_checks.kinds[].kind must be one of artifact; received "behavior".'));
-  assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
+    /revise_checks\.kinds is unknown/);
+  assert.equal(taskContext(f.entry.run.id).contractVersion, 1);
 });
