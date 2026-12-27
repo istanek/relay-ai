@@ -13,6 +13,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 **3.7.0** improves the chat and agent list, project memory, long tasks and checks on delivered files.
 See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
 
+After 3.7.0:
+
+- **A wish about how a file is written can be proven again.** "The total is computed, not typed in as a number" cannot be
+  shown by using the page. When the agent had noted it as something to try out, the task could never finish. The agent can
+  correct that again, with a reason and a check that reads the file, and **Run details** shows the correction.
+
 ## Published releases
 
 The date is that of the tagged commit (`git log -1 --format=%ad --date=short v<version>`). A row without a tag has

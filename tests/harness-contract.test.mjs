@@ -435,28 +435,22 @@ const invariant = () => define({ objective: 'Planner', requirements: [
 const passed = { checks: { c1: { passed: true, detail: 'ok', heldBeforeSteps: true }, c2: { passed: true, detail: 'ok' }, c3: { passed: true, detail: 'ok' }, c4: { passed: true, detail: 'ok' } } };
 const why = 'The three values always add up to 100, so no step can show a total other than 100; how the line is written is in the source.';
 
-// Historical corrections remain auditable but no longer relax proof on Continue.
-function legacyCorrection() {
-  const saved = invariant();
-  Object.assign(saved.requirements[0], { kind: 'artifact', corrected: { from: 'behavior', reason: why } });
-  return readContract(JSON.parse(JSON.stringify(saved)));
-}
-
-test('rechecking a legacy correction still requires the original behavior to be exercised', () => {
+// Taken out in 3.7.0 and brought back by the owner's decision of 2026-12-27, with one more condition: a check that reads
+// the file. Without it "the app is difficult to run" would turn a behavior nobody tried into a file that exists.
+test('a requirement recorded as a behavior that is about a file is corrected to an artifact, with the reason; the kind it had stays visible', () => {
   const contract = invariant();
   const before = contractStatus(contract, passed).requirements[0];
   assert.equal(before.state, 'unverified');
   assert.ok(before.detail.startsWith('needs a check whose steps make it true: c1 was already true before the steps ran'), before.detail);
-  const next = legacyCorrection();
+  const { contract: next, rejected, changed } = reviseChecks({ kinds: [{ requirement: 'r1', kind: 'artifact', reason: why }] }, contract, frozen);
+  assert.deepEqual(rejected, []); assert.equal(changed, true);
   assert.notEqual(contractDigest(next), contractDigest(contract), 'a corrected kind is a new version of the contract');
   assert.deepEqual(next.requirements[0], { ...contract.requirements[0], kind: 'artifact', corrected: { from: 'behavior', reason: why } });
   assert.deepEqual(next.requirements.slice(1), contract.requirements.slice(1)); assert.deepEqual(next.checks, contract.checks);
   const status = contractStatus(next, passed);
-  assert.equal(status.complete, false);
-  assert.deepEqual(status.requirements[0], { ...before, kind: 'artifact', corrected: { from: 'behavior', reason: why } });
-  const exercised = structuredClone(passed);
-  delete exercised.checks.c1.heldBeforeSteps;
-  assert.equal(contractStatus(next, exercised).complete, true);
+  assert.equal(status.complete, true);
+  assert.deepEqual(status.requirements[0], { id: 'r1', text: contract.requirements[0].text, kind: 'artifact', corrected: { from: 'behavior', reason: why },
+    state: 'covered', detail: '2 checks passed' });
   // Shown with the result, like a replaced check: by the requirement's row, in a status that was saved and read again too.
   const shown = [{ requirement: 'r1', from: 'behavior', to: 'artifact', reason: why }];
   assert.deepEqual(correctedKinds(status.requirements), shown); assert.deepEqual(correctedKinds(next.requirements), shown);
@@ -465,6 +459,29 @@ test('rechecking a legacy correction still requires the original behavior to be 
   // The model gave the reason itself: a verification repeats neither it nor the field.
   assert.deepEqual(Object.keys(statusForModel(status).requirements[0]), ['id', 'text', 'kind', 'state', 'detail']);
   assert.ok(contractForModel(next).includes('r1 [artifact, was behavior] A line "Total: N"'), contractForModel(next));
+});
+
+test('one correction of a kind exists, from behavior to artifact, and it needs a reason', () => {
+  const contract = invariant();
+  const refused = item => { const { rejected, changed } = reviseChecks({ kinds: [item] }, contract, frozen); assert.equal(changed, false); return rejected[0]; };
+  assert.deepEqual(refused({ requirement: 'r1', kind: 'artifact', reason: 'short' }),
+    { at: 'kinds[0]', problems: ['say in reason why nothing done with the page or program could show r1 (at least a short sentence)'] });
+  assert.deepEqual(refused({ requirement: 'r1', kind: 'artifact' }).problems, ['say in reason why nothing done with the page or program could show r1 (at least a short sentence)']);
+  // The other direction and the other kinds change what is asked, not how it is proven.
+  assert.deepEqual(refused({ requirement: 'r2', kind: 'behavior', reason: why }).problems, ["a requirement's kind is corrected only from behavior to artifact; r2 stays artifact"]);
+  assert.deepEqual(refused({ requirement: 'r1', kind: 'source', reason: why }).problems, ["a requirement's kind is corrected only from behavior to artifact; r1 stays behavior"]);
+  assert.deepEqual(refused({ requirement: 'r3', kind: 'artifact', reason: why }).problems, ['only a requirement recorded as behavior is corrected to artifact; r3 is source']);
+  assert.deepEqual(refused({ requirement: 'r9', kind: 'artifact', reason: why }).problems, ['unknown requirement "r9"; use one of r1, r2, r3']);
+  // An artifact stays one, and correcting what is already corrected is not a new version: retries do not look like progress.
+  assert.deepEqual(reviseChecks({ kinds: [{ requirement: 'r2', kind: 'artifact', reason: why }] }, contract, frozen), { contract, rejected: [], changed: false });
+  const once = reviseChecks({ kinds: [{ requirement: 'r1', kind: 'artifact', reason: why }] }, contract, frozen).contract;
+  assert.deepEqual(reviseChecks({ kinds: [{ requirement: 'r1', kind: 'artifact', reason: 'Another reason given on a second call.' }] }, once, frozen),
+    { contract: once, rejected: [], changed: false });
+  // One refused item does not keep the rest of the call out.
+  const part = reviseChecks({ kinds: [{ requirement: 'r3', kind: 'artifact', reason: why }, { requirement: 'r1', kind: 'artifact', reason: why }],
+    checks: [{ requirement: 'r1', kind: 'file_not_contains', target: page, expected: '>Total: 100<' }] }, contract, frozen);
+  assert.deepEqual(part.rejected.map(item => item.at), ['kinds[0]']);
+  assert.equal(part.contract.requirements[0].kind, 'artifact'); assert.equal(part.contract.checks.at(-1).requirement, 'r1');
 });
 
 test('a repeated contract cannot reclassify the same behavior as an artifact, even while planning', () => {
@@ -478,6 +495,35 @@ test('a repeated contract cannot reclassify the same behavior as an artifact, ev
   assert.throws(() => define(input, previous, frozen), ContractError);
 });
 
+test('a kind is corrected only with a check of what the file says, and only such a check proves it afterwards', () => {
+  const app = checks => define({ objective: 'Notes', requirements: [{ requirement: 'Notes survive a restart', kind: 'behavior', checks }] }).contract;
+  const exists = { kind: 'file_exists', target: 'app.js' }, reads = { kind: 'file_contains', target: 'app.js', expected: 'localStorage' };
+  const kinds = [{ requirement: 'r1', kind: 'artifact', reason: 'Running this app is difficult in this environment.' }];
+  for (const checks of [[], [exists], [{ kind: 'browser', target: page, assertion: 'visible', selector: '#notes' }]]) {
+    const refused = reviseChecks({ kinds }, app(checks), frozen);
+    assert.equal(refused.changed, false);
+    assert.deepEqual(refused.rejected, [{ at: 'kinds[0]', problems: ['r1 is corrected to artifact only with a check of what the file says '
+      + '(file_contains or file_not_contains); add it in checks, or keep the behavior and use the page or program'] }]);
+  }
+  // The check that reads the file can come in the same call.
+  const { contract, rejected } = reviseChecks({ kinds, checks: [{ requirement: 'r1', ...reads }] }, app([exists]), frozen);
+  assert.deepEqual(rejected, []); assert.equal(contract.requirements[0].kind, 'artifact');
+  const ok = { passed: true, detail: 'ok' };
+  assert.equal(contractStatus(contract, { checks: { c1: ok, c2: ok } }).complete, true);
+  // Replaced by a weaker one afterwards, the file that exists proves nothing about what it says.
+  const weaker = reviseChecks({ checks: [{ check: 'c2', reason: 'The text is written in another way.', kind: 'file_exists', target: 'notes.js' }] }, contract, frozen).contract;
+  const status = contractStatus(weaker, { checks: { c1: ok, c3: ok }, projectChecks: {} }).requirements[0];
+  assert.equal(status.state, 'unverified');
+  assert.equal(status.detail, 'needs a check of what the file says (file_contains or file_not_contains); add one with revise_checks');
+});
+
+test('while planning, a contract sent again keeps the correction and its reason', () => {
+  const corrected = reviseChecks({ kinds: [{ requirement: 'r1', kind: 'artifact', reason: why }] }, invariant(), owner).contract;
+  const again = define({ objective: 'Planner', requirements: corrected.requirements.map(row => ({ requirement: row.text, kind: row.kind })) }, corrected, owner);
+  assert.deepEqual(again.rejected, []);
+  assert.deepEqual(again.contract.requirements[0].corrected, { from: 'behavior', reason: why });
+});
+
 test('source exposure proves only source coverage', () => {
   const check = { kind: 'source_read', target: 'app.js', expected: '1' };
   assert.equal(checkProves('source', check), true);
@@ -486,7 +532,7 @@ test('source exposure proves only source coverage', () => {
 });
 
 test('a requirement whose kind was corrected is still the same requirement: the same call only adds checks', () => {
-  const corrected = legacyCorrection();
+  const corrected = reviseChecks({ kinds: [{ requirement: 'r1', kind: 'artifact', reason: why }] }, invariant(), frozen).contract;
   const again = kind => define({ objective: 'Planner', requirements: [
     { requirement: corrected.requirements[0].text, kind, checks: [{ kind: 'file_not_contains', target: page, expected: '>Total: 100<' }] },
     { requirement: 'The page exists', kind: 'artifact' }, { requirement: 'The method is cited', kind: 'source' },

@@ -323,9 +323,9 @@ loop, a small API, and a header that explains every outcome. Another harness can
 - **`contract.ts`: requirements and a check ledger.** `set_task_contract` records the user's request as requirements
   (artifact, behavior, source), each with checks. Once work starts the requirements are fixed. Checks are never
   deleted: `revise_checks` adds checks or replaces a wrong one with a stated reason, and the old one stays visible as
-  superseded. The original proof requirement also applies when rechecking a legacy contract that reclassified
-  a behavior as an artifact. Decisions read only active checks (`activeChecks`). Requested teammate reviews
-  go in `reviews` and must be current before the task ends.
+  superseded. It also corrects a requirement's kind in the one direction there is, from behavior to artifact, with a
+  reason that stays on the requirement and a check that reads the file. Decisions read only active checks
+  (`activeChecks`). Requested teammate reviews go in `reviews` and must be current before the task ends.
 - **`completion.ts`: one decision per final answer.** `evaluateCompletion(snapshot)` returns `completed`, `verify`
   (run verification now), `blocked` with concrete actions, or `stop` (nothing the agent does can change the outcome;
   the run ends as needs-review). Roles: owner, coding worker (its answer is a handback; what its own `verify_task`
