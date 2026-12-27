@@ -100,10 +100,10 @@ export function instructionEdit(conversationId: string, runId: string | undefine
     throw new Error("Ask the user which teammate's instructions to edit.");
   }
   if (!namesBot(request, target) || !actor?.teammates.includes(target.id) || target.computerAccess || actor.id === target.id) {
-    throw new Error("Only edit the named, allowed teammate. Ask for clarification or use Agents > Settings > Instructions.");
+    throw new Error("Only edit the named, allowed teammate. In Agents, open the agent's Settings and select Instructions.");
   }
   if (maskKnownSecrets(target.instructions) !== target.instructions) {
-    throw new Error("The instructions contain a configured secret. Edit them locally in Agents > Settings > Instructions.");
+    throw new Error("These instructions contain a configured secret. In Agents, open the agent's Settings and select Instructions.");
   }
   if (mode === "read") return true;
   if (previewOnly(request)) throw new Error("Show the proposed instructions in chat. This request is for a preview.");
