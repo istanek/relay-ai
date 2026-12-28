@@ -21,6 +21,7 @@ import { browserAssertion, HELD_BEFORE_STEPS, htmlVerifier, type HtmlRuntimeResu
 import { MAX_ASSERTIONS_PER_LOAD } from "../../electron/browser-acceptance-contract.js";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
 import { activeChecks, statusForModel, type ContractCheck } from "../harness/contract";
+import { checkFileText } from "../harness/fileText";
 import { pathDigest } from "./pathDigest";
 import { sourceReadEvidence } from "./sourceReadEvidence";
 import { verificationScope } from "./verificationScope";
@@ -206,16 +207,11 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         if (!check.expected) throw new Error(`${check.kind} needs a non-empty expected string.`);
         const actualTarget = htmlVerificationTarget(check.target, root, plan.versions);
         const file = readWorkspaceFile(actualTarget, root);
-        const found = file.content.includes(check.expected);
-        passed = check.kind === "file_contains" ? found : !found;
-        // Diagnose double escaping without changing either the assertion or its result.
-        const mismatch = check.kind === "file_contains" && !found && check.expected.includes("\\n")
-          && file.content.includes(check.expected.replaceAll("\\n", "\n"));
+        const result = checkFileText(check.kind, file.content, check.expected);
+        passed = result.passed;
+        detail = result.detail;
         evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}),
-          sha256: file.sha256, expected: check.expected, ...(mismatch ? { lineBreakMismatch: true } : {}) };
-        detail = mismatch ? "Expected text uses literal backslash-n where the file has line breaks. Confirm the intended format before revising this check."
-          : check.kind === "file_contains" ? (found ? "Expected text found" : "Expected text is missing")
-          : (found ? "Forbidden text is present" : "Text is absent, as required");
+          sha256: file.sha256, expected: check.expected, ...result.evidence };
       } else if (check.kind === "file_unchanged") {
         const current = pathDigest(check.target, root);
         passed = Boolean(check.baseline) && current === check.baseline;
