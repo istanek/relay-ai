@@ -15,6 +15,8 @@ See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
 
 After 3.7.0:
 
+- **A long chat is not shortened twice in a row.** When the shortened history ended just at the limit, the next request
+  shortened it again although nothing had been added, and a local model had to read the whole chat once more.
 - **Your agents remember again when you talk about "the project".** In a request such as "Review the project structure and
   tell me how we deploy", Relay took the word after "project" for the name of another project and gave the agent none of its
   notes. A note called "project_deploy_steps" had the same effect on every question with the word "deploy". Notes of
