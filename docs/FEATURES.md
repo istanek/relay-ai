@@ -434,7 +434,10 @@ checks install nothing, obey approvals, and show skipped
 checks in **Run details > Verification limits**. A project script that does not finish within
 its automatic time limit is listed there as not finished; it is not a failed check and proves
 nothing. Passing checks supports the result; it does not
-guarantee all requested behavior. A behavior, such as "clicking Add puts the item in the cart", is
+guarantee all requested behavior. A result Relay cannot try out, such as a SQL query without its
+database, is delivered with a note under the answer that it was not tested. To have it tested, name
+the command in your request: `Test with` and the command in backticks, with the file's name in it.
+A behavior, such as "clicking Add puts the item in the cart", is
 proven only by a check that uses the page, a command or a project test, and a browser check that was
 already true before every one of its clicks and typing does not count. One that changes something and
 then returns it, such as a Reset button, does. A requirement about how a file is written, such as "the

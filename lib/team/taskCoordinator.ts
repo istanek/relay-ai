@@ -1,4 +1,5 @@
 import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract, savePlan, saveVerification } from "../storage/db";
+import type { MessageRow } from "../storage/db";
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { harnessSettings } from "../storage/harnessSettings";
 import type { PlanStep, TaskContract } from "../types";
@@ -114,6 +115,14 @@ export function taskMessages(conversationId: string, runId?: string, rows = list
   // Continue and the app's review brief can quote filenames. Neither is a user amendment.
   return rows.filter(row => row.conversation_id === conversationId && (attempts ? attempts.has(row.run_id) : !row.run_id)
     && !(row.role === "user" && isContinuePrompt(row.content)));
+}
+
+/** What every run of the task did in this run's workspace: its earlier attempts and its teammates'. No user text of theirs. */
+export function taskWorkRows(runId: string): MessageRow[] {
+  return db().prepare(`SELECT m.* FROM messages m JOIN runs r ON r.id=m.run_id
+    WHERE m.role IN ('assistant','tool') AND r.workspace=(SELECT workspace FROM runs WHERE id=?)
+      AND (r.id=? OR r.id IN (SELECT run_id FROM task_attempts WHERE task_id=(SELECT task_id FROM task_attempts WHERE run_id=?)))
+    ORDER BY m.rowid`).all(runId, runId, runId) as unknown as MessageRow[];
 }
 
 export const TASK_WORKING_NOTES_CHARS = 3000;

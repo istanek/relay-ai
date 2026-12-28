@@ -155,11 +155,14 @@ sequenceDiagram
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
-  `lib/harness/deliveryRequirements.ts` identify named sources and behavioral tests from user instructions.
-  `completionFailures` reuses the task's `sourceReadEvidence` receipts and current verification. A fresh
+  `lib/harness/deliveryRequirements.ts` identify named sources and behavioral tests from user instructions, in English and
+  through `lib/harness/czech.ts` in Czech.
+  `completionFailures` reuses the task's `sourceReadEvidence` receipts and current verification, and counts an input that
+  a command, a script or another tool of the task opened (`lib/harness/inputUse.ts`). A fresh
   write alone cannot certify behavior. The owner checks these obligations again after asynchronous cleanup
   in `execution.ts`. On an unfinished task, the regular and closing answers share the same rule for withdrawing
-  a contradicted success claim. The audit trail retains the original draft and the reason.
+  a contradicted success claim. The audit trail retains the original draft and the reason. A result that no check
+  here can test completes with a note under the answer instead.
   The owner checks explicit file-reading
   stop markers against successful read receipts. For explicitly labeled file sequences, `recordedReads`
   in `lib/review/reviewEvidence.ts` feeds the same receipts into `lib/harness/readSequence.ts` for context
@@ -278,8 +281,11 @@ Known debt: some evidence rules still name the tools whose results they read (se
 - **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
   `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
   Recall combines the original task with recent user changes. Within one workspace, `lib/memory/projectRecall.ts`
-  resolves explicit project labels and known project names from the user's task. `taskMemories` uses note keys,
-  values and linked user messages for attribution. Local ranking, optional semantic selection, snapshots, later
+  resolves explicit project labels and known project names from the user's task. A label is a quoted name, a capitalised word
+  after "project" or a linked one (`project_aspen`). An everyday word there ("the project README", `project_deploy_steps`) is
+  no name, and a known name counts when the request writes it as a name or beside "project". A note that names no project is
+  left out only when the project asked for has notes of its own and the workspace knows another one. `taskMemories` uses
+  note keys, values and linked user messages for attribution. Local ranking, optional semantic selection, snapshots, later
   changes, automatic lesson extraction and the memory, learned procedure and session tools apply the same boundary.
   A change of named projects invalidates the cached memory snapshot between tasks.
   General global preferences remain available. Mixed records require all recognized projects to be requested.
