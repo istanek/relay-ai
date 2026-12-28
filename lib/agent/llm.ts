@@ -46,7 +46,7 @@ import { handoffReferenceInstruction } from "../team/handoffReference";
 import { RunProgress } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
-import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { hasVerifiableArtifacts, standsInside, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { isTaskBudgetError, runsUnattended, taskContext, taskMessages, taskRecoveryInstruction,
   taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
@@ -515,7 +515,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       limit: earlierLimit ? Infinity : undefined, self: selfLine(), team };
     const offered = new Set(availableTools(speaker.bot, conversationId).map(tool => tool.function.name));
     const guidance = isWorker() ? "" : evidenceGuidance(requests, excluded, offered,
-      memoryObligation(conversationId, options.runId, root, speaker.bot.id, "") === "save");
+      memoryObligation(conversationId, options.runId, root, speaker.bot.id, "") === "save", path => standsInside(path, root));
     const target = offered.has("read_bot_instructions") && instructionTarget(users.at(-1)?.content ?? "", speaker.bot, roster);
     const editing = target && "First call read_bot_instructions with " + JSON.stringify({ id: target.id }) + ". "
       + (target.preview ? "Show a draft only. Do not change the bot." : "Use update_bot to save the edited text.");

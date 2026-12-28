@@ -465,8 +465,14 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     ctx.emit({ type: "stage", id: `completion_unverified_${round.storedId}`, label: "Result not verified", icon: "chart", state: "unverified",
       detail: decision.unverified });
   }
+  if (decision.untested) {
+    ctx.emit({ type: "stage", id: `completion_untested_${round.storedId}`, label: "Result not tested", icon: "chart", state: "unverified",
+      detail: decision.untested });
+  }
   const reviewed = await reviewAnswerWithJev(deps, round);
   if (reviewed) return reviewed;
+  // Said under the answer itself, where it is read: the steps are folded. After the review, which may ask for another answer.
+  if (decision.untested) round.markCorrected(decision.untested);
   if (round.recordedOnly) {
     ctx.signal?.throwIfAborted();
     if (hasQueuedMessages(ctx.runId)) {

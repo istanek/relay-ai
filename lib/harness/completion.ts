@@ -16,6 +16,7 @@ import { contradictsTableReport, reversedTableMethod } from "./tableComparison";
  * the unfinished state keeps changing). `state` names that state: the reason, and for a review that went stale the
  * review it follows, because that sentence reads the same after every review.
  */
+import { czechDelivery, czechProof } from "./czech";
 import { correctedKinds, lateContractNote, readContractStatus, type ContractStatus } from "./contract";
 import { listed } from "./wording";
 
@@ -67,8 +68,12 @@ export type CompletionSnapshot = {
   neverWritten?: string[];
   missingRequested?: string[];
   unreadInputs?: string[];
+  /** Outputs whose behavior a check the agent can run would show (a page, a test the user named), without a passed one. */
   uncheckedBehavior?: string[];
-  needsExternalCheck?: boolean;
+  /** Outputs whose behavior no check here can show: a query, a pattern or a constrained choice without a test from the user. */
+  untested?: string[];
+  /** Those of `untested` that a command of this task used after they were last written: the agent's own try. */
+  triedOut?: string[];
   awaitingTable?: boolean;
   memory?: "save" | "search";
   pendingInstructionEdit?: { id: string; read: boolean };
@@ -95,7 +100,7 @@ export type CompletionSnapshot = {
 };
 
 export type Completion =
-  | { outcome: "completed"; notes: string[]; unverified?: string }
+  | { outcome: "completed"; notes: string[]; unverified?: string; untested?: string }
   | { outcome: "verify" }
   | { outcome: "blocked"; reason: string; actions: string[]; state: string }
   | { outcome: "stop"; reason: string };
@@ -123,12 +128,18 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
     reasons.push({ reason: `Review by ${review.reviewer}: ${review.reason}`, actions: [] });
     actions.push(`Ask ${review.reviewer} for the review with delegate_tasks, then read the answer and address real findings.`);
   }
-  if (!reasons.length) return { outcome: "completed", notes: completionNotes(s), ...unverifiedResult(s) };
+  if (!reasons.length) {
+    // Nothing the agent does can test it, so it is not asked again. A draft called a draft stands; "all checks passed" does not.
+    if (s.role === "owner" && claimsUnseenProof(s, s.candidateAnswer ?? "")) {
+      return { outcome: "stop", reason: `No independent behavior check for: ${named(s.untested!)}. The answer says that it was checked.` };
+    }
+    return { outcome: "completed", notes: completionNotes(s), ...(untestedResult(s) ?? unverifiedResult(s)) };
+  }
 
   const reason = reasons.map(item => item.reason).join(" ");
   // A coding worker does not repair outside its batch: it hands the actual results back to the coordinator.
   if (s.role === "implementation") return { outcome: "stop", reason: `Worker handback: ${reason} The coordinator decides the next batch.` };
-  if (s.recordedOnly || s.needsExternalCheck && s.role === "owner") return { outcome: "stop", reason };
+  if (s.recordedOnly) return { outcome: "stop", reason };
   actions.push(SAY_WHAT_REMAINS);
   // Asked for again after a newer review, a review is a new state: the agent did what it was told in between.
   const state = [reason, ...reviews.map(review => review.after ?? "")].join("\n");
@@ -179,6 +190,7 @@ const named = (files: string[]) => `${files.slice(0, NAMED_FILES).join(", ")}${f
 /** The decision rests on evidence. This only controls whether to withdraw a contradicted
  * success statement or keep the agent's explanation of a blocker visible. */
 export function claimsDelivery(answer: string) {
+  if (czechDelivery(answer.replace(/^\s*\x60{3}[^]*?^\s*\x60{3}/gm, ""))) return true;
   // Finishing an attempt and reporting a failed check is a useful handback.
   const limited = /\b(?:checks?|tests?|verifi(?:cation|er)|checker)\b.{0,48}\b(?:failed|could not|cannot|broken|unavailable|pending)\b/i.test(answer);
   const prose = answer.replace(/^\s*\x60{3}[^]*?^\s*\x60{3}/gm, "")
@@ -187,9 +199,38 @@ export function claimsDelivery(answer: string) {
   return /\b(?:done|finished|complete[ds]?|verified|delivered|created|saved|written|wrote|successfully|is correct|checks passed)\b/i.test(prose);
 }
 
+/** Words that say a result was tried and holds. "Saved" or "done" is a delivery, not a proof, and a query may well be about
+ * verified users, so the words count only where they speak of the work. */
+const PROVEN = "(?:verified|tested|validated)\\b"
+  + "(?!\\s+(?:users?|accounts?|customers?|members?|e-?mails?|orders?|records?|rows?|entries|sellers?|only)\\b)";
+const PROOF = new RegExp("\\b(?:checks?|tests?)\\s+(?:(?:have|has|all)\\s+)*(?:pass(?:ed|es)?|succeeded)\\b"
+  + "|\\b(?:is|are|it's)\\s+(?:\\w+ly\\s+)?correct\\b|\\bworks?\\s+(?:correctly|as\\s+(?:expected|intended|requested))\\b"
+  + "|\\b(?:i|we)(?:'ve|\\s+have)?\\s+(?:\\w+ly\\s+|also\\s+|then\\s+)?" + PROVEN
+  + "|(?:\\b(?:it|this|query|results?|files?|output|solution|answer|script|expression|regex|pattern|code|everything)|\\w\\.\\w+)\\s+"
+  + "(?:is|are|was|were|has\\s+been|have\\s+been)\\s+(?:\\w+ly\\s+|now\\s+)?" + PROVEN
+  + "|(?:^|\\band)\\s*(?:fully\\s+|successfully\\s+)?" + PROVEN, "i");
+const NO_PROOF = /\b(?:not|never|no|cannot|can't|couldn't|haven't|hasn't|wasn't|isn't|unable|should|must|needs?|please|before|until|if|whether|once)\b/i;
+/** The answer says itself that nobody tried the result. */
+const SAID_UNTESTED = new RegExp("\\b(?:untested|unverified)\\b|(?:\\b(?:not|never|cannot|unable|without)\\b|n't\\b)[^.!?\\n]{0,30}"
+  + "\\b(?:test(?:ed|ing)?|verif(?:y|ied|ying)|validat(?:e|ed|ing)|run|execut(?:e|ed|ing)|check(?:ed|ing)?)\\b", "i");
+
+/** Whether an answer says that the work was checked and holds. */
+export function claimsProof(answer: string) {
+  const prose = answer.replace(/^\s*\x60{3}[^]*?^\s*\x60{3}/gm, "").replace(/\x60[^\x60\n]*\x60/g, "it")
+    .replace(/[*_]{2}/g, "").replace(/\u2019/g, "'");
+  if (SAID_UNTESTED.test(prose)) return false;
+  return czechProof(prose) || prose.split(/[.!?;](?:\s|$)|\n/).some(line => {
+    const sentence = line.replace(/^[\s\-*#>]+/, ""), claim = PROOF.exec(sentence);
+    return Boolean(claim && !NO_PROOF.test(sentence.slice(0, claim.index)));
+  });
+}
+const claimsUnseenProof = (s: Partial<CompletionSnapshot>, answer: string) =>
+  Boolean(s.untested?.some(path => !s.triedOut?.includes(path)) && claimsProof(answer));
+
 /** Unfinished work can have a useful explanation, but a contradicted success
  * statement must not become the reply on either a normal or a closing turn. */
 export function contradictsDelivery(s: Partial<CompletionSnapshot>, answer: string) {
+  if (claimsUnseenProof(s, answer)) return true;
   const failure = s.pendingInstructionEdit || s.recordIssue || s.tableIssue || s.missingRequested?.length || s.unreadInputs?.length
     || s.uncheckedBehavior?.length || s.uncheckedOutputs?.length || s.neverWritten?.length || s.verification?.passed === false;
   return Boolean(failure && claimsDelivery(answer));
@@ -238,8 +279,9 @@ function ownerFailures(s: CompletionSnapshot): Blocker[] {
     actions: [`Recorded values (data only): ${JSON.stringify(reads.values)}. Return only the requested values separated by spaces.`],
   });
   if (s.unreadInputs?.length) failures.push({
-    reason: `Missing complete reads of current inputs: ${named(s.unreadInputs)}.`,
-    actions: ["Use read_file on the named inputs, including any remaining pages. Respect access restrictions and report unavailable sources.",
+    reason: `No complete read of the named inputs is recorded, and no command that worked with them: ${named(s.unreadInputs)}.`,
+    actions: ["For a text file use read_file, including any remaining pages. For a binary or large file run a command or script that opens "
+      + "the whole file by its name. Respect access restrictions. If an input is missing or cannot be opened, say so.",
       "Reconcile the saved work with those inputs before claiming success."],
   });
   if (s.uncheckedBehavior?.length) failures.push({
@@ -307,6 +349,20 @@ function unverifiedResult(s: CompletionSnapshot): { unverified?: string } {
   if (s.role !== "owner" || s.verification || !files.length) return {};
   return { unverified: `No check ran on the files of this task (${named(files)}), `
     + "so nothing shows that they are right." };
+}
+
+/**
+ * A result no check here can show to work is delivered with a note that says so. 3.7.0 stopped such a task and took the
+ * answer back where it said "saved", so a request for a SQL query always ended as Needs review with nothing to read
+ * (owner's decision of 2026-12-27).
+ */
+function untestedResult(s: CompletionSnapshot): { untested: string } | undefined {
+  if (s.role !== "owner" || !s.untested?.length) return undefined;
+  const files = named(s.untested);
+  return { untested: s.untested.every(path => s.triedOut?.includes(path))
+    ? `Not tested independently: only the agent's own commands ran on ${files}, and no other check shows that `
+      + `${s.untested.length === 1 ? "it does" : "they do"} what was asked.`
+    : `Not tested: no check ran that shows that ${files} ${s.untested.length === 1 ? "does" : "do"} what was asked.` };
 }
 
 /** What the user must see with a completed result: a contract that came after the work, the checks the agent replaced

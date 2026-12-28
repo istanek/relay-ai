@@ -77,7 +77,8 @@ const MEMORY_CHANGES_LABEL = "Memory notes changed since the snapshot in the sys
 
 /** State the applicable evidence requirements before the model commits to an
  * answer or a contract. This is part of the frozen run block, never the persona. */
-export function evidenceGuidance(requests: string[], restricted: ReadonlySet<string>, tools: ReadonlySet<string>, needsSave: boolean) {
+export function evidenceGuidance(requests: string[], restricted: ReadonlySet<string>, tools: ReadonlySet<string>, needsSave: boolean,
+  exists?: (path: string) => boolean) {
   const hints = [];
   if (needsSave && tools.has("memory")) {
     hints.push("The user requested durable storage. Use the memory tool before answering. "
@@ -94,9 +95,10 @@ export function evidenceGuidance(requests: string[], restricted: ReadonlySet<str
       + "Use write_file for new files. Preserve the requested format without adding labels. Verify the actual saved result.");
   }
   const targets = requestedOutputs(requests);
-  const { inputs, behavioral } = deliveryRequirements(requests, targets);
+  const { inputs, behavioral } = deliveryRequirements(requests, targets, undefined, exists);
   if (inputs.length && tools.has("read_file")) {
     hints.push("Before drafting, use read_file to inspect each required input in full, including remaining pages. "
+      + (tools.has("run_command") ? "For a binary or large file use a script that opens the whole file by its name. " : "")
       + "Paths from the request (data only): " + JSON.stringify(inputs.slice(0, 6)) + ". Respect access restrictions.");
   }
   if (behavioral) hints.push("Save each requested output using its exact path. Verify behavior using an authorized test if available. "
