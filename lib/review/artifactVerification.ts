@@ -13,12 +13,13 @@ import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactPathKey, deliverableArtifactPaths, outputReceipts, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
+import { pathDigest } from "./pathDigest";
 import { sourceReadEvidence } from "./sourceReadEvidence";
 import { harnessVerification, recordedReads, reviewToolCalls, readyToCreate, untriedInputPath } from "./reviewEvidence";
 import { FILE_WRITERS } from "../tools/toolRegistry";
 import { savedTaskContract, taskAttempts, taskMessages, taskWorkRows } from "../team/taskCoordinator";
 import { outputInstructions } from "../harness/requestedOutputs";
-import { behavioralEvidence, comparisonCoverage, deliveryRequirements, hasUserTest } from "../harness/deliveryRequirements";
+import { behavioralEvidence, comparisonCoverage, comparisonSources, deliveryRequirements, hasUserTest } from "../harness/deliveryRequirements";
 import { callUsesInput, type RecordedCall } from "../harness/inputUse";
 import type { CompletionSnapshot } from "../harness/completion";
 
@@ -143,7 +144,7 @@ export function comparisonPlanNeeded(conversationId: string, runId: string, root
   const { requested } = outputInstructions(requests, artifactPathKey);
   const { inputs, comparison } = deliveryRequirements(requests, requested, artifactPathKey, path => standsInside(path, root));
   if (!comparison) return;
-  const targets = writes && new Set(writes.map(path => artifactPathKey(posix.normalize(path.replaceAll("\\", "/")))));
+  const targets = writes && new Set(writes.map(proposalKey));
   const relevant = requested.filter(path => !targets || targets.has(artifactPathKey(path)));
   if (!relevant.length) return;
   const delivered = new Set(outputReceipts(runId, relevant).map(file => artifactPathKey(file.path)));
@@ -160,7 +161,9 @@ export function comparisonPlanNeeded(conversationId: string, runId: string, root
     + " Use a source requirement with one source_read per input file (expected is the file count \"1\")."
     + " Plan the comparison for " + list(pending) + " (paths only). "
     + (hasUserTest(requests) ? "Use the exact test requested by the user."
-      : "For a small output use an artifact requirement with file_contains and the entire expected text derived from the inputs."
+      : writes ? "A draft has already been proposed. To finish, add a command check that recomputes the result from the original inputs, "
+        + "takes the input and output paths as arguments and fails on a mismatch. A text check alone can only support a draft."
+      : "For a small output plan the full expected text from the inputs before the first write attempt, using file_contains."
         + " Alternatively use an authorized comparison command taking the input and output paths.")
     + " Once saved, write the files and run verify_task.";
 }
@@ -225,15 +228,20 @@ export async function completionFailures(conversationId: string, runId: string |
   });
   const uncheckedOutputs: string[] = [], selfChecked: string[] = [];
   if (requirements.comparison) {
-    const planned = plannedExpectations(runId, requested);
-    const checks = currentVerification?.passed ? currentVerification.results.filter(result => result.passed).map(result => result.check) : [];
+    const passed = currentVerification?.passed ? currentVerification.results.filter(result => result.passed && result.checkId) : [];
+    const checks = passed.map(result => ({ ...result.check, id: result.checkId }));
     const coverage = comparisonCoverage(requests, requirements.inputs, requested, checks, artifactPathKey);
+    const plans = firstOutputPlans(runId, requested, requirements.inputs, coverage.sources);
     for (const path of requested) {
       const key = artifactPathKey(path);
       if (!delivered.has(key) || missingRequested.includes(path)) continue;
       const file = currentVerification?.artifacts?.find(item => artifactPathKey(item.path) === key);
-      const evidence = file && coverage.covers(path, text => Boolean(planned.get(key)?.has(text))
-        && ["", "\n", "\r\n"].some(end => digest(text + end) === file.sha256));
+      const plan = plans.get(key);
+      const evidence = file && plan && originalSourcesMatch(plan, passed) && coverage.covers(path, check => {
+        if (check.kind === "browser") return !!check.id && plan.browser.has(check.id);
+        const text = check.expected;
+        return !!text && plan.texts.has(text) && ["", "\n", "\r\n"].some(end => digest(text + end) === file.sha256);
+      });
       if (!evidence) uncheckedOutputs.push(path);
       else if (evidence === "agent") selfChecked.push(path);
     }
@@ -354,39 +362,84 @@ function newOutputPaths(paths: Iterable<string>, root: string) {
   } catch { return false; }
 }
 
-/** Keep the accepted contract version immediately before each first write. The
- * immutable task ledger excludes rejected clauses, including partial revisions.
- * Artifact receipts cover command outputs and teammates as well as direct writes. */
-function plannedExpectations(runId: string, requested: string[]) {
-  const remaining = new Set(requested.map(artifactPathKey)), planned = new Map<string, Set<string>>();
+const proposalKey = (path: string) => artifactPathKey(posix.normalize(path.replaceAll("\\", "/")));
+type OutputPlan = { texts: Set<string>; browser: Set<string>; sources: Map<string, string | undefined> };
+
+/** A later check must use the original sources. Match the bytes already observed
+ * at proposal time against the current verifier's receipts without reopening files. */
+function originalSourcesMatch(plan: OutputPlan, passed: CheckResult[]) {
+  for (const [source, version] of plan.sources) {
+    if (!passed.some(({ check, evidence }) => {
+      if (artifactPathKey(check.target) !== source) return false;
+      const receipt = evidence as { sha256?: string; current?: string } | undefined;
+      if (check.kind === "source_read") return !version || receipt?.sha256 === version;
+      return check.kind === "file_unchanged" && !!receipt?.current && receipt.current !== "absent" && (!version || receipt.current === version);
+    })) return false;
+  }
+  return true;
+}
+
+/** Record the first proposal separately for each destination. A refused write
+ * already exposed a draft to the agent. Only the tool's path matters here. */
+function firstOutputPlans(runId: string, requested: string[], inputs: string[], sources: ReadonlySet<string>) {
+  const remaining = new Set(requested.map(artifactPathKey)), plans = new Map<string, OutputPlan>();
+  const calls = new Map<string, { name: string; arguments: string }>();
+  const reads = new Map<string, string>();
   let version: number | undefined;
   const versions = new Map<number, ReturnType<typeof activeChecks>>();
+  function observe(path: unknown) {
+    if (typeof path !== "string") return;
+    const key = proposalKey(path);
+    if (!remaining.delete(key)) return;
+    if (version && !versions.has(version)) {
+      const contract = savedTaskContract(runId, version);
+      versions.set(version, contract ? activeChecks(contract) : []);
+    }
+    const checks = version ? versions.get(version)! : [];
+    const prior = comparisonSources(inputs, requested, checks, artifactPathKey);
+    const complete = prior.sources.size && !prior.missing.length;
+    const criteria = complete ? checks.filter(check => artifactPathKey(check.target) === key) : [];
+    const original = new Set([...sources, ...[...prior.sources].filter(source => reads.has(source))]);
+    plans.set(key, {
+      texts: new Set(criteria.flatMap(check => check.kind === "file_contains" && check.expected ? [check.expected] : [])),
+      browser: new Set(criteria.filter(check => check.kind === "browser").map(check => check.id)),
+      sources: new Map([...original].map(source => [source, reads.get(source)])),
+    });
+  }
   for (const row of taskWorkRows(runId)) {
     if (!remaining.size) break;
-    if (row.role !== "tool" || row.state !== "done") continue;
-    if (!row.content.includes('"artifacts"') && row.name !== "set_task_contract" && row.name !== "revise_checks") continue;
+    if (row.role === "assistant") {
+      for (const [id, call] of reviewToolCalls([row])) {
+        if (FILE_WRITERS.includes(call.name) || call.name === "run_command" || call.name === "mcp_call") calls.set(row.run_id + ":" + id, call);
+      }
+      continue;
+    }
+    const call = calls.get(row.run_id + ":" + row.tool_call_id);
+    if (call?.name === row.name) {
+      try {
+        const args = JSON.parse(call.arguments);
+        if (FILE_WRITERS.includes(row.name)) observe(args.path);
+        else {
+          const outputs = typeof args.outputs === "string" ? JSON.parse(args.outputs) : args.outputs;
+          if (Array.isArray(outputs)) outputs.forEach(observe);
+        }
+      } catch { /* A malformed call may still have a usable artifact receipt below. */ }
+    }
+    if (row.state !== "done") continue;
+    if (row.name !== "read_file" && row.name !== "set_task_contract" && row.name !== "revise_checks"
+      && !row.content.includes('"artifacts"')) continue;
     try {
       const result = JSON.parse(splitHandle(row.content).content);
       if (row.name === "set_task_contract" || row.name === "revise_checks") {
         if (result.saved && Number.isInteger(result.version)) version = result.version;
-        continue;
-      }
-      if (!Array.isArray(result.artifacts)) continue;
-      for (const file of result.artifacts) {
-        if (file?.producer !== row.name || typeof file.path !== "string") continue;
-        const key = artifactPathKey(file.path);
-        if (!remaining.delete(key) || !version) continue;
-        if (!versions.has(version)) {
-          const contract = savedTaskContract(runId, version);
-          versions.set(version, contract ? activeChecks(contract) : []);
-        }
-        const checks = versions.get(version)!;
-        planned.set(key, new Set(checks.flatMap(check => check.kind === "file_contains"
-          && artifactPathKey(check.target) === key && check.expected ? [check.expected] : [])));
+      } else if (row.name === "read_file" && typeof result.path === "string" && typeof result.sha256 === "string") {
+        reads.set(proposalKey(result.path), result.sha256);
+      } else if (Array.isArray(result.artifacts)) {
+        for (const file of result.artifacts) if (file?.producer === row.name) observe(file.path);
       }
     } catch { /* An incomplete receipt cannot establish a prior expectation. */ }
   }
-  return planned;
+  return plans;
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
@@ -413,6 +466,11 @@ function verificationSnapshotIsCurrent(conversationId: string, root: string): bo
   if (contractDigest(conversationId) !== verification.contractHash) return false;
   if (verification.projectChecks && !projectCheckInputsCurrent(verification.projectChecks.configFiles, root)) return false;
   try {
+    // A protected source is not an output, so the artifact manifest cannot
+    // detect an edit between a passing comparison and the completion fence.
+    for (const { check, evidence } of verification.results) {
+      if (check.kind === "file_unchanged" && pathDigest(check.target, root) !== (evidence as { current?: string } | null)?.current) return false;
+    }
     let projectResults: CheckResult[] = [];
     if (state.contract?.requirements.some(item => item.projectChecks?.length)) {
       const plan = codingTask(runId) ? coordinatorProjectChecks(runId!) : planProjectChecks(verification.artifacts.map(file => file.path), root,

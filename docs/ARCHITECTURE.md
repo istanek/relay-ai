@@ -169,9 +169,11 @@ sequenceDiagram
   new text deliverable. The model supplies the arguments under ordinary tool policy.
   `comparisonCoverage` in `lib/harness/deliveryRequirements.ts` checks active criteria during planning
   and passing checks at completion. `completionFailures` in `lib/review/artifactVerification.ts` also
-  checks the recorded plan and current file versions. The same rules apply to all file types. A model-authored
-  text expectation must predate the output and cover its complete contents. Passing checks authored by
-  the agent carry a disclosure. A user-specified test takes priority. A missing check or failed
+  checks the recorded plan and current file versions. For each requested output, the task history
+  fixes the plan at its first proposed write, including a deferred attempt. A full-text expectation
+  can establish agreement only if the plan already covered the inputs and that expectation.
+  Later criteria require a fresh comparison command against the original inputs or the test the
+  user specified. Passing checks authored by the agent carry a disclosure. A missing check or failed
   comparison goes back through the normal bounded recovery loop. The agent proposes any repairs.
   The request comes from `taskMessages` in `lib/team/taskCoordinator.ts`. It follows explicit attempts in one chat, excluding
   the app's Continue prompts. Contract feedback, recovery checkpoints, final review and recall share that scope.

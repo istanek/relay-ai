@@ -111,7 +111,8 @@ export async function sourceReadEvidence(check: AcceptanceCheck, root: string, r
     if (sourceVersion !== fingerprint(await collection(check.target, workspace, signal))) throw new Error("Source collection changed during verification. Inspect and verify the current versions.");
     return { check, passed: !missing.length,
       detail: missing.length ? `${missing.length}/${files.length} files lack complete current read_file evidence.` : `All ${files.length} current files were exposed through read_file. Interpretation and derived output require separate checks.`,
-      evidence: { sourceVersion, files: files.length, read: files.length - missing.length, missing: missing.slice(0, 20), sourceExposureOnly: true } };
+      evidence: { sourceVersion, ...(files.length === 1 ? { sha256: files[0].sha256 } : {}),
+        files: files.length, read: files.length - missing.length, missing: missing.slice(0, 20), sourceExposureOnly: true } };
   } catch (error) {
     signal?.throwIfAborted();
     return { check, passed: false, detail: String(error), evidence: { sourceInspectionIncomplete: true } };

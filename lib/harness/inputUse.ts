@@ -43,7 +43,7 @@ const SOME_LINES = new RegExp("^\\s*(?:cat|type|gc|Get-Content|Import-Csv)\\s[^|
  * evidence of an agent check only. Never run, expand or interpret a shell here. */
 export function comparisonCommand(command: string, output: string, sources: ReadonlySet<string>) {
   if (!sources.size || LOOKS.test(command) || /[|;&`$<>\r\n]/.test(command)
-    || /^\s*(?:cat|type|gc|Get-Content|more|less)\s/i.test(command)) return false;
+    || /^\s*(?:cat|type|gc|Get-Content|more|less|true|exit|return)\s/i.test(command)) return false;
   const args = command.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? [];
   const paths = new Set(args.slice(1).map(arg => key(arg.replace(/^["']|["']$/g, "").replace(/^\.[/\\]/, ""))));
   return paths.has(output) && [...sources].every(path => paths.has(path));

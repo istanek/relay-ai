@@ -195,7 +195,9 @@ const checkPlan = (inputs, outputs) => [{ name: "set_task_contract", args: {
   ],
 } }];
 
-test("a deferred write leaves no file, accepts the model's plan and waits for a new write", async () => {
+// The owner now requires a fresh comparison after a proposal. A later plan may
+// allow the requested file to be written, but text agreement alone cannot finish it.
+test("a deferred proposal cannot validate itself through a later plan or a retry", async () => {
   const request = "Read raw.txt. Create copy.txt in uppercase. Compare the output against the input.";
   let existed, beforeRetry;
   const result = await run([readInput("raw.txt"), readInput("raw.txt"), [write("./copy.txt", "discarded", "")], root => {
@@ -207,7 +209,9 @@ test("a deferred write leaves no file, accepts the model's plan and waits for a 
   }, [{ name: "verify_task", args: {} }], "Done."], root => writeFileSync(join(root, "raw.txt"), "green"), request, 14);
   assert.equal(existed, false);
   assert.equal(beforeRetry, false, "saving a plan never replays a deferred mutation");
-  assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+  assert.equal(result.verification?.passed, true, "the text matches the agent's late check");
+  assert.equal(result.outcome.run.status, "needs_review");
+  assert.match(result.outcome.run.error, /Missing independent checks/);
   assert.equal(readFileSync(join(result.root, "copy.txt"), "utf8"), "GREEN");
   const rows = listMessages(result.outcome.run.conversation_id).filter(row => row.role === "tool");
   const reminders = rows.filter(row => row.name === "read_file").map(row => JSON.parse(row.content).recordRequirements);
@@ -234,7 +238,7 @@ test("a comparison added after a write cannot be satisfied by copying the file i
   assert.match(result.outcome.run.error, /Missing independent checks.*copy\.md/);
 });
 
-test("a partial plan needs its missing check before writing and can be repaired through revise_checks", async () => {
+test("a late revision can permit a write but still needs a source comparison", async () => {
   const plan = checkPlan(["story.md"], { "title.md": "blue" });
   plan[0].args.requirements[1].checks = [{ kind: "file_exists", target: "title.md" }];
   const revision = [{ name: "revise_checks", args: { checks: [
@@ -243,22 +247,82 @@ test("a partial plan needs its missing check before writing and can be repaired 
   const draft = [write("title.md", "blue", "")];
   const result = await run([readInput("story.md"), plan, draft, revision, draft, "Done."],
     root => writeFileSync(join(root, "story.md"), "blue\n"), "Read story.md. Create title.md. Check it against the source.", 14);
-  assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+  assert.equal(result.verification?.passed, true, "the text matches the agent's late check");
+  assert.equal(result.outcome.run.status, "needs_review");
+  assert.match(result.outcome.run.error, /Missing independent checks/);
   const rows = listMessages(result.outcome.run.conversation_id).filter(row => row.role === "tool");
   assert.deepEqual(rows.filter(row => row.name === "write_file").map(row => row.state), ["error", "done"]);
   assert.match(JSON.parse(rows.find(row => row.name === "write_file").content).recordRequirements, /revise_checks/);
   assert.equal(JSON.parse(rows.find(row => row.name === "revise_checks").content).saved, true);
 });
 
-test("in one batch only a saved earlier contract can satisfy the planning requirement", async () => {
+test("a later call in the same batch cannot turn a deferred proposal into an earlier plan", async () => {
   const request = "Read raw.txt. Create report.md. Verify the result.";
   const calls = [write("report.md", "old", ""), ...checkPlan(["raw.txt"], { "report.md": "ready" }), write("report.md", "ready", "")];
   const result = await run([readInput("raw.txt"), calls, "Done."], root => writeFileSync(join(root, "raw.txt"), "ready"), request, 12);
-  assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+  assert.equal(result.verification?.passed, true, "the text matches the agent's late check");
+  assert.equal(result.outcome.run.status, "needs_review");
+  assert.match(result.outcome.run.error, /Missing independent checks/);
   const writes = listMessages(result.outcome.run.conversation_id).filter(row => row.name === "write_file");
   assert.deepEqual(writes.map(row => row.state), ["error", "done"]);
   assert.equal(readFileSync(join(result.root, "report.md"), "utf8"), "ready");
 });
+
+test("Continue keeps the first proposal and never treats the copied draft as new evidence", async () => {
+  const request = "Read source.md. Create note.md. Compare it with the original input.";
+  const draft = [write("note.md", "wrong", "")];
+  const steps = [readInput("source.md"), draft, checkPlan(["source.md"], { "note.md": "wrong" }), draft, "Done."];
+  const result = await run(steps, root => writeFileSync(join(root, "source.md"), "correct"), request, 12);
+  assert.equal(result.outcome.run.status, "needs_review");
+  const chat = result.outcome.run.conversation_id;
+  const entry = beginRun(chat, result.root, "test", "test-model", undefined, { resume: true });
+  const next = await executeRun(entry, () => {}, { maxRounds: 8 });
+  assert.equal(next.run.status, "needs_review");
+  assert.match(next.run.error, /Missing independent checks.*note\.md/);
+  assert.equal(readFileSync(join(result.root, "note.md"), "utf8"), "wrong");
+});
+
+test("each output keeps its own first proposal when another file already has a plan", async () => {
+  const request = "Read raw.txt. Create copy.md and report.md. Verify both against the input.";
+  const steps = [readInput("raw.txt"), checkPlan(["raw.txt"], { "copy.md": "A" }), [write("report.md", "B", "")],
+    checkPlan(["raw.txt"], { "copy.md": "A", "report.md": "B" }), [write("copy.md", "A", ""), write("report.md", "B", "")], "Done."];
+  const result = await run(steps, root => writeFileSync(join(root, "raw.txt"), "A B"), request, 14);
+  assert.equal(result.verification?.passed, true);
+  assert.equal(result.outcome.run.status, "needs_review");
+  assert.match(result.outcome.run.error, /Missing independent checks against the inputs for: report\.md\./);
+});
+
+for (const mode of ["fresh comparison", "wrong result", "readback", "changed source", "different source"]) {
+  test("a check added after a deferred proposal requires a real comparison: " + mode, async () => {
+    const request = "Read data.txt. Create upper.txt with the uppercase text. Check it against the original input.";
+    const text = mode === "wrong result" ? "WRONG" : "GREEN";
+    const draft = [write("upper.txt", text, "")];
+    const plan = checkPlan(["data.txt"], { "upper.txt": text });
+    const target = mode === "readback" ? "cat upper.txt" : mode === "different source"
+      ? "node compare.cjs other.txt upper.txt" : "node compare.cjs data.txt upper.txt";
+    const compare = [{ name: "revise_checks", args: { checks: [{ requirement: "r2", kind: "command", target }] } }];
+    const steps = [readInput("data.txt"), draft];
+    if (mode === "changed source") steps.push(root => {
+      writeFileSync(join(root, "data.txt"), "green");
+      return readInput("data.txt");
+    });
+    steps.push(plan, draft, [{ name: "verify_task", args: {} }], "Done.", compare, [{ name: "verify_task", args: {} }], "Done.");
+    const result = await run(steps, root => {
+      writeFileSync(join(root, "data.txt"), mode === "changed source" ? "red" : "green");
+      writeFileSync(join(root, "other.txt"), "green");
+      writeFileSync(join(root, "compare.cjs"), 'const { readFileSync } = require("node:fs");\n'
+        + 'process.exitCode = Number(readFileSync(process.argv[2], "utf8").toUpperCase() !== readFileSync(process.argv[3], "utf8"));');
+    }, request, 18);
+    assert.ok(result.notes.some(note => note.includes("Missing independent checks")), "the copied text alone was insufficient");
+    assert.equal(result.verification?.passed, mode !== "wrong result", result.outcome.run.error);
+    assert.equal(result.outcome.run.status, mode === "fresh comparison" ? "completed" : "needs_review", result.outcome.run.error);
+    assert.equal(readFileSync(join(result.root, "upper.txt"), "utf8"), text);
+    if (mode === "fresh comparison") {
+      const row = listMessages(result.outcome.run.conversation_id).at(-1);
+      assert.match(row.detail, /Not tested independently/);
+    }
+  });
+}
 
 test("the plan covers requested paths across edits and declared command outputs, leaving helpers available", async () => {
   const request = "Read config.ini. Create result.ini. Verify the output against the source.";

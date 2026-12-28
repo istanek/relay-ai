@@ -112,7 +112,8 @@ export function evidenceGuidance(requests: string[], restricted: ReadonlySet<str
       + "Derive expectations from the original inputs before writing. Cover all named sources. "
       + "Prefer the user's test or an authorized comparison command that takes the source and output paths. "
       + "If only your own checks are available, report that limitation. Never copy a draft into its own acceptance criteria. "
-      + "The first write needs an active check for each named input and the file being written. "
+      + "Plan checks for each named input and output before proposing file content. "
+      + "After a write attempt, even a refused one, a new expectation needs a fresh test against the original inputs. "
       + "Call set_task_contract first. Example requirements: "
       + '[{"kind":"source","requirement":"Read the data","checks":[{"kind":"source_read","target":"<input path>","expected":"1"}]},'
       + '{"kind":"artifact","requirement":"Produce the requested result","checks":[{"kind":"file_contains",'

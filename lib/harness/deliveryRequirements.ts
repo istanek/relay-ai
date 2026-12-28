@@ -89,24 +89,35 @@ export function behavioralEvidence(requests: readonly string[], target: string,
   });
 }
 
-/** The same evidence has to be planned before a write and demonstrated after it.
- * The caller supplies active checks for planning or passing checks and a byte comparison for verification. */
-export function comparisonCoverage(requests: readonly string[], inputs: readonly string[], outputs: readonly string[],
-  checks: readonly CheckSpec[], key: (path: string) => string) {
+/** Output checks never establish coverage of an input, even when the file existed already. */
+export function comparisonSources(inputs: readonly string[], outputs: readonly string[], checks: readonly CheckSpec[],
+  key: (path: string) => string) {
   const sources = new Set(checks.filter(check => check.kind === "source_read" || check.kind === "file_unchanged")
     .map(check => key(check.target)));
   for (const output of outputs) sources.delete(key(output));
   const missing = inputs.filter(input => !sources.has(key(input)));
+  return { sources, missing };
+}
+
+/** The same evidence has to be planned before a write and demonstrated after it.
+ * The caller supplies active checks for planning or passing checks and a byte comparison for verification. */
+export function comparisonCoverage(requests: readonly string[], inputs: readonly string[], outputs: readonly string[],
+  checks: readonly CheckSpec[], key: (path: string) => string) {
+  const { sources, missing } = comparisonSources(inputs, outputs, checks, key);
   const supplied = hasUserTest(requests);
-  function covers(path: string, matches: (text: string) => boolean) {
+  const commands = checks.filter(check => check.kind === "command" && !check.exitCode);
+  function covers(path: string, planned: (check: CheckSpec & { id?: string }) => boolean) {
     if (!sources.size || missing.length) return;
-    if (supplied) return behavioralEvidence(requests, path, checks.filter(check => check.kind === "command"), key) ? "user" : undefined;
-    if (behavioralEvidence(requests, path, checks, key)) return "user";
+    if (supplied) return behavioralEvidence(requests, path, commands, key) ? "user" : undefined;
     const target = key(path);
+    // A passing command compares the actual delivery with its sources. A check of
+    // the output alone must already have been in the plan at the first proposal.
+    if (commands.some(check => comparisonCommand(check.target, target, sources))) return "agent";
     for (const check of checks) {
-      if (check.kind === "command" && !check.exitCode && comparisonCommand(check.target, target, sources)) return "agent";
-      if (check.kind === "file_contains" && key(check.target) === target && check.expected?.trim() && matches(check.expected)) return "agent";
+      if (key(check.target) !== target) continue;
+      if (check.kind === "browser" && planned(check)) return "user";
+      if (check.kind === "file_contains" && check.expected?.trim() && planned(check)) return "agent";
     }
   }
-  return { missing, covers };
+  return { missing, sources, covers };
 }

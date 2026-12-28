@@ -277,9 +277,9 @@ function ownerFailures(s: CompletionSnapshot): Blocker[] {
     reason: `Missing independent checks against the inputs for: ${named(s.uncheckedOutputs)}.`,
     actions: ["Compare each output with the original inputs. Correct mistakes through the normal tools only when authorized.",
       "Use set_task_contract or revise_checks and verify_task. Cover every named source with source_read or file_unchanged.",
-      "Use the requested test or a comparison command that takes the input and output paths. "
-        + "For small results, verify the full expected text planned before writing. Copying a draft into a new check is insufficient. "
-        + "If no valid comparison is available, report the limitation."],
+      "Run the user's test or an authorized command that recomputes from the original inputs and fails on a mismatch. "
+        + "Pass the source and output paths to the comparison. A text check added after the first proposal, even a refused write, "
+        + "cannot prove the result. If no valid comparison is available, report the limitation."],
   });
   if (s.failedVerificationTool) failures.push({
     reason: `${s.failedVerificationTool} failed and no task contract was saved.`,

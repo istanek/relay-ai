@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification, setSetting } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/agent/runs.ts';
 import { verifyTask, verificationForModel } from '../lib/review/verification.ts';
+import { pathDigest } from '../lib/review/pathDigest.ts';
 import { artifactManifest, contractDigest, verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { codingStore, pinCodingConfig, prepareCodingConfig } from '../lib/team/codingOrchestrationState.ts';
 import { coordinatorProjectChecks, pinWorkerProjectChecks } from '../lib/review/codingVerification.ts';
@@ -38,6 +39,21 @@ function setup({ coding = false, persistent = false, request = 'Create report.tx
 const mapped = contract => ({ ...contract, coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }] });
 /** A contract in the current format, as set_task_contract saves it before work starts. */
 const v2 = (input, runId) => defineContract(input, null, { runId, policy: { allowCommands: true }, frozen: false }).contract;
+
+test('a protected input changed after verification invalidates the saved pass', async () => {
+  const f = setup({ request: 'Keep source.txt unchanged.' });
+  const source = join(f.temp.path, 'source.txt');
+  writeFileSync(source, 'original');
+  const { contract } = defineContract({ objective: 'Protect the original source', requirements: [
+    { requirement: 'Keep source.txt unchanged', kind: 'artifact', checks: [{ kind: 'file_unchanged', target: 'source.txt' }] },
+  ] }, null, { runId: f.entry.run.id, policy: { allowCommands: true }, frozen: false, digest: target => pathDigest(target, f.temp.path) });
+  saveContract(f.chat.id, contract);
+  const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+  assert.equal(result.passed, true);
+  assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), true);
+  writeFileSync(source, 'replaced');
+  assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false);
+});
 
 test('a command check passes on its exit code and expected output; its description is never parsed', async () => {
   const f = setup();

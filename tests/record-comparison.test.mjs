@@ -30,6 +30,8 @@ test("a comparison command must name the exact destination and every source", ()
     'node check.mjs raw/left.dat "right file.txt" sub/answer.out',
     'echo raw/left.dat "right file.txt" answer.out',
     'cat raw/left.dat "right file.txt" answer.out',
+    'true raw/left.dat "right file.txt" answer.out',
+    'exit 0 raw/left.dat "right file.txt" answer.out',
     'node check.mjs raw/left.dat "right file.txt" ; echo answer.out',
   ]) assert.equal(matches(command), false, command);
 });

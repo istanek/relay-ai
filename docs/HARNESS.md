@@ -730,16 +730,23 @@ The agent can still prepare helpers, inspect additional sources or update the pl
 reports what is missing and has no filesystem effect. Saving the plan never replays the call. A new
 attempt goes through the normal permission and file version checks.
 
+**When a draft counts.** The first proposed write to each requested output fixes which expectations
+were already on record. A refused write still exposes a draft to the model. `firstOutputPlans` follows
+tool calls and receipts in task order across retries and Continue, including calls in one batch.
+Only a saved plan covering the inputs at that point can supply a prior full-text expectation or
+browser check. Revising a plan for one file leaves the history of the other files intact.
+
 **After the write.** `comparisonCoverage` in `lib/harness/deliveryRequirements.ts` applies the same
-rules to the checks that passed. Only here can a full-text expectation be compared with the actual bytes.
-`completionFailures` checks each
-requested output against a current passing verification, requiring source coverage for every named input
-and a matching artifact hash. A test explicitly named by the user must pass for that target. Without
-a supplied test, the agent can use an authorized comparison command with both sides as arguments.
-For small results it can declare the complete expected text before writing, using `file_contains`.
-The full text, allowing a final newline, must match the verified bytes. A header or an expectation
-copied from a file after writing it cannot meet that obligation. The comparison logic consumes existing
-evidence and never executes commands.
+source requirements to passing checks. `completionFailures` requires a current verification of each
+requested output and its sources. If a source file was read before the proposal, its verified digest
+must still match the version observed then. A change to a protected input also invalidates a saved pass.
+
+A test explicitly named by the user takes priority. Otherwise, a previously planned `file_contains`
+expectation can qualify only if its entire text matches the verified bytes, allowing a final newline.
+Adding an expectation after a draft can confirm that the file was saved as intended. To finish on
+a late check, the agent must run an authorized comparison against the original inputs through
+`verify_task`. The command must name the output and every source as arguments and succeed.
+The completion rules inspect those results without executing commands or granting permissions.
 
 An agent's own passing check can establish consistency while still missing an error in the original
 reasoning. The owner shows this limitation under the answer. Missing evidence and failed checks return
