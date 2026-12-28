@@ -478,7 +478,8 @@ its task get none.
 and every child run draws from it, and Continue does not reset it. A request's input is planned by `contextBudget`:
 the window minus the tool catalog when sent, minus an output reserve per role (`OUTPUT_RESERVE_TOKENS`: coordinator
 4,096, coding worker 6,144, consultant 4,096, closing 3,072; less below a 32,768-token window), minus a 512-token
-margin. Compaction starts above 85 % of that input and packs to 55 % (`COMPACTION`).
+margin. Compaction starts above 85 % of that input and packs to 55 % (`COMPACTION`). A step that keeps more than that
+counts the envelope of what it omits (`planContextWithMemory`), so that the next request does not compact again by itself.
 
 | Budget | Setting and default | Enforced by | At the limit |
 |---|---|---|---|

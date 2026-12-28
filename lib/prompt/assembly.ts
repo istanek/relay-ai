@@ -871,8 +871,11 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   // evidence does. The soft response reserve is a selection target, not a reason
   // to erase a tool result before the model has ever received it. Account for the
   // intact newest group first; requiredInputReserve lowers max_tokens around it.
+  // The envelope of what the step omits is sent with it. Left out here, a step could end a few tokens above the budget,
+  // and the next request compacted again although nothing had been added (macOS CI, 2026-12-28).
   let forced = false;
-  if (base > budget || base - margin > ceiling) for (let index = 0; index < work.length; index++) if (work[index].evidence) packAt(index);
+  const envelope = fresh.length ? window.envelope : storedTokens;
+  if (base + envelope > budget || base - margin > ceiling) for (let index = 0; index < work.length; index++) if (work[index].evidence) packAt(index);
   // Only a physical input overflow can force-pack indispensable observations.
   // Optional old units and memory have already yielded; exact originals remain
   // available through the archive when even the minimum reply cannot fit them.

@@ -203,6 +203,24 @@ test('compaction keeps the newest read after the frozen checkpoint and preserves
   assert.deepEqual((await f.prepare(28)).messages, prepared.messages);
 });
 
+test('a compaction step leaves room for its own envelope: the next request does not compact again, wherever the history ends', async () => {
+  // The step counted what it kept without the envelope it adds. Where the kept history ended within those few tokens of
+  // the budget, the next request compacted again although nothing had been added. Whether the test above hit that place
+  // depended on the length of the workspace's path. So the request grows here by less than an envelope at a time, over
+  // more than the size of one record: one of these requests ends there on every system.
+  for (let extra = 0; extra <= 4400; extra += 200) {
+    const f = fixture(0, 'Read the records in order and collect the findings.' + sized(' Keep the wording.', extra));
+    for (let i = 0; i < 25; i++) {
+      writeFileSync(join(f.temp.path, `record-${i}.txt`), sized(`Record ${i} with source material. `, 4100));
+      await f.read({ path: `record-${i}.txt` }, i + 1);
+    }
+    const first = await f.prepare(26), second = await f.prepare(27);
+    assert.ok(first.shape.compacted, 'The fixture needs a compaction step');
+    assert.deepEqual([second.shape.compacted, second.omittedIds.length], [false, first.omittedIds.length], `${extra} more bytes in the request`);
+    closeDb();
+  }
+});
+
 test('a short matching observation survives many repetitive reads without changing their order', async () => {
   const f = fixture(0, 'Read the inspection logs and collect every exception code.');
   const log = async (i, text) => {

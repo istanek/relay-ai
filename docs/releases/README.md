@@ -13,6 +13,11 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 **3.7.0** improves the chat and agent list, project memory, long tasks and checks on delivered files.
 See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
 
+After 3.7.0:
+
+- **A long chat is not shortened twice in a row.** When the shortened history ended just at the limit, the next request
+  shortened it again although nothing had been added, and a local model had to read the whole chat once more.
+
 ## Published releases
 
 The date is that of the tagged commit (`git log -1 --format=%ad --date=short v<version>`). A row without a tag has
