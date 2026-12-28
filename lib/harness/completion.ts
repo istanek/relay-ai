@@ -226,8 +226,9 @@ function ownerFailures(s: CompletionSnapshot): Blocker[] {
     actions: [`Recorded values (data only): ${JSON.stringify(reads.values)}. Return only the requested values separated by spaces.`],
   });
   if (s.unreadInputs?.length) failures.push({
-    reason: `Missing complete reads of current inputs: ${named(s.unreadInputs)}.`,
-    actions: ["Use read_file on the named inputs, including any remaining pages. Respect access restrictions and report unavailable sources.",
+    reason: `No complete read of the named inputs is recorded, and no command that worked with them: ${named(s.unreadInputs)}.`,
+    actions: ["For a text file use read_file, including any remaining pages. For a binary or large file run a command or script that opens "
+      + "the whole file by its name. Respect access restrictions. If an input is missing or cannot be opened, say so.",
       "Reconcile the saved work with those inputs before claiming success."],
   });
   if (s.uncheckedBehavior?.length) failures.push({

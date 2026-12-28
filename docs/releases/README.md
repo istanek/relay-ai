@@ -13,6 +13,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 **3.7.0** improves the chat and agent list, project memory, long tasks and checks on delivered files.
 See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
 
+After 3.7.0:
+
+- **Finished work is no longer stopped because of its source file.** When you asked for a file made from another one, such
+  as "Create totals.csv from sales.csv", the task could end as **Needs review** with no answer although the result was
+  right. It happened when a script worked with the source, when the source was an Excel or another binary file or larger
+  than 2 MB, when a teammate read it, when you attached it, and when a library such as Three.js was taken for a file. A
+  bot that never opened the source is still stopped.
+
 ## Published releases
 
 The date is that of the tagged commit (`git log -1 --format=%ad --date=short v<version>`). A row without a tag has

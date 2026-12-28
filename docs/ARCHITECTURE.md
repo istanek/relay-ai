@@ -156,7 +156,8 @@ sequenceDiagram
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
   `lib/harness/deliveryRequirements.ts` identify named sources and behavioral tests from user instructions.
-  `completionFailures` reuses the task's `sourceReadEvidence` receipts and current verification. A fresh
+  `completionFailures` reuses the task's `sourceReadEvidence` receipts and current verification, and counts an input that
+  a command, a script or another tool of the task opened (`lib/harness/inputUse.ts`). A fresh
   write alone cannot certify behavior. The owner checks these obligations again after asynchronous cleanup
   in `execution.ts`. On an unfinished task, the regular and closing answers share the same rule for withdrawing
   a contradicted success claim. The audit trail retains the original draft and the reason.
