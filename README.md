@@ -10,11 +10,11 @@ pass on the current files.
 
 ## Status and platforms
 
-This branch prepares **3.7.0**. See the [release notes](docs/releases/RELEASE-3.7.0.md) and the
-[tester guide](docs/releases/TESTING-3.7.0.md). The [release index](docs/releases/README.md) lists every earlier
+The current release is **3.8.0**. See the [release notes](docs/releases/RELEASE-3.8.0.md) and the
+[tester guide](docs/releases/TESTING-3.8.0.md). The [release index](docs/releases/README.md) lists every earlier
 release.
 
-| Platform | Published 3.6.0 package | Notes |
+| Platform | 3.8.0 package | Notes |
 | --- | --- | --- |
 | Windows ARM64 | Installer | Unsigned. Built on Windows ARM64; desktop checks ran on this platform. |
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Cross-built on Windows ARM64 and checked for its target architecture; native validation of this package is outstanding. |
@@ -23,7 +23,10 @@ release.
 | Linux x64 | None | Not built or tested. |
 
 Packages, checksums and package manifests are published on the project's GitLab releases and on the
-[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.6.0) of tag `v3.6.0`.
+[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.8.0) of tag `v3.8.0`.
+
+[Telegram](docs/TELEGRAM.md) connects a private chat to Spark on your computer. In **Settings → Agent**,
+**Hybrid agents** lets a local agent consult another model. Both features are optional and off by default.
 
 ## Install and first start
 
@@ -93,7 +96,7 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 
 ![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation on two levels with the team board, the coding loop, what the contract and a finished result say about themselves, the limits on work without the user, the chats that go on after the app was closed, the review of commands in Auto mode and the refusal where nobody answers, scheduled tasks and reasoning control), tools, persisted state and the experience the app counts and acts on, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2026-12.svg)
 
-*Component overview of version 3.7.0, 26 December 2026
+*Component overview of version 3.8.0, 29 December 2026
 ([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark what was added since release 3.5.0.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on

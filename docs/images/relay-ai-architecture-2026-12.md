@@ -1,6 +1,6 @@
 # Relay AI architecture diagram
 
-This diagram shows **3.7.0** on 26 December 2026. The runtime changes are in commit `d81acb15`.
+This diagram shows **3.8.0** on 29 December 2026. The runtime changes are in commit `4cf9a4fd`.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
@@ -9,9 +9,15 @@ This diagram shows **3.7.0** on 26 December 2026. The runtime changes are in com
 - Boxes inside the dashed desktop boundary are logical components of the app. The Electron main process hosts the
   backend; this is not a separate-backend design. The boundary reaches around **Experience** at the lower right,
   which is part of the app.
-- **Green boxes** mark what was added since release 3.6.0 (25 December 2026). They are the larger
+- **Green boxes** mark what was added since release 3.7.0 (26 December 2026). They are the larger
   additions, not a complete list of changes.
-- **Desktop.** In 3.7.0 the model picker groups results by connection, the agent cards are searchable and the
+- **[Telegram](../TELEGRAM.md).** Pair one private chat with the running desktop. Spark receives
+  text through the usual task queue. The desktop handles approvals, and Telegram receives replies and status.
+- **Hybrid agents.** A local owner can request read-only advice from a second model on another connection.
+  A separate option allows independent checks on that connection. Both choices start off.
+- **Teammate instructions.** A preview leaves the profile alone. An edit checks the saved version
+  against the earlier read before updating the profile.
+- **Desktop.** Since 3.7.0 the model picker groups results by connection, the agent cards are searchable and the
   sidebar highlights the active chat. The interface is that of release 3.3.0, which redesigned it; since 3.5.0 the work of a bot is one line
   in the chat that can be opened, and since 3.6.0 **Agents** opens a page of all agents with their settings. The Team
   view is a map of the task's runs, grouped by task or by agent, that follows each handoff of a task's ownership. It
@@ -43,11 +49,11 @@ This diagram shows **3.7.0** on 26 December 2026. The runtime changes are in com
   source, failed checks feed the repair, and Stop, approvals, budgets and the no-progress guard stay in force. The
   contract's requirements are fixed; its checks can be revised with a stated reason. The diagram does not promise
   that every task completes.
-- **The contract and the request.** Alongside the agent's checks, Relay keeps track of files named in the
-  user request. A delivery must match the current file on disk. A named input needs a complete read of
-  the current version. For supported calculations the owner can recompute the expected values, correct
-  a fresh draft and verify the result independently. Some behavioral requests need a separate test.
-  If that proof is missing the owner can hold the job for review and withdraw a conflicting success claim.
+- **The contract and the request.** For requested file comparisons, the owner plans the checks before
+  proposing the output. Each revision names the requirement to cover or the check to replace and gives
+  a reason. Where independent evidence is needed, a separate request uses the original user instructions
+  and current inputs without the draft. Relay compares the results locally and rechecks file versions.
+  A late expectation needs fresh evidence against the inputs. Unsupported claims can be withdrawn.
 - **Project memory and long tasks.** A named project limits which stored notes and earlier conversations
   can supply facts. A checkpoint keeps track of requested files and progress through a reading sequence
   when the model context gets shorter. Unchanged evidence limits repeat attempts.
@@ -187,9 +193,9 @@ panel](../TEAM-ACTIVITY-PANEL.md), [run health](../RUN-HEALTH.md), [the agent be
 
 ## Source and checks
 
-The SVG is the editable source. It keeps the 1600 × 1802 layout of 3.6.0 and highlights the updated
-desktop, completion checks and project memory. The previous drawing is available with
-`git show v3.6.0:docs/images/relay-ai-architecture-2026-12.svg`.
+The SVG is the editable source. It keeps the 1600 × 1802 layout of 3.7.0 and highlights Telegram,
+hybrid consultations, teammate instructions and verification. The previous drawing is available with
+`git show v3.7.0:docs/images/relay-ai-architecture-2026-12.svg`.
 
 The diagram of 5 November 2026 was a generated PNG. It is in the history: `git show
 bb3d280:docs/images/relay-ai-architecture-spectre-en.png`. The [architecture overview of

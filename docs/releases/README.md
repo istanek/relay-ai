@@ -10,31 +10,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-**3.7.0** improves the chat and agent list, project memory, long tasks and checks on delivered files.
-See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
-
-After 3.7.0:
-
-- **A wish about how a file is written can be proven again.** "The total is computed, not typed in as a number" cannot be
-  shown by using the page. When the agent had noted it as something to try out, the task could never finish. The agent can
-  correct that again, with a reason and a check that reads the file, and **Run details** shows the correction.
-- **A long chat is not shortened twice in a row.** When the shortened history ended just at the limit, the next request
-  shortened it again although nothing had been added, and a local model had to read the whole chat once more.
-- **Your agents remember again when you talk about "the project".** In a request such as "Review the project structure and
-  tell me how we deploy", Relay took the word after "project" for the name of another project and gave the agent none of its
-  notes. A note called "project_deploy_steps" had the same effect on every question with the word "deploy". Notes of
-  projects you really name are still kept apart.
-- **Finished work is no longer stopped because of its source file.** When you asked for a file made from another one, such
-  as "Create totals.csv from sales.csv", the task could end as **Needs review** with no answer although the result was
-  right. It happened when a script worked with the source, when the source was an Excel or another binary file or larger
-  than 2 MB, when a teammate read it, when you attached it, and when a library such as Three.js was taken for a file. A
-  bot that never opened the source is still stopped.
-- **A SQL query, a search pattern or another result Relay cannot try out is shown again.** The task ended as **Needs
-  review** and the answer was taken back. Now it finishes, and a note under the answer says that the result was not tested.
-  An answer that claims it was tested when nothing ran is still stopped.
-- **Requests in Czech are understood better.** "Můžeš mi připravit totals.csv a krátkou zprávu report.md?", "Chci, abys
-  vytvořil…" or "Výsledek ulož do…" now name the files a task has to deliver, also without diacritics. When one is
-  missing, the bot is asked for it, and a false "Hotovo" is taken back. Not every wording is covered.
+No changes since 3.8.0.
 
 ## Published releases
 
@@ -43,6 +19,8 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 3.8.0 | 2026-12-29 | Talk to Spark from Telegram, let a local agent consult a second model and review how it checked your files. Teammate instructions can be translated from the chat. | [notes](RELEASE-3.8.0.md), [tester guide](TESTING-3.8.0.md) |
+| 3.7.0 | 2026-12-26 | A new model picker and agent cards, clearer chat selection, project memory and checks on delivered files. | [notes](RELEASE-3.7.0.md), [tester guide](TESTING-3.7.0.md) |
 | 3.6.0 | 2026-12-25 | Work that gets finished. A bot waits for a model server that is away and goes on, a local model that stops by itself is loaded again, and a chat cut off when Relay was closed goes on by itself at the next start. One run may take two hours instead of fifteen minutes. A bot that works without having written down the requirements is reminded in time, and one that says it wrote files although every write failed is sent back. A file made by mistake where a folder should be is named as such. A page of all agents, a chat that says when the local model is loading, and a warning before the download of a model that llama.cpp cannot open. | [notes](RELEASE-3.6.0.md), [tester guide](TESTING-3.6.0.md), [Czech checklist](TESTING-3.6.0-cs.md) |
 | 3.5.0 | 2026-12-24 | A bot's work is one line in the chat that can be opened, and a long task no longer fills the screen with commands. Model downloads have no time limit, can be paused and go on where they stopped after a lost connection or a restart. A finished task says when no check ran on its files and when its requirements were written down only after the work. Exact words of a request that a bot left out of its requirements are named to it, a thought that goes on with thinking switched off is ended, and a refused web search is no longer read as "nothing found". | [notes](RELEASE-3.5.0.md), [tester guide](TESTING-3.5.0.md), [Czech checklist](TESTING-3.5.0-cs.md) |
 | 3.4.0 | 2026-12-22 | What bots may do on their own. In Auto mode Relay asks first in a few more cases where a bot wants to delete a folder outside its working folder, and no longer asks about a cleanup inside it written with the full path. Relay can be told that nobody will answer its questions, and then skips such actions instead of waiting. A bot can hand the chat over to a bot it has just made. Jev's decision model on this computer gets the time and the GPU memory it needs beside a chat model. Quitting on a Mac with unsaved text no longer breaks the app, and a run no longer gets stuck after a command produced a folder. | [notes](RELEASE-3.4.0.md), [tester guide](TESTING-3.4.0.md), [Czech checklist](TESTING-3.4.0-cs.md) |

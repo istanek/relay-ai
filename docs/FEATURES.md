@@ -279,6 +279,24 @@ itself is marked as a separate, logged-out copy. This preview still needs physic
 in both applications; the automated fixture uses an isolated app-owned tab.
 See the [installation guide](CHROME-TAB-CONTROL.md).
 
+### Changing a teammate’s instructions
+
+Ask the agent to translate or rewrite the instructions of a named teammate. It first reads the saved
+wording. You can ask for a preview without changing the profile. For a saved change, Relay checks
+that the earlier text is still current. You can also edit the profile directly in **Agents**.
+
+### Hybrid agents
+
+A local agent can get a second opinion from a model on another connection. Turn on **Hybrid agents**
+in **Settings → Agent**, select a **Consultation model** and save. The agent chooses when to ask.
+The helper can read and advise. Named teammates keep their own model settings.
+
+The separate **Use this model for independent checks** option sends the original request, output
+names and verified input files for a fresh comparison without the draft or chat history. Otherwise
+the local model handles that comparison. Both options start off. Consultations can share the task,
+agent instructions, relevant memory and files the helper reads. Calls count toward the task limit
+and the provider may charge for them.
+
 ### How work moves between them
 
 - **Handoff** (`handoff_to_bot`) passes the next round to a teammate, with the conversation so
@@ -373,7 +391,21 @@ keeps all recorded usage and does not start or resume work automatically.
 
 ## What the agents can actually do
 
+### Telegram
+
+To send Spark a private text request from your phone, open **Settings → Integrations → Telegram**,
+enter a dedicated bot token and choose **Start pairing**. Send the one-time command in a private
+chat with that bot. Keep Relay running and the computer online. Use /status to check the task,
+/stop to cancel it and /new for a new conversation. Only the paired account can send requests.
+Approvals and files stay on the desktop. Telegram handles the messages and replies. Keep the token
+and pairing code private. Choose **Disconnect** to stop receiving requests.
+
 ### Your files
+
+When you ask for a comparison, the agent can plan the checks before writing. It can correct
+a mistaken check by identifying it and explaining why. For a short text result, Relay may also
+ask for a fresh answer using the original inputs. When formatting is open, different line endings
+or spacing between JSON fields can still match. A failed required check can leave the task for review.
 
 You choose a working folder in the chat header (a new install uses `Spark Workspace`
 in your home directory). Inside it the agents can list, read, search, write and edit files, and
