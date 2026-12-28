@@ -17,6 +17,21 @@ After 3.7.0:
 
 - **A long chat is not shortened twice in a row.** When the shortened history ended just at the limit, the next request
   shortened it again although nothing had been added, and a local model had to read the whole chat once more.
+- **Your agents remember again when you talk about "the project".** In a request such as "Review the project structure and
+  tell me how we deploy", Relay took the word after "project" for the name of another project and gave the agent none of its
+  notes. A note called "project_deploy_steps" had the same effect on every question with the word "deploy". Notes of
+  projects you really name are still kept apart.
+- **Finished work is no longer stopped because of its source file.** When you asked for a file made from another one, such
+  as "Create totals.csv from sales.csv", the task could end as **Needs review** with no answer although the result was
+  right. It happened when a script worked with the source, when the source was an Excel or another binary file or larger
+  than 2 MB, when a teammate read it, when you attached it, and when a library such as Three.js was taken for a file. A
+  bot that never opened the source is still stopped.
+- **A SQL query, a search pattern or another result Relay cannot try out is shown again.** The task ended as **Needs
+  review** and the answer was taken back. Now it finishes, and a note under the answer says that the result was not tested.
+  An answer that claims it was tested when nothing ran is still stopped.
+- **Requests in Czech are understood better.** "Můžeš mi připravit totals.csv a krátkou zprávu report.md?", "Chci, abys
+  vytvořil…" or "Výsledek ulož do…" now name the files a task has to deliver, also without diacritics. When one is
+  missing, the bot is asked for it, and a false "Hotovo" is taken back. Not every wording is covered.
 
 ## Published releases
 
