@@ -650,7 +650,7 @@ flowchart TD
 
 | Outcome | Meaning | What the loop does |
 |---|---|---|
-| `completed` | The work is verified, or needs no verification, and every requested review is current | Shows the notes (a contract that came late, checks replaced and requirement kinds corrected during the task; the step "About the checks"), or, where the owner's task made files and no check ran at all, that they were not verified (`unverified`, the step "Result not verified"), optionally asks Jev (section 12), ends the run |
+| `completed` | The work is verified, or needs no verification, and every requested review is current | Shows the notes (a contract that came late, checks replaced and requirement kinds corrected during the task; the step "About the checks"), or, where the owner's task made files and no check ran at all, that they were not verified (`unverified`, the step "Result not verified"), or that no check here could test the result (`untested`, the step "Result not tested" and the same sentence under the answer), optionally asks Jev (section 12), ends the run |
 | `verify` | Verification is due | Runs `verify_task` itself, recorded as a tool call, and decides again on the result. If it still cannot reach a result, the decision becomes `blocked` with what `verify_task` reported |
 | `blocked` | Something is missing that the agent can still fix; `actions` is never empty | `handleBlocked` |
 | `stop` | Nothing the agent does can change the outcome now: an unknown action outcome, a process that has not stopped, a checker that could not run, a coding worker's handback, any unfinished state in a closing turn | Ends the run as `needs_review` with the reason |
@@ -693,11 +693,19 @@ has no file's ending, such as `Three.js` or `docs.python.org`, is no input. The 
 or run a command.
 
 For recognized functional specifications such as a query with selection criteria or a constrained result,
-the owner needs a passing browser check for the current page or the exact test named by the user with
+the behavior is proven by a passing browser check for the current page or by the exact test named by the user with
 "Test with", "Check with" or "Verify with" and a command in backticks naming the output. Ordinary approval
 and command policy still apply. Text invented by the writer and read back from disk cannot prove behavior.
-When no suitable check is available the result remains a draft for review. This rule cannot infer the
+Where one of these can run, the owner is asked for it (`uncheckedBehavior`). This rule cannot infer the
 meaning of every natural-language request or certify the quality of a user-supplied test.
+
+Where none can, such as a SQL query without a database, the task completes and the answer stays, with a note under it that the
+result was not tested (`untested`, `untestedResult` in `lib/harness/completion.ts`; the owner's decision of 2026-12-27). 3.7.0
+ended every such task as `needs_review` and withdrew the answer when it said "saved". The note tells apart a result nobody
+tried from one that the agent's own commands used after it was last written (`triedOut`); showing the file on the screen is no try.
+An answer that says the result was checked when nothing ran ("verified", "all tests passed", "is correct": `claimsProof`) still
+ends as `needs_review` and is withdrawn. Those are English word lists: a claim in other words stands beside the note.
+
 The same evidence gates the final status after cleanup. At a blocked or closing answer the loop withdraws
 a conflicting success claim from the live reply and API result while retaining it in the audit history.
 
