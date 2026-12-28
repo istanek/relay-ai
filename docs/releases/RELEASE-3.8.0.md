@@ -5,7 +5,7 @@ Telegram and get the answer on your phone. The conversation is waiting in Relay 
 
 ## Take Spark with you
 
-Open **Settings → Integrations → Telegram** and pair a dedicated bot with your private chat.
+Open **Settings → Telegram** and pair a dedicated bot with your private chat.
 Send one text request at a time. Use `/status` to check on it, `/stop` to cancel it and `/new` to
 start a fresh conversation. Keep your computer awake and online. Files and approval requests stay
 on the desktop. Telegram handles the messages and replies, so keep your bot token and pairing code private.

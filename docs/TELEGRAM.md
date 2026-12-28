@@ -9,7 +9,7 @@ and the replies, which may contain private information from your workspace.
 
 1. In Telegram, open the official [@BotFather](https://core.telegram.org/bots/tutorial#obtain-your-bot-token)
    and send `/newbot`. Create a dedicated bot. Keep its token private.
-2. On the computer, open **Settings → Integrations → Telegram**. Paste the token in **Bot token** and choose **Start pairing**.
+2. On the computer, open **Settings → Telegram**. Paste the token in **Bot token** and choose **Start pairing**.
 3. Check the bot username shown by Relay. Send the **entire** one-time command to that bot in a private chat within five minutes.
    Keep the code private until the bot confirms the connection.
 4. Send a short question. Follow-ups stay in the same conversation, which is also available on the desktop.

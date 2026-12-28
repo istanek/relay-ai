@@ -393,7 +393,7 @@ keeps all recorded usage and does not start or resume work automatically.
 
 ### Telegram
 
-To send Spark a private text request from your phone, open **Settings → Integrations → Telegram**,
+To send Spark a private text request from your phone, open **Settings → Telegram**,
 enter a dedicated bot token and choose **Start pairing**. Send the one-time command in a private
 chat with that bot. Keep Relay running and the computer online. Use /status to check the task,
 /stop to cancel it and /new for a new conversation. Only the paired account can send requests.
