@@ -492,9 +492,13 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     { signal: context.signal, progress: context.progress, until: context.waitUntil, admit, file: specialistTarget(name, args, root) });
 };
 
+// Running calls saved with the previous contract schema still validates every field and every bound.
+const revisionInput = contractToolDefinitions(true, "execution").find(tool => tool.function.name === "revise_checks")!;
+
 /** The call's arguments as its tool takes them, normalized and validated in place against its definition. */
 function normalizeArguments(name: string, args: Record<string, unknown>): void {
-  const listed = tools.find(tool => tool.function.name === name), definition = listed && delegationTool(listed);
+  const listed = name === "revise_checks" ? revisionInput : tools.find(tool => tool.function.name === name);
+  const definition = listed && delegationTool(listed);
   if (!definition) throw new Error(`Unknown tool ${name}. Available: ${tools.map(tool => tool.function.name).join(", ")}.`);
   // The reason is shown to the user and recorded; it authorizes nothing. Models
   // write long ones, and rejecting the round for that cost a whole request in a

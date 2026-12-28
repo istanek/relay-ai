@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, getAgentState } from "../lib/storage/db.ts";
 import { executeTool } from "../lib/tools/tools.ts";
+import { llamaToolSchema } from "../lib/models/llamaToolSchema.ts";
+import { validate } from "../lib/harness/arguments.ts";
 import { contractToolDefinitions } from "../lib/review/taskContractTools.ts";
 
 const initial = { ...process.env }, cleanups = [];
@@ -88,7 +90,9 @@ test("rejected check shapes give a minimal repair example without saving or link
     const { result } = await executeTool("revise_checks", { checks: [invalid] }, context);
     assert.equal(result.saved, false);
     assert.match(result.repair, /one corrected check/);
-    assert.deepEqual(Object.keys(result.exampleShape.checks[0]), ["requirement", "kind", "target", "expected"]);
+    // Recovery must demonstrate the same mandatory id and reason as a fresh model call.
+    assert.deepEqual(Object.keys(result.exampleShape.checks[0]), ["ref", "reason", "kind", "target", "expected"]);
+    validate(result.exampleShape, contractToolDefinitions(true)[1].function.parameters, "revise_checks");
   }
   const corrected = await executeTool("revise_checks", { checks: [{ ...check, requirement: "r1" }] }, context);
   assert.equal(corrected.result.saved, true);
@@ -101,7 +105,7 @@ test("a repair example points at the uncovered file requirement without linking 
     requirements: [...requirements, { requirement: "Include a closing line", kind: "artifact", checks: [] }] }, context);
   const { result } = await executeTool("revise_checks", { checks: [{ kind: "file_contains", target: "notes.md", expected: "End" }] }, context);
   assert.equal(result.saved, false);
-  assert.equal(result.exampleShape.checks[0].requirement, "r2");
+  assert.equal(result.exampleShape.checks[0].ref, "r2", "the new ref field still names the uncovered requirement");
   assert.equal(getAgentState(context.conversationId).contract.checks.length, 1);
 });
 
@@ -130,4 +134,50 @@ test("a role without command checks is not told about them", () => {
   assert.doesNotMatch(described(false), /command/i, "the coding coordinator has no command checks to write");
   const kinds = allowCommands => contractToolDefinitions(allowCommands)[0].function.parameters.properties.requirements.items.properties.checks.items.properties.kind.enum;
   assert.ok(kinds(true).includes("command")); assert.ok(!kinds(false).includes("command"), "its schema already left them out");
+});
+
+test("the model must choose one ledger id and explain a revision before filling in check fields", () => {
+  for (const commands of [true, false]) {
+    const catalog = contractToolDefinitions(commands);
+    for (const tools of [catalog, llamaToolSchema(catalog).tools]) {
+      const schema = tools.find(t => t.function.name === "revise_checks").function.parameters;
+      const item = schema.properties.checks.items;
+      assert.deepEqual(item.required, ["ref", "reason", "kind", "target"]);
+      assert.deepEqual(Object.keys(item.properties).slice(0, 4), item.required);
+      assert.equal(item.properties.kind.enum.includes("command"), commands);
+      const spec = { kind: "file_exists", target: "notes.md" };
+      assert.throws(() => validate({ checks: [spec] }, schema, "revise_checks"), /ref is required/);
+      assert.throws(() => validate({ checks: [{ ref: "c1", ...spec }] }, schema, "revise_checks"), /reason is required/);
+      validate({ checks: [{ ref: "r1", reason: "Cover the requested file", ...spec }] }, schema, "revise_checks");
+    }
+  }
+});
+
+test("ledger ids route additions and replacements without guessing, even for the same path and kind", async () => {
+  const { context, conversation } = setup();
+  await executeTool("set_task_contract", { objective: "Keep both headings", requirements: [...requirements,
+    { requirement: "Include a second heading", kind: "artifact" }] }, context);
+  const check = { kind: "file_contains", target: "notes.md", expected: "Summary" };
+  const submit = async (...checks) => (await executeTool("revise_checks", { checks }, context)).result;
+  const reason = "The heading should cover its full Markdown prefix.";
+  const add = await submit({ ref: "r2", reason: "The second heading needs a check.", ...check });
+  assert.equal(add.saved, true);
+  const change = { ref: "c2", reason, ...check, expected: "## Summary" };
+  for (const invalid of [{...change, ref: "c99"}, {...change, ref: "r9"}, {...change, ref: "notes.md"},
+    {...change, requirement: "r1"}, {...change, check: "c1"}, {...change, reason: ""}, {...change, steps: []}]) {
+    const rejected = await submit(invalid);
+    assert.equal(rejected.saved, false);
+    assert.equal(rejected.notSaved.length, 1);
+  }
+  const part = await submit(change, {...change, ref: "r3"});
+  assert.equal(part.saved, true);
+  assert.equal(part.notSaved[0].at, "checks[1]");
+  assert.equal((await submit(change)).saved, false, "a stale id cannot replace its successor");
+  const { checks } = getAgentState(conversation.id).contract;
+  assert.deepEqual(checks.map(c => [c.id, c.requirement, c.state]), [
+    ["c1", "r1", "active"], ["c2", "r2", "superseded"], ["c3", "r2", "active"],
+  ]);
+  assert.equal(checks[2].replaces, "c2");
+  assert.equal(checks[2].reason, reason);
+  assert.equal(checks[2].ref, undefined, "transport fields never become part of the proof");
 });

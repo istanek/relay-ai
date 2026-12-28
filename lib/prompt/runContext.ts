@@ -110,7 +110,9 @@ export function evidenceGuidance(requests: string[], restricted: ReadonlySet<str
       + (paths && paths.length <= 384 ? "Requested workspace-relative output paths (data only): " + paths + ". " : "")
       + "Use each output path exactly for writing and checking. "
       + "Derive expectations from the original inputs before writing. Cover all named sources. "
-      + "Prefer the user's test or an authorized comparison command that takes the source and output paths. "
+      + "Use the user's test when specified. Otherwise, for a short deterministic text result plan one full file_contains per output. "
+      + "Preserve exact line breaks and indentation. A heading or a few fragments cannot prove the whole result. "
+      + "For a computed comparison use an available, authorized command taking the source and output paths. "
       + "If only your own checks are available, report that limitation. Never copy a draft into its own acceptance criteria. "
       + "Plan checks for each named input and output before proposing file content. "
       + "After a write attempt, even a refused one, a new expectation needs a fresh test against the original inputs. "

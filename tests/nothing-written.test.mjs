@@ -275,6 +275,26 @@ test("the blind reviewer can allow JSON indentation differences without seeing o
   assert.equal(readFileSync(join(result.root, "profile.json"), "utf8"), content);
 });
 
+test("a replacement can fix a plan before writing but cannot certify a draft it has already seen", async () => {
+  const request = "Read label.txt. Create copy.txt containing the uppercase name. Compare it with the original input.";
+  const plan = checkPlan(["label.txt"], { "copy.txt": "Violet" });
+  const revision = [{ name: "revise_checks", args: { checks: [{
+    ref: "c2", reason: "The original check used mixed case instead of uppercase.",
+    kind: "file_contains", target: "copy.txt", expected: "VIOLET",
+  }] } }];
+  for (const late of [false, true]) {
+    const draft = [write("copy.txt", "VIOLET", "")];
+    const steps = [readInput("label.txt"), plan, ...(late ? [draft, revision] : [revision, draft]),
+      [{ name: "verify_task", args: {} }], "Done."];
+    const result = await run(steps, root => writeFileSync(join(root, "label.txt"), "Violet"),
+      request, 12, false, reference({ "copy.txt": "VIOLET" }));
+    assert.equal(result.verification.passed, true);
+    assert.equal(result.outcome.run.status, late ? "needs_review" : "completed", result.outcome.run.error);
+    assert.equal(result.comparisons.length, late ? 0 : 1);
+    if (late) assert.match(result.outcome.run.error, /Missing independent checks/);
+  }
+});
+
 test("planned comparisons tolerate one final newline on either side without changing the saved bytes", async () => {
   const request = "Read draft.txt. Create copy.md. Verify the output against the input.";
   const text = "North\nWest";

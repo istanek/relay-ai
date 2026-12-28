@@ -109,11 +109,10 @@ export type DefineInput = {
 };
 
 /**
- * revise_checks input. Requirements and checks are referenced by id ("r2", "c5"); exact requirement text also works.
- * Each item of `checks` is a check: one that names a requirement is added to it, one that names a check and the reason
- * replaces that check (it stays with that check's requirement). Each item of `kinds` corrects one requirement's kind.
+ * The model names one ledger entry in ref. A requirement id adds a check and a check id replaces it.
+ * Calls from earlier runs can still use the separate requirement and check fields.
  */
-export type RevisedCheck = CheckSpec & { requirement?: string; check?: string; reason?: string };
+export type RevisedCheck = CheckSpec & { ref?: string; requirement?: string; check?: string; reason?: string };
 export type RevisedKind = { requirement?: string; kind?: RequirementKind; reason?: string };
 export type ReviseInput = {
   checks?: RevisedCheck[];
@@ -233,8 +232,7 @@ export function reviseChecks(input: ReviseInput, previous: TaskContract | null, 
   // In the order given: a check added earlier in the call can be the replacement of one named later.
   for (const [index, item] of (input?.checks ?? []).entries()) {
     const at = `checks[${index}]`;
-    const { requirement, check, reason, ...spec } = item ?? {} as RevisedCheck;
-    const problems = check === undefined ? addCheck(contract, requirement, spec, ctx, overlaps) : replaceCheck(contract, check, requirement, reason, spec, ctx);
+    const problems = reviseCheck(contract, item ?? {} as RevisedCheck, ctx, overlaps);
     if (problems.length) rejected.push({ at, problems });
   }
 
@@ -273,6 +271,21 @@ function correctKind(contract: TaskContract, item: RevisedKind): string[] {
   requirement.corrected = { from, reason: reason.slice(0, CONTRACT_LIMITS.reason) };
   requirement.kind = to;
   return [];
+}
+
+/** Resolve an explicit ledger id only. Checks may share a path and kind, even under the same requirement. */
+function reviseCheck(contract: TaskContract, item: RevisedCheck, ctx: ContractContext, overlaps: Overlap[]): string[] {
+  const { ref, reason, requirement, check, ...spec } = item;
+  if (ref === undefined) {
+    if (check !== undefined) return replaceCheck(contract, check, requirement, reason, spec, ctx);
+    return addCheck(contract, requirement, spec, ctx, overlaps);
+  }
+  if (requirement !== undefined || check !== undefined) return ["use ref alone, without requirement or check"];
+  if (typeof reason !== "string" || !reason.trim()) return ["give a reason for this change"];
+  if (contract.requirements.some(row => row.id === ref)) return addCheck(contract, ref, spec, ctx, overlaps);
+  if (contract.checks.some(row => row.id === ref)) return replaceCheck(contract, ref, undefined, reason, spec, ctx);
+  const ids = contract.requirements.map(row => row.id).join(", ");
+  return [`unknown ref ${JSON.stringify(ref)}. Add to a requirement (${ids}) or replace an active check (${activeIds(contract)}) with a reason.`];
 }
 
 /** A new check for a requirement; the problems that kept it out, if any. */

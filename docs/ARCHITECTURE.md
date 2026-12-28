@@ -147,6 +147,9 @@ sequenceDiagram
   unsuccessful contract revisions and ordinary inspection stalls. It checks for a repair across the whole batch
   before requesting a closing answer.
   When a comparison is requested, the first successful file read reminds the owner to plan the checks.
+  The model-facing schema for `revise_checks` requires one saved reference and a reason per check.
+  `lib/harness/contract.ts` resolves that reference against the ledger before adding or replacing a check.
+  The execution schema also accepts earlier calls with separate requirement and check fields.
   For owners with contract tools, `executeTool` calls `comparisonPlanNeeded` before the first write to
   each requested destination, including declared command and MCP outputs. Missing checks defer the
   action before approval or registration. The agent can save or amend the plan and issue a new call.
