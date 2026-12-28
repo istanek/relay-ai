@@ -172,6 +172,8 @@ sequenceDiagram
   checks the recorded plan and current file versions. For each requested output, the task history
   fixes the plan at its first proposed write, including a deferred attempt. A full-text expectation
   can establish agreement only if the plan already covered the inputs and that expectation.
+  The text check and the delivery digest share the whole-file rule in `lib/harness/fileText.ts`.
+  A single final LF or CRLF is optional. The recorded file hash still covers the actual bytes.
   Later criteria require a fresh comparison command against the original inputs or the test the
   user specified. Passing checks authored by the agent carry a disclosure. A missing check or failed
   comparison goes back through the normal bounded recovery loop. The agent proposes any repairs.

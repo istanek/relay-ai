@@ -40,6 +40,46 @@ const mapped = contract => ({ ...contract, coverageVersion: 1, coverage: [{ acce
 /** A contract in the current format, as set_task_contract saves it before work starts. */
 const v2 = (input, runId) => defineContract(input, null, { runId, policy: { allowCommands: true }, frozen: false }).contract;
 
+test('a missing final newline matters only outside a complete positive text match', async () => {
+  const f = setup();
+  const file = join(f.temp.path, 'report.txt');
+  const body = 'Morning\nEvening';
+  for (const [actual, expected, passed, kind = 'file_contains'] of [
+    [body, body + '\n', true],
+    [body, body + '\r\n', true],
+    [body + '\r\n', body + '\n', true],
+    [body + '\n', body + '\r\n', true],
+    [body, 'Evening\n', false],
+    [body + ' shift', body + '\n', false],
+    [body, body + '\n\n', false],
+    [body, body + ' \n', false],
+    [body, 'Morning\r\nEvening\n', false],
+    [body, 'morning\nEvening\n', false],
+    [body, body + '\\n', false],
+    ['', '\n', false],
+    [body, body + '\n', true, 'file_not_contains'],
+    [body + '\n', body + '\n', false, 'file_not_contains'],
+    [body, 'Morning\n', true],
+  ]) {
+    writeFileSync(file, actual);
+    const contract = v2({ objective: 'Check the report', requirements: [
+      { kind: 'artifact', requirement: 'Check the report text', checks: [{ kind, target: 'report.txt', expected }] },
+    ] }, f.entry.run.id);
+    saveContract(f.chat.id, contract);
+    const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+    const measured = result.results.find(item => item.checkId === 'c1');
+    assert.equal(measured.passed, passed, JSON.stringify({ actual, expected, kind }));
+    assert.equal(measured.check.expected, expected);
+    assert.equal(measured.evidence.sha256, pathDigest('report.txt', f.temp.path));
+    if (passed && kind === 'file_contains' && !actual.includes(expected)) {
+      assert.equal(measured.evidence.finalNewlineDifference, true);
+      assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), true);
+      writeFileSync(file, expected);
+      assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false, 'even an equivalent edit needs fresh evidence');
+    }
+  }
+});
+
 test('a protected input changed after verification invalidates the saved pass', async () => {
   const f = setup({ request: 'Keep source.txt unchanged.' });
   const source = join(f.temp.path, 'source.txt');

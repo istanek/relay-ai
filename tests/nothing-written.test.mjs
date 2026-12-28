@@ -195,6 +195,31 @@ const checkPlan = (inputs, outputs) => [{ name: "set_task_contract", args: {
   ],
 } }];
 
+test("planned comparisons tolerate one final newline on either side without changing the saved bytes", async () => {
+  const request = "Read draft.txt. Create copy.md. Verify the output against the input.";
+  const text = "North\nWest";
+  for (const [expected, actual] of [[text + "\n", text], [text + "\r\n", text], [text, text + "\r\n"], [text + "\n", text + "\r\n"]]) {
+    const result = await run([readInput("draft.txt"), checkPlan(["draft.txt"], { "copy.md": expected }),
+      [write("copy.md", actual, "")], [{ name: "verify_task", args: {} }], "Done."],
+      root => writeFileSync(join(root, "draft.txt"), text), request);
+    assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+    assert.equal(readFileSync(join(result.root, "copy.md"), "utf8"), actual);
+  }
+});
+
+test("a final newline cannot hide a late plan, an extra blank line or additional text", async () => {
+  const request = "Read notes.txt. Create copy.txt. Compare the output with the source.";
+  for (const [actual, late] of [["One", true], ["One\n\n", false], ["One\nTwo", false]]) {
+    const draft = [write("copy.txt", actual, "")];
+    const plan = checkPlan(["notes.txt"], { "copy.txt": "One\n" });
+    const steps = [readInput("notes.txt"), ...(late ? [draft] : []), plan, draft, [{ name: "verify_task", args: {} }], "Done."];
+    const result = await run(steps, root => writeFileSync(join(root, "notes.txt"), "One"), request, 12);
+    assert.equal(result.verification?.passed, true, "the positive text check alone can pass");
+    assert.equal(result.outcome.run.status, "needs_review");
+    assert.match(result.outcome.run.error, /Missing independent checks/);
+  }
+});
+
 // The owner now requires a fresh comparison after a proposal. A later plan may
 // allow the requested file to be written, but text agreement alone cannot finish it.
 test("a deferred proposal cannot validate itself through a later plan or a retry", async () => {

@@ -13,6 +13,7 @@ import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactPathKey, deliverableArtifactPaths, outputReceipts, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
+import { wholeFileTexts } from "../harness/fileText";
 import { pathDigest } from "./pathDigest";
 import { sourceReadEvidence } from "./sourceReadEvidence";
 import { harnessVerification, recordedReads, reviewToolCalls, readyToCreate, untriedInputPath } from "./reviewEvidence";
@@ -240,7 +241,7 @@ export async function completionFailures(conversationId: string, runId: string |
       const evidence = file && plan && originalSourcesMatch(plan, passed) && coverage.covers(path, check => {
         if (check.kind === "browser") return !!check.id && plan.browser.has(check.id);
         const text = check.expected;
-        return !!text && plan.texts.has(text) && ["", "\n", "\r\n"].some(end => digest(text + end) === file.sha256);
+        return !!text && plan.texts.has(text) && wholeFileTexts(text).some(candidate => digest(candidate) === file.sha256);
       });
       if (!evidence) uncheckedOutputs.push(path);
       else if (evidence === "agent") selfChecked.push(path);

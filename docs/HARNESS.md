@@ -191,7 +191,7 @@ There are no style rules. A path target must be inside the workspace and must no
 |---|---|---|
 | `file_exists` | a file | the path exists and is a file |
 | `file_absent` | a file or folder | nothing exists at the path |
-| `file_contains` | a file | the file's text contains `expected` (exact, case-sensitive) |
+| `file_contains` | a file | literal, case-sensitive substring, with one optional final newline for a whole-file match |
 | `file_not_contains` | a file | the file's text does not contain `expected` |
 | `file_unchanged` | a file or folder | its digest equals the baseline taken when the check was added |
 | `command` | a shell command | it exits with `exitCode` (default 0) within 120 s and, when `expected` is given, stdout contains it |
@@ -742,7 +742,12 @@ requested output and its sources. If a source file was read before the proposal,
 must still match the version observed then. A change to a protected input also invalidates a saved pass.
 
 A test explicitly named by the user takes priority. Otherwise, a previously planned `file_contains`
-expectation can qualify only if its entire text matches the verified bytes, allowing a final newline.
+expectation can qualify only if its entire text matches the verified file. The text check and
+the delivery comparison allow a single final LF or CRLF on either side. Internal line endings,
+extra blank lines, spaces and whitespace-only expectations stay literal. This exception applies
+only to the entire file. It leaves substring and `file_not_contains` checks, command output and
+file hashes unchanged. Editing even the final newline invalidates the previous verification.
+
 Adding an expectation after a draft can confirm that the file was saved as intended. To finish on
 a late check, the agent must run an authorized comparison against the original inputs through
 `verify_task`. The command must name the output and every source as arguments and succeed.
