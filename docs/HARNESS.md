@@ -18,6 +18,7 @@ Storage, file hashing and check execution are passed in by the caller, so anothe
 | `lib/harness/requestedSpans.ts` | What the user wrote in backticks and the contract does not say word for word | `unquotedSpans`, `codeSpans`, `spansHint` |
 | `lib/harness/requestedOutputs.ts` | Literal output paths in direct user requests and amendments | `requestedOutputs` |
 | `lib/harness/deliveryRequirements.ts` | Declared input files and behavioral evidence for requested outputs | `deliveryRequirements`, `behavioralEvidence` |
+| `lib/harness/czech.ts` | The Czech wording of requests, sources, tests and success claims, for the rules above and `completion.ts` | `czechDirective`, `czechDelivery`, `czechProof` |
 | `lib/harness/inputUse.ts` | Whether a recorded command or tool call worked with a declared input file | `callUsesInput`, `namesFile` |
 | `lib/harness/completion.ts` | The one decision about a final answer | `evaluateCompletion(snapshot)` |
 | `lib/harness/codingDeadEnd.ts` | The same checks failing again and again: across the batches of a coding task, and inside one batch | `detectCodingDeadEnd`, `DEAD_END_WARNING_STREAK`, `DEAD_END_STOP_STREAK`, `failureStreak`, `failedChecks`, `BATCH_REPEATED_FAILURE_LIMIT` |
@@ -664,6 +665,12 @@ one outstanding. Explicit temporary helpers and policy or user refusals are excl
 The owner also compares explicit file requests with delivery records even when the agent never mentioned
 the file. `requestedOutputs` recognizes a narrow set of English and Czech creation instructions, output lists
 and cancellations. It leaves fenced examples, conditional instructions and ambiguous prose to review.
+Czech is read in `lib/harness/czech.ts`, with or without diacritics: imperatives ("připrav", "vytvořte"), polite requests
+("můžeš mi připravit", "chci, abys vytvořil"), a destination after or before the verb ("výsledek ulož do X"), the sources
+("z", "podle", "přečti"), queries and patterns, and "hotovo" or "ověřil jsem" in an answer. A file counts only where it is
+named literally, alone or right after a word for a file, in a clause that asks for it: "skript, který uloží out.csv", "shrnutí
+report.md", a condition, a request for advice and a request that puts files into a folder ask for nothing. A false obligation
+would hold back a finished task; a sentence that is not recognized is treated as before. Other wordings are not covered.
 The same paths inform the contract hint and the bounded recovery checkpoint. The checkpoint retains the
 original message ID and recent steering across Continue. A hint or checkpoint grants no permission.
 
@@ -694,7 +701,7 @@ or run a command.
 
 For recognized functional specifications such as a query with selection criteria or a constrained result,
 the behavior is proven by a passing browser check for the current page or by the exact test named by the user with
-"Test with", "Check with" or "Verify with" and a command in backticks naming the output. Ordinary approval
+"Test with", "Check with" or "Verify with" ("otestuj pomocí") and a command in backticks naming the output. Ordinary approval
 and command policy still apply. Text invented by the writer and read back from disk cannot prove behavior.
 Where one of these can run, the owner is asked for it (`uncheckedBehavior`). This rule cannot infer the
 meaning of every natural-language request or certify the quality of a user-supplied test.
@@ -704,7 +711,7 @@ result was not tested (`untested`, `untestedResult` in `lib/harness/completion.t
 ended every such task as `needs_review` and withdrew the answer when it said "saved". The note tells apart a result nobody
 tried from one that the agent's own commands used after it was last written (`triedOut`); showing the file on the screen is no try.
 An answer that says the result was checked when nothing ran ("verified", "all tests passed", "is correct": `claimsProof`) still
-ends as `needs_review` and is withdrawn. Those are English word lists: a claim in other words stands beside the note.
+ends as `needs_review` and is withdrawn. Those are English and Czech word lists: a claim in other words stands beside the note.
 
 The same evidence gates the final status after cleanup. At a blocked or closing answer the loop withdraws
 a conflicting success claim from the live reply and API result while retaining it in the audit history.

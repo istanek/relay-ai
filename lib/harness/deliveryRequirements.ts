@@ -1,5 +1,6 @@
 /** Extract evidence obligations from the user's instructions only. No path or command
  * found here grants access, starts a tool or supplies the expected result. */
+import { czechConstraints, czechDirective, czechRequest, czechTests } from "./czech";
 import { outsideFences } from "./requestedSpans";
 
 const sourceList = /^(?:please )?(?:(?:read|inspect|process|you (?:are|were) (?:given|provided with))\s+|(?:inputs?|sources?)\s*:\s*)/i;
@@ -18,11 +19,17 @@ function sources(line: string, exists?: (path: string) => boolean) {
     : /^(?:create|save|write)\b.*?\s(?:using|from)\s+(.+)$/i.exec(line)?.[1];
   if (!clause) return [];
   const list = clause.split(/\s+(?:and (?:create|write|save|then)|to (?:create|write)|showing|containing|including)\b/i)[0];
-  return Array.from(list.matchAll(listed))
-    .filter(([, quote, path]) => !path.split("/").some(part => part === "." || part === "..")
-      && (!exists || quote || path.includes("/") || sourceKinds.has(path.split(".").at(-1)!.toLowerCase()) || exists(path)))
-    .map(match => match[2]);
+  return Array.from(list.matchAll(listed)).filter(([, quote, path]) => isSource(path, Boolean(quote), exists)).map(match => match[2]);
 }
+
+function isSource(path: string, quoted: boolean, exists?: (path: string) => boolean) {
+  return !path.split("/").some(part => part === "." || part === "..")
+    && (!exists || quoted || path.includes("/") || sourceKinds.has(path.split(".").at(-1)!.toLowerCase()) || exists(path));
+}
+
+const czechSources = (paths: string[], exists?: (path: string) => boolean) => paths
+  .map(path => ({ path: path.replaceAll("\x60", "").replaceAll("\\", "/").replace(/^\.\//, ""), quoted: path.startsWith("\x60") }))
+  .filter(({ path, quoted }) => isSource(path, quoted, exists)).map(({ path }) => path);
 
 /** exists: whether a file stands at a workspace path. With it, a bare dotted word that is no file there and has no
  * file's ending is taken for the name of a library, a version or a site, which nobody can read as an input. */
@@ -32,13 +39,14 @@ export function deliveryRequirements(requests: readonly string[], outputs: reado
   const targets = new Set(outputs.map(key));
   let behavioral = false;
   if (targets.size) for (const request of requests) {
-    const text = outsideFences(request);
+    const text = outsideFences(request), czech = czechRequest(text);
     for (const raw of text.split(/[.!?;](?:\s+|$)|\n/)) {
       const line = raw.trim().replace(/^[-*]\s+/, "");
       const instruction = /^(?:please )?(?:write|create|generate|produce|build|save|implement|design)\s/i.test(line);
-      if ((instruction && functional.test(line)) || constraints.test(line)
+      const directive = czechDirective(line, czech);
+      if ((instruction && functional.test(line)) || constraints.test(line) || directive?.functional || czechConstraints(line)
         || /^(?:(?:functional|behavioral|acceptance) (?:requirements|criteria|tests)|hard constraints)\s*:/i.test(line)) behavioral = true;
-      for (const path of sources(line, exists)) {
+      for (const path of directive ? czechSources(directive.sources, exists) : sources(line, exists)) {
         const id = key(path);
         if (!targets.has(id) && path.length <= 240) inputs.set(id, path);
       }
@@ -48,8 +56,8 @@ export function deliveryRequirements(requests: readonly string[], outputs: reado
 }
 
 function userTests(requests: readonly string[]) {
-  return new Set(requests.flatMap(text => Array.from(outsideFences(text)
-    .matchAll(/(?:^|[.!?;\n]\s*)(?:please )?(?:test with|verify with|check with) +\x60([^\x60\n]+)\x60/gi), match => match[1])));
+  return new Set(requests.map(outsideFences).flatMap(text => [...czechTests(text), ...Array.from(text
+    .matchAll(/(?:^|[.!?;\n]\s*)(?:please )?(?:test with|verify with|check with) +\x60([^\x60\n]+)\x60/gi), match => match[1])]));
 }
 
 export function hasUserTest(requests: readonly string[]) {

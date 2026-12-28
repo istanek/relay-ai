@@ -16,6 +16,7 @@ import { contradictsTableReport, reversedTableMethod } from "./tableComparison";
  * the unfinished state keeps changing). `state` names that state: the reason, and for a review that went stale the
  * review it follows, because that sentence reads the same after every review.
  */
+import { czechDelivery, czechProof } from "./czech";
 import { correctedKinds, lateContractNote, readContractStatus, type ContractStatus } from "./contract";
 import { listed } from "./wording";
 
@@ -188,6 +189,7 @@ const named = (files: string[]) => `${files.slice(0, NAMED_FILES).join(", ")}${f
 /** The decision rests on evidence. This only controls whether to withdraw a contradicted
  * success statement or keep the agent's explanation of a blocker visible. */
 export function claimsDelivery(answer: string) {
+  if (czechDelivery(answer.replace(/^\s*\x60{3}[^]*?^\s*\x60{3}/gm, ""))) return true;
   // Finishing an attempt and reporting a failed check is a useful handback.
   const limited = /\b(?:checks?|tests?|verifi(?:cation|er)|checker)\b.{0,48}\b(?:failed|could not|cannot|broken|unavailable|pending)\b/i.test(answer);
   const prose = answer.replace(/^\s*\x60{3}[^]*?^\s*\x60{3}/gm, "")
@@ -216,7 +218,7 @@ export function claimsProof(answer: string) {
   const prose = answer.replace(/^\s*\x60{3}[^]*?^\s*\x60{3}/gm, "").replace(/\x60[^\x60\n]*\x60/g, "it")
     .replace(/[*_]{2}/g, "").replace(/\u2019/g, "'");
   if (SAID_UNTESTED.test(prose)) return false;
-  return prose.split(/[.!?;](?:\s|$)|\n/).some(line => {
+  return czechProof(prose) || prose.split(/[.!?;](?:\s|$)|\n/).some(line => {
     const sentence = line.replace(/^[\s\-*#>]+/, ""), claim = PROOF.exec(sentence);
     return Boolean(claim && !NO_PROOF.test(sentence.slice(0, claim.index)));
   });
