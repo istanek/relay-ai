@@ -18,6 +18,7 @@ Storage, file hashing and check execution are passed in by the caller, so anothe
 | `lib/harness/requestedSpans.ts` | What the user wrote in backticks and the contract does not say word for word | `unquotedSpans`, `codeSpans`, `spansHint` |
 | `lib/harness/requestedOutputs.ts` | Literal output paths in direct user requests and amendments | `requestedOutputs` |
 | `lib/harness/deliveryRequirements.ts` | Declared input files and behavioral evidence for requested outputs | `deliveryRequirements`, `behavioralEvidence` |
+| `lib/harness/inputUse.ts` | Whether a recorded command or tool call worked with a declared input file | `callUsesInput`, `namesFile` |
 | `lib/harness/completion.ts` | The one decision about a final answer | `evaluateCompletion(snapshot)` |
 | `lib/harness/codingDeadEnd.ts` | The same checks failing again and again: across the batches of a coding task, and inside one batch | `detectCodingDeadEnd`, `DEAD_END_WARNING_STREAK`, `DEAD_END_STOP_STREAK`, `failureStreak`, `failedChecks`, `BATCH_REPEATED_FAILURE_LIMIT` |
 | `lib/harness/tokenBudget.ts` | Token counting, per-model calibration, the input budget of a request, compaction thresholds | `countMessages`, `TokenCalibration`, `contextBudget`, `shouldCompact` |
@@ -672,9 +673,24 @@ Existence or a model declaration alone cannot establish delivery. Delivery and c
 An omission uses the existing repair loop and then `needs_review` if it persists.
 
 An explicit output section or save instruction can stand on its own when a condition describes the data.
-For recognized file jobs the owner checks literal input lists and direct read instructions against the same
-task-scoped, current, complete read receipts as `source_read`. A directory listing, stale bytes or a first page
-alone cannot prove exposure. The recognition rules grant no authority to read a file or run a command.
+For recognized file jobs the owner checks that the task worked with each input in a literal input list, a direct read
+instruction or "create X from Y" (`incompleteInputs` in `lib/review/artifactVerification.ts`). Any one of these is enough,
+from the owner, an earlier attempt or a teammate of the same task in the same workspace:
+
+- `read_file` returned the current file in full: the same task-scoped receipts as `source_read`. Stale bytes or a first
+  page alone do not count.
+- A command that succeeded names the file, all files of its kind (`*.csv`), or a script or package script whose text does
+  (`callUsesInput`). A script the task wrote and removed again still counts. A part of a command that only lists the file or shows
+  a few of its lines does not count, and neither does a command that failed.
+- Another tool that opens files was called with it: an MCP tool, `view_image`, the browser, a Google document.
+- The user attached it to the request.
+
+`read_file` takes neither a binary file nor one over 2 MiB, so a rule that asked for its receipts alone could never be met for
+them. Every input must have a way to be met. The evidence of a command shows that the file was used, not that all of it was
+used well, and a change of the file after the command is not noticed. When nothing stands at the named path, a file of that
+name in a folder below is taken for the one the user meant. A bare dotted word that is no file in the workspace and
+has no file's ending, such as `Three.js` or `docs.python.org`, is no input. The recognition rules grant no authority to read a file
+or run a command.
 
 For recognized functional specifications such as a query with selection criteria or a constrained result,
 the owner needs a passing browser check for the current page or the exact test named by the user with

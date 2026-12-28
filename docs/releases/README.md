@@ -19,6 +19,11 @@ After 3.7.0:
   tell me how we deploy", Relay took the word after "project" for the name of another project and gave the agent none of its
   notes. A note called "project_deploy_steps" had the same effect on every question with the word "deploy". Notes of
   projects you really name are still kept apart.
+- **Finished work is no longer stopped because of its source file.** When you asked for a file made from another one, such
+  as "Create totals.csv from sales.csv", the task could end as **Needs review** with no answer although the result was
+  right. It happened when a script worked with the source, when the source was an Excel or another binary file or larger
+  than 2 MB, when a teammate read it, when you attached it, and when a library such as Three.js was taken for a file. A
+  bot that never opened the source is still stopped.
 
 ## Published releases
 
