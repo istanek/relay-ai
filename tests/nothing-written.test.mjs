@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, getAgentState, listMessages } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
+import { queueMessage } from "../lib/agent/steering.ts";
 import { executeRun } from "../lib/agent/execution.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { requestedOutputs } from "../lib/harness/requestedOutputs.ts";
@@ -33,7 +34,8 @@ async function run(steps, prepare = () => {}, request = "Write one.txt with the 
       return response.end(JSON.stringify({ error: "unsupported tool_choice" }));
     }
     const scripted = steps[Math.min(step++, steps.length - 1)];
-    const now = typeof scripted === "function" ? scripted(temp.path) : scripted;
+    const steer = text => queueMessage(conversation.id, entry.run.id, text);
+    const now = typeof scripted === "function" ? scripted(temp.path, steer) : scripted;
     return reply(response, typeof now === "string" ? { content: now } : { calls: now });
   });
   cleanups.push(() => provider.close());
@@ -193,6 +195,93 @@ const checkPlan = (inputs, outputs) => [{ name: "set_task_contract", args: {
   ],
 } }];
 
+test("a deferred write leaves no file, accepts the model's plan and waits for a new write", async () => {
+  const request = "Read raw.txt. Create copy.txt in uppercase. Compare the output against the input.";
+  let existed, beforeRetry;
+  const result = await run([readInput("raw.txt"), readInput("raw.txt"), [write("./copy.txt", "discarded", "")], root => {
+    existed = existsSync(join(root, "copy.txt"));
+    return checkPlan(["raw.txt"], { "copy.txt": "GREEN" });
+  }, root => {
+    beforeRetry = existsSync(join(root, "copy.txt"));
+    return [write("copy.txt", "GREEN", "")];
+  }, [{ name: "verify_task", args: {} }], "Done."], root => writeFileSync(join(root, "raw.txt"), "green"), request, 14);
+  assert.equal(existed, false);
+  assert.equal(beforeRetry, false, "saving a plan never replays a deferred mutation");
+  assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+  assert.equal(readFileSync(join(result.root, "copy.txt"), "utf8"), "GREEN");
+  const rows = listMessages(result.outcome.run.conversation_id).filter(row => row.role === "tool");
+  const reminders = rows.filter(row => row.name === "read_file").map(row => JSON.parse(row.content).recordRequirements);
+  assert.match(reminders[0], /set_task_contract/);
+  assert.doesNotMatch(reminders[0], /green/i);
+  assert.equal(reminders[1], undefined);
+  const writes = rows.filter(row => row.name === "write_file");
+  assert.deepEqual(writes.map(row => row.state), ["error", "done"]);
+  assert.doesNotMatch(writes[0].content, /discarded/);
+  assert.equal(JSON.parse(writes[0].content).artifacts, undefined);
+  assert.deepEqual(result.bodies[0].tools, result.bodies.at(-1).tools, "the plan reminder cannot change the tool catalog");
+});
+
+test("a comparison added after a write cannot be satisfied by copying the file into a plan", async () => {
+  const request = "Read original.md. Create copy.md.";
+  const steps = [readInput("original.md"), (_root, steer) => {
+    steer("Compare the result against the original input.");
+    return [write("copy.md", "green", "")];
+  }, checkPlan(["original.md"], { "copy.md": "green" }), [{ name: "verify_task", args: {} }], "Done."];
+  const result = await run(steps, root => writeFileSync(join(root, "original.md"), "green"), request, 12);
+  assert.equal(readFileSync(join(result.root, "copy.md"), "utf8"), "green");
+  assert.equal(result.verification?.passed, true, "the content matches the late check");
+  assert.equal(result.outcome.run.status, "needs_review");
+  assert.match(result.outcome.run.error, /Missing independent checks.*copy\.md/);
+});
+
+test("a partial plan needs its missing check before writing and can be repaired through revise_checks", async () => {
+  const plan = checkPlan(["story.md"], { "title.md": "blue" });
+  plan[0].args.requirements[1].checks = [{ kind: "file_exists", target: "title.md" }];
+  const revision = [{ name: "revise_checks", args: { checks: [
+    { requirement: "r2", kind: "file_contains", target: "title.md", expected: "blue" },
+  ] } }];
+  const draft = [write("title.md", "blue", "")];
+  const result = await run([readInput("story.md"), plan, draft, revision, draft, "Done."],
+    root => writeFileSync(join(root, "story.md"), "blue\n"), "Read story.md. Create title.md. Check it against the source.", 14);
+  assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+  const rows = listMessages(result.outcome.run.conversation_id).filter(row => row.role === "tool");
+  assert.deepEqual(rows.filter(row => row.name === "write_file").map(row => row.state), ["error", "done"]);
+  assert.match(JSON.parse(rows.find(row => row.name === "write_file").content).recordRequirements, /revise_checks/);
+  assert.equal(JSON.parse(rows.find(row => row.name === "revise_checks").content).saved, true);
+});
+
+test("in one batch only a saved earlier contract can satisfy the planning requirement", async () => {
+  const request = "Read raw.txt. Create report.md. Verify the result.";
+  const calls = [write("report.md", "old", ""), ...checkPlan(["raw.txt"], { "report.md": "ready" }), write("report.md", "ready", "")];
+  const result = await run([readInput("raw.txt"), calls, "Done."], root => writeFileSync(join(root, "raw.txt"), "ready"), request, 12);
+  assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+  const writes = listMessages(result.outcome.run.conversation_id).filter(row => row.name === "write_file");
+  assert.deepEqual(writes.map(row => row.state), ["error", "done"]);
+  assert.equal(readFileSync(join(result.root, "report.md"), "utf8"), "ready");
+});
+
+test("the plan covers requested paths across edits and declared command outputs, leaving helpers available", async () => {
+  const request = "Read config.ini. Create result.ini. Verify the output against the source.";
+  const command = "node generate.cjs";
+  const script = 'require("node:fs").writeFileSync("result.ini","changed");';
+  const actions = [
+    { name: "edit_file", args: { path: "result.ini", old_text: "old", new_text: "edited", expected_hash: "last_read" } },
+    { name: "run_command", args: { command, outputs: ["result.ini"] } },
+    write("result.ini", "temporary", "last_read"),
+  ];
+  actions[2].args.purpose = "temporary";
+  const result = await run([readInput("config.ini"), readInput("result.ini"), [write("generate.cjs", script, "")], actions, "Done."], root => {
+    writeFileSync(join(root, "config.ini"), "new");
+    writeFileSync(join(root, "result.ini"), "old");
+  }, request, 12);
+  assert.equal(result.outcome.run.status, "needs_review");
+  assert.equal(readFileSync(join(result.root, "result.ini"), "utf8"), "old");
+  assert.equal(readFileSync(join(result.root, "generate.cjs"), "utf8"), script);
+  const blocked = listMessages(result.outcome.run.conversation_id).filter(row => row.state === "error" && row.role === "tool");
+  assert.deepEqual(blocked.map(row => row.name), actions.map(action => action.name));
+  for (const row of blocked) assert.match(JSON.parse(row.content).recordRequirements, /set_task_contract/);
+});
+
 for (const variant of ["user test", "agent check", "substituted command", "wrong draft"]) {
   test("a comparison command runs against the delivered file: " + variant, async () => {
     const command = "node compare.cjs raw.txt upper.txt";
@@ -213,8 +302,13 @@ for (const variant of ["user test", "agent check", "substituted command", "wrong
     }, request, 12);
     const accepted = variant === "user test" || variant === "agent check";
     assert.equal(result.outcome.run.status, accepted ? "completed" : "needs_review", result.outcome.run.error);
-    assert.equal(result.verification?.passed, variant !== "wrong draft", "a passing substitute cannot satisfy the named test");
-    assert.equal(readFileSync(join(result.root, "upper.txt"), "utf8"), draft);
+    // The owner now requires a plan before a comparison write. Even a passing substitute
+    // must be refused before the delivery exists. A bad draft with a real test still runs it.
+    assert.equal(result.verification?.passed, accepted);
+    if (variant === "substituted command") {
+      assert.equal(existsSync(join(result.root, "upper.txt")), false);
+      assert.match(listMessages(result.outcome.run.conversation_id).find(row => row.name === "write_file").content, /exact test/);
+    } else assert.equal(readFileSync(join(result.root, "upper.txt"), "utf8"), draft);
     const note = listMessages(result.outcome.run.conversation_id).at(-1).detail ?? "";
     if (accepted) assert.equal(note.includes("Not tested independently"), variant === "agent check");
   });
@@ -233,11 +327,17 @@ for (const variant of ["complete", "wrong source", "missing source", "partial ou
     const result = await run(steps, root => {
       for (const [file, text] of [["first.txt", "5"], ["second.txt", "7"], ["other.txt", "7"]]) writeFileSync(join(root, file), text);
     }, request, 16);
-    assert.equal(result.verification?.passed, true);
+    // An incomplete plan now stops the first write. A partial expectation can only
+    // be identified as partial once the actual output bytes are available.
+    const planned = variant === "complete" || variant === "partial output";
+    assert.equal(result.verification?.passed, planned);
     assert.equal(result.outcome.run.status, variant === "complete" ? "completed" : "needs_review", result.outcome.run.error);
-    if (variant !== "complete") assert.match(result.outcome.run.error, /Missing independent checks/);
+    if (variant === "partial output") assert.match(result.outcome.run.error, /Missing independent checks/);
     const rows = listMessages(result.outcome.run.conversation_id);
-    assert.equal(rows.filter(row => row.name === "write_file").length, 2);
+    const writes = rows.filter(row => row.name === "write_file");
+    assert.equal(writes.length, 2);
+    for (const row of writes) assert.equal(row.state, planned ? "done" : "error");
+    for (const file of ["totals.txt", "notes.txt"]) assert.equal(existsSync(join(result.root, file)), planned);
     assert.equal(rows.filter(row => row.name === "verify_task").length, 1);
   });
 }
@@ -246,7 +346,8 @@ for (const changed of [false, true]) test("a rejected table retry still requires
   const request = "Read items.csv. Keep the last row for each id. Exclude rows with flag pending. "
     + "Group billed rows by zone and sum fee. Create fees.csv and counts.txt. "
     + "Use header zone,fee sorted by zone ascending. Report billed=N and pending=N counting distinct IDs. Verify both against the input.";
-  const steps = [[{ name: "read_file", args: { path: "items.csv" } }], [write("fees.csv", "zone,fee\nEast,5", "")],
+  const plan = checkPlan(["items.csv"], { "fees.csv": "zone,fee", "counts.txt": "billed=" });
+  const steps = [readInput("items.csv"), plan, [write("fees.csv", "zone,fee\nEast,5", "")],
     root => {
       if (changed) writeFileSync(join(root, "fees.csv"), "owner edit");
       return [write("fees.csv", "zone,fee\nEast,9", "0".repeat(64))];
@@ -257,7 +358,7 @@ for (const changed of [false, true]) test("a rejected table retry still requires
   const rows = listMessages(result.outcome.run.conversation_id);
   assert.ok(rows.some(row => row.name === "write_file" && row.state === "error"));
   assert.equal(readFileSync(join(result.root, "fees.csv"), "utf8"), changed ? "owner edit" : "zone,fee\nEast,5");
-  assert.equal(result.outcome.run.status, "needs_review", "no source check, and no permission to overwrite the draft");
+  assert.equal(result.outcome.run.status, "needs_review", "partial checks and no permission to overwrite the draft");
 });
 
 const tableRequest = "Read sales.csv. Keep the last record for each event_id, then include only paid records. "
@@ -275,11 +376,15 @@ for (const request of [tableRequest, tableRequest.replace("sorted by zone ascend
       const rows = listMessages(result.outcome.run.conversation_id);
       assert.equal(rows.filter(row => row.name === "set_task_contract").length, 0);
       assert.equal(rows.filter(row => row.name === "write_file").length, 1);
-      assert.equal(readFileSync(join(result.root, "charges.csv"), "utf8"), wrongTable[0].args.content);
+      // An unplanned write, even in the same batch as a read, has no filesystem effect.
+      assert.equal(existsSync(join(result.root, "charges.csv")), false);
+      const refusal = rows.find(row => row.name === "write_file");
+      assert.equal(refusal.state, "error");
+      assert.match(JSON.parse(refusal.content).recordRequirements, /set_task_contract/);
       assert.equal(readFileSync(join(result.root, "sales.csv"), "utf8"), sales);
       assert.equal(result.outcome.run.status, "needs_review");
       assert.equal(result.outcome.answer, "");
-      assert.match(result.notes[0], /Missing independent checks/);
+      assert.match(result.notes[0], /without a recorded delivery: charges\.csv/);
       assert.doesNotMatch(JSON.stringify(rows), /groupedSums|recover_table_|sourceMismatch/);
     }
   });
@@ -287,7 +392,8 @@ for (const request of [tableRequest, tableRequest.replace("sorted by zone ascend
 
 test("a missing companion stays due without silently changing the first output", async () => {
   const request = tableRequest.replace("Create charges.csv", "Create charges.csv and audit.txt");
-  const result = await run([readTable, wrongTable, "Done."], prepareSales, request);
+  const plan = checkPlan(["sales.csv"], { "charges.csv": "zone,cost", "audit.txt": "count" });
+  const result = await run([readTable, plan, wrongTable, "Done."], prepareSales, request);
   assert.equal(readFileSync(join(result.root, "charges.csv"), "utf8"), wrongTable[0].args.content);
   assert.equal(existsSync(join(result.root, "audit.txt")), false);
   assert.equal(result.outcome.run.status, "needs_review");
@@ -331,10 +437,8 @@ for (const variant of ["stale input", "changed reread", "opt out", "ambiguous ru
       writeFileSync(join(root, "sales.csv"), sales.replace("Y,9", "Y,100"));
       return readTable;
     });
-    if (variant.endsWith("contract")) steps.push([{ name: "set_task_contract", args: {
-      objective: "Check the output", requirements: [{ kind: "artifact", requirement: "Preserve an existing criterion",
-        checks: [{ kind: "file_contains", target: "charges.csv", expected: "X,7" }] }],
-    } }]);
+    // Preserve the original overwrite and stale-read scenarios with planned drafts.
+    steps.push(checkPlan(["sales.csv"], { "charges.csv": variant.endsWith("contract") ? "X,7" : "zone,cost" }));
     if (variant === "prior contract") steps.reverse();
     if (variant === "preexisting file") steps.push([{ name: "read_file", args: { path: "charges.csv" } }]);
     steps.push(root => {
@@ -348,7 +452,7 @@ for (const variant of ["stale input", "changed reread", "opt out", "ambiguous ru
     const rows = listMessages(result.outcome.run.conversation_id);
     const calls = rows.filter(row => row.role === "tool" && row.tool_call_id.startsWith("recover_table_"));
     assert.equal(calls.length, 0, "a read can no longer introduce a contract or trigger a replacement");
-    if (variant.endsWith("contract")) assert.equal(result.verification.results[0].check.expected, "X,7");
+    if (variant.endsWith("contract")) assert.equal(result.verification.results.find(r => r.check.target === "charges.csv").check.expected, "X,7");
     assert.equal(readFileSync(join(result.root, "charges.csv"), "utf8"), wrongTable[0].args.content);
     assert.equal(result.outcome.run.status, "needs_review");
   });
@@ -357,7 +461,8 @@ for (const variant of ["stale input", "changed reread", "opt out", "ambiguous ru
 test("source comparison requires more than the writer's readback", async () => {
   const result = await run([[write("result.txt", "7", "")], "Verified."], undefined, "Create result.txt. Verify it against the inputs.");
   assert.equal(result.outcome.run.status, "needs_review");
-  assert.match(result.outcome.run.error, /Missing independent checks.*result.txt/);
+  assert.equal(existsSync(join(result.root, "result.txt")), false);
+  assert.match(result.outcome.run.error, /without a recorded delivery: result\.txt/);
 });
 
 test("only a saved note containing the requested literals clears a durable save", async () => {
@@ -604,6 +709,7 @@ for (const variant of ["wrong draft", "temporary label", "unread input", "stale 
     const read = path => ({ name: "read_file", args: { path } });
     const steps = [[read("a.log")]];
     if (variant !== "unread input") steps.push([read("b.log")]);
+    steps.push(checkPlan(["a.log", "b.log"], { "failures.txt": "current" }));
     steps.push(root => {
       if (variant === "stale input") writeFileSync(join(root, "a.log"), "2025-03-02T01:00:00Z different 500\n");
       const draft = write("failures.txt", "old\n", "");
@@ -632,7 +738,9 @@ test("JSON validity cannot certify an unchecked decision or authorize a rewrite"
     "beta.txt": "attempt 2 PENDING\nattempt 1 PASS",
   };
   const reads = Object.keys(inputs).map(path => [{ name: "read_file", args: { path } }]);
-  const result = await run([...reads, [write("summary.json", '{"release":false,"blockers":["beta"]}', "")], "Finished."],
+  // A format-only plan still cannot prove correctness of the delivered record.
+  const plan = checkPlan(Object.keys(inputs), { "summary.json": "release" });
+  const result = await run([...reads, plan, [write("summary.json", '{"release":false,"blockers":["beta"]}', "")], "Finished."],
     root => { for (const [path, content] of Object.entries(inputs)) writeFileSync(join(root, path), content); }, request, 12);
   assert.deepEqual(JSON.parse(readFileSync(join(result.root, "summary.json"), "utf8")), { release: false, blockers: ["beta"] });
   assert.equal(result.verification.passed, true, "the format check passed");

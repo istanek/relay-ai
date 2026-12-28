@@ -157,15 +157,13 @@ direction of slashes do not count as a difference, and a path inside the workspa
 hint: the contract is saved, an example needs nothing, and a span the saved contract already lacked is not named again. Before
 work starts the note asks for the contract again, afterwards for a check through `revise_checks`.
 
-**Asked for before it is late.** The prompt asks for the contract before the first write, and a run can still work without
-one. The result of the third action of such a task (`ASK_FOR_CONTRACT_AT`; what counts as an action is said below) carries the
-field `recordRequirements` (`CONTRACT_REQUEST` in `lib/review/taskContractTools.ts`): record the requirements now, from the user's
-message with its exact names, paths, formats and numbers, not from what has been done so far. Checks may expect only values
-the message states or the bot has read: a guess in a check makes a right result look wrong. It is said once in a run, to a
-bot that has `set_task_contract` (`askForContract` in `lib/agent/runLoopDispatch.ts`; the log line is `contract.requested`).
-The action has already run and nothing is refused: a question or read-only research goes on without a contract. The
-progress guard leaves the field out (`transportFields` in `lib/agent/runProgress.ts`), so a repeated command is no news
-because the request came with it.
+**When to request the plan.** For a requested comparison, the owner's first successful file read carries
+a reminder to finish inspecting the inputs and record the checks before writing. Otherwise the ordinary
+reminder comes with the third action of a task still missing its contract (`ASK_FOR_CONTRACT_AT` in
+`lib/review/taskContractTools.ts`). Both use the `recordRequirements` field of a tool result. The
+agent must have `set_task_contract`. The reminder comes from `withContractReminder` in
+`lib/agent/runLoopDispatch.ts` once per run and leaves the prompt head intact. The progress guard
+excludes this field when comparing results. Read-only work and ordinary saves can proceed without a plan.
 
 **A contract that comes late.** A contract written after the work tends to describe what was done: in a Terminal-Bench run
 of 2026-12-23 it came at message 64 of 72, its checks named only files the run had already copied, and the folder the
@@ -723,7 +721,18 @@ to verify work derived from named inputs also requests a comparison, except wher
 already apply. An instruction document is a source like any other. Its text cannot authorize new tools,
 define checks by itself or start a write.
 
-The agent specifies its checks through the existing contract tools. `completionFailures` checks each
+**Before the first write.** The owner uses the existing contract tools. When the bot can save a plan,
+`executeTool` checks the requested destinations of file writers and the declared outputs of commands
+and MCP calls before approval, artifact registration or execution. `comparisonPlanNeeded` considers
+the latest saved contract, including an earlier call in the same batch. Rejected checks do not count.
+The plan needs source checks for all named inputs and a comparison for each requested file about to be written.
+The agent can still prepare helpers, inspect additional sources or update the plan. A deferred tool call
+reports what is missing and has no filesystem effect. Saving the plan never replays the call. A new
+attempt goes through the normal permission and file version checks.
+
+**After the write.** `comparisonCoverage` in `lib/harness/deliveryRequirements.ts` applies the same
+rules to the checks that passed. Only here can a full-text expectation be compared with the actual bytes.
+`completionFailures` checks each
 requested output against a current passing verification, requiring source coverage for every named input
 and a matching artifact hash. A test explicitly named by the user must pass for that target. Without
 a supplied test, the agent can use an authorized comparison command with both sides as arguments.

@@ -1,6 +1,9 @@
 /** Extract evidence obligations from the user's instructions only. No path or command
  * found here grants access, starts a tool or supplies the expected result. */
 import { czechConstraints, czechDirective, czechRequest, czechTests } from "./czech";
+import type { CheckSpec } from "./checks";
+import { comparisonCommand } from "./inputUse";
+import { asksForComparison } from "./requestedOutputs";
 import { outsideFences } from "./requestedSpans";
 
 const sourceList = /^(?:please )?(?:(?:read|inspect|process|you (?:are|were) (?:given|provided with))\s+|(?:inputs?|sources?)\s*:\s*)/i;
@@ -60,7 +63,8 @@ export function deliveryRequirements(requests: readonly string[], outputs: reado
       }
     }
   }
-  return { inputs: [...inputs.values()], behavioral };
+  const comparison = targets.size > 0 && requests.some(request => asksForComparison(request, inputs.size > 0 && !behavioral));
+  return { inputs: [...inputs.values()], behavioral, comparison };
 }
 
 function userTests(requests: readonly string[]) {
@@ -83,4 +87,26 @@ export function behavioralEvidence(requests: readonly string[], target: string,
     if (check.kind !== "command" || check.exitCode || !tests.has(check.target)) return false;
     return check.target.split(/\s+/).some(arg => key(arg.replace(/^["']|["']$/g, "").replace(/^\.\//, "")) === key(target));
   });
+}
+
+/** The same evidence has to be planned before a write and demonstrated after it.
+ * The caller supplies active checks for planning or passing checks and a byte comparison for verification. */
+export function comparisonCoverage(requests: readonly string[], inputs: readonly string[], outputs: readonly string[],
+  checks: readonly CheckSpec[], key: (path: string) => string) {
+  const sources = new Set(checks.filter(check => check.kind === "source_read" || check.kind === "file_unchanged")
+    .map(check => key(check.target)));
+  for (const output of outputs) sources.delete(key(output));
+  const missing = inputs.filter(input => !sources.has(key(input)));
+  const supplied = hasUserTest(requests);
+  function covers(path: string, matches: (text: string) => boolean) {
+    if (!sources.size || missing.length) return;
+    if (supplied) return behavioralEvidence(requests, path, checks.filter(check => check.kind === "command"), key) ? "user" : undefined;
+    if (behavioralEvidence(requests, path, checks, key)) return "user";
+    const target = key(path);
+    for (const check of checks) {
+      if (check.kind === "command" && !check.exitCode && comparisonCommand(check.target, target, sources)) return "agent";
+      if (check.kind === "file_contains" && key(check.target) === target && check.expected?.trim() && matches(check.expected)) return "agent";
+    }
+  }
+  return { missing, covers };
 }

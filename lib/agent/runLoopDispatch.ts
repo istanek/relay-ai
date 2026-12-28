@@ -11,7 +11,8 @@ import { log } from "../platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "../integrations/browserGuidance";
 import { FOLDER_OUTPUTS_HINT, UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../review/artifactRegistry";
 import { CONTRACT_REQUEST, contractRequestDue } from "../review/taskContractTools";
-import { requiresArtifactVerification } from "../team/workerPolicy";
+import { comparisonPlanNeeded } from "../review/artifactVerification";
+import { executionRole, requiresArtifactVerification } from "../team/workerPolicy";
 import type { ToolCall } from "../models/provider";
 import type { Attachment, RunTaskPhase } from "../types";
 import { inspectExternalContent } from "../review/jevAssistance";
@@ -165,7 +166,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     // What the model reads of the result: the tool's own fields, and what a call without outputs has left open.
     const open = undeclaredOutputsNote(ctx, speaker, name, args, result.result, result.withdrawnOutputs);
     const noted = open ? { ...result.result as object, undeclaredOutputs: open } : result.result;
-    const told = askForContract(ctx, speaker, name, noted) ? { ...noted as object, recordRequirements: CONTRACT_REQUEST } : noted;
+    const told = withContractReminder(ctx, speaker, name, noted);
     payload = JSON.stringify(told);
     detail = result.detail;
     if (name === "run_command" && browserHintDue(ctx, speaker, args, result.result)) payload = JSON.stringify({ ...told as object, hint: BROWSER_COMMAND_HINT });
@@ -269,20 +270,23 @@ function undeclaredOutputsNote(ctx: RunContext, speaker: Speaker, name: string, 
   return folders ? FOLDER_OUTPUTS_HINT : command ? UNDECLARED_OUTPUTS_HINT : UNDECLARED_OUTPUTS_REMINDER;
 }
 
-/** Runs already asked for their contract, by their progress tracker (one per run). */
-const contractAsked = new WeakSet<object>();
-/**
- * A run that works without having recorded what the user asked for is asked for it once, with the result of its third
- * action (contractRequestDue in lib/review/taskContractTools.ts), where its speaker can record it. The call has already
- * run: the request never blocks it, and a task that needs no contract goes on without one.
- */
-function askForContract(ctx: RunContext, speaker: Speaker, name: string, result: unknown): boolean {
-  if (contractAsked.has(ctx.progress) || !result || typeof result !== "object" || Array.isArray(result)) return false;
-  if (!contractRequestDue(name, { conversationId: ctx.conversationId, runId: ctx.runId, bot: speaker.bot, root: ctx.root })) return false;
-  if (!availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "set_task_contract")) return false;
-  contractAsked.add(ctx.progress);
+/** One reminder per run. A comparison is planned as the owner reads the inputs.
+ * Other tasks keep their third-action reminder. Both messages follow the fixed prompt head. */
+const contractPrompt = new WeakMap<object, "read" | "asked">();
+function withContractReminder(ctx: RunContext, speaker: Speaker, name: string, result: unknown) {
+  const prior = contractPrompt.get(ctx.progress);
+  if (prior === "asked" || !result || typeof result !== "object" || Array.isArray(result) || "error" in result) return result;
+  let recordRequirements: string | undefined;
+  if (name === "read_file" && ctx.runId && executionRole() === "owner" && !prior) {
+    contractPrompt.set(ctx.progress, "read");
+    recordRequirements = comparisonPlanNeeded(ctx.conversationId, ctx.runId, ctx.root);
+  } else if (contractRequestDue(name, { conversationId: ctx.conversationId, runId: ctx.runId, bot: speaker.bot, root: ctx.root })) {
+    recordRequirements = CONTRACT_REQUEST;
+  }
+  if (!recordRequirements || !availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "set_task_contract")) return result;
+  contractPrompt.set(ctx.progress, "asked");
   log("info", "contract.requested", { runId: ctx.runId, tool: name });
-  return true;
+  return { ...result, recordRequirements };
 }
 
 /** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */

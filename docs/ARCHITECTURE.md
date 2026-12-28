@@ -146,8 +146,11 @@ sequenceDiagram
   as a tool row. The next round reads it back from the database. The same progress guard tracks repeated
   unsuccessful contract revisions and ordinary inspection stalls. It checks for a repair across the whole batch
   before requesting a closing answer.
-  The agent plans the checks through the existing contract tools. Read and write results carry observations
-  and receipts. File formats and task wording cannot trigger implicit writes or supply a computed answer.
+  When a comparison is requested, the first successful file read reminds the owner to plan the checks.
+  For owners with contract tools, `executeTool` calls `comparisonPlanNeeded` before the first write to
+  each requested destination, including declared command and MCP outputs. Missing checks defer the
+  action before approval or registration. The agent can save or amend the plan and issue a new call.
+  File formats and task wording cannot trigger implicit writes or supply a computed answer.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
@@ -164,8 +167,9 @@ sequenceDiagram
   The model decides how to navigate and interpret the records. After discovery alone, the provider
   can request a direct read of a user-named source. After all direct reads it can request a missing
   new text deliverable. The model supplies the arguments under ordinary tool policy.
-  `completionFailures` in `lib/review/artifactVerification.ts` checks comparison requests against
-  the current contract and file versions. The same rules apply to all file types. A model-authored
+  `comparisonCoverage` in `lib/harness/deliveryRequirements.ts` checks active criteria during planning
+  and passing checks at completion. `completionFailures` in `lib/review/artifactVerification.ts` also
+  checks the recorded plan and current file versions. The same rules apply to all file types. A model-authored
   text expectation must predate the output and cover its complete contents. Passing checks authored by
   the agent carry a disclosure. A user-specified test takes priority. A missing check or failed
   comparison goes back through the normal bounded recovery loop. The agent proposes any repairs.

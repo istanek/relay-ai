@@ -17,9 +17,9 @@ import { sourceReadEvidence } from "./sourceReadEvidence";
 import { harnessVerification, recordedReads, reviewToolCalls, readyToCreate, untriedInputPath } from "./reviewEvidence";
 import { FILE_WRITERS } from "../tools/toolRegistry";
 import { savedTaskContract, taskAttempts, taskMessages, taskWorkRows } from "../team/taskCoordinator";
-import { asksForComparison, outputInstructions } from "../harness/requestedOutputs";
-import { behavioralEvidence, deliveryRequirements, hasUserTest } from "../harness/deliveryRequirements";
-import { callUsesInput, comparisonCommand, type RecordedCall } from "../harness/inputUse";
+import { outputInstructions } from "../harness/requestedOutputs";
+import { behavioralEvidence, comparisonCoverage, deliveryRequirements, hasUserTest } from "../harness/deliveryRequirements";
+import { callUsesInput, type RecordedCall } from "../harness/inputUse";
 import type { CompletionSnapshot } from "../harness/completion";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
@@ -135,6 +135,36 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
   return uniqueArtifactPaths([...deliverables]).filter(path => !removed.has(key(path)));
 }
 
+/** The owner asks for checks while the model can still plan them. Read receipts
+ * only carry a reminder. A write is deferred only for a named output that has
+ * not yet been delivered by this task. Never inspect a proposed file body here. */
+export function comparisonPlanNeeded(conversationId: string, runId: string, root: string, writes?: string[]) {
+  const requests = taskMessages(conversationId, runId).filter(row => row.role === "user").map(row => row.content);
+  const { requested } = outputInstructions(requests, artifactPathKey);
+  const { inputs, comparison } = deliveryRequirements(requests, requested, artifactPathKey, path => standsInside(path, root));
+  if (!comparison) return;
+  const targets = writes && new Set(writes.map(path => artifactPathKey(posix.normalize(path.replaceAll("\\", "/")))));
+  const relevant = requested.filter(path => !targets || targets.has(artifactPathKey(path)));
+  if (!relevant.length) return;
+  const delivered = new Set(outputReceipts(runId, relevant).map(file => artifactPathKey(file.path)));
+  const contract = savedTaskContract(runId);
+  const checks = contract ? activeChecks(contract) : [];
+  const coverage = comparisonCoverage(requests, inputs, requested, checks, artifactPathKey);
+  const pending = relevant.filter(path => !delivered.has(artifactPathKey(path)) && !coverage.covers(path, () => true));
+  if (!pending.length) return;
+  const list = (paths: string[]) => JSON.stringify(paths.slice(0, 8)).slice(0, 640);
+  const sources = coverage.missing.length ? " Missing source checks for " + list(coverage.missing) + "." : "";
+  const next = contract ? "Update the saved plan with revise_checks using the requirement IDs, or add missing requirements with set_task_contract."
+    : "Call set_task_contract before the first write.";
+  return "Finish reading the required inputs first. " + next + sources
+    + " Use a source requirement with one source_read per input file (expected is the file count \"1\")."
+    + " Plan the comparison for " + list(pending) + " (paths only). "
+    + (hasUserTest(requests) ? "Use the exact test requested by the user."
+      : "For a small output use an artifact requirement with file_contains and the entire expected text derived from the inputs."
+        + " Alternatively use an authorized comparison command taking the input and output paths.")
+    + " Once saved, write the files and run verify_task.";
+}
+
 /** Reconstruct unresolved tool failures from the same durable history used for deliverables.
  * A saved contract has its own verification path, including automatic verification and retries. */
 export async function completionFailures(conversationId: string, runId: string | undefined, root: string, hasContract: boolean,
@@ -193,14 +223,17 @@ export async function completionFailures(conversationId: string, runId: string |
     try { return artifactManifest([path], root)[0]?.sha256 !== recorded; }
     catch { return true; } // Removed, unreadable or no longer a file.
   });
-  const { inputs, behavioral } = requirements;
-  const compare = requests.some(request => asksForComparison(request, inputs.length > 0 && !behavioral));
   const uncheckedOutputs: string[] = [], selfChecked: string[] = [];
-  if (compare) {
+  if (requirements.comparison) {
     const planned = plannedExpectations(runId, requested);
+    const checks = currentVerification?.passed ? currentVerification.results.filter(result => result.passed).map(result => result.check) : [];
+    const coverage = comparisonCoverage(requests, requirements.inputs, requested, checks, artifactPathKey);
     for (const path of requested) {
-      if (!delivered.has(artifactPathKey(path)) || missingRequested.includes(path)) continue;
-      const evidence = comparisonRecorded(path, requested, inputs, requests, planned, currentVerification);
+      const key = artifactPathKey(path);
+      if (!delivered.has(key) || missingRequested.includes(path)) continue;
+      const file = currentVerification?.artifacts?.find(item => artifactPathKey(item.path) === key);
+      const evidence = file && coverage.covers(path, text => Boolean(planned.get(key)?.has(text))
+        && ["", "\n", "\r\n"].some(end => digest(text + end) === file.sha256));
       if (!evidence) uncheckedOutputs.push(path);
       else if (evidence === "agent") selfChecked.push(path);
     }
@@ -215,7 +248,7 @@ export async function completionFailures(conversationId: string, runId: string |
   // Only the first answer after a read or a discovery-only attempt can request a tool retry.
   const untriedInput = missingRequested.length ? untriedInputPath(rows) : undefined;
   const pendingCreation = !hasContract && requested.length === 1 && missingRequested.length === 1
-    && readyToCreate(rows, requested[0]) && newOutputPaths(requested, root) ? requested[0] : undefined;
+    && !requirements.comparison && readyToCreate(rows, requested[0]) && newOutputPaths(requested, root) ? requested[0] : undefined;
   const resumeRead = Boolean(untriedInput || reads?.count && !reads.reached
     && previous?.role === "tool" && previous.name === "read_file" && previous.state === "done");
   return { neverWritten: [...missing.values()], missingRequested, failedVerificationTool, uncheckedOutputs, unreadInputs, uncheckedBehavior,
@@ -354,28 +387,6 @@ function plannedExpectations(runId: string, requested: string[]) {
     } catch { /* An incomplete receipt cannot establish a prior expectation. */ }
   }
   return planned;
-}
-
-/** Check the provenance of the comparison. A current full-output expectation
- * proves byte agreement with the plan. Only a user-specified test is independent. */
-function comparisonRecorded(path: string, requested: string[], inputs: string[], requests: string[],
-  planned: ReadonlyMap<string, Set<string>>, verification?: Verification) {
-  if (!verification?.passed) return;
-  const checks = verification.results.filter(result => result.passed).map(result => result.check);
-  const key = artifactPathKey(path);
-  const file = verification.artifacts?.find(item => artifactPathKey(item.path) === key);
-  if (!file) return;
-  const sources = new Set(checks.filter(check => check.kind === "source_read" || check.kind === "file_unchanged")
-    .map(check => artifactPathKey(check.target)));
-  for (const output of requested) sources.delete(artifactPathKey(output));
-  if (!sources.size || inputs.some(input => !sources.has(artifactPathKey(input)))) return;
-  if (behavioralEvidence(requests, path, checks, artifactPathKey)) return "user";
-  if (hasUserTest(requests)) return;
-  for (const check of checks) {
-    if (check.kind === "command" && !check.exitCode && comparisonCommand(check.target, key, sources)) return "agent";
-    if (check.kind !== "file_contains" || artifactPathKey(check.target) !== key || !check.expected?.trim()) continue;
-    if (planned.get(key)?.has(check.expected) && ["", "\n", "\r\n"].some(end => digest(check.expected + end) === file.sha256)) return "agent";
-  }
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());

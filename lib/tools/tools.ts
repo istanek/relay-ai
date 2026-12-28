@@ -20,6 +20,7 @@ import { repeatedWriteHint } from "./repeatedWrites";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
 import { markTaskAction, recordedTaskPlan, taskMessages, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
+import { comparisonPlanNeeded } from "../review/artifactVerification";
 import { requestedDelivery } from "../review/reviewEvidence";
 import { testFailureGuidance } from "./testFailureGuidance";
 import { missingRuntime, missingRuntimeGuidance, python3Guidance } from "./missingRuntime";
@@ -434,6 +435,14 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   const declaredOutputs = ["run_command", "mcp_call"].includes(name) ? declaredArtifactPaths(args.outputs, root) : [];
   assertOutputArtifactRoles(context.runId, declaredOutputs);
   if (declaredOutputs.length && args.background === true) throw notStarted(new Error("Declared file outputs require a foreground command so completion and verification can observe their final bytes."));
+  const writes = FILE_WRITERS.includes(name) && typeof args.path === "string" ? [args.path] : declaredOutputs;
+  if (writes.length && context.runId && executionRole() === "owner") {
+    const plan = comparisonPlanNeeded(context.conversationId, context.runId, root, writes);
+    if (plan && availableTools(context.bot, context.conversationId).some(tool => tool.function.name === "set_task_contract")) {
+      return { result: { error: "Write deferred. No file was changed. Save the verification plan first.", recordRequirements: plan },
+        detail: "Waiting for a verification plan before writing" };
+    }
+  }
   if (name === "control_shared_window") return controlSharedWindow(name, args, context, root);
   const verificationPlan = name === "verify_task" ? await prepareVerifyTask(args, context, root, parentCoding) : undefined;
   await approveCodingAction(name, approvalArguments(name, args, root, verificationPlan), context, root);
