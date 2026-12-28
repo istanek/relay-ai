@@ -6,13 +6,14 @@ import { artifactPaths, comparisonReceipt, completionFailures, hasVerifiableArti
   verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { originalInputs } from "../review/sourceReadEvidence";
 import { compareSources } from "../review/sourceComparison";
-import { completeText } from "../models/provider";
+import { hybridTarget } from "../team/hybridAgents";
+import { completeText, readConfig, resolveEndpoint } from "../models/provider";
 import { withTaskUsagePhase } from "../team/taskUsageContext";
 import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
 import { isPendingHandoffReply } from "../team/handoffContinuation";
-import { jevEnabled } from "../storage/harnessSettings";
+import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { reviewAnswer } from "../review/typesafe";
 import { delegatorsRemainingMs } from "./runs";
 import { reviewAnswers, reviewReason, reviewRoute } from "../review/reviewPresentation";
@@ -417,12 +418,20 @@ async function independentComparison(deps: CompletionDeps, round: FinalAnswerRou
     if (file) delivered.set(path, file.sha256);
   }
   if (!input || delivered.size !== paths.length) return stopUnfinished(deps, round, unavailable, true);
+  let reviewer = "";
   const outcome = await compareSources(ctx, input, delivered, async (system, payload, stop) => {
     if (usableRequests(runId) < 1) throw new Error("No request left for a source comparison.");
+    const settings = harnessSettings().hybridAgents;
+    const target = settings.enabled && settings.review && !hasGoogleSources(conversationId)
+      ? hybridTarget(settings, resolveEndpoint(speaker.endpoint.id), readConfig().endpoints) : undefined;
+    const { endpoint, model } = target ?? speaker;
+    if (target) reviewer = [endpoint.label, model].join(" · ");
     return withTaskUsagePhase("source_verification", () =>
-      completeText(speaker.endpoint, speaker.model, system, payload, stop, Math.min(4096, ctx.settings.maxTokens)));
+      completeText(endpoint, model, system, payload, stop, Math.min(4096, ctx.settings.maxTokens)));
   }, signal);
   ctx.signal?.throwIfAborted();
+  if (reviewer) ctx.emit({ type: "stage", id: "source_check_" + round.storedId, label: "Independent source check",
+    icon: "chart", state: outcome === "agreed" ? "done" : "warning", detail: reviewer + " · " + outcome });
   if (outcome === "unavailable" || signal.aborted || hasQueuedMessages(runId)) return stopUnfinished(deps, round, unavailable, true);
   if (outcome === "disagreed") {
     return handleBlocked(deps, round, {

@@ -24,7 +24,9 @@ import { memoryObligation, recallTaskMemory } from "../memory/memoryRecall";
 import { evidenceGuidance, LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runIdentity, runTime,
   runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
-import { jevEnabled } from "../storage/harnessSettings";
+import { hybridTarget } from "../team/hybridAgents";
+import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
+import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { workspaceRoot } from "../tools/workspace";
 import type { Emit, RunStats, RunStatus } from "../types";
@@ -180,6 +182,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const key = teamKey();
     team = isWorker() ? "" : await teamCard(speaker.bot, roster, speaker, { resolve: resolveEndpoint, windowLimit: contextLimit }, options.signal,
       () => delegatedRunEndings(Date.now() - TEAM_RECORD_DAYS * 86_400_000));
+    const choice = harnessSettings().hybridAgents;
+    if (!isWorker() && choice.enabled && settings.endpoints.some(item => item.id === choice.endpoint) && !hasGoogleSources(conversationId)) {
+      const hybrid = hybridTarget(choice, resolveEndpoint(speaker.endpoint.id), settings.endpoints);
+      if (hybrid) team = [team, "Hybrid agents enabled. For a read-only second opinion use delegate_tasks with bot_id "
+        + JSON.stringify(speaker.bot.id) + " and just a title and prompt. This sends the consultation to "
+        + JSON.stringify(hybrid.model) + " on " + JSON.stringify(hybrid.endpoint.label) + ". Share only necessary task data."].filter(Boolean).join("\n");
+    }
     teamOf = key;
   };
   // Local recall is immediate. Opt-in semantic selection overlaps model discovery and has its own short deadline.

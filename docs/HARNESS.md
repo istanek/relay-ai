@@ -308,6 +308,14 @@ coordinator that may not use `write_file`, `edit_file`, `run_command`, `mcp_call
 `handoff_to_bot` (`codingCoordinatorToolAllowed` in `lib/team/codingCapabilities.ts`). What a role must deliver is its
 standing instruction (`workerInstruction`), a system message after the history on every request of a child run.
 
+**Hybrid agents.** The setting defaults to off, including on upgrade. When enabled in Settings → Agent,
+a local owner may ask the selected model for a second opinion by giving its own bot ID to `delegate_tasks`.
+All owner addresses must be loopback. Only direct text consultations take this route. Named teammates,
+images, command checks, file assignments, further delegation and conversations with Google sources keep
+their existing routing. The chosen provider may see the consultation, agent instructions, relevant memory
+and files read by the worker. The usual permission checks, concurrency limits and shared task budget apply.
+Disabling the setting stops new assignments. An already dispatched run retains its model.
+
 **Delegation** (the `delegate_tasks` tool; `delegateTasks` in `lib/team/delegation.ts`). The owner hands one to three
 tasks to itself or to teammates and waits for the whole batch; a child cannot delegate further. Each child gets its
 own conversation and run, bound to the parent's task, so it spends the same shared allowance. A consultant is finished
@@ -758,7 +766,9 @@ When the owner's only passing comparison comes from an agent, the completion rul
 separate reconstruction before allowing completion. A passing test specified by the user already
 provides independent evidence. Existing requirements on planning, late checks and exposure still apply.
 
-The owner's model receives a fresh, tool-free request containing only the task's user messages,
+The owner model normally handles the comparison. With hybrid agents enabled, a second opt-in sends
+the comparison to the selected model for eligible local conversations. A failed call leaves the work
+for review. The reviewer receives a fresh, tool-free request containing only the task's user messages,
 the requested output paths and the fully read, current source texts. The read verifier checks
 the versions again, excludes files produced by the task and requires complete read receipts even
 for an unchanged file. The call uses the shared request allowance and the remaining time above the

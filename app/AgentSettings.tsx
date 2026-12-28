@@ -13,6 +13,7 @@ import TelegramSettings from "./TelegramSettings";
 import ObsidianSettings from "./ObsidianSettings";
 import SpeechSettings from "./SpeechSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
+import HybridAgentSettings from "./HybridAgentSettings";
 import UnattendedWorkSettings from "./UnattendedWorkSettings";
 import { useUiPreferences } from "./UiPreferences";
 import { THEMES } from "@/lib/storage/uiPreferenceTypes";
@@ -557,6 +558,8 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
               of a chat you delete together with what the bots learned from it. The team outcome report and the experience book read these counts,
               and a bot that delegates is told from them how its teammates&apos; tasks ended. Turning this off deletes the counts kept so far.</small></span>
           </label>
+          <HybridAgentSettings value={settings.hybridAgents} choices={choices}
+            onChange={hybridAgents => setSettings({ ...settings, hybridAgents })} />
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
           <p className="sp-modal-note">Applies to all agents. 32k is a practical start; larger windows need more memory. For a local model, the Server context window in Local models can override this setting.</p>

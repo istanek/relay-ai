@@ -1,7 +1,8 @@
 import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, settingsFilesHeld, SettingsConflict } from "@/lib/storage/settingsRevision";
 import { harnessSettings, saveHarnessSettings } from "@/lib/storage/harnessSettings";
 import { decisionModels } from "@/lib/review/jevLocalServer";
-import { resolveEndpoint, type Endpoint } from "@/lib/models/provider";
+import { validateHybridSettings } from "@/lib/team/hybridAgents";
+import { readConfig, resolveEndpoint, type Endpoint } from "@/lib/models/provider";
 import { legacyRequested, localServerConnection } from "@/lib/models/localModelConnection";
 import { minimumLocalWindow, reservedInputTokens } from "@/lib/models/localWindowMinimum";
 import { clearModelContextCache } from "@/lib/models/modelContext";
@@ -77,6 +78,8 @@ export async function POST(request: Request) {
       if (body.connections === undefined) resolveEndpoint(reducerEndpoint);
     }
     if (reducerModel.length > 512) throw new Error("The model name is too long.");
+    const hybridAgents = validateHybridSettings(body.hybridAgents === undefined ? harnessSettings().hybridAgents : body.hybridAgents,
+      body.connections?.endpoints ?? readConfig().endpoints);
     const typeSafeEnabled = body.typeSafeEnabled === true;
     const approvalMode = body.approvalMode ?? harnessSettings().approvalMode;
     if (!["auto", "ask"].includes(approvalMode)) throw new Error("Choose Auto approval or Ask for approval.");
@@ -111,7 +114,8 @@ export async function POST(request: Request) {
     const unattended = unattendedSwitches(body);
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
       autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour, ...unattended,
-      maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments, keepTeamOutcomes,
+      hybridAgents, maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel,
+      approvalMode, saveAttachments, keepTeamOutcomes,
       jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview"), ...jevChoice };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
     if (body.removeTypeSafeKey === true) cleared.add("TYPESAFE_API_KEY");

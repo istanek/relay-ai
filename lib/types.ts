@@ -149,6 +149,7 @@ export type SettingsBase = { revision: string; credentialRevision: string };
 /** What one save beside the settings editor did to them (lib/storage/settingsRevision.ts settingsStep). */
 export type SettingsStep = { before: SettingsBase; after: SettingsBase };
 export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
+  hybridAgents: import("./team/hybridAgents").HybridAgents;
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/prompt/attachmentFiles.ts). */
   saveAttachments: boolean;
   /** Keep how a deleted chat's runs went and what they met on the way, as counts without any text, for the team outcome

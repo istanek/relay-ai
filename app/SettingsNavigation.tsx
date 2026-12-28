@@ -10,7 +10,7 @@ const groups = [
     ["search", "Search", "web X Twitter DuckDuckGo Ollama Brave Serper Google SearXNG"]
   ]],
   ["Agent work", [
-    ["agent", "Agent", "approvals commands permissions ask auto limits runtime attachments development tokens context summaries history automation"],
+    ["agent", "Agent", "approvals commands permissions ask auto limits runtime attachments development tokens context summaries history automation hybrid cloud consultation verification"],
     ["services", "Answer checks", "Jev TypeSafe verification review questions routing suggestions decisions model"],
     ["identity", "Identity & memory", "about you SOUL.md USER.md project shared knowledge folder notes profile personal learned procedures history"],
     ["skills", "Skills", "add import instructions requirements tools extensions"]

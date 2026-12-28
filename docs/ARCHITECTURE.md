@@ -176,7 +176,8 @@ sequenceDiagram
   A single final LF or CRLF is optional. The recorded file hash still covers the actual bytes.
   Later criteria require a fresh comparison command against the original inputs or the test the
   user specified. When only agent-authored comparisons pass, the owner's completion rule requests a
-  blind reconstruction. The run loop uses the same model in a separate, tool-free call with the original
+  blind reconstruction. The run loop uses the owner model or the selected hybrid reviewer in a separate,
+  tool-free call with the original
   user messages, requested paths and verified source texts from `lib/review/sourceReadEvidence.ts`.
   `lib/review/sourceComparison.ts` freezes the derived digests across repairs and compares the delivered
   bytes. Agreement is bound to the current verification and checked again at final delivery. Disagreement
@@ -252,6 +253,11 @@ Known debt: some evidence rules still name the tools whose results they read (se
   request the missing tool through the existing bounded recovery path. Preview requests must leave the profile unchanged.
 - **Routing** (`lib/team/botRouting.ts`, `lib/team/taskRouting.ts`) picks the bot for a new task; **handoff**
   (`lib/agent/runLoopHandoff.ts`, `lib/team/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
+- **Hybrid agents** (`lib/team/hybridAgents.ts`) are off by default. In Settings → Agent the user can
+  select a connection and model for a local owner's read-only self-delegations. The team note advertises
+  that route once per speaker. Admission and child creation use the same destination. A separate switch
+  routes independent source checks there. These calls use the shared task allowance and usage ledger.
+  The selection never changes a named teammate's model or a worker's permissions.
 - **Delegation** (`delegate_tasks`, `lib/team/delegation.ts`) runs teammates as child runs under one role each
   (`lib/team/workerPolicy.ts`):
   - a **consultant** (no `outputs`) reads, researches and tries pages in the browser, and changes no file;

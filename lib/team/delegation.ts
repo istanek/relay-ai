@@ -19,10 +19,12 @@ import type { AgentRun, Attachment } from "../types";
 import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "../models/localModels";
-import { contextLimit, resolveEndpoint } from "../models/provider";
+import { harnessSettings } from "../storage/harnessSettings";
+import { hybridConsultation, hybridTarget } from "./hybridAgents";
+import { contextLimit, readConfig, resolveEndpoint } from "../models/provider";
 import { statedConcurrency } from "../models/inferenceAdmission";
 import { BASE_WIDTH, MAX_WIDTH, placesServed, widthProblem, type WorkerSeat } from "./delegationWidth";
-import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
+import { hasGoogleSources, assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "../tools/imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "../review/reviewPresentation";
 import { BYTES_PER_TOKEN } from "../harness/tokenBudget";
@@ -148,13 +150,36 @@ const connectionLabel = (id: string) => { try { return resolveEndpoint(id).label
  * check that the batch fits beside the parent's active workers: three at once, and more only on a connection the user
  * set to serve several requests at once (delegationWidth.ts).
  */
-function batchPlaces(tasks: DelegatedTask[], parent: AgentRun, context: ToolContext) {
-  const taskEndpoint = (task: DelegatedTask) => resolveEndpoint((task.bot_id ? getBot(task.bot_id).endpoint : "") || context.endpoint || parent.endpoint);
+function batchPlaces(tasks: DelegatedTask[], parent: AgentRun, context: ToolContext, sender: BotProfile) {
+  const owner = context.endpoint || parent.endpoint;
+  const consult = () => {
+    const settings = harnessSettings().hybridAgents;
+    if (!settings.enabled || isWorker() || !tasks.some(task => hybridConsultation(task, sender.id))
+      || hasGoogleSources(parent.conversation_id)) return;
+    return hybridTarget(settings, resolveEndpoint(owner), readConfig().endpoints);
+  };
+  const hybrid = consult();
+  const route = (task: DelegatedTask, target: BotProfile) => hybrid && hybridConsultation(task, sender.id) ? hybrid : {
+    endpoint: resolveEndpoint((task.bot_id ? target.endpoint : "") || owner),
+    model: (task.bot_id ? target.model : "") || context.model || parent.model,
+  };
   const seat = (connection: string, label: string): WorkerSeat => ({ connection, label, serves: placesServed(statedConcurrency(connection)) });
-  const added = tasks.map(task => { const endpoint = taskEndpoint(task); return seat(endpoint.id, endpoint.label); });
+  const added = tasks.map(task => {
+    const { endpoint } = route(task, task.bot_id ? getBot(task.bot_id) : sender);
+    return seat(endpoint.id, endpoint.label);
+  });
   const active = () => (db().prepare("SELECT r.endpoint FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? AND r.status='running'")
     .all(parent.id) as { endpoint: string }[]).map(row => seat(row.endpoint, connectionLabel(row.endpoint)));
-  return { taskEndpoint, assertCapacity: () => { const problem = widthProblem(active(), added); if (problem) throw new Error(problem); } };
+  return { route, assertCapacity: () => {
+    if (hybrid) {
+      const current = consult();
+      if (current?.model !== hybrid.model || current.endpoint.id !== hybrid.endpoint.id || current.endpoint.baseUrl !== hybrid.endpoint.baseUrl) {
+        throw new Error("Hybrid settings changed before delegation. No teammate was started.");
+      }
+    }
+    const problem = widthProblem(active(), added);
+    if (problem) throw new Error(problem);
+  } };
 }
 
 /**
@@ -386,7 +411,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   const stepSignal = context.signal, runSignal = ownRunSignal(parent.id) ?? stepSignal;
   if (tasks.length > MAX_WIDTH) throw new Error(`Delegate at most ${MAX_WIDTH} tasks per batch.`);
   const sender: BotProfile = context.bot ?? (parent.bot_snapshot ? JSON.parse(parent.bot_snapshot) : getBot());
-  const { taskEndpoint, assertCapacity } = batchPlaces(tasks, parent, context);
+  const { route: taskRoute, assertCapacity } = batchPlaces(tasks, parent, context, sender);
   assertCapacity();
   // Validate the destination and source-account grants before decoding/copying images.
   // Image reads await outside the SQLite transaction; the complete batch is still
@@ -414,14 +439,14 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const target = task.bot_id ? getBot(task.bot_id) : sender;
       if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
       assertGoogleConversationAccess(context.conversationId, target.id);
-      const endpoint = taskEndpoint(task);
+      const { endpoint, model } = taskRoute(task, target);
       if (localModelChanging(endpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
       const conversation = createConversation(`Worker: ${task.title}`, target.id);
       bindGoogleWorkerConversation(conversation.id);
       inheritGoogleSources(context.conversationId, conversation.id, target.id);
       // Consultations inherit the configured deadline and shared task allowance,
       // including unlimited settings; read-only work has no separate hidden timer.
-      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, undefined, { parentRunId: parent.id });
+      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, model, undefined, { parentRunId: parent.id });
       entries.push({ entry, task, outputs: outputsByTask[index], commands: commandsByTask[index], delegates: delegatesByTask[index] });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       recordDelegatedWork(entry.run.id, outputsByTask[index].length ? "files" : commandsByTask[index] ? "commands" : "read");
