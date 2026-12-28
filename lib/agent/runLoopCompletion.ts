@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip } from "../storage/db";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip, saveVerification } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
-import { artifactPaths, completionFailures, hasVerifiableArtifacts,
+import { artifactPaths, comparisonReceipt, completionFailures, hasVerifiableArtifacts, sourceComparisonJob,
   verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { originalInputs } from "../review/sourceReadEvidence";
+import { compareSources } from "../review/sourceComparison";
+import { completeText } from "../models/provider";
+import { withTaskUsagePhase } from "../team/taskUsageContext";
 import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
@@ -20,7 +24,7 @@ import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "../review/reviewRecovery";
 import { hasQueuedMessages } from "./steering";
 import { CODING_WORKER_BATCH_TURNS, executionPolicy, executionRole, requiresArtifactVerification, specialistOutputs } from "../team/workerPolicy";
-import { writtenByRun } from "../review/artifactRegistry";
+import { artifactPathKey, writtenByRun } from "../review/artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
@@ -338,6 +342,12 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
         : { outcome: "blocked", reason, state: reason, actions: ["Resolve what verify_task reported, then run it again."] };
     }
   }
+  if (decision.outcome === "compare") {
+    const result = await independentComparison(deps, round, decision.paths);
+    if (result) return result;
+    evidence = await completionSnapshot(deps, round);
+    decision = evaluateCompletion(evidence);
+  }
   const reject = contradictsDelivery(evidence, round.content);
   if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason, reject);
   if (decision.outcome === "blocked") {
@@ -359,6 +369,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     }
     return next;
   }
+  if (decision.outcome !== "completed") return stopUnfinished(deps, round, "Verification is still pending.", true);
   if (decision.notes.length) {
     ctx.emit({ type: "stage", id: `completion_notes_${round.storedId}`, label: "About the checks", icon: "chart", state: "warning", detail: decision.notes.join(" ") });
   }
@@ -383,6 +394,49 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     }
   }
   return "break";
+}
+
+/** A source check is mandatory for self-authored comparisons. No calls on the recorded-only closing path. */
+async function independentComparison(deps: CompletionDeps, round: FinalAnswerRound, paths: string[]) {
+  const { ctx, speaker } = deps;
+  const { conversationId, runId, root } = ctx;
+  const saved = getAgentState(conversationId).verification;
+  const unavailable = "An independent check could not establish the requested result from the original inputs.";
+  if (!runId || !saved?.passed || hasQueuedMessages(runId)) return stopUnfinished(deps, round, unavailable, true);
+  const remaining = Math.min(ctx.remainingMs?.() ?? Infinity, delegatorsRemainingMs(runId));
+  const budget = Math.min(60_000, Math.floor(remaining - Math.max(3000, ctx.summaryReserveMs)));
+  if (budget < 500) return stopUnfinished(deps, round, unavailable, true);
+  const timeout = AbortSignal.timeout(budget);
+  const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+  const job = sourceComparisonJob(conversationId, runId, root, paths, saved);
+  const input = await originalInputs(job, signal).catch(() => undefined);
+  ctx.signal?.throwIfAborted();
+  const delivered = new Map<string, string>();
+  for (const path of paths) {
+    const file = saved.artifacts?.find(item => artifactPathKey(item.path) === artifactPathKey(path));
+    if (file) delivered.set(path, file.sha256);
+  }
+  if (!input || delivered.size !== paths.length) return stopUnfinished(deps, round, unavailable, true);
+  const outcome = await compareSources(ctx, input, delivered, async (system, payload, stop) => {
+    if (usableRequests(runId) < 1) throw new Error("No request left for a source comparison.");
+    return withTaskUsagePhase("source_verification", () =>
+      completeText(speaker.endpoint, speaker.model, system, payload, stop, Math.min(4096, ctx.settings.maxTokens)));
+  }, signal);
+  ctx.signal?.throwIfAborted();
+  if (outcome === "unavailable" || signal.aborted || hasQueuedMessages(runId)) return stopUnfinished(deps, round, unavailable, true);
+  if (outcome === "disagreed") {
+    return handleBlocked(deps, round, {
+      state: "source-comparison-mismatch",
+      reason: "An independent reconstruction from the original inputs disagrees with the delivered text. The discrepancy needs review.",
+      actions: ["Recheck the original instructions, inputs and output formatting. Correct only confirmed errors and verify the files again.",
+        "If the discrepancy cannot be resolved, report the uncertainty. Do not change the inputs or weaken the checks."],
+    }, true);
+  }
+  if (!await verificationWithSourcesIsCurrent(conversationId, root, ctx.signal)
+    || getAgentState(conversationId).verification?.checkedAt !== saved.checkedAt) {
+    return stopUnfinished(deps, round, "Files or verification changed during independent comparison.", true);
+  }
+  saveVerification(conversationId, { ...saved, sourceComparison: comparisonReceipt(runId, job.requests, paths, saved) });
 }
 
 /** Optional Jev review of the answer. Advisory, except that a specific, fixable finding asks for one repair. */

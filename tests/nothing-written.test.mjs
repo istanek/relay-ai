@@ -3,6 +3,8 @@
 // files, "Here are the three files", and a completed run.
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { compareSources } from "../lib/review/sourceComparison.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
@@ -23,11 +25,18 @@ afterEach(async () => {
   for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial);
 });
 /** One run over a scripted model: each step is a list of calls or an answer; the last step repeats. */
-async function run(steps, prepare = () => {}, request = "Write one.txt with the text 1 and two.txt with the text 2.", maxRounds = 8, rejectChoice = false) {
+async function run(steps, prepare = () => {}, request = "Write one.txt with the text 1 and two.txt with the text 2.", maxRounds = 8, rejectChoice = false, review) {
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
-  let step = 0; const bodies = [];
+  let step = 0; const bodies = [], comparisons = [];
   const provider = await fakeProvider((body, response) => {
-    if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Files" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    if (!body.stream) {
+      let content = "Files";
+      if (body.messages[0]?.content.startsWith("Independently derive")) {
+        comparisons.push(body);
+        content = review?.(temp.path) ?? '{"files":[]}';
+      }
+      return response.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    }
     bodies.push(body);
     if (rejectChoice && body.tool_choice) {
       response.writeHead(400, { "content-type": "application/json" });
@@ -45,7 +54,7 @@ async function run(steps, prepare = () => {}, request = "Write one.txt with the 
   const conversation = createConversation("Files", "spark"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
   addMessage(conversation.id, "user", request, { runId: entry.run.id });
   const outcome = await executeRun(entry, () => {}, { maxRounds });
-  return { root: temp.path, outcome, bodies, verification: getAgentState(conversation.id).verification,
+  return { root: temp.path, outcome, bodies, comparisons, verification: getAgentState(conversation.id).verification,
     notes: listMessages(conversation.id).map(row => row.runtime_note ?? "").filter(note => /^TASK NOT FINISHED/.test(note)) };
 }
 const write = (path, content, expected_hash) => ({ name: "write_file", args: { path, content, expected_hash } });
@@ -195,13 +204,68 @@ const checkPlan = (inputs, outputs) => [{ name: "set_task_contract", args: {
   ],
 } }];
 
+// Model the independent response separately from the owner's script. A passing self-check now needs this second result.
+const reference = files => () => JSON.stringify({ files: Object.entries(files).map(([path, content]) => ({ path, content })) });
+
+test("repairs compare to the same frozen reference and cannot substitute new sources", async () => {
+  const scope = {}, signal = new AbortController().signal;
+  const digest = text => createHash("sha256").update(text).digest("hex");
+  let calls = 0;
+  const review = async () => {
+    calls++;
+    return reference({ "first.txt": "blue", "second.txt": "green" })();
+  };
+  const draft = new Map([["first.txt", digest("blue")], ["second.txt", digest("yellow")]]);
+  assert.equal(await compareSources(scope, "original", draft, review, signal), "disagreed");
+  draft.set("second.txt", digest("green\n"));
+  assert.equal(await compareSources(scope, "replacement", draft, review, signal), "unavailable");
+  assert.equal(await compareSources(scope, "original", draft, review, signal), "agreed");
+  assert.equal(await compareSources({}, "original", draft, review, AbortSignal.abort()), "unavailable");
+  assert.equal(calls, 1);
+});
+
+for (const mode of ["agree", "wrong predeclared answer", "malformed", "missing", "duplicate", "changed source", "changed output"]) {
+  test("a blind source comparison controls completion: " + mode, async () => {
+    const request = "Read raw.txt. Create lower.txt with the text converted to lowercase. Verify the result against the input.";
+    const draft = mode === "wrong predeclared answer" ? "private mistake" : "cobalt";
+    const plan = checkPlan(["raw.txt"], { "lower.txt": draft });
+    plan[0].args.requirements[1].requirement = "Create lower.txt with private criterion";
+    const steps = [readInput("raw.txt"), plan, [write("lower.txt", draft, "")], [{name: "verify_task", args: {}}], "Private final answer."];
+    const review = root => {
+      if (mode === "malformed") return "Looks fine";
+      if (mode === "missing") return '{"files":[]}';
+      if (mode === "duplicate") return '{"files":[{"path":"lower.txt","content":"cobalt"},{"path":"lower.txt","content":"cobalt"}]}';
+      if (mode === "changed source") writeFileSync(join(root, "raw.txt"), "Violet");
+      if (mode === "changed output") writeFileSync(join(root, "lower.txt"), "edited");
+      return reference({ "lower.txt": "cobalt" })();
+    };
+    const result = await run(steps, root => writeFileSync(join(root, "raw.txt"), "Cobalt"), request, 14, false, review);
+    assert.equal(result.outcome.run.status, mode === "agree" ? "completed" : "needs_review", result.outcome.run.error);
+    assert.equal(result.comparisons.length, 1, "the owner cannot resample the reference");
+    const [body] = result.comparisons;
+    assert.equal(body.tools, undefined);
+    assert.deepEqual(body.messages.map(message => message.role), ["system", "user"]);
+    assert.deepEqual(JSON.parse(body.messages[1].content), {
+      requests: [request], outputs: ["lower.txt"], sources: [{path: "raw.txt", text: "Cobalt"}],
+    });
+    assert.doesNotMatch(JSON.stringify(body), /private/i);
+    assert.equal(Boolean(result.verification.sourceComparison), mode === "agree");
+    if (mode === "wrong predeclared answer") {
+      assert.equal(result.verification.passed, true);
+      assert.match(result.outcome.run.error, /disagrees/);
+      assert.equal(result.outcome.answer, "");
+      assert.equal(readFileSync(join(result.root, "lower.txt"), "utf8"), draft);
+    }
+  });
+}
+
 test("planned comparisons tolerate one final newline on either side without changing the saved bytes", async () => {
   const request = "Read draft.txt. Create copy.md. Verify the output against the input.";
   const text = "North\nWest";
   for (const [expected, actual] of [[text + "\n", text], [text + "\r\n", text], [text, text + "\r\n"], [text + "\n", text + "\r\n"]]) {
     const result = await run([readInput("draft.txt"), checkPlan(["draft.txt"], { "copy.md": expected }),
       [write("copy.md", actual, "")], [{ name: "verify_task", args: {} }], "Done."],
-      root => writeFileSync(join(root, "draft.txt"), text), request);
+      root => writeFileSync(join(root, "draft.txt"), text), request, 8, false, reference({ "copy.md": "North\nWest" }));
     assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
     assert.equal(readFileSync(join(result.root, "copy.md"), "utf8"), actual);
   }
@@ -337,14 +401,15 @@ for (const mode of ["fresh comparison", "wrong result", "readback", "changed sou
       writeFileSync(join(root, "other.txt"), "green");
       writeFileSync(join(root, "compare.cjs"), 'const { readFileSync } = require("node:fs");\n'
         + 'process.exitCode = Number(readFileSync(process.argv[2], "utf8").toUpperCase() !== readFileSync(process.argv[3], "utf8"));');
-    }, request, 18);
+    }, request, 18, false, reference({ "upper.txt": "GREEN" }));
     assert.ok(result.notes.some(note => note.includes("Missing independent checks")), "the copied text alone was insufficient");
     assert.equal(result.verification?.passed, mode !== "wrong result", result.outcome.run.error);
     assert.equal(result.outcome.run.status, mode === "fresh comparison" ? "completed" : "needs_review", result.outcome.run.error);
     assert.equal(readFileSync(join(result.root, "upper.txt"), "utf8"), text);
     if (mode === "fresh comparison") {
       const row = listMessages(result.outcome.run.conversation_id).at(-1);
-      assert.match(row.detail, /Not tested independently/);
+      assert.doesNotMatch(row.detail ?? "", /Not tested independently/);
+      assert.ok(result.verification.sourceComparison);
     }
   });
 }
@@ -388,7 +453,7 @@ for (const variant of ["user test", "agent check", "substituted command", "wrong
       writeFileSync(join(root, "compare.cjs"), 'const { readFileSync } = require("node:fs");\n'
         + 'process.exitCode = Number(readFileSync(process.argv[2], "utf8").toUpperCase() !== readFileSync(process.argv[3], "utf8"));');
       writeFileSync(join(root, "different.cjs"), "process.exitCode = 0;");
-    }, request, 12);
+    }, request, 12, false, reference({ "upper.txt": "HELLO" }));
     const accepted = variant === "user test" || variant === "agent check";
     assert.equal(result.outcome.run.status, accepted ? "completed" : "needs_review", result.outcome.run.error);
     // The owner now requires a plan before a comparison write. Even a passing substitute
@@ -399,7 +464,8 @@ for (const variant of ["user test", "agent check", "substituted command", "wrong
       assert.match(listMessages(result.outcome.run.conversation_id).find(row => row.name === "write_file").content, /exact test/);
     } else assert.equal(readFileSync(join(result.root, "upper.txt"), "utf8"), draft);
     const note = listMessages(result.outcome.run.conversation_id).at(-1).detail ?? "";
-    if (accepted) assert.equal(note.includes("Not tested independently"), variant === "agent check");
+    if (accepted) assert.doesNotMatch(note, /Not tested independently/);
+    assert.equal(result.comparisons.length, variant === "agent check" ? 1 : 0);
   });
 }
 
@@ -415,7 +481,7 @@ for (const variant of ["complete", "wrong source", "missing source", "partial ou
     steps.push([{name: "verify_task", args: {}}], "Done.");
     const result = await run(steps, root => {
       for (const [file, text] of [["first.txt", "5"], ["second.txt", "7"], ["other.txt", "7"]]) writeFileSync(join(root, file), text);
-    }, request, 16);
+    }, request, 16, false, reference({ "totals.txt": "12", "notes.txt": "Net total" }));
     // An incomplete plan now stops the first write. A partial expectation can only
     // be identified as partial once the actual output bytes are available.
     const planned = variant === "complete" || variant === "partial output";
@@ -492,7 +558,7 @@ test("a missing companion stays due without silently changing the first output",
 test("a failed check guides a real model tool call to repair a draft, with the original expectation intact", async () => {
   const correct = "zone,cost\nY,8";
   const result = await run([readTable, checkPlan(["sales.csv"], {"charges.csv": correct}), wrongTable, "Done.",
-    [write("charges.csv", correct, "last_read")], "Saved the corrected result."], prepareSales, tableRequest, 14);
+    [write("charges.csv", correct, "last_read")], "Saved the corrected result."], prepareSales, tableRequest, 14, false, reference({ "charges.csv": "zone,cost\nY,8" }));
   assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
   assert.equal(result.verification.passed, true);
   assert.equal(readFileSync(join(result.root, "charges.csv"), "utf8"), correct);
@@ -507,7 +573,7 @@ test("a failed check guides a real model tool call to repair a draft, with the o
 test("failed discovery prompts a direct read of a named input before giving up", async () => {
   const list = [{ name: "list_files", args: { path: "wrong-folder" } }];
   const result = await run([list, "Missing input.", readTable, checkPlan(["sales.csv"], {"charges.csv": "zone,cost\nY,8"}),
-    [write("charges.csv", "zone,cost\nY,8", "")], "Done."], prepareSales, tableRequest);
+    [write("charges.csv", "zone,cost\nY,8", "")], "Done."], prepareSales, tableRequest, 8, false, reference({ "charges.csv": "zone,cost\nY,8" }));
   assert.equal(result.outcome.run.status, "completed");
   assert.match(result.notes[0], /Try read_file.*sales\.csv/);
   assert.deepEqual(result.bodies.filter(body => body.tool_choice).map(body => body.tool_choice.function.name), ["read_file"]);
@@ -704,7 +770,8 @@ test("a fresh source check and full expected text can clear a comparison, a head
     set[0].args.objective = set[0].args.requirements[0].requirement = request;
     set[0].args.requirements.push({ requirement: "Read input values", kind: "source", checks: [source] });
     const steps = [set, inspect, [write("summary.txt", "Result 12\n", "")], verify, "Verified."];
-    const result = await run(steps, root => writeFileSync(join(root, "app.js"), "const value = 12;\n"), request);
+    const result = await run(steps, root => writeFileSync(join(root, "app.js"), "const value = 12;\n"), request,
+      8, false, reference({ "summary.txt": "Result 12" }));
     assert.equal(result.verification?.passed, true, result.outcome.run.error);
     assert.equal(result.outcome.run.status, expected === "Result" ? "needs_review" : "completed", result.outcome.run.error);
   }

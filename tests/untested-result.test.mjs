@@ -110,8 +110,9 @@ test("the owner distinguishes agent-authored comparisons from a user-supplied te
     codingReview: null, pendingReviews: [], unresolvedOperation: false, cleanupSettled: true, recordedOnly: false,
     outputs: ["result.dat"], candidateAnswer: "Saved result.dat." };
   const self = evaluateCompletion({ ...snapshot, selfChecked: ["result.dat"] });
-  assert.equal(self.outcome, "completed");
-  assert.match(self.untested, /Not tested independently.*result\.dat/);
+  // A self-authored comparison now needs a blind reconstruction. Closing summaries cannot start one.
+  assert.deepEqual(self, {outcome: "compare", paths: ["result.dat"]});
+  assert.equal(evaluateCompletion({ ...snapshot, selfChecked: ["result.dat"], recordedOnly: true }).outcome, "stop");
   assert.equal(evaluateCompletion(snapshot).untested, undefined);
   assert.equal(evaluateCompletion({ ...snapshot, uncheckedOutputs: ["result.dat"] }).outcome, "blocked");
 });

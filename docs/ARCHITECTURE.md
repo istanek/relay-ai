@@ -175,8 +175,12 @@ sequenceDiagram
   The text check and the delivery digest share the whole-file rule in `lib/harness/fileText.ts`.
   A single final LF or CRLF is optional. The recorded file hash still covers the actual bytes.
   Later criteria require a fresh comparison command against the original inputs or the test the
-  user specified. Passing checks authored by the agent carry a disclosure. A missing check or failed
-  comparison goes back through the normal bounded recovery loop. The agent proposes any repairs.
+  user specified. When only agent-authored comparisons pass, the owner's completion rule requests a
+  blind reconstruction. The run loop uses the same model in a separate, tool-free call with the original
+  user messages, requested paths and verified source texts from `lib/review/sourceReadEvidence.ts`.
+  `lib/review/sourceComparison.ts` freezes the derived digests across repairs and compares the delivered
+  bytes. Agreement is bound to the current verification and checked again at final delivery. Disagreement
+  enters the bounded recovery loop. An unavailable comparison leaves the result for review.
   The request comes from `taskMessages` in `lib/team/taskCoordinator.ts`. It follows explicit attempts in one chat, excluding
   the app's Continue prompts. Contract feedback, recovery checkpoints, final review and recall share that scope.
 - **Closing.** At a limit (rounds, time, shared requests) or on stagnation the run gets one closing answer without

@@ -753,9 +753,25 @@ a late check, the agent must run an authorized comparison against the original i
 `verify_task`. The command must name the output and every source as arguments and succeed.
 The completion rules inspect those results without executing commands or granting permissions.
 
-An agent's own passing check can establish consistency while still missing an error in the original
-reasoning. The owner shows this limitation under the answer. Missing evidence and failed checks return
-to the existing bounded correction loop. The model decides whether to repair the output or revise an
+**Independent source comparison.** An agent can predict the wrong answer and save it faithfully.
+When the owner's only passing comparison comes from an agent, the completion rule requests a
+separate reconstruction before allowing completion. A passing test specified by the user already
+provides independent evidence. Existing requirements on planning, late checks and exposure still apply.
+
+The owner's model receives a fresh, tool-free request containing only the task's user messages,
+the requested output paths and the fully read, current source texts. The read verifier checks
+the versions again, excludes files produced by the task and requires complete read receipts even
+for an unchanged file. The call uses the shared request allowance and the remaining time above the
+closing reserve. Its usage is recorded under `source_verification`. The prompt and input are separate
+from the author's chat. The same model can still make the same mistake twice.
+
+The response must supply every requested text exactly once. Relay compares whole-file digests
+using the final-newline rule above. It freezes the reference digests across repairs in that run.
+A match records a receipt bound to the run, user messages, verified checks and artifacts. The
+closing summary and final delivery fence require that receipt and cannot initiate another call.
+Unavailable evidence, a payload over 48 KiB, an ambiguous or malformed response, and an exhausted
+budget leave the result for review. Valid alternative formatting can also cause disagreement.
+Missing evidence and failed checks return to the existing bounded correction loop when repair is possible. The model decides whether to repair the output or revise an
 incorrect check with a reason. The ordinary tool policy and version checks govern all writes. The
 harness never computes domain-specific answers, rewrites drafts or supplies a canned explanation.
 

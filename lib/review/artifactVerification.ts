@@ -247,6 +247,10 @@ export async function completionFailures(conversationId: string, runId: string |
       else if (evidence === "agent") selfChecked.push(path);
     }
   }
+  if (selfChecked.length && currentVerification?.sourceComparison
+    && currentVerification.sourceComparison === comparisonReceipt(runId, requests, selfChecked, currentVerification)) {
+    selfChecked.length = 0;
+  }
   const unproven = requirements.behavioral && !missingRequested.length && !unreadInputs.length
     ? requested.filter(path => !behaviorVerified(requests, path, currentVerification)) : [];
   // A page is opened in the browser and a test the user named is run. Without either, no check here can show it.
@@ -262,6 +266,18 @@ export async function completionFailures(conversationId: string, runId: string |
     && previous?.role === "tool" && previous.name === "read_file" && previous.state === "done");
   return { neverWritten: [...missing.values()], missingRequested, failedVerificationTool, uncheckedOutputs, unreadInputs, uncheckedBehavior,
     untested, triedOut: triedOut(untested, root, runId), reads, resumeRead, untriedInput, pendingCreation, selfChecked };
+}
+
+/** Bind agreement to the task, user amendments and the exact verification that supplied the source and artifact receipts. */
+export function comparisonReceipt(runId: string, requests: string[], paths: string[], verification: Verification) {
+  const { checkedAt, contractHash, inputs, artifacts, results } = verification;
+  return digest(JSON.stringify({ runId, requests, paths, checkedAt, contractHash, inputs, artifacts, results }));
+}
+
+/** Exclude the task's own files, including tools and temporary drafts, from the separate model request. */
+export function sourceComparisonJob(conversationId: string, runId: string, root: string, paths: string[], verification: Verification) {
+  const requests = taskMessages(conversationId, runId).filter(row => row.role === "user").map(row => row.content);
+  return { runId, root, requests, paths, verification, excluded: producedPaths(conversationId, runId) };
 }
 
 export function standsInside(path: string, root: string) {
@@ -352,7 +368,7 @@ export async function deliveryIsCurrent(conversationId: string, runId: string, r
   const gaps: Partial<CompletionSnapshot> = await completionFailures(conversationId, runId, root,
     Boolean(state.contract), state.verification ?? undefined, signal);
   return !gaps.unreadInputs?.length && !gaps.missingRequested?.length && !gaps.uncheckedBehavior?.length
-    && !gaps.uncheckedOutputs?.length && (!gaps.reads || gaps.reads.reached);
+    && !gaps.uncheckedOutputs?.length && !gaps.selfChecked?.length && (!gaps.reads || gaps.reads.reached);
 }
 
 /** A create-only contract must not direct a writer to replace a user's existing file. */

@@ -98,6 +98,7 @@ export type CompletionSnapshot = {
 export type Completion =
   | { outcome: "completed"; notes: string[]; unverified?: string; untested?: string }
   | { outcome: "verify" }
+  | { outcome: "compare"; paths: string[] }
   | { outcome: "blocked"; reason: string; actions: string[]; state: string }
   | { outcome: "stop"; reason: string };
 
@@ -128,6 +129,10 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
     // Nothing the agent does can test it, so it is not asked again. A draft called a draft stands; "all checks passed" does not.
     if (s.role === "owner" && claimsUnseenProof(s, s.candidateAnswer ?? "")) {
       return { outcome: "stop", reason: `No independent behavior check for: ${named(s.untested!)}. The answer says that it was checked.` };
+    }
+    if (s.role === "owner" && s.selfChecked?.length) {
+      return s.recordedOnly ? { outcome: "stop", reason: "No independent source comparison for " + named(s.selfChecked) + "." }
+        : { outcome: "compare", paths: s.selfChecked };
     }
     return { outcome: "completed", notes: completionNotes(s), ...(untestedResult(s) ?? unverifiedResult(s)) };
   }
@@ -325,8 +330,7 @@ function unverifiedResult(s: CompletionSnapshot): { unverified?: string } {
  */
 function untestedResult(s: CompletionSnapshot): { untested: string } | undefined {
   if (s.role !== "owner") return undefined;
-  if (!s.untested?.length) return s.selfChecked?.length
-    ? { untested: `Not tested independently: only the agent's own checks support the comparison for ${named(s.selfChecked)}.` } : undefined;
+  if (!s.untested?.length) return undefined;
   const files = named(s.untested);
   return { untested: s.untested.every(path => s.triedOut?.includes(path))
     ? `Not tested independently: only the agent's own commands ran on ${files}, and no other check shows that `

@@ -1,12 +1,12 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { db, getRun } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { taskContext } from "../team/taskCoordinator";
 import { sourceReadPosition } from "./sourceReadCoverage";
-import type { AcceptanceCheck, CheckResult } from "../types";
+import type { AcceptanceCheck, CheckResult, Verification } from "../types";
 
 const MAX_FILES = 10000, MAX_BYTES = 32 * 1024 * 1024;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -48,7 +48,8 @@ const fingerprint = (files: Source[]) => hash(JSON.stringify(files.map(({ path, 
 /** Real read_file receipts, scoped to the same durable task/workspace. No model
  * prose, output count, other task or partial old version proves source exposure.
  * Filesystem work is asynchronous; bounded journal pages yield to Stop/UI. */
-export async function sourceReadEvidence(check: AcceptanceCheck, root: string, runId?: string, signal?: AbortSignal): Promise<CheckResult> {
+export async function sourceReadEvidence(check: AcceptanceCheck, root: string, runId?: string, signal?: AbortSignal,
+  onComplete?: (files: readonly Pick<Source, "path" | "text">[]) => void): Promise<CheckResult> {
   try {
     signal?.throwIfAborted();
     if (!runId || !/^[1-9]\d{0,4}$/.test(check.expected ?? "") || Number(check.expected) > MAX_FILES) throw new Error("source_read requires a run and an exact expected file count from 1 to 10000.");
@@ -109,6 +110,8 @@ export async function sourceReadEvidence(check: AcceptanceCheck, root: string, r
     }
     const sourceVersion = fingerprint(files);
     if (sourceVersion !== fingerprint(await collection(check.target, workspace, signal))) throw new Error("Source collection changed during verification. Inspect and verify the current versions.");
+    // Keep source text out of stored receipts. Only an in-process comparison can consume the fully covered snapshot.
+    if (!missing.length && onComplete) onComplete(files.map(({ path, text }) => ({ path, text })));
     return { check, passed: !missing.length,
       detail: missing.length ? `${missing.length}/${files.length} files lack complete current read_file evidence.` : `All ${files.length} current files were exposed through read_file. Interpretation and derived output require separate checks.`,
       evidence: { sourceVersion, ...(files.length === 1 ? { sha256: files[0].sha256 } : {}),
@@ -117,4 +120,41 @@ export async function sourceReadEvidence(check: AcceptanceCheck, root: string, r
     signal?.throwIfAborted();
     return { check, passed: false, detail: String(error), evidence: { sourceInspectionIncomplete: true } };
   }
+}
+
+const sourceKey = (path: string) => {
+  const relative = posix.normalize(path.replaceAll("\\", "/"));
+  return process.platform === "win32" ? relative.toLowerCase() : relative;
+};
+const MAX_INPUT_BYTES = 48 * 1024;
+type Comparison = {
+  runId: string; root: string; requests: string[]; paths: string[]; excluded: Iterable<string>; verification: Verification;
+};
+
+/** Reuse the read verifier's bounded snapshot. An unchanged path alone never authorizes sending file contents. */
+export async function originalInputs(job: Comparison, signal: AbortSignal) {
+  const excluded = new Set([...job.excluded, ...job.paths].map(sourceKey));
+  const sources = new Map<string, string>();
+  let bytes = 0;
+  for (const { check, checkId, passed, evidence } of job.verification.results) {
+    if (!passed || !checkId || (check.kind !== "source_read" && check.kind !== "file_unchanged")) continue;
+    if (excluded.has(sourceKey(check.target))) return;
+    const read = check.kind === "source_read" ? check : { ...check, kind: "source_read" as const, expected: "1" };
+    const current = await sourceReadEvidence(read, job.root, job.runId, signal, files => {
+      for (const { path, text } of files) {
+        if (excluded.has(sourceKey(path)) || sources.has(path) && sources.get(path) !== text) throw new Error("Overlapping source or output.");
+        if (!sources.has(path)) bytes += Buffer.byteLength(text);
+        if (bytes > MAX_INPUT_BYTES) throw new Error("Source set too large.");
+        sources.set(path, text);
+      }
+    });
+    const recorded = evidence as { sourceVersion?: string; current?: string } | undefined;
+    const now = current.evidence as { sourceVersion?: string; sha256?: string } | undefined;
+    if (!current.passed || !now?.sourceVersion) return;
+    if (check.kind === "source_read" ? now.sourceVersion !== recorded?.sourceVersion : !now.sha256 || now.sha256 !== recorded?.current) return;
+  }
+  if (!sources.size) return;
+  const input = JSON.stringify({ requests: job.requests, outputs: job.paths,
+    sources: [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([path, text]) => ({ path, text })) });
+  if (Buffer.byteLength(input) <= MAX_INPUT_BYTES) return input;
 }
