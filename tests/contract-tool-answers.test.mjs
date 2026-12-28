@@ -74,10 +74,10 @@ test("a call saved in part still names the requirement that no saved check can p
 test("a call in the shape of add and replace, copied from an earlier run, is told the one list it takes", async () => {
   const { context } = setup();
   await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
-  // Earlier versions let the model weaken its own proof via kinds.
-  for (const old of ["add", "replace", "kinds"])
+  // The tool takes kinds since the owner decision of 2026-11-25 (a requirement's kind can be corrected), so the list names it.
+  for (const old of ["add", "replace"])
     await assert.rejects(executeTool("revise_checks", { [old]: [{ requirement: "r1", kind: "file_exists", target: "notes.md" }] }, context),
-      new RegExp(`revise_checks\\.${old} is unknown\\. Allowed: checks, projectChecks, reviews\\.`));
+      new RegExp(`revise_checks\\.${old} is unknown\\. Allowed: checks, kinds, projectChecks, reviews\\.`));
 });
 
 test("rejected check shapes give a minimal repair example without saving or linking the wrong check", async () => {
@@ -105,11 +105,19 @@ test("a repair example points at the uncovered file requirement without linking 
   assert.equal(getAgentState(context.conversationId).contract.checks.length, 1);
 });
 
-test("revise_checks fixes tests without changing requirement kinds", () => {
+// Owner decision of 2026-11-25. The one correction of a kind is said where the model writes the call, and the
+// schema offers the one value it can take.
+// Taken out in 3.7.0 and brought back by the owner's decision of 2026-12-27, with one more condition: a check that reads
+// the file. Without it "the app is difficult to run" would turn a behavior nobody tried into a file that exists.
+test("revise_checks says which kind can be corrected, to what, and that a behavior that can be used stays one", () => {
   for (const allowCommands of [true, false]) {
     const tool = contractToolDefinitions(allowCommands).find(item => item.function.name === "revise_checks").function;
-    assert.match(tool.description, /Requirement kinds stay fixed/);
-    assert.deepEqual(Object.keys(tool.parameters.properties), ["checks", "projectChecks", "reviews"]);
+    assert.ok(tool.description.endsWith("kinds: corrects a behavior that is about what a file says, which no use could show (a value computed, not written as a "
+      + "constant), to artifact, with the reason and a file_contains or file_not_contains check. A behavior that can be used stays one."), tool.description);
+    const kinds = tool.parameters.properties.kinds;
+    assert.deepEqual(kinds.items.properties.kind.enum, ["artifact"]);
+    assert.deepEqual(kinds.items.required, ["requirement", "kind", "reason"]);
+    assert.deepEqual(Object.keys(tool.parameters.properties), ["checks", "kinds", "projectChecks", "reviews"]);
   }
 });
 

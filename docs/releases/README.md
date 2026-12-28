@@ -15,6 +15,9 @@ See the [release notes](RELEASE-3.7.0.md) and [tester guide](TESTING-3.7.0.md).
 
 After 3.7.0:
 
+- **A wish about how a file is written can be proven again.** "The total is computed, not typed in as a number" cannot be
+  shown by using the page. When the agent had noted it as something to try out, the task could never finish. The agent can
+  correct that again, with a reason and a check that reads the file, and **Run details** shows the correction.
 - **A long chat is not shortened twice in a row.** When the shortened history ended just at the limit, the next request
   shortened it again although nothing had been added, and a local model had to read the whole chat once more.
 - **Your agents remember again when you talk about "the project".** In a request such as "Review the project structure and
