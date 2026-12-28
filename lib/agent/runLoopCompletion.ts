@@ -4,9 +4,11 @@ import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
 import { artifactPaths, comparisonReceipt, completionFailures, hasVerifiableArtifacts, sourceComparisonJob,
   verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { readWorkspaceFile } from "../tools/workspace";
 import { originalInputs } from "../review/sourceReadEvidence";
 import { compareSources } from "../review/sourceComparison";
 import { hybridTarget } from "../team/hybridAgents";
+import { runReasoning } from "../models/modelReasoning";
 import { completeText, readConfig, resolveEndpoint } from "../models/provider";
 import { withTaskUsagePhase } from "../team/taskUsageContext";
 import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
@@ -426,12 +428,15 @@ async function independentComparison(deps: CompletionDeps, round: FinalAnswerRou
       ? hybridTarget(settings, resolveEndpoint(speaker.endpoint.id), readConfig().endpoints) : undefined;
     const { endpoint, model } = target ?? speaker;
     if (target) reviewer = [endpoint.label, model].join(" · ");
+    const reasoning = { enableThinking: ctx.settings.enableThinking,
+      ...runReasoning(endpoint, model, ctx.modelReasoning ?? [], target ? "delegated" : "own") };
     return withTaskUsagePhase("source_verification", () =>
-      completeText(endpoint, model, system, payload, stop, Math.min(4096, ctx.settings.maxTokens)));
-  }, signal);
+      completeText(endpoint, model, system, payload, stop, Math.min(4096, ctx.settings.maxTokens), { reasoning }));
+  }, signal, path => readWorkspaceFile(path, root).content);
   ctx.signal?.throwIfAborted();
+  const matched = outcome === "agreed" || outcome === "equivalent";
   if (reviewer) ctx.emit({ type: "stage", id: "source_check_" + round.storedId, label: "Independent source check",
-    icon: "chart", state: outcome === "agreed" ? "done" : "warning", detail: reviewer + " · " + outcome });
+    icon: "chart", state: matched ? "done" : "warning", detail: reviewer + " · " + outcome });
   if (outcome === "unavailable" || signal.aborted || hasQueuedMessages(runId)) return stopUnfinished(deps, round, unavailable, true);
   if (outcome === "disagreed") {
     return handleBlocked(deps, round, {
@@ -445,6 +450,7 @@ async function independentComparison(deps: CompletionDeps, round: FinalAnswerRou
     || getAgentState(conversationId).verification?.checkedAt !== saved.checkedAt) {
     return stopUnfinished(deps, round, "Files or verification changed during independent comparison.", true);
   }
+  if (outcome === "equivalent") guardFired(runId, "source-layout-equivalent");
   saveVerification(conversationId, { ...saved, sourceComparison: comparisonReceipt(runId, job.requests, paths, saved) });
 }
 

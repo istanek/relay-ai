@@ -259,6 +259,22 @@ for (const mode of ["agree", "wrong predeclared answer", "malformed", "missing",
   });
 }
 
+test("the blind reviewer can allow JSON indentation differences without seeing or changing the delivery", async () => {
+  const request = "Read name.txt. Create profile.json containing the name under the key name. Check it against the input.";
+  const content = '{\n  "name": "North Star"\n}\n';
+  const review = () => JSON.stringify({ files: [{ path: "profile.json", content: '{"name":"North Star"}', layout: "json" }] });
+  const result = await run([readInput("name.txt"), checkPlan(["name.txt"], { "profile.json": content }),
+    [write("profile.json", content, "")], [{ name: "verify_task", args: {} }], "Done."],
+    root => writeFileSync(join(root, "name.txt"), "North Star"), request, 8, false, review);
+  assert.equal(result.outcome.run.status, "completed", result.outcome.run.error);
+  assert.equal(result.comparisons.length, 1);
+  assert.deepEqual(JSON.parse(result.comparisons[0].messages[1].content), {
+    requests: [request], outputs: ["profile.json"], sources: [{ path: "name.txt", text: "North Star" }],
+  });
+  assert.ok(result.verification.sourceComparison);
+  assert.equal(readFileSync(join(result.root, "profile.json"), "utf8"), content);
+});
+
 test("planned comparisons tolerate one final newline on either side without changing the saved bytes", async () => {
   const request = "Read draft.txt. Create copy.md. Verify the output against the input.";
   const text = "North\nWest";

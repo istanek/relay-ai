@@ -497,8 +497,15 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
 /** The model's time for one short completion; waiting for a local model that answers another request does not count. */
 const COMPLETION_MS = 60_000;
 
+type CompletionOptions = {
+  allowTruncated?: boolean;
+  truncatedNote?: string;
+  /** A tool-free reasoning task can use the run's model choice instead of the short-summary preset. */
+  reasoning?: Pick<TurnConfig, "enableThinking" | "reasoningChoice" | "reasoningSource">;
+};
+
 export async function completeText(connection: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800,
-  options: { allowTruncated?: boolean; truncatedNote?: string } = {}): Promise<string> {
+  options: CompletionOptions = {}): Promise<string> {
   // A connection with several addresses answers at the one that lists the model.
   const endpoint = await routedEndpoint(connection, model, signal);
   // A model its router put to sleep loads for this request first: it gets the first-byte allowance, not a minute.
@@ -509,10 +516,11 @@ export async function completeText(connection: Endpoint, model: string, system: 
 }
 
 async function completion(endpoint: Endpoint, model: string, system: string, input: string, signal: AbortSignal, maxTokens: number,
-  options: { allowTruncated?: boolean; truncatedNote?: string }): Promise<string> {
+  options: CompletionOptions): Promise<string> {
   if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, signal, maxTokens);
-  // Titles, summaries and lessons need no deliberation: each model's lowest level (glm cannot switch thinking off).
-  const cfg: TurnConfig = { endpoint, model, maxTokens, enableThinking: false, temperature: 0.1, reasoningEffort: "off" };
+  // Titles, summaries and lessons still use the lowest level.
+  const reasoning = options.reasoning ?? { enableThinking: false, reasoningEffort: "off" as const };
+  const cfg: TurnConfig = { endpoint, model, maxTokens, temperature: 0.1, ...reasoning };
   const ask = async () => {
     const response = await request(cfg, [{ role: "system", content: system }, { role: "user", content: input }], false, signal);
     const answer = await response.json();
@@ -527,7 +535,8 @@ async function completion(endpoint: Endpoint, model: string, system: string, inp
   // times of 12; with "low" beside the switch it thought 20 to 75 tokens, kept to the format four times in five,
   // and no lesson request of 24 was cut. A server that reports no thinking tokens, or none worth naming, is unchanged.
   const thought = Number(data.usage?.completion_tokens_details?.reasoning_tokens);
-  if (thought >= OFF_IGNORED_TOKENS && !offNeedsEffort.has(effortKey(cfg)) && !effortRejected.has(effortKey(cfg))) {
+  if (thought >= OFF_IGNORED_TOKENS && (!options.reasoning || thinkingSwitchedOff(cfg))
+    && !offNeedsEffort.has(effortKey(cfg)) && !effortRejected.has(effortKey(cfg))) {
     offNeedsEffort.add(effortKey(cfg));
     log("info", "provider.off_ignored", { endpoint: endpoint.id, model, thinkingTokens: thought });
     // An answer that was cut with nothing said is asked for once more in that shape; one that came whole is kept.

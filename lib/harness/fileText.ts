@@ -22,3 +22,12 @@ export function wholeFileTexts(expected: string): string[] {
   if (!/\S/.test(body) || /[\r\n]$/.test(body)) return [expected];
   return [body, body + "\n", body + "\r\n"];
 }
+
+/** A reviewer can allow presentation differences only where the request leaves layout open.
+ * Keep every character inside JSON strings, all number spellings, duplicate keys and token order.
+ * Validating first prevents whitespace removal from turning malformed input into valid JSON. */
+export function comparisonText(text: string, layout: "lines" | "json"): string {
+  if (layout === "lines") return text.replaceAll("\r\n", "\n");
+  JSON.parse(text);
+  return text.replace(/"(?:\\.|[^"\\])*"|[ \t\r\n]+/g, token => token.startsWith('"') ? token : "");
+}

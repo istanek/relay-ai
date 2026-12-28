@@ -773,10 +773,20 @@ the requested output paths and the fully read, current source texts. The read ve
 the versions again, excludes files produced by the task and requires complete read receipts even
 for an unchanged file. The call uses the shared request allowance and the remaining time above the
 closing reserve. Its usage is recorded under `source_verification`. The prompt and input are separate
-from the author's chat. The same model can still make the same mistake twice.
+from the author's chat. On compatible providers, the comparison uses the reviewer's reasoning
+setting for the run. The same model can still make the same mistake twice.
 
-The response must supply every requested text exactly once. Relay compares whole-file digests
-using the final-newline rule above. It freezes the reference digests across repairs in that run.
+The response must supply every requested text exactly once. Relay first compares whole-file
+digests using the final-newline rule above. The reviewer declares the permitted layout per file
+without seeing the draft. The default `text` applies to literal copies and prescribed formatting.
+When line endings are interchangeable, `lines` allows CRLF and LF. For `.json` files without a
+spacing requirement, `json` validates both documents and ignores only whitespace outside strings.
+Token order, duplicate keys, numeric spellings and string contents are preserved.
+
+Relay freezes both sets of reference digests across repairs in that run. It reads a candidate
+locally for a layout comparison only after the reference is frozen and the ordinary comparison
+differs. Its hash must still match the verified file. The guard `source-layout-equivalent` records
+a match that needed layout handling. No comparison changes the files or relaxes a user check.
 A match records a receipt bound to the run, user messages, verified checks and artifacts. The
 closing summary and final delivery fence require that receipt and cannot initiate another call.
 Unavailable evidence, a payload over 48 KiB, an ambiguous or malformed response, and an exhausted

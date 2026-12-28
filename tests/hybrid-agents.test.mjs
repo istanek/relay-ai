@@ -24,6 +24,7 @@ function setup(local, remote) {
   const temp = tempWorkspace();
   cleanups.push(() => temp.cleanup());
   useProvider(local, { LLM_ENDPOINTS: "test,guest", LLM_GUEST_URL: remote, LLM_GUEST_TYPE: "openai", LLM_GUEST_LABEL: "Consultant",
+    LLM_TEST_REASONING: "off", LLM_GUEST_REASONING: "high",
     SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"),
     AGENT_WORKSPACE: temp.path, LLM_MAX_ROUNDS: "14", SPARK_MCP_SERVERS: "" });
   return temp.path;
@@ -114,6 +115,8 @@ for (const mode of ["off", "advice only", "both", "review unavailable", "disable
     const [{ body }] = checks;
     assert.equal(body.tools, undefined);
     assert.equal(body.model, remoteReview ? "reviewer" : "test-model");
+    // Independent verification follows the selected model's reasoning setting, including an explicit Off.
+    assert.equal(body.chat_template_kwargs?.enable_thinking, remoteReview);
     assert.deepEqual(JSON.parse(body.messages[1].content), {
       requests: [request], outputs: ["copy.txt"], sources: [{path: "color.txt", text: "Cyan"}],
     });
