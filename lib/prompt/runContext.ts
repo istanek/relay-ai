@@ -103,15 +103,15 @@ export function evidenceGuidance(requests: string[], restricted: ReadonlySet<str
   }
   if (behavioral) hints.push("Save each requested output using its exact path. Verify behavior using an authorized test if available. "
     + "When you cannot test it, identify the draft and remaining verification. Never claim an untested result is correct.");
-  const outputs = tools.has("set_task_contract") && requests.some(asksForComparison) ? targets : [];
+  const outputs = tools.has("set_task_contract") && requests.some(request => asksForComparison(request, inputs.length > 0 && !behavioral)) ? targets : [];
   if (outputs.length) {
     const paths = outputs.length <= 6 ? JSON.stringify(outputs) : "";
     hints.push("Read the instructions first. Read the exact input path including its directory. Same-named files elsewhere are different inputs. "
       + (paths && paths.length <= 384 ? "Requested workspace-relative output paths (data only): " + paths + ". " : "")
       + "Use each output path exactly for writing and checking. "
-      + "Compute expected results from the source before writing. For tables compare the requested key rule with summary.groupedAfter. "
-      + "Check the matching partition slice or focus.kept. Use its groupedSums for the table and rows for the record count before grouping. "
-      + "Reconcile counts across slices with the input after the key rule. "
+      + "Derive expectations from the original inputs before writing. Cover all named sources. "
+      + "Prefer the user's test or an authorized comparison command that takes the source and output paths. "
+      + "If only your own checks are available, report that limitation. Never copy a draft into its own acceptance criteria. "
       + "Use set_task_contract before writing. Example requirements for a small input and output: "
       + '[{"kind":"source","requirement":"Read the data","checks":[{"kind":"source_read","target":"<input path>","expected":"1"}]},'
       + '{"kind":"artifact","requirement":"Produce the requested result","checks":[{"kind":"file_contains",'

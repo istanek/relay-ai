@@ -20,9 +20,7 @@ import { repeatedWriteHint } from "./repeatedWrites";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
 import { markTaskAction, recordedTaskPlan, taskMessages, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
-import { asksForComparison } from "../harness/requestedOutputs";
-import { tableSummary } from "./tableSummary";
-import { recordedTableIssue, requestedDelivery, tableInstructions } from "../review/reviewEvidence";
+import { requestedDelivery } from "../review/reviewEvidence";
 import { testFailureGuidance } from "./testFailureGuidance";
 import { missingRuntime, missingRuntimeGuidance, python3Guidance } from "./missingRuntime";
 import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
@@ -883,21 +881,6 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       if (again?.note) return { result: { path: file.path, sha256: file.sha256, bytes: file.bytes, totalLines: file.totalLines, unchanged: true,
         ...("pageLimited" in file ? { pageLimited: file.pageLimited, startLine: file.startLine, endLine: file.endLine, requestedEndLine: file.requestedEndLine, next: file.next } : {}), ...inspected, note: again.note }, detail: `${file.path} - unchanged since your earlier read` };
       const result = { ...file, ...inspected, ...(again?.contextRecovery ? { contextRecovery: again.contextRecovery } : {}) };
-      if (/\.(?:csv|tsv)$/i.test(file.path) && !("pageLimited" in file) && context.runId) {
-        const rows = taskMessages(context.conversationId, context.runId);
-        const request = rows.filter(row => row.role === "user" && asksForComparison(row.content)).at(-1);
-        const summary = request && tableSummary(file, tableInstructions(rows, request.content));
-        if (summary) {
-          const hint = "focus" in summary && request && /\bcreate\b/i.test(request.content) && !getAgentState(context.conversationId).contract
-            ? { verificationHint: "For newly requested files, use focus.kept.groupedSums and the distinct row counts if they match the instructions. "
-              + "Write the requested outputs first. Check the returned verification before adding checks. "
-              + "Use source_read for inputs and file_contains for complete output values. Unchanged inputs must still exist." }
-            : {};
-          const evidence = { summary, ...hint };
-          if (sourcePageWireBytes({ ...result, ...evidence }) <= (context.sourcePageBytes ?? Infinity)) Object.assign(result, evidence);
-          else if (sourcePageWireBytes({ ...result, summary }) <= (context.sourcePageBytes ?? Infinity)) Object.assign(result, { summary });
-        }
-      }
       return { result, detail: `${file.path} - ${file.bytes} bytes` };
     }
     case "view_image": {
@@ -964,15 +947,6 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
           writeWorkspaceFile(args.path as string, args.content as string, root, args.expected_hash as string | undefined ?? expectedHash));
         const again = repeatedWrite(file, context);
         const saved = `${file.replaced ? "Replaced" : "Created"} ${file.path}; readback verified`;
-        if (context.runId && /\.(?:csv|tsv|txt)$/i.test(file.path) && typeof args.content === "string" && args.content.length <= 32_768) {
-          const mismatch = recordedTableIssue(taskMessages(context.conversationId, context.runId), new Map([[file.path, args.content]]));
-          if (mismatch) {
-            const hint = 'Compare the computed data with the request before verifying. If wrong, correct the contents with write_file '
-              + 'using expected_hash="last_read" for this saved file. An empty hash is only for new files.';
-            const result = { ...file, sourceMismatch: mismatch, hint };
-            return finishMutation(result, saved + ". Source comparison needs attention.");
-          }
-        }
         if (!again) return finishMutation(file, saved);
         const hinted = { ...file, hint: again.hint };
         return finishMutation(hinted, `${saved}; whole write ${again.count} of this file in this run`);

@@ -577,15 +577,13 @@ For example, “Scan the logs with read_file until CLOSED” requires the token 
 after that request. Only the latest human message is considered. File names, failed tools, earlier requests
 and assistant prose cannot establish it. Bare EOF and EOL refer to stream boundaries. The ordinary owner
 completion decision requests a correction when the marker is missing, with the same repeated-block limit.
-For explicit sequences such as "Open index.txt, then follow each ROUTE path with read_file until CLOSED",
-`lib/harness/readSequence.ts` additionally checks consecutive complete reads from the named starting file.
-A missing link, conflicting path, cycle or changed record prevents completion. The next path and collected
-values are data in the checkpoint. They confer no permissions. The first premature answer after a successful
-read may prompt one named tool request through the provider's existing repair mechanism. The model still
-supplies the arguments. New verified progress gives a new blocker state. Repeating the same read does not.
-For a literal instruction to collect a labeled field and return only those values separated by spaces,
-the owner checks the answer against up to 64 recorded tokens in order. Other answer formats remain free-form.
-A plain stop marker alone establishes neither traversal order nor the accuracy of the answer.
+`lib/harness/readSequence.ts` tracks the last completely read file, the number of distinct paths and
+whether the latest complete observation of any of them contains the marker. Incomplete pages, duplicate
+receipts and failed reads cannot add progress. A new path changes the recovery state. After a successful
+read the provider can request another read through its bounded recovery mechanism. The model supplies
+the path. File contents never become runtime navigation instructions, extracted answers or grading rules.
+A stop marker establishes exposure only. The model uses working notes and history to maintain order and
+interpret the records across context compaction.
 Optional source retention reserves space for the memory allowance when calculating append headroom.
 
 **The progress guard** (`RunProgress` in `lib/agent/runProgress.ts`). Every tool result is reduced to keys of the
@@ -719,91 +717,32 @@ ends as `needs_review` and is withdrawn. Those are English and Czech word lists:
 The same evidence gates the final status after cleanup. At a blocked or closing answer the loop withdraws
 a conflicting success claim from the live reply and API result while retaining it in the audit history.
 
-A direct instruction to verify named outputs against the inputs adds a separate completion requirement.
-The run block can list a short set of exact workspace-relative output paths. A bare filename belongs at
-the workspace root even when an input is in another directory. Check feedback repeats this distinction.
-The current passing verification must include evidence about an input and cover each output with an executable
-check naming it or a complete expected text matching its recorded hash (allowing a terminal newline).
-A successful write, a header match or a file existence check alone cannot satisfy this requirement.
-A model can still derive a wrong expectation. These checks do not prove arbitrary transformations correct.
-For supported timestamped request logs and numbered release checks, `lib/harness/recordComparison.ts`
-recomputes the result from complete, hash-matched reads. It applies the UTC time window before selecting
-the latest event per ID. For a release, each mandatory check contributes its highest numbered attempt.
-A conflicting latest result or a missing observation prevents acceptance. A structurally matching new
-draft can use the same single version-checked correction as a table. Explicitly requested output paths
-retain their delivery role even if the model calls them temporary, unless the user requested helper files.
-A temporary write still requires an absent target. A reference to a supplied example or an output threshold
-does not by itself make a deliverable optional. After directory discovery alone the owner can request a
-direct read of a literal input path. If every named input was read but the only new output is
-still missing, one request can prompt the model to use the writer. All recovery steps remain subject
-to the normal tool policy. When a missing delivery or failed record comparison exhausts the retry
-allowance, the run reports `needs_review` and its reason. The last candidate stays in the journal.
-Relay retracts a conflicting completion claim while keeping a blocker explanation visible.
+**Comparisons with source material.** `asksForComparison` and `deliveryRequirements` extract obligations
+from user messages. An explicit source comparison applies across file formats. A direct instruction
+to verify work derived from named inputs also requests a comparison, except where behavioral checks
+already apply. An instruction document is a source like any other. Its text cannot authorize new tools,
+define checks by itself or start a write.
 
-When an explicit comparison involves a small, fully read plain CSV or TSV, `lib/tools/tableSummary.ts`
-can include counts and bounded integer sums by category in the normal read result. For repeated identifiers
-it identifies the last record per key and marks the scope of the calculation. When space permits, a
-low-cardinality column partitions the totals into complete groups. Each group includes a row count
-and sorted sums for the remaining categories. The summary uses only already returned text,
-fits within the source page allowance and never supplies a passing check. Partial, quoted and malformed
-tables are skipped. The requested transformation still determines which rows to count.
+The agent specifies its checks through the existing contract tools. `completionFailures` checks each
+requested output against a current passing verification, requiring source coverage for every named input
+and a matching artifact hash. A test explicitly named by the user must pass for that target. Without
+a supplied test, the agent can use an authorized comparison command with both sides as arguments.
+For small results it can declare the complete expected text before writing, using `file_contains`.
+The full text, allowing a final newline, must match the verified bytes. A header or an expectation
+copied from a file after writing it cannot meet that obligation. The comparison logic consumes existing
+evidence and never executes commands.
 
-For a single explicit English last-record-per-key rule and an unambiguous categorical filter, the read
-summary can highlight the included group and retain counts for the excluded groups. Raw rows stay visible.
-The user may name an instruction document with "instructions in" or "instructions from" and a plain
-text or Markdown path. Only previously read text supplies these hints. References cannot initiate reads.
+An agent's own passing check can establish consistency while still missing an error in the original
+reasoning. The owner shows this limitation under the answer. Missing evidence and failed checks return
+to the existing bounded correction loop. The model decides whether to repair the output or revise an
+incorrect check with a reason. The ordinary tool policy and version checks govern all writes. The
+harness never computes domain-specific answers, rewrites drafts or supplies a canned explanation.
 
-A focused read can suggest how to check inputs and outputs. A small named text or table write can
-report a discrepancy against already observed data. That feedback is advisory. The write stays
-recorded, and changing the file still requires the ordinary tool policy.
-
-If a request explicitly starts by asking to read a table and the model has only listed or searched
-the workspace, the first premature answer can trigger a single read request for that path. An actual
-read attempt, even a failed one, rules out this retry.
-
-For a narrower class of tasks the owner can make one automatic correction per newly created output. One human request must ask to create the named files and compare them to the input.
-The projection requires a complete plain table, a repeated key, an explicit last-record rule, one
-categorical filter, an integer sum by group, a named two-column header and ascending group order.
-An optional text companion can report explicitly labeled distinct-key counts. Read instructions can
-supply calculation rules but cannot authorize additional targets.
-
-When no contract has been attempted, a complete table read can trigger `set_task_contract` before
-the model writes anything. The owner checks each source with `source_read` and `file_unchanged`,
-including any instruction document. Each deliverable gets a `file_contains` check with the complete
-expected text calculated from the input. The owner also requires full file coverage at completion.
-The same projection applies when a model batches reads and writes together. Repeated reads do not
-create duplicate contracts or replace the original input hashes. Pre-existing targets are excluded
-from automatic planning.
-
-The model must first create each file with the expected structure. A table can be corrected while
-companion counts are outstanding. The owner never supplies a missing file. A premature answer
-with missing outputs prompts delivery before the owner runs the automatic checks.
-Replacements by the model, temporary outputs, unrelated writes and unsupported projections stay on
-the model-led path. A rejected version check on a fresh output is safe to reconsider only while
-the recorded original content still matches the live file.
-
-The owner checks recorded hashes against the workspace before each action, including the input
-and any instruction document. Only changed values need a version-checked replacement. Cancellation,
-steering, pending operations and exhausted budgets stop recovery. An existing contract stays in force.
-Once all files have been delivered, an automatic contract can use a recorded `revise_checks` call
-to match Windows line endings while preserving every expected row. The owner leaves model-authored
-or revised criteria alone. After ordinary `verify_task` succeeds, the model receives the verified
-values and a short explanation derived from the same projection. It describes keeping the last row
-per key, applying the filter to those rows, summing and sorting. Explicit user formatting takes priority.
-
-A conflicting two-column quotation under the matching header can trigger a bounded reply correction.
-When the verified text still matches the input-derived projection, the same correction path also catches
-explicit reversals in English prose and numbered steps. A brief acknowledgement need not restate the
-method. The check cannot establish the truth of arbitrary prose. A reply correction alone does not
-trigger an automatic write or another verification.
-
-A separate contradiction check runs on a current passing verification for a single human request. It uses
-a successful `source_read` for one CSV or TSV and the complete read receipt to recompute the groups.
-It compares the designated input path, two-column sums as a multiset and explicitly named distinct-key
-counts with the full verified output texts. The contract still owns sort order and formatting. A conflict
-blocks completion even when the model used the same wrong answer for writing and verification.
-Unsupported filters, multiple input tables, ambiguous grouping and free-form calculations still need
-independent evidence. Agreement here never creates a verification pass.
+An explicit output retains its delivery role when the model labels it temporary, unless the user
+requested helper files. After discovery alone the owner can request a direct read of a literal input.
+After all direct inputs were read the owner can request creation of one missing new text output.
+When a missing delivery or failed comparison exhausts the retry allowance, the run reports `needs_review`
+with the reason. The journal retains the candidate and the chat retracts unsupported success claims.
 
 When a contract check lacks a requirement link or mixes file and browser fields, the tool response includes
 a minimal revision example. This does not save, relink or reinterpret a refused check. When a positive

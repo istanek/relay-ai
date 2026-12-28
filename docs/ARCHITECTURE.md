@@ -146,20 +146,8 @@ sequenceDiagram
   as a tool row. The next round reads it back from the database. The same progress guard tracks repeated
   unsuccessful contract revisions and ordinary inspection stalls. It checks for a repair across the whole batch
   before requesting a closing answer.
-  After a table read or the creation of a table, text or JSON file, the owner calls
-  `advanceTableTask` in `lib/agent/runLoopCompletion.ts`. For supported requests, `recordedTablePlan`
-  in `lib/review/reviewEvidence.ts` collects complete input receipts. Pure rules in
-  `lib/harness/tableComparison.ts` derive the output rows and contract independently of any drafts.
-  For a new text or JSON output, `recordedProjection` also handles bounded log and release checks.
-  `lib/harness/recordComparison.ts` filters timestamped events before grouping them by request and
-  resolves required status checks by attempt number. Policy paths can only select existing complete
-  read receipts. The completion gate independently compares source versions and the delivered hash
-  with the recomputed result, even if a repair was unavailable or a model supplied its own checks.
-  With no prior contract attempt the owner can dispatch `set_task_contract` as soon as the inputs
-  are available. After a write, `recordedTableRepair` compares fresh drafts with the same projection.
-  The owner checks live versions, dispatches at most one versioned `write_file` correction per file
-  and waits for all outputs before dispatching `verify_task`. All calls use the ordinary recorded tool path.
-  Completion still requires the ordinary owner decision.
+  The agent plans the checks through the existing contract tools. Read and write results carry observations
+  and receipts. File formats and task wording cannot trigger implicit writes or supply a computed answer.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
@@ -171,24 +159,16 @@ sequenceDiagram
   in `execution.ts`. On an unfinished task, the regular and closing answers share the same rule for withdrawing
   a contradicted success claim. The audit trail retains the original draft and the reason. A result that no check
   here can test completes with a note under the answer instead.
-  The owner checks explicit file-reading
-  stop markers against successful read receipts. For explicitly labeled file sequences, `recordedReads`
-  in `lib/review/reviewEvidence.ts` feeds the same receipts into `lib/harness/readSequence.ts` for context
-  checkpoints and completion. A premature answer can trigger a single read request through the existing
-  provider repair path. The same path can request a direct read when the user explicitly named an
-  input and the model has only tried directory discovery. After reading every directly named input,
-  the provider can request a single write for a missing new text deliverable. A previous write,
-  an existing target or a failed read prevents that request. The model chooses the arguments
-  under ordinary tool policy. Small plain tables
-  can include bounded group counts and sums from `lib/tools/tableSummary.ts` in the read result.
-  For an explicit single-table comparison, `compareTableEvidence` in `lib/review/artifactVerification.ts`
-  pairs complete observations with the current verification's full-file text checks. The same
-  `recordedTableIssue` adapter in `lib/review/reviewEvidence.ts` can flag a discrepancy on a small
-  `write_file` result so the model can correct it early. The pure rules in `lib/harness/tableComparison.ts`
-  can flag contradictions even when all model-authored checks pass. For automatically checked tables
-  the same projection produces an ordered explanation for the final report. The owner can request
-  a reply-only correction for inconsistent quoted rows or an explicit reversal of filtering and
-  last-row selection. The method check requires a fresh match against the original projection.
+  For explicit stop markers, `recordedReads` in `lib/review/reviewEvidence.ts` feeds successful
+  observations to `lib/harness/readSequence.ts`. The checkpoint records progress across compaction.
+  The model decides how to navigate and interpret the records. After discovery alone, the provider
+  can request a direct read of a user-named source. After all direct reads it can request a missing
+  new text deliverable. The model supplies the arguments under ordinary tool policy.
+  `completionFailures` in `lib/review/artifactVerification.ts` checks comparison requests against
+  the current contract and file versions. The same rules apply to all file types. A model-authored
+  text expectation must predate the output and cover its complete contents. Passing checks authored by
+  the agent carry a disclosure. A user-specified test takes priority. A missing check or failed
+  comparison goes back through the normal bounded recovery loop. The agent proposes any repairs.
   The request comes from `taskMessages` in `lib/team/taskCoordinator.ts`. It follows explicit attempts in one chat, excluding
   the app's Continue prompts. Contract feedback, recovery checkpoints, final review and recall share that scope.
 - **Closing.** At a limit (rounds, time, shared requests) or on stagnation the run gets one closing answer without

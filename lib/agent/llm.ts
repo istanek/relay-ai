@@ -66,7 +66,7 @@ import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { collectTeamResults, dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { abandonDetachedBatch, detachedBatch } from "../team/detachedBatch";
 import { MODEL_SLOT_WAIT } from "../team/stalledTeammate";
-import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, advanceTableTask,
+import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer,
   runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "../models/turnTelemetry";
@@ -873,7 +873,6 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
       let explicitVerification: RecordedToolOutcome | undefined;
-      let tableStep: "read" | "create" | undefined;
       try {
         for (const call of turn.toolCalls) {
           // A later effect in this same tool group makes the earlier check an
@@ -883,17 +882,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const outcome = await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
           if (call.function.name === "verify_task") explicitVerification = outcome;
-          if (outcome.state === "done" && typeof outcome.result.path === "string") {
-            if (call.function.name === "read_file" && /\.(csv|tsv)$/i.test(outcome.result.path)) tableStep ??= "read";
-            if (call.function.name === "write_file" && outcome.result.replaced === false && /\.(csv|tsv|txt|json)$/i.test(outcome.result.path)) {
-              tableStep = "create";
-            }
-          }
         }
       } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
-      const tableContract = tableStep && await advanceTableTask({ ctx: stepCtx, speaker, verdict, ledger }, stored.id, tableStep);
       // Once per run, the first time a contract is recorded: somebody who did not write the plan reads it.
-      if (!planJudged && (tableContract || turn.toolCalls.some(call => call.function.name === "set_task_contract"))) {
+      if (!planJudged && turn.toolCalls.some(call => call.function.name === "set_task_contract")) {
         planJudged = true;
         try { await reportPlanJudgment(); } catch { /* An opinion about the plan is never worth ending a run for. */ }
       }

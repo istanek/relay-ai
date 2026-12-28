@@ -13,6 +13,14 @@ const listed = /(?:^|[\s,(])([\x60"']?)((?:[\w.-]+\/)*[\w.-]+\.[a-z][\w-]{0,11})
 const sourceKinds = new Set(("csv tsv txt md markdown json jsonl ndjson geojson xml yaml yml toml ini cfg conf log sql db sqlite sqlite3 parquet avro dat "
   + "xls xlsx xlsm xlsb ods doc docx odt rtf pdf ppt pptx odp htm html ipynb eml ics png jpg jpeg gif webp bmp svg tif tiff zip gz tar").split(" "));
 
+/** Only an unambiguous list at the start of the user request can justify a direct tool retry. */
+export function directInputs(request: string) {
+  const clause = /^(?:please )?read ([^\n]{1,512}?)\.(?=\s|$)/i.exec(request)?.[1];
+  if (!clause) return;
+  const paths = clause.split(/,\s*(?:and\s+)?|\s+and\s+/i);
+  if (paths.length <= 8 && paths.every(path => /^(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)+$/.test(path))) return paths;
+}
+
 function sources(line: string, exists?: (path: string) => boolean) {
   if (unsafe.test(line) || /\bor\b/i.test(line)) return [];
   const clause = sourceList.test(line) ? line.replace(sourceList, "")
