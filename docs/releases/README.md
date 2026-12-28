@@ -27,6 +27,9 @@ After 3.7.0:
 - **A SQL query, a search pattern or another result Relay cannot try out is shown again.** The task ended as **Needs
   review** and the answer was taken back. Now it finishes, and a note under the answer says that the result was not tested.
   An answer that claims it was tested when nothing ran is still stopped.
+- **Requests in Czech are understood better.** "Můžeš mi připravit totals.csv a krátkou zprávu report.md?", "Chci, abys
+  vytvořil…" or "Výsledek ulož do…" now name the files a task has to deliver, also without diacritics. When one is
+  missing, the bot is asked for it, and a false "Hotovo" is taken back. Not every wording is covered.
 
 ## Published releases
 

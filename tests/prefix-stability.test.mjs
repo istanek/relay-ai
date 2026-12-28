@@ -78,7 +78,7 @@ function workspaceFolder(temp, length) {
 }
 const LONG_PATH = 150;
 
-async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true, reject, path, pressureHead = false }) {
+async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true, reject, path, pressureHead = false, request = FIRST_REQUEST }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = workspaceFolder(temp, path);
   mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
@@ -113,7 +113,7 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
     if (soul > 60) writeFileSync(join(temp.path, "agent", "USER.md"), "# About the user\n\n" + line.repeat(soul - 60));
   }
   conversationId = createConversation("Prefix stability").id;
-  await send(conversationId, FIRST_REQUEST);
+  await send(conversationId, request);
   await between?.({ conversationId, workspace });
   provider.nextRun();
   await send(conversationId, FOLLOWUP_REQUEST);
@@ -443,7 +443,10 @@ test("the note target is the last rendered row before this round's steering, or 
 
 test("memory saved between runs is told in the follow-up's block; a forgotten snapshot note rebuilds the head", async () => {
   let noteId;
-  const { captured, conversationId, workspace, statuses } = await scriptedConversation({ llama: true, runs: [[{ label: "answer", reply: { content: "Done." } }], [{ label: "answer", reply: { content: "Done again." } }]],
+  // FIRST_REQUEST asks for script.mjs, and this run writes nothing: since Czech requests name their files, such a run
+  // is left for review. This test is about memory between two finished runs, so its first request asks for no file.
+  const { captured, conversationId, workspace, statuses } = await scriptedConversation({ llama: true, request: "Pozdrav mě.",
+    runs: [[{ label: "answer", reply: { content: "Done." } }], [{ label: "answer", reply: { content: "Done again." } }]],
     between: ({ workspace }) => { noteId = putAgentMemory({ scope: "workspace", key: "deploy_rule", value: "Deploy only from the release branch." }, workspace).id; } });
   assert.deepEqual(statuses, ["completed", "completed"]);
   const [first, second] = captured;

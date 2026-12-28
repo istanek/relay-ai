@@ -155,7 +155,8 @@ sequenceDiagram
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
-  `lib/harness/deliveryRequirements.ts` identify named sources and behavioral tests from user instructions.
+  `lib/harness/deliveryRequirements.ts` identify named sources and behavioral tests from user instructions, in English and
+  through `lib/harness/czech.ts` in Czech.
   `completionFailures` reuses the task's `sourceReadEvidence` receipts and current verification, and counts an input that
   a command, a script or another tool of the task opened (`lib/harness/inputUse.ts`). A fresh
   write alone cannot certify behavior. The owner checks these obligations again after asynchronous cleanup
