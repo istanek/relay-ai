@@ -1,6 +1,6 @@
 # Relay AI architecture diagram
 
-This diagram shows **3.8.0** on 29 December 2026. The runtime changes are in commit `4cf9a4fd`.
+This diagram shows **3.9.0** on 29 December 2026. The runtime changes are in commit `1b71e080`.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
@@ -11,8 +11,11 @@ This diagram shows **3.8.0** on 29 December 2026. The runtime changes are in com
   which is part of the app.
 - **Green boxes** mark what was added since release 3.7.0 (26 December 2026). They are the larger
   additions, not a complete list of changes.
-- **[Telegram](../TELEGRAM.md).** Pair one private chat with the running desktop. Spark receives
-  text through the usual task queue. The desktop handles approvals, and Telegram receives replies and status.
+- **[Telegram](../TELEGRAM.md).** Pair one private chat with the running desktop. The agent menu uses the
+  current team and stores a separate chat for each agent in the saved pairing. The usual task queue routes
+  requests to the selected agent. Permission requests stay on the desktop.
+- **Questions.** An interactive agent can pause and offer choices. The desktop and paired Telegram chat
+  share a single pending question for that task. The first answer resumes the task and its clock.
 - **Hybrid agents.** A local owner can request read-only advice from a second model on another connection.
   A separate option allows independent checks on that connection. Both choices start off.
 - **Teammate instructions.** A preview leaves the profile alone. An edit checks the saved version
