@@ -3,27 +3,32 @@
 You can now talk to any of your Relay agents from Telegram. And when an agent needs a decision
 from you, it can pause, offer a few choices and carry on as soon as you answer.
 
-## Switch agents without losing your place
+## Give each agent a private chat
 
-Send `/agent` in your private Telegram chat and tap a name. A check mark shows who you’re talking
-to. The list includes agents you’ve created in Relay.
+Open **Agents**, choose **Settings** on an agent and open **Telegram**. Pair a different bot from
+@BotFather with each agent you want to reach. Then just open the chat you want on your phone.
 
-Say you’re planning a trip with Spark. You can switch to another agent to work on a presentation,
-then return to Spark and pick up the trip where you left off. Each agent keeps its own Telegram
-conversation. If you want a fresh start, `/new` affects only the agent you’ve selected.
+You can plan a trip with Spark, ask another agent to look up train times, then return to Spark
+and pick up where you left off. Send `/new` to start fresh in just that chat.
 
-Finish the current task or send `/stop` before switching. If you’ve already paired Telegram, you
-can keep using the same bot. For a first connection, open **Settings → Telegram** on your computer.
+If you already paired Telegram, your bot stays with Spark. You’ll still find your earlier
+conversations on your computer.
 
 ## Choose a model from your phone
 
 Send `/model` and tap the model you want. If the list is long, type part of a name, like `/model qwen`.
 Check the connection before you choose. It will receive the chat context with your next message.
 
-Use `/thinking` to choose between a quicker reply and more time to think, where the model supports it.
+Local models appear even when they aren’t running. Pick one and send a message. Relay lets you
+know while it loads. If another task needs the current model, Relay asks you to try again later.
+
+Choose **Thinking level** in `/model` or send `/thinking` to choose between a quicker reply and more time to think, where the model supports it.
 Each agent remembers your Telegram choices. Your usual desktop settings stay the same.
 
 ## See when your agent is working
+
+A quiet update shows who took your request and which model they’re using. If they bring in
+a teammate or ask a second model for advice, the same message updates with the new names.
 
 Telegram shows a typing indicator while your agent works. Relay sends the answer as soon as the task
 finishes. A travel plan can arrive with headings and a packing list, a comparison as a table,

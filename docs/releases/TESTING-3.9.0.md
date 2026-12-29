@@ -5,26 +5,28 @@ Check the installer against SHA256SUMS.txt. Close Relay and install into your us
 Windows may show a warning about the publisher. Confirm **3.9.0** in **Settings → About**.
 Use a test folder and invented data. Record the model and connection you choose.
 
-## Switch agents on your phone
+## Check two private chats
 
-1. Use an existing pairing or follow the [Telegram guide](../TELEGRAM.md) with a dedicated bot.
-   Leave Relay open and your computer awake. Keep tokens, codes and private data out of test reports.
-2. Send `/agent`. Compare the names with **Agents** on the desktop. Create a test agent in Relay
-   and check that the next menu includes it. The check mark should identify the current agent.
-3. Choose Spark and discuss a fictional trip. Switch to the test agent and ask about a picnic.
-   Return to Spark. Check both conversations in Relay. Each should contain its own messages.
-4. Once the task finishes, restart Relay with a saved pairing. Send `/status` and check the agent.
-   Use `/new` and send a message. The other agent’s chat should be unchanged.
-5. Remove the test agent while it is selected. The next message should ask you to choose again.
-   Check that it never starts a task with another agent.
+1. Keep Relay running. In **Agents → Settings → Telegram**, follow the [Telegram guide](../TELEGRAM.md)
+   for Spark and a second agent. Use different bots. Keep tokens and pairing codes private.
+2. Check that the same bot cannot be paired twice. A previously shared bot should connect to Spark.
+3. Discuss a trip with Spark and a picnic with the other agent. Check the lead and model on each
+   request. Restart Relay and continue each conversation. Use `/new` with Spark only.
+4. Ask for help from a teammate. With hybrid advice enabled and a local model, request a second
+   opinion. Compare the updated team message to the assignments in Relay. Check that enabling
+   hybrid agents alone never produces a notice about an advisor.
+5. Disconnect one agent and confirm the other chat still works.
 
 ## Change models in Telegram
 
 1. Send `/model`, try filtering by part of a name and choose a model on a test connection.
 2. Send `/thinking`, choose a supported setting, then ask a question. Check the actual model
    in Relay and use `/status` after completion. Check that the desktop's defaults have not changed.
-3. Switch agents, return and restart Relay. Check that the selection follows only that agent.
+3. Open the other chat, return and restart Relay. Check that the selection follows only that agent.
    Restore the defaults using the two menus. A stale button should never change the selection.
+
+4. Choose an installed, unloaded model. Confirm the next prompt shows a loading notice,
+   then runs with that model. Try `/stop` during loading. The withdrawn prompt must never run.
 
 ## Check a reply on your phone
 

@@ -393,12 +393,14 @@ keeps all recorded usage and does not start or resume work automatically.
 
 ### Telegram
 
-To reach your agents from your phone, open **Settings → Telegram**,
-enter a dedicated bot token and choose **Start pairing**. Send the one-time command in a private
-chat with that bot. Keep Relay running and the computer online. Send /agent to see your agents and tap a name.
-Spark is selected at first. Each agent keeps its own chat. Use /new to start over with the current agent,
-/status to check the task or show a question again, and /stop to cancel. Only the paired account can send requests.
-Send /model to pick a model or /model qwen to filter by name. Use /thinking to choose a reasoning level.
+Open **Agents**, choose **Settings** on a saved agent and open **Telegram**. Create a separate bot
+in @BotFather for each agent, paste its token here, choose **Start pairing** and send the one-time
+command in a private chat with that bot. Keep Relay running and the computer online. Existing shared
+pairings belong to Spark. Each agent has its own private conversation. Only the paired account can send
+requests. A quiet message shows who joins a task, including hybrid advisors and their models.
+Use /new for a fresh chat. Use /status to check a task or repeat a question, and /stop to cancel.
+Send /model to pick a model or /model qwen to filter by name. An installed model can load when you
+send the next request. To change the thinking level, choose it in /model or send /thinking.
 These choices apply to that agent in Telegram. Your desktop preferences stay the same. The selected
 connection receives the conversation context when you send your next message. Telegram can show headings,
 lists, tables and code in replies. Approvals and files stay on the desktop. Keep the token

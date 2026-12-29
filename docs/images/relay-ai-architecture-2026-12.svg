@@ -31,7 +31,7 @@
   <text x="38" y="119" fill="#e9e4f5" font-size="22">Agent system architecture</text>
   <rect x="1150" y="26" width="420" height="70" rx="12" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
   <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.9.0 • 29 DEC 2026</text>
-  <text x="1170" y="80" class="s">Runtime changes through 810a61d8</text>
+  <text x="1170" y="80" class="s">Runtime changes through 00cb444a</text>
   <rect x="1150" y="106" width="420" height="34" rx="8" class="new"/>
   <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.7.0 (26 Dec 2026)</text>
 
@@ -44,7 +44,7 @@
   <rect x="410" y="185" width="730" height="104" rx="12" class="box"/>
   <text x="430" y="216" class="h2">DESKTOP</text>
   <rect x="592" y="196" width="236" height="26" rx="6" class="new"/>
-  <text x="710" y="214" text-anchor="middle" class="s g">Telegram • agent • model • thinking</text>
+  <text x="710" y="214" text-anchor="middle" class="s g">Telegram per agent • team • models</text>
   <text x="430" y="241" class="t">Chat • Session • Team map • Browser • Files</text>
   <text x="430" y="259" class="t">Tasks • Agents • Settings • Experience</text>
   <text x="430" y="280" class="sub">Electron + React • Next.js on 127.0.0.1</text>

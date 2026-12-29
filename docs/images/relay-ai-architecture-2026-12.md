@@ -1,6 +1,6 @@
 # Relay AI architecture diagram
 
-This diagram shows **3.9.0** on 29 December 2026. The latest runtime change is in commit `810a61d8`.
+This diagram shows **3.9.0** on 29 December 2026. The latest runtime change is in commit `00cb444a`.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2026-12.svg)
 
@@ -11,11 +11,10 @@ This diagram shows **3.9.0** on 29 December 2026. The latest runtime change is i
   which is part of the app.
 - **Green boxes** mark what was added since release 3.7.0 (26 December 2026). They are the larger
   additions, not a complete list of changes.
-- **[Telegram](../TELEGRAM.md).** Pair one private chat with the running desktop. The agent menu uses the
-  current team. The saved pairing keeps a separate chat for each agent, along with Telegram’s
-  model and thinking choices. The desktop's defaults stay unchanged. The usual task queue routes
-  requests to the selected agent. Relay signals when the agent is typing and sends formatted replies
-  when the task finishes. Permission requests stay on the desktop.
+- **[Telegram](../TELEGRAM.md).** Each saved agent can pair a private bot in its editor. Relay keeps each
+  account, cursor, conversation and model choice separate. A local model can start on the next prompt.
+  The normal chat route admits the request. Team updates identify the lead, workers and hybrid advisors.
+  Telegram receives formatted answers. Permission requests stay on the desktop.
 - **Questions.** An interactive agent can pause and offer choices. The desktop and paired Telegram chat
   share a single pending question for that task. The first answer resumes the task and its clock.
 - **Hybrid agents.** A local owner can request read-only advice from a second model on another connection.
