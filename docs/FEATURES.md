@@ -393,12 +393,20 @@ keeps all recorded usage and does not start or resume work automatically.
 
 ### Telegram
 
-To send Spark a private text request from your phone, open **Settings → Telegram**,
+To reach your agents from your phone, open **Settings → Telegram**,
 enter a dedicated bot token and choose **Start pairing**. Send the one-time command in a private
-chat with that bot. Keep Relay running and the computer online. Use /status to check the task,
-/stop to cancel it and /new for a new conversation. Only the paired account can send requests.
+chat with that bot. Keep Relay running and the computer online. Send /agent to see your agents and tap a name.
+Spark is selected at first. Each agent keeps its own chat. Use /new to start over with the current agent,
+/status to check the task or show a question again, and /stop to cancel. Only the paired account can send requests.
 Approvals and files stay on the desktop. Telegram handles the messages and replies. Keep the token
 and pairing code private. Choose **Disconnect** to stop receiving requests.
+
+### Answering agent questions
+
+When a decision is needed, the agent can offer two to five options. On the desktop, use the up and down
+arrows and press Enter, click a choice or type your own answer. In Telegram, tap a button or send text.
+The task pauses until you answer or stop it. Answers never grant permission for an action. For an agent
+with selected tools, enable **Planning and checks** to let it ask questions.
 
 ### Your files
 

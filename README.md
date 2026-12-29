@@ -25,7 +25,7 @@ release.
 Packages, checksums and package manifests are published on the project's GitLab releases and on the
 [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.8.0) of tag `v3.8.0`.
 
-[Telegram](docs/TELEGRAM.md) connects a private chat to Spark on your computer. In **Settings → Agent**,
+[Telegram](docs/TELEGRAM.md) lets you choose a Relay agent with `/agent` and reply to questions from your phone. In **Settings → Agent**,
 **Hybrid agents** lets a local agent consult another model. Both features are optional and off by default.
 
 ## Install and first start

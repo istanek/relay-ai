@@ -589,7 +589,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       };
       const roundTools = final || (clarifyOnly && !clarificationChromeRead) ? undefined
         : availableTools(speaker.bot, conversationId, cfg.supportsImages)
-          .filter(tool => !excluded.has(tool.function.name) && (!clarifyOnly || tool.function.name === "read_chrome_tab"));
+          .filter(tool => !excluded.has(tool.function.name) && (!clarifyOnly || tool.function.name === "read_chrome_tab")
+            && (tool.function.name !== "ask_user" || (options.runId && !options.scheduled)));
       const callbacks = {
         signal: step.signal, useTools: !final && (!clarifyOnly || clarificationChromeRead), tools: roundTools,
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
@@ -878,7 +879,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // The round's tools run under the step signal: "Send now" stops the running tool and gives the rest an interrupted result.
       const reads = turn.toolCalls.filter(call => call.function.name === "read_file").length;
       const callBytes = estimateTokens([{ role: "assistant", content, tool_calls: turn.toolCalls }]) * 3;
-      const stepCtx = { ...ctx, signal: step.signal,
+      const mixed = turn.toolCalls.length > 1 && turn.toolCalls.some(call => call.function.name === "ask_user");
+      const stepCtx: RunContext = { ...ctx, signal: step.signal, questionMode: mixed ? "mixed" : options.scheduled ? undefined : "interactive",
         sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
       let explicitVerification: RecordedToolOutcome | undefined;

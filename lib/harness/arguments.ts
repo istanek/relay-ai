@@ -17,6 +17,9 @@ export function validate(value: unknown, schema: Schema, at: string): void {
       validate(item, child, `${at}.${key}`);
     }
   } else if (schema.type === "array") {
+    if (Array.isArray(value) && schema.minItems !== undefined && value.length < schema.minItems) {
+      throw new Error(`${at} requires at least ${schema.minItems} items.`);
+    }
     if (!Array.isArray(value) || value.length > (schema.maxItems ?? Infinity)) throw new Error(`${at} must be an array with at most ${schema.maxItems} items; received ${Array.isArray(value) ? `${value.length} items` : received(value)}.`);
     for (const item of value) validate(item, schema.items!, `${at}[]`);
   } else if (schema.type === "string") {

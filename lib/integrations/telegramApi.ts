@@ -3,8 +3,12 @@ import { maskKnownSecrets } from "../security/secretValues";
 
 export type TelegramUpdate = {
   update_id: number;
+  callback_query?: {
+    id: string; from: { id: number; is_bot: boolean }; data?: string;
+    message?: { message_id: number; chat: { id: number; type: string }; date: number };
+  };
   message?: {
-    date: number; text?: string; chat: { id: number; type: string }; from?: { id: number; is_bot: boolean };
+    message_id?: number; date: number; text?: string; chat: { id: number; type: string }; from?: { id: number; is_bot: boolean };
     forward_origin?: unknown; via_bot?: unknown; sender_chat?: unknown; business_connection_id?: string;
   };
 };
@@ -17,7 +21,7 @@ export function validToken(token: unknown): token is string {
   return typeof token === "string" && /^\d{5,20}:[A-Za-z0-9_-]{20,128}$/.test(token);
 }
 
-type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage";
+type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "answerCallbackQuery";
 
 // A bot token is part of the path. Keep it out of Next's fetch traces and never follow a redirect.
 function post(token: string, method: Method, data: object, signal: AbortSignal) {
@@ -68,13 +72,15 @@ export async function inspectBot(token: string, signal: AbortSignal) {
 }
 
 export async function pollTelegram(token: string, offset: number, timeout: number, signal: AbortSignal) {
-  const updates = await call<TelegramUpdate[]>(token, "getUpdates", { offset, timeout, allowed_updates: ["message"], limit: 20 }, signal);
+  const updates = await call<TelegramUpdate[]>(token, "getUpdates", { offset, timeout, allowed_updates: ["message", "callback_query"], limit: 20 }, signal);
   if (!Array.isArray(updates)) throw new TelegramError("Unexpected update from Telegram.");
   return updates;
 }
 
+export const safeTelegramText = (text: string, token: string) => maskKnownSecrets(text.replaceAll(token, "[redacted]"));
+
 export function telegramParts(text: string, token: string) {
-  const safe = maskKnownSecrets(text.replaceAll(token, "[redacted]")).trim();
+  const safe = safeTelegramText(text, token).trim();
   const parts: string[] = [];
   for (let at = 0; at < safe.length;) {
     let end = Math.min(safe.length, at + 3800);
@@ -90,6 +96,15 @@ export function telegramParts(text: string, token: string) {
   return parts;
 }
 
-export async function sendTelegram(token: string, chatId: number, text: string, signal: AbortSignal) {
-  await call(token, "sendMessage", { chat_id: chatId, text, link_preview_options: { is_disabled: true } }, signal);
+export type TelegramButton = { text: string; callback_data: string };
+export async function sendTelegram(token: string, chatId: number, text: string, signal: AbortSignal, buttons?: TelegramButton[][]) {
+  const result = await call<{ message_id: number }>(token, "sendMessage", {
+    chat_id: chatId, text: safeTelegramText(text, token), link_preview_options: { is_disabled: true },
+    ...(buttons && { reply_markup: { inline_keyboard: buttons } }),
+  }, signal);
+  return result.message_id;
+}
+
+export async function acknowledgeButton(token: string, id: string, text: string, signal: AbortSignal) {
+  await call(token, "answerCallbackQuery", { callback_query_id: id, text }, signal);
 }

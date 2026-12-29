@@ -50,6 +50,9 @@ integrations route starts a five-minute, single-use pairing challenge or revokes
 bridge seals the token, private account binding and cursor together in the desktop profile, outside database backups.
 Without that bridge the link lives in memory. An incoming private text goes through `sendToChat` with its own
 conversation and a command ID derived from the link and update. The normal chat route owns admission and approvals.
+The sealed link also holds the chosen agent and separate chat IDs. `telegramAgents` reads the live roster for
+`/agent`. `telegramMenus` keeps single-use button keys in memory and checks the paired account and message ID
+before accepting a choice. A removed agent cannot redirect a message to another agent.
 Only the matching command's run can be stopped or answered. `runAnswer` supplies final text for the Telegram transport.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
@@ -201,6 +204,15 @@ interrupts the round ("Send now"). A batch of delegated teammates is not stopped
 the owner waits for the batch ends the wait by itself: the batch goes on, and the run collects it once the owner has answered (`lib/team/detachedBatch.ts`; [AUTONOMY.md](AUTONOMY.md), section 3). Turn rewind (`lib/agent/turnRewind.ts`) takes back the latest exchange so it can be
 edited or regenerated. Continue resumes an unfinished task from its recorded evidence (`lib/agent/continuePrompt.ts`,
 `lib/agent/runRecovery.ts`).
+
+### Interactive questions
+
+The owner of an interactive chat can call `ask_user` alone. A scheduled task, worker or headless run cannot
+pause for a question. `lib/agent/userQuestions.ts` holds the live question by run and conversation, using the
+same clock pause as approval waits. The desktop reads it with the existing polling request to
+`/api/tool-approvals`. Its distinct `answerQuestion` operation and the paired Telegram chat resolve the same
+single-use question. Neither calls the approval decision handler. Stop and step interruption clear the wait.
+The answer returns in the tool result and the agent continues in the same run.
 
 ## 4. Tools
 

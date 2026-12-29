@@ -7,7 +7,8 @@ import { replaceFile } from "../platform/replaceFile";
 /** Keep the binding and cursor together, outside chat backups. Restoring a chat must never restore remote access. */
 export type TelegramLink = {
   token: string; username: string; id: string; chatId: number; offset: number; since: number;
-  conversationId?: string; commandId?: string; delivered?: number;
+  agentId?: string; conversationId?: string; otherChats?: { agentId: string; conversationId: string }[];
+  commandId?: string; delivered?: number;
 };
 
 const host = globalThis as typeof globalThis & { __sparkChatSecureStorage?: SecureStorage; __sparkChatProfileConfigFile?: string };

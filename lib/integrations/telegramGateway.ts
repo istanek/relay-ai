@@ -1,13 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { integrationBusy } from "../storage/integrationState";
-import { canSaveTelegramLink, readTelegramLink, removeTelegramLink, saveTelegramLink, type TelegramLink } from "../storage/telegramLink";
+import { canSaveTelegramLink, readTelegramLink, removeTelegramLink, saveTelegramLink } from "../storage/telegramLink";
 import { handleTelegramText, privateMessage, telegramAnswer, telegramHelp } from "./telegramChat";
 import { inspectBot, pollTelegram, sendTelegram, TelegramError, telegramParts, validToken, type TelegramUpdate } from "./telegramApi";
+import { answerFromText, pressButton, showAgents, showQuestion, type MenuSession } from "./telegramMenus";
+import { currentAgent } from "./telegramAgents";
 import { isPortableFixer } from "./portableFixer";
 
-type Session = {
-  link: TelegramLink; controller: AbortController; persistent: boolean;
+type Session = MenuSession & {
+  persistent: boolean;
   pairing?: { code: string; expires: number }; error?: string;
 };
 type Gateway = { expired?: boolean; started?: boolean; session?: Session; connecting?: AbortController; error?: string };
@@ -30,6 +32,7 @@ async function receive(session: Session, update: TelegramUpdate) {
   session.controller.signal.throwIfAborted();
   if (!Number.isSafeInteger(update.update_id) || update.update_id < link.offset) return;
   link.offset = update.update_id + 1;
+  if (update.callback_query && !pairing) return pressButton(session, update.callback_query, () => checkpoint(session));
   const message = privateMessage(update, link.since, now());
   if (!message) return;
   if (pairing) {
@@ -42,7 +45,20 @@ async function receive(session: Session, update: TelegramUpdate) {
     return;
   }
   if (message.chatId !== link.chatId) return;
+  if (!link.commandId && (message.text === "/agent" || message.text === "/agents")) {
+    checkpoint(session);
+    return showAgents(session);
+  }
+  if (message.text === "/status" && link.commandId && await showQuestion(session, true)) {
+    checkpoint(session);
+    return;
+  }
+  if (answerFromText(session, message.text, update.message?.message_id)) {
+    checkpoint(session);
+    return;
+  }
   const response = await handleTelegramText(link, message.text, update.update_id, () => checkpoint(session));
+  if (link.commandId && session.menu?.kind === "agents") delete session.menu;
   checkpoint(session);
   if (response) await reply(session, response);
 }
@@ -51,7 +67,11 @@ async function deliverAnswer(session: Session) {
   const { link, controller } = session;
   if (!link.commandId) return;
   const answer = telegramAnswer(link);
-  if (answer === null) return;
+  if (answer === null) {
+    await showQuestion(session);
+    return;
+  }
+  delete session.menu;
   const parts = telegramParts(answer, link.token);
   for (let index = link.delivered ?? 0; index < parts.length; index++) {
     if (index) await sleep(1050, undefined, { signal: controller.signal, ref: false });
@@ -115,6 +135,7 @@ function status() {
   return {
     state: session ? session.pairing ? "pairing" : "connected" : connecting ? "checking" : "disconnected",
     expired: gateway().expired, username: session?.link.username, expires: session?.pairing?.expires, working: Boolean(session?.link.commandId),
+    agent: session?.link.chatId ? currentAgent(session.link)?.name : undefined,
     account: session?.link.chatId ? "••••" + String(session.link.chatId).slice(-4) : undefined,
     persistent: session?.persistent ?? canSaveTelegramLink(), error: error || session?.error,
   };

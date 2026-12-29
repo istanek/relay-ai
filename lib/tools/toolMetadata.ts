@@ -18,7 +18,7 @@ const GROUPS: { id: ToolGroupId; label: string; note: string }[] = [
   { id: "images", label: "Image generation", note: "Generating images with the configured image service." },
   { id: "team", label: "Team", note: "Handing off, delegating read-only work, the team board a delegated teammate reads, an explicitly selected coding worker, scheduling tasks and creating a new teammate." },
   { id: "memory", label: "Memory and history", note: "Long-term notes, the shared profile, past chats and conversation history." },
-  { id: "planning", label: "Planning and checks", note: "The plan, the task contract and completion checks." },
+  { id: "planning", label: "Planning and checks", note: "Questions for you, the plan, the task contract and completion checks." },
   { id: "setup", label: "Setup and integrations", note: "MCP servers, skills and their installation." },
   { id: "accounts", label: "Google accounts", note: "Gmail, Drive and Calendar through granted accounts." },
 ];

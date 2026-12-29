@@ -6,10 +6,10 @@ export function integrationBusy() {
 }
 
 /** A remote chat starts fresh. A deleted or reassigned conversation is never followed to a different bot. */
-export function telegramConversation(id: string | undefined, username: string) {
+export function telegramConversation(id: string | undefined, username: string, agentId: string, agentName: string) {
   const prior = id && getConversation(id);
-  if (prior && prior.bot_id === "spark") return prior.id;
-  return createConversation("Telegram · @" + username, "spark").id;
+  if (prior && prior.bot_id === agentId) return prior.id;
+  return createConversation("Telegram · @" + username + " · " + agentName, agentId).id;
 }
 
 export function integrationRun(conversationId: string, runId: string) {

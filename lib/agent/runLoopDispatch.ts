@@ -124,7 +124,9 @@ function toolTaskPhase(name: string): RunTaskPhase {
   return "work";
 }
 
-function assertDiscoveryAllowed(ctx: RunContext, name: string) {
+function assertTurnAllowed(ctx: RunContext, name: string) {
+  if (ctx.questionMode === "mixed") throw new Error("Ask the user alone before acting. No calls in this batch were started.");
+  if (name === "ask_user" && ctx.questionMode !== "interactive") throw new Error("Questions require an interactive chat.");
   if (name !== "list_files" && name !== "search_files") return;
   const requests = taskMessages(ctx.conversationId, ctx.runId).filter(row => row.role === "user").map(row => row.content);
   if (restrictedDiscovery(requests).has(name)) {
@@ -156,7 +158,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     args = parseArguments(call.function.arguments);
     ledger.toolCount += 1;
     assertReviewRecoveryTool(ctx, name, args);
-    assertDiscoveryAllowed(ctx, name);
+    assertTurnAllowed(ctx, name);
     const toolRemainingMs = name === "x_search" ? ctx.remainingMs?.() : undefined;
     const toolSignal = toolRemainingMs !== undefined && Number.isFinite(toolRemainingMs)
       ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(toolRemainingMs - ctx.summaryReserveMs)))])

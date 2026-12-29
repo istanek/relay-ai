@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 type Status = {
   state: "checking" | "pairing" | "connected" | "disconnected";
+  agent?: string;
   expired?: boolean; username?: string; account?: string; persistent: boolean; working: boolean; expires?: number; command?: string; error?: string;
 };
 
@@ -53,11 +54,11 @@ export default function TelegramSettings({ active }: { active: boolean }) {
   const canPair = status?.state === "disconnected" && !status.error;
   const command = status?.command;
   return <fieldset className="sp-integration-settings" disabled={busy || !status}>
-    <p className="sp-modal-note">Chat with Spark from your phone while Relay is running. Telegram handles the messages and replies.</p>
+    <p className="sp-modal-note">Chat with your agents from your phone while Relay is running. Telegram handles the messages and replies.</p>
     <section className="sp-integration-card" aria-label="Telegram connection">
       <div role="status"><strong>{busy ? "Updating…" : !status ? "Checking connection…" : connected ? "Connected to @" + status.username
         : pairing ? "Pair with @" + status.username : canPair ? "Not connected" : status.state === "checking" ? "Checking bot…" : "Disconnected"}</strong>
-        {connected && <> · Account {status.account} · {status.working ? "Working" : "Ready"}</>}</div>
+        {connected && <> · Account {status.account} · {status.agent ?? "Choose an agent"} · {status.working ? "Working" : "Ready"}</>}</div>
       {status && !status.persistent && <p className="sp-modal-warn">Secure storage is unavailable. Pairing lasts until Relay closes.</p>}
       {status?.expired && <p className="sp-modal-warn">Pairing expired. Start again for a fresh code.</p>}
       {canPair && <>
@@ -73,7 +74,8 @@ export default function TelegramSettings({ active }: { active: boolean }) {
         ? "Send this command in a private chat with your bot within five minutes. Anyone with this code can pair. Keep it private."
         : "Pairing is in progress. If you lost the code, cancel and start again."}</p>
         {command && <code className="sp-integration-path">{command}</code>}</>}
-      {connected && <p className="sp-modal-note">Send text to chat. Use /new for a fresh conversation, /status to check progress and /stop to stop a task.</p>}
+      {connected && <p className="sp-modal-note">Use /agent to choose a teammate. Each keeps a separate chat. Use /new to start over with the selected agent,
+        /status to check progress or /stop to cancel. Tap a choice or type your answer when asked.</p>}
       {status && !canPair && <div className="sp-integration-actions">
         {command && <button type="button" onClick={() => void navigator.clipboard.writeText(command)
           .then(() => setCopied(true), () => setError("Select the command and copy it manually."))}>{copied ? "Copied" : "Copy command"}</button>}
@@ -81,7 +83,7 @@ export default function TelegramSettings({ active }: { active: boolean }) {
       </div>}
       {(error || status?.error) && <p role="alert" className="sp-modal-warn">{error || status?.error}</p>}
     </section>
-    <p className="sp-modal-note">The paired account can use Spark's tools and workspace. Your approval rules still apply. Approve requests on the desktop.</p>
+    <p className="sp-modal-note">The paired account can use the selected agent’s tools and workspace. Your approval rules still apply. Approve requests on the desktop.</p>
     {connected && <p className="sp-modal-note">Disconnect removes the saved link and stops replies. Running tasks continue on the desktop.</p>}
   </fieldset>;
 }

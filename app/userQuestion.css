@@ -1,0 +1,30 @@
+.sp-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
+  min-height: 96px;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  max-height: min(48vh, 440px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--sp-ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.sp-question > header, .sp-question > form { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sp-question > header, .sp-question small { color: var(--sp-muted); font-size: 12px; }
+.sp-question [role=group] { display: grid; gap: 4px; min-width: 0; }
+.sp-question button { color: inherit; background: transparent; border: 0; border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+.sp-question [role=group] button { display: flex; align-items: center; text-align: left; gap: 12px; padding: 8px; font: inherit; }
+.sp-question [role=group] span { color: var(--sp-muted); font-variant-numeric: tabular-nums; }
+.sp-question button:hover { background: var(--sp-inset); }
+.sp-question [role=group] button:focus { background: color-mix(in srgb, var(--sp-accent) 16%, var(--sp-surface)); }
+.sp-question > header { flex-wrap: wrap; }
+.sp-question > header small { font-size: inherit; }
+.sp-question button:focus-visible, .sp-question input:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -1px; }
+.sp-question input { flex: 1; min-width: 0; background: var(--sp-inset); color: inherit; border: 1px solid var(--sp-line); padding: 9px; border-radius: 8px; }
+.sp-question form button { color: var(--sp-accent); font-weight: 600; }
+.sp-question button:disabled { opacity: .55; cursor: default; }
+.sp-question [role=alert] { color: var(--sp-danger); }

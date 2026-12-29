@@ -1,3 +1,5 @@
+import { pendingQuestion, answerQuestion } from "../agent/userQuestions";
+import { currentAgent } from "./telegramAgents";
 import { runAnswer } from "../agent/execution";
 import { sendToChat } from "../agent/queuedContinuations";
 import { stopRun } from "../agent/runs";
@@ -6,7 +8,7 @@ import { integrationMessages, integrationRun, telegramConversation } from "../st
 import type { TelegramLink } from "../storage/telegramLink";
 import type { TelegramUpdate } from "./telegramApi";
 
-export const telegramHelp = "Send a text message to Spark. Use /status to check progress, /stop to stop this task or /new to start a fresh chat.";
+export const telegramHelp = "Use /agent to choose a Relay agent, /new for a fresh chat, /status for progress or /stop to cancel the current task.";
 
 export function privateMessage(update: TelegramUpdate, since: number, now: number) {
   const msg = update.message;
@@ -26,6 +28,16 @@ function linkedRun(link: TelegramLink) {
   return integrationRun(link.conversationId, command.run_id);
 }
 
+export function telegramQuestion(link: TelegramLink) {
+  const run = linkedRun(link);
+  return run?.status === "running" ? pendingQuestion(run.conversation_id, run.id) : undefined;
+}
+
+export function replyToQuestion(link: TelegramLink, id: string, answer: string | number) {
+  const question = telegramQuestion(link);
+  return Boolean(question && question.id === id && answerQuestion(question.conversationId, question.runId, id, answer));
+}
+
 export function telegramAnswer(link: TelegramLink) {
   const run = linkedRun(link);
   if (!run) return "This task is unavailable. Check Relay on the desktop before retrying.";
@@ -40,7 +52,7 @@ export function telegramAnswer(link: TelegramLink) {
 export async function handleTelegramText(link: TelegramLink, text: string, updateId: number, checkpoint: () => void) {
   if (text === "/help" || text === "/start") return telegramHelp;
   if (text === "/status") {
-    if (!link.commandId) return "Ready for a message.";
+    if (!link.commandId) return "Current agent: " + (currentAgent(link)?.name ?? "unavailable") + ". Use /agent to switch.";
     return linkedRun(link)?.status === "running" ? "Working. Check the desktop for any approval requests." : "Sending the result.";
   }
   if (text === "/stop") {
@@ -50,14 +62,16 @@ export async function handleTelegramText(link: TelegramLink, text: string, updat
     catch { return "Could not stop the task. Check the desktop."; }
   }
   if (link.commandId) return "A task is already in progress. This message was not queued. Use /status or /stop.";
+  const agent = currentAgent(link);
+  if (!agent) return "This agent is unavailable. Choose another with /agent.";
   if (text === "/new") {
     delete link.conversationId;
-    return "Your next message starts a new chat with Spark.";
+    return "Your next message starts a new chat with " + agent.name + ".";
   }
   if (text.startsWith("/")) return telegramHelp;
   if (text.includes(link.token)) return "That message contains the bot token. Revoke it in @BotFather and pair again.";
 
-  link.conversationId = telegramConversation(link.conversationId, link.username);
+  link.conversationId = telegramConversation(link.conversationId, link.username, agent.id, agent.name);
   link.commandId = "telegram_" + link.id + "_" + updateId;
   // Save before admission. A crash or retry must never run the same instruction twice.
   checkpoint();
