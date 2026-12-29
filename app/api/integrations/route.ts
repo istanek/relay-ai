@@ -1,4 +1,5 @@
-import { db } from "@/lib/storage/db";
+import { integrationBusy } from "@/lib/storage/integrationState";
+import { telegramSettings } from "@/lib/integrations/telegramGateway";
 import { sameOriginJson } from "@/lib/security/http";
 import { publicMcpServers, saveMcpServer, removeMcpServer, listMcpTools, startMcpSignIn, cancelMcpSignIn,
   signOutMcpServer } from "@/lib/integrations/mcpServers";
@@ -15,11 +16,12 @@ export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
   try {
     const body = await request.json();
+    if (body.action === "telegram") return telegramSettings(body.operation, body.token);
     if (body.action === "browse") { const folder = await picker()?.(String(body.path || skillsHome() || "")); return Response.json({ folder: folder ?? null }, { headers }); }
     if (body.action === "read-skill") return Response.json(previewSkill(String(body.id), typeof body.file === "string" ? body.file : undefined), { headers });
     if (body.action === "mcp-oauth-cancel") { cancelMcpSignIn(String(body.id)); return Response.json(summary(), { headers }); }
     // A completed sign-in or a sign-out replaces the server's session, so neither runs under an active agent.
-    if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) return Response.json({ error: "Finish or stop active agents before changing integrations." }, { status: 409 });
+    if (integrationBusy()) return Response.json({ error: "Finish or stop active agents before changing integrations." }, { status: 409 });
     if (body.action === "mcp-oauth-start") { const started = await startMcpSignIn(String(body.id)); return Response.json({ ...summary(), authorizationUrl: started.authorizationUrl }, { headers }); }
     if (body.action === "mcp-oauth-signout") { const result = await signOutMcpServer(String(body.id)); return Response.json({ ...summary(), revoked: result.revoked }, { headers }); }
     // Saving or removing a server rewrites the saved configuration: the answer says what that did to the revisions the

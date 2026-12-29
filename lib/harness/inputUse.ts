@@ -39,6 +39,16 @@ const LOOKS = /^\s*(?:ls|dir|echo|printf|test|stat|wc|head|tail|Test-Path|Get-It
 const SOME_LINES = new RegExp("^\\s*(?:cat|type|gc|Get-Content|Import-Csv)\\s[^|]*"
   + "(?:\\s-(?:TotalCount|First|Head|Last|Tail)\\b|\\|\\s*(?:head|tail|select(?:-object)?\\s+-(?:first|last))\\b)", "i");
 
+/** A comparison command must name both sides as separate arguments. This is
+ * evidence of an agent check only. Never run, expand or interpret a shell here. */
+export function comparisonCommand(command: string, output: string, sources: ReadonlySet<string>) {
+  if (!sources.size || LOOKS.test(command) || /[|;&`$<>\r\n]/.test(command)
+    || /^\s*(?:cat|type|gc|Get-Content|more|less|true|exit|return)\s/i.test(command)) return false;
+  const args = command.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? [];
+  const paths = new Set(args.slice(1).map(arg => key(arg.replace(/^["']|["']$/g, "").replace(/^\.[/\\]/, ""))));
+  return paths.has(output) && [...sources].every(path => paths.has(path));
+}
+
 function commandUsesInput(command: string, target: string, place: InputPlace) {
   const parts = command.split(/&&|\|\||;|\n/).filter(part => !LOOKS.test(part) && !SOME_LINES.test(part)).join("\n");
   const seen = new Set<string>();

@@ -68,8 +68,23 @@ const reviewsSchema: Schema = { type: "array", maxItems: CONTRACT_LIMITS.reviews
     items: { type: "string", maxLength: CONTRACT_LIMITS.path } },
 }, required: ["reviewer", "paths"] } };
 
-export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[] {
-  const check: Schema = { type: "object", properties: checkProperties(allowCommands), required: ["kind", "target"] };
+// A required first field keeps constrained generation from skipping the choice between adding and replacing.
+// Execution accepts the old field names as well. The ledger checks links and reasons per item
+// so an invalid reference does not discard valid siblings from the same call.
+function revisionItem(check: Schema & { required: string[] }, execution: boolean): Schema {
+  const links: Record<string, Schema> = execution ? {
+    requirement: text("Requirement id or text.", CONTRACT_LIMITS.requirement),
+    check: text("Check id.", CONTRACT_LIMITS.checkId),
+  } : {};
+  return { type: "object", properties: {
+    ref: text("Copy one saved id. Use r2 to add to requirement r2 or c3 to replace check c3.", CONTRACT_LIMITS.checkId),
+    reason: text("Explain the missing evidence or why the old check is wrong in a short sentence.", CONTRACT_LIMITS.reason),
+    ...links, ...check.properties,
+  }, required: execution ? check.required : ["ref", "reason", ...check.required] };
+}
+
+export function contractToolDefinitions(allowCommands: boolean, audience: "model" | "execution" = "model"): ToolDefinition[] {
+  const check = { type: "object", properties: checkProperties(allowCommands), required: ["kind", "target"] };
   return [
     { type: "function", function: { name: "set_task_contract",
       description: "Record what the user asked for and how each part will be checked, before changing anything. "
@@ -79,6 +94,7 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         + `A behavior is proven only by a check that uses it: ${behaviorProofInWords({ allowCommands })}. `
         + "Negative wishes use negative checks (file_not_contains, absent). A teammate review the user asked for goes in reviews now. "
         + (allowCommands ? "A command check may run a script you write: keep that script in the workspace, it is part of the check. " : "")
+        + "Use only fields for the chosen kind. File text checks need kind, target and expected. "
         + "After work starts the requirements are fixed; use revise_checks to add or correct checks.",
       parameters: { type: "object", properties: {
         objective: text("The goal in one sentence.", CONTRACT_LIMITS.objective),
@@ -92,9 +108,8 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         reviews: reviewsSchema,
       }, required: ["objective", "requirements"] } } },
     { type: "function", function: { name: "revise_checks",
-      description: "Change the checks of the saved task contract, using the ids from the task state. checks: each item is either a new check "
-        + "for a requirement, or replaces a check that is itself wrong (bad selector or expectation), with the reason; "
-        + "the old check stays visible as replaced. "
+      description: "Change the saved checks. Start each checks item with ref and reason, then kind, target and only fields for that kind. "
+        + "An r id adds a check. A c id replaces a wrong check on its original requirement and keeps its history. "
         + "Never replace a correct check to hide a real defect: fix the work instead. "
         + "Reading a file proves source coverage only. "
         // The one correction of a kind (KIND_CORRECTION in lib/harness/contract.ts). Short, because an 8K window pays for every word.
@@ -102,11 +117,7 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         + `constant), to ${KIND_CORRECTION.to}, with the reason and a file_contains or file_not_contains check. `
         + `A ${KIND_CORRECTION.from} that can be used stays one.`,
       parameters: { type: "object", properties: {
-        checks: { type: "array", maxItems: CONTRACT_LIMITS.reviseItems, items: { type: "object", properties: {
-          requirement: text("New check: the requirement id it proves, e.g. r2.", CONTRACT_LIMITS.requirement),
-          check: text("Replacement: id of the wrong check, e.g. c3.", CONTRACT_LIMITS.checkId),
-          reason: text("Replacement: why the old check was wrong.", CONTRACT_LIMITS.reason),
-          ...check.properties }, required: ["kind", "target"] } },
+        checks: { type: "array", maxItems: CONTRACT_LIMITS.reviseItems, items: revisionItem(check, audience === "execution") },
         kinds: { type: "array", maxItems: CONTRACT_LIMITS.kindCorrections, items: { type: "object", properties: {
           requirement: text("Requirement id.", CONTRACT_LIMITS.requirement),
           kind: { type: "string", enum: [KIND_CORRECTION.to] },
@@ -225,15 +236,13 @@ function lostSpans(contract: TaskContract, previous: TaskContract | null, contex
 /** Small models sometimes repeat an entire rejected batch. Show one minimal
  * revision without inferring an association or relaxing validation. */
 function checkRepair(rejected: Rejection[], uncoveredArtifact?: string) {
-  const shape = rejected.some(item => item.problems.some(problem =>
-    problem.includes("browser checks only") || problem.includes("name the requirement this check proves")));
+  const shape = rejected.some(item => item.problems.some(problem => problem.includes("browser checks only")
+    || problem.includes("exitCode belongs to command checks only") || problem.includes("name the requirement this check proves")));
   if (!shape) return {};
   return {
-    repair: "Send one corrected check at a time. In revise_checks give the real requirement id on each new check. "
-      + "To replace an incorrect check, give its check id and a reason instead of a requirement id. "
-      + "For file checks omit all browser fields including assertion, minCount and steps. "
-      + "For source_read expected is the file count. Never repeat an unchanged refused batch.",
-    exampleShape: { checks: [{ requirement: uncoveredArtifact ?? "<requirement id>",
+    repair: "Send one corrected check at a time. Copy the saved id into ref. Use an r id to add coverage or a c id "
+      + "to replace an incorrect check with a reason. Include only fields for its kind. Never repeat an unchanged refused batch.",
+    exampleShape: { checks: [{ ref: uncoveredArtifact ?? "<saved id>", reason: "<why this check is needed>",
       kind: "file_contains", target: "<output path>", expected: "<expected text>" }] },
   };
 }

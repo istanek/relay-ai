@@ -9,9 +9,11 @@ import { DraftRegistry, useDraftRegistry } from "./SettingsDrafts";
 import AgentProfile from "./AgentProfile";
 import IntegrationsSettings from "./IntegrationsSettings";
 import AccountsSettings from "./AccountsSettings";
+import TelegramSettings from "./TelegramSettings";
 import ObsidianSettings from "./ObsidianSettings";
 import SpeechSettings from "./SpeechSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
+import HybridAgentSettings from "./HybridAgentSettings";
 import UnattendedWorkSettings from "./UnattendedWorkSettings";
 import { useUiPreferences } from "./UiPreferences";
 import { THEMES } from "@/lib/storage/uiPreferenceTypes";
@@ -400,6 +402,7 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
         <SettingsPane active={tab === "google"}><AccountsSettings active={tab === "google"} /></SettingsPane>
         <SettingsPane active={tab === "mcp"}><IntegrationsSettings section="mcp" active={tab === "mcp"} /></SettingsPane>
         <SettingsPane active={tab === "skills"}><IntegrationsSettings section="skills" active={tab === "skills"} /></SettingsPane>
+        <SettingsPane active={tab === "telegram"}><TelegramSettings active={tab === "telegram"} /></SettingsPane>
         <SettingsPane active={tab === "obsidian"}><ObsidianSettings active={tab === "obsidian"} /></SettingsPane>
         <SettingsPane active={tab === "images"}><div className="sp-agent-fields">
           <p className="sp-modal-note">Generated images go to the workspace. Your provider may charge per image. Pricing depends on the selected model and size.</p>
@@ -555,6 +558,8 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
               of a chat you delete together with what the bots learned from it. The team outcome report and the experience book read these counts,
               and a bot that delegates is told from them how its teammates&apos; tasks ended. Turning this off deletes the counts kept so far.</small></span>
           </label>
+          <HybridAgentSettings value={settings.hybridAgents} choices={choices}
+            onChange={hybridAgents => setSettings({ ...settings, hybridAgents })} />
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
           <p className="sp-modal-note">Applies to all agents. 32k is a practical start; larger windows need more memory. For a local model, the Server context window in Local models can override this setting.</p>
@@ -598,7 +603,7 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
             : tab === "diagnostics" ? "Copy the report to share installation details with support."
             : tab === "backups" ? "Restoring a backup replaces the active database."
             : tab === "transfer" ? "Review the changes before importing."
-            : ["google", "mcp", "skills", "obsidian", "identity"].includes(tab) ? "Changes are saved in each editor."
+            : ["google", "mcp", "skills", "obsidian", "telegram", "identity"].includes(tab) ? "Changes are saved in each editor."
             : tab === "about" ? "" : "Saved settings apply to new work."}</span>
           {dirty ? <button type="button" className="is-primary" disabled={saving || Boolean(testing)} onClick={() => void save()}>
             {saving ? "Saving…" : drafts.length > 1 || (drafts.length && globalDirty) ? "Save all changes" : "Save settings"}

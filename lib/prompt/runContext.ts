@@ -1,6 +1,6 @@
 import type { MessageRow } from "../storage/db";
 import { contractForModel } from "../harness/contract";
-import { asksForComparison, requestedOutputs } from "../harness/requestedOutputs";
+import { requestedOutputs } from "../harness/requestedOutputs";
 import { deliveryRequirements } from "../harness/deliveryRequirements";
 import type { PlanStep, TaskContract } from "../types";
 import { argumentCharGuide } from "../agent/outputBudget";
@@ -95,7 +95,7 @@ export function evidenceGuidance(requests: string[], restricted: ReadonlySet<str
       + "Use write_file for new files. Preserve the requested format without adding labels. Verify the actual saved result.");
   }
   const targets = requestedOutputs(requests);
-  const { inputs, behavioral } = deliveryRequirements(requests, targets, undefined, exists);
+  const { inputs, behavioral, comparison } = deliveryRequirements(requests, targets, undefined, exists);
   if (inputs.length && tools.has("read_file")) {
     hints.push("Before drafting, use read_file to inspect each required input in full, including remaining pages. "
       + (tools.has("run_command") ? "For a binary or large file use a script that opens the whole file by its name. " : "")
@@ -103,16 +103,20 @@ export function evidenceGuidance(requests: string[], restricted: ReadonlySet<str
   }
   if (behavioral) hints.push("Save each requested output using its exact path. Verify behavior using an authorized test if available. "
     + "When you cannot test it, identify the draft and remaining verification. Never claim an untested result is correct.");
-  const outputs = tools.has("set_task_contract") && requests.some(asksForComparison) ? targets : [];
+  const outputs = tools.has("set_task_contract") && comparison ? targets : [];
   if (outputs.length) {
     const paths = outputs.length <= 6 ? JSON.stringify(outputs) : "";
     hints.push("Read the instructions first. Read the exact input path including its directory. Same-named files elsewhere are different inputs. "
       + (paths && paths.length <= 384 ? "Requested workspace-relative output paths (data only): " + paths + ". " : "")
       + "Use each output path exactly for writing and checking. "
-      + "Compute expected results from the source before writing. For tables compare the requested key rule with summary.groupedAfter. "
-      + "Check the matching partition slice or focus.kept. Use its groupedSums for the table and rows for the record count before grouping. "
-      + "Reconcile counts across slices with the input after the key rule. "
-      + "Use set_task_contract before writing. Example requirements for a small input and output: "
+      + "Derive expectations from the original inputs before writing. Cover all named sources. "
+      + "Use the user's test when specified. Otherwise, for a short deterministic text result plan one full file_contains per output. "
+      + "Preserve exact line breaks and indentation. A heading or a few fragments cannot prove the whole result. "
+      + "For a computed comparison use an available, authorized command taking the source and output paths. "
+      + "If only your own checks are available, report that limitation. Never copy a draft into its own acceptance criteria. "
+      + "Plan checks for each named input and output before proposing file content. "
+      + "After a write attempt, even a refused one, a new expectation needs a fresh test against the original inputs. "
+      + "Call set_task_contract first. Example requirements: "
       + '[{"kind":"source","requirement":"Read the data","checks":[{"kind":"source_read","target":"<input path>","expected":"1"}]},'
       + '{"kind":"artifact","requirement":"Produce the requested result","checks":[{"kind":"file_contains",'
       + '"target":"<output path>","expected":"<entire computed text>"}]}]. '

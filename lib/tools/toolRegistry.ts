@@ -131,6 +131,8 @@ const ENTRIES: Record<string, Entry> = {
   // worker has its coordinator's batch and reads no one else's, and a bot with computer access is refused.
   team_board: { group: "team", label: "Reading the team board", icon: "list", execution: READ, asksFirst: false, workers: ADVISERS,
     outsideText: "always", runsCode: false, rewindSafe: true },
+  read_bot_instructions: { group: "team", label: "Reading teammate instructions", execution: READ, outsideText: "always",
+    runsCode: false, rewindSafe: true },
   create_bot: { group: "team", label: "Creating a bot", icon: "spark", execution: WRITE, stopAsking: true, coordinator: true,
     outsideText: "never", runsCode: false },
   update_bot: { group: "team", label: "Changing a bot", execution: WRITE, stopAsking: true, coordinator: true, outsideText: "never",

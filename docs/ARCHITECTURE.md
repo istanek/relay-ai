@@ -44,6 +44,14 @@ model's measured speed and the engine line, none of which fills a field being ty
 read again only until a read has succeeded, and the recommendations are not read on a return: they read when
 **Get models** first opens, when the server context window changes and on **Refresh recommendations**.
 
+**[Telegram](TELEGRAM.md)** is an opt-in desktop integration. Its pane polls status only while visible. The same-origin
+integrations route starts a five-minute, single-use pairing challenge or revokes the link. After key recovery,
+`desktopServices` restores one long poller per server process. The portable profile stays disconnected. The OS storage
+bridge seals the token, private account binding and cursor together in the desktop profile, outside database backups.
+Without that bridge the link lives in memory. An incoming private text goes through `sendToChat` with its own
+conversation and a command ID derived from the link and update. The normal chat route owns admission and approvals.
+Only the matching command's run can be stopped or answered. `runAnswer` supplies final text for the Telegram transport.
+
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
 The desktop shows `SessionPanel` beside the chat whenever the task panel is closed, until the user hides it for
@@ -138,20 +146,14 @@ sequenceDiagram
   as a tool row. The next round reads it back from the database. The same progress guard tracks repeated
   unsuccessful contract revisions and ordinary inspection stalls. It checks for a repair across the whole batch
   before requesting a closing answer.
-  After a table read or the creation of a table, text or JSON file, the owner calls
-  `advanceTableTask` in `lib/agent/runLoopCompletion.ts`. For supported requests, `recordedTablePlan`
-  in `lib/review/reviewEvidence.ts` collects complete input receipts. Pure rules in
-  `lib/harness/tableComparison.ts` derive the output rows and contract independently of any drafts.
-  For a new text or JSON output, `recordedProjection` also handles bounded log and release checks.
-  `lib/harness/recordComparison.ts` filters timestamped events before grouping them by request and
-  resolves required status checks by attempt number. Policy paths can only select existing complete
-  read receipts. The completion gate independently compares source versions and the delivered hash
-  with the recomputed result, even if a repair was unavailable or a model supplied its own checks.
-  With no prior contract attempt the owner can dispatch `set_task_contract` as soon as the inputs
-  are available. After a write, `recordedTableRepair` compares fresh drafts with the same projection.
-  The owner checks live versions, dispatches at most one versioned `write_file` correction per file
-  and waits for all outputs before dispatching `verify_task`. All calls use the ordinary recorded tool path.
-  Completion still requires the ordinary owner decision.
+  When a comparison is requested, the first successful file read reminds the owner to plan the checks.
+  The model-facing schema for `revise_checks` requires one saved reference and a reason per check.
+  `lib/harness/contract.ts` resolves that reference against the ledger before adding or replacing a check.
+  The execution schema also accepts earlier calls with separate requirement and check fields.
+  For owners with contract tools, `executeTool` calls `comparisonPlanNeeded` before the first write to
+  each requested destination, including declared command and MCP outputs. Missing checks defer the
+  action before approval or registration. The agent can save or amend the plan and issue a new call.
+  File formats and task wording cannot trigger implicit writes or supply a computed answer.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
@@ -163,24 +165,28 @@ sequenceDiagram
   in `execution.ts`. On an unfinished task, the regular and closing answers share the same rule for withdrawing
   a contradicted success claim. The audit trail retains the original draft and the reason. A result that no check
   here can test completes with a note under the answer instead.
-  The owner checks explicit file-reading
-  stop markers against successful read receipts. For explicitly labeled file sequences, `recordedReads`
-  in `lib/review/reviewEvidence.ts` feeds the same receipts into `lib/harness/readSequence.ts` for context
-  checkpoints and completion. A premature answer can trigger a single read request through the existing
-  provider repair path. The same path can request a direct read when the user explicitly named an
-  input and the model has only tried directory discovery. After reading every directly named input,
-  the provider can request a single write for a missing new text deliverable. A previous write,
-  an existing target or a failed read prevents that request. The model chooses the arguments
-  under ordinary tool policy. Small plain tables
-  can include bounded group counts and sums from `lib/tools/tableSummary.ts` in the read result.
-  For an explicit single-table comparison, `compareTableEvidence` in `lib/review/artifactVerification.ts`
-  pairs complete observations with the current verification's full-file text checks. The same
-  `recordedTableIssue` adapter in `lib/review/reviewEvidence.ts` can flag a discrepancy on a small
-  `write_file` result so the model can correct it early. The pure rules in `lib/harness/tableComparison.ts`
-  can flag contradictions even when all model-authored checks pass. For automatically checked tables
-  the same projection produces an ordered explanation for the final report. The owner can request
-  a reply-only correction for inconsistent quoted rows or an explicit reversal of filtering and
-  last-row selection. The method check requires a fresh match against the original projection.
+  For explicit stop markers, `recordedReads` in `lib/review/reviewEvidence.ts` feeds successful
+  observations to `lib/harness/readSequence.ts`. The checkpoint records progress across compaction.
+  The model decides how to navigate and interpret the records. After discovery alone, the provider
+  can request a direct read of a user-named source. After all direct reads it can request a missing
+  new text deliverable. The model supplies the arguments under ordinary tool policy.
+  `comparisonCoverage` in `lib/harness/deliveryRequirements.ts` checks active criteria during planning
+  and passing checks at completion. `completionFailures` in `lib/review/artifactVerification.ts` also
+  checks the recorded plan and current file versions. For each requested output, the task history
+  fixes the plan at its first proposed write, including a deferred attempt. A full-text expectation
+  can establish agreement only if the plan already covered the inputs and that expectation.
+  The text check and the delivery digest share the whole-file rule in `lib/harness/fileText.ts`.
+  A single final LF or CRLF is optional. The recorded file hash still covers the actual bytes.
+  Later criteria require a fresh comparison command against the original inputs or the test the
+  user specified. When only agent-authored comparisons pass, the owner's completion rule requests a
+  blind reconstruction. The run loop uses the owner model or the selected hybrid reviewer in a separate,
+  tool-free call with the original user messages, requested paths and verified source texts from
+  `lib/review/sourceReadEvidence.ts`. Compatible providers use the reviewer's configured reasoning
+  level. The reviewer specifies any permitted layout variation before seeing any delivered bytes.
+  `lib/review/sourceComparison.ts` freezes the reference digests across repairs. It first compares
+  whole-file hashes, then checks permitted line endings or JSON spacing locally against the verified
+  file version. Agreement is bound to the current verification and checked again at final delivery. Disagreement
+  enters the bounded recovery loop. An unavailable comparison leaves the result for review.
   The request comes from `taskMessages` in `lib/team/taskCoordinator.ts`. It follows explicit attempts in one chat, excluding
   the app's Continue prompts. Contract feedback, recovery checkpoints, final review and recall share that scope.
 - **Closing.** At a limit (rounds, time, shared requests) or on stagnation the run gets one closing answer without
@@ -245,8 +251,18 @@ Known debt: some evidence rules still name the tools whose results they read (se
   it goes through `writeBotProfiles`, which keeps a version of each bot it changed (`bot_profile_versions`: who changed
   it, in which run, and the profile after the change; the newest 50 of a bot). `restoreBotVersion` brings a version
   back through the same checks as a save and as a new version; it never changes a bot's computer access.
+  When the user asks to translate or rewrite a named teammate's instructions, the on-demand catalog offers
+  `read_bot_instructions`. It returns only the target ID and text, checks teammate scope and refuses protected
+  profiles and known secrets. `update_bot` checks this run's read against the saved wording before replacing it.
+  Both operations use the existing roster and history. Completion checks for the read and write receipts and can
+  request the missing tool through the existing bounded recovery path. Preview requests must leave the profile unchanged.
 - **Routing** (`lib/team/botRouting.ts`, `lib/team/taskRouting.ts`) picks the bot for a new task; **handoff**
   (`lib/agent/runLoopHandoff.ts`, `lib/team/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
+- **Hybrid agents** (`lib/team/hybridAgents.ts`) are off by default. In Settings → Agent the user can
+  select a connection and model for a local owner's read-only self-delegations. The team note advertises
+  that route once per speaker. Admission and child creation use the same destination. A separate switch
+  routes independent source checks there. These calls use the shared task allowance and usage ledger.
+  The selection never changes a named teammate's model or a worker's permissions.
 - **Delegation** (`delegate_tasks`, `lib/team/delegation.ts`) runs teammates as child runs under one role each
   (`lib/team/workerPolicy.ts`):
   - a **consultant** (no `outputs`) reads, researches and tries pages in the browser, and changes no file;
@@ -519,7 +535,7 @@ in its root. The modules to open first in each area:
 | `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |
 | `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelAvailability.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | `lib/memory/` | What the agent remembers between runs | `agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
-| `lib/integrations/` | The built-in browser, the user's Chrome, Google Workspace, MCP, screen sharing, speech, the portable Fixer | `browserTool.ts`, `browserSchema.ts`, `browserPolicy.ts`, `chromeTab.ts`, `googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts`, `portable*.ts` |
+| `lib/integrations/` | The built-in browser, the user's Chrome, Google Workspace, MCP, Telegram, screen sharing, speech, the portable Fixer | `browserTool.ts`, `browserSchema.ts`, `browserPolicy.ts`, `chromeTab.ts`, `googleWorkspace*.ts`, `mcp*.ts`, `telegram*.ts`, `obsidian.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts`, `portable*.ts` |
 | `lib/storage/` | Persistence: the database, schemas, backups, settings, receipts | `db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
 | `lib/security/` | The perimeter: what may run, be reached or be read (section 9) | `httpPerimeter.ts` (called by `proxy.ts`), `commandSafety.ts`, `powershellChains.ts`, `commandEnvironment.ts`, `secretStore.ts`, `credentials.ts`, `computerAccessPolicy.ts` |
 | `lib/platform/` | Low-level helpers: logging, limits, processes, files | `log.ts`, `limits.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `removeTree.ts`, `sse.ts` |

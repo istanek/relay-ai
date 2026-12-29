@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification, setSetting } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/agent/runs.ts';
 import { verifyTask, verificationForModel } from '../lib/review/verification.ts';
+import { pathDigest } from '../lib/review/pathDigest.ts';
 import { artifactManifest, contractDigest, verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { codingStore, pinCodingConfig, prepareCodingConfig } from '../lib/team/codingOrchestrationState.ts';
 import { coordinatorProjectChecks, pinWorkerProjectChecks } from '../lib/review/codingVerification.ts';
@@ -38,6 +39,61 @@ function setup({ coding = false, persistent = false, request = 'Create report.tx
 const mapped = contract => ({ ...contract, coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }] });
 /** A contract in the current format, as set_task_contract saves it before work starts. */
 const v2 = (input, runId) => defineContract(input, null, { runId, policy: { allowCommands: true }, frozen: false }).contract;
+
+test('a missing final newline matters only outside a complete positive text match', async () => {
+  const f = setup();
+  const file = join(f.temp.path, 'report.txt');
+  const body = 'Morning\nEvening';
+  for (const [actual, expected, passed, kind = 'file_contains'] of [
+    [body, body + '\n', true],
+    [body, body + '\r\n', true],
+    [body + '\r\n', body + '\n', true],
+    [body + '\n', body + '\r\n', true],
+    [body, 'Evening\n', false],
+    [body + ' shift', body + '\n', false],
+    [body, body + '\n\n', false],
+    [body, body + ' \n', false],
+    [body, 'Morning\r\nEvening\n', false],
+    [body, 'morning\nEvening\n', false],
+    [body, body + '\\n', false],
+    ['', '\n', false],
+    [body, body + '\n', true, 'file_not_contains'],
+    [body + '\n', body + '\n', false, 'file_not_contains'],
+    [body, 'Morning\n', true],
+  ]) {
+    writeFileSync(file, actual);
+    const contract = v2({ objective: 'Check the report', requirements: [
+      { kind: 'artifact', requirement: 'Check the report text', checks: [{ kind, target: 'report.txt', expected }] },
+    ] }, f.entry.run.id);
+    saveContract(f.chat.id, contract);
+    const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+    const measured = result.results.find(item => item.checkId === 'c1');
+    assert.equal(measured.passed, passed, JSON.stringify({ actual, expected, kind }));
+    assert.equal(measured.check.expected, expected);
+    assert.equal(measured.evidence.sha256, pathDigest('report.txt', f.temp.path));
+    if (passed && kind === 'file_contains' && !actual.includes(expected)) {
+      assert.equal(measured.evidence.finalNewlineDifference, true);
+      assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), true);
+      writeFileSync(file, expected);
+      assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false, 'even an equivalent edit needs fresh evidence');
+    }
+  }
+});
+
+test('a protected input changed after verification invalidates the saved pass', async () => {
+  const f = setup({ request: 'Keep source.txt unchanged.' });
+  const source = join(f.temp.path, 'source.txt');
+  writeFileSync(source, 'original');
+  const { contract } = defineContract({ objective: 'Protect the original source', requirements: [
+    { requirement: 'Keep source.txt unchanged', kind: 'artifact', checks: [{ kind: 'file_unchanged', target: 'source.txt' }] },
+  ] }, null, { runId: f.entry.run.id, policy: { allowCommands: true }, frozen: false, digest: target => pathDigest(target, f.temp.path) });
+  saveContract(f.chat.id, contract);
+  const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+  assert.equal(result.passed, true);
+  assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), true);
+  writeFileSync(source, 'replaced');
+  assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false);
+});
 
 test('a command check passes on its exit code and expected output; its description is never parsed', async () => {
   const f = setup();

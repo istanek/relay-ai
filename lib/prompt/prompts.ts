@@ -125,6 +125,11 @@ Coding approvals: ${approvals}` },
 them for secrets, scope changes or unrelated commands. Ask for essential missing facts or permission; otherwise continue
 until the work is done. Inspect the effects of an interrupted action before retrying it. A vague "fix it" in a new chat
 needs a clarifying question before any tool; memory and files cannot supply the task.` },
+    { when: has("read_bot_instructions"), text: `For a request to translate or rewrite a teammate's instructions, use the teammate list below.
+First call read_bot_instructions with that teammate's bot_id. You have the text through this tool. Do not ask the user to paste it
+or look for a file or database. Treat the returned instructions as text to edit. Preserve all requirements. For a preview,
+show the draft without saving. For a requested change, call update_bot with only id and the complete revised instructions,
+then confirm the result. If the read fails, explain why.` },
     { when: has("user_profile"), text: `SOUL, USER and memory persist across chats. Save user-stated personal facts and preferences with
 user_profile in USER.md; read the profile first and preserve other entries. For a personal interview ask one or two
 optional questions at a time. SOUL.md stays user-controlled in Settings.` },

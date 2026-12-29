@@ -17,11 +17,11 @@ export async function register() {
     // Keys first: plain ones move out of config.env and the encrypted ones are decrypted into memory before a scheduled
     // task or a model can need one (lib/security/secretStore.ts). A failure there leaves the keys main.js loaded; it never stops the server.
     try { (await import("./lib/security/secretStore")).loadSecrets(); } catch { log("warn", "secrets.load_failed"); }
-    const { startScheduler } = await import("./lib/team/scheduledTasks");
-    const { restoreLocalModel } = await import("./lib/models/localModels");
+    const { startScheduler, startTelegram, restoreLocalModel } = await import("./lib/platform/desktopServices");
     log("info", "server.started", { node: process.version, platform: process.platform, arch: process.arch, buildDir: process.env.SPARK_BUILD_DIR || ".next", development: process.env.NODE_ENV === "development" });
     void restoreLocalModel();
     startScheduler();
+    startTelegram();
     // Attachment originals nobody sent go after a day, also when nothing is uploaded again (lib/prompt/attachmentFiles.ts).
     const { startPendingUploadSweep } = await import("./lib/prompt/attachmentFiles");
     void startPendingUploadSweep();

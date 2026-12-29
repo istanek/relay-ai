@@ -99,9 +99,22 @@ test("an untested result ends the task only when nothing else is open", () => {
   assert.equal(done.outcome, "completed"); assert.match(done.untested, /^Not tested/);
   assert.equal(done.unverified, undefined, "one note about one thing");
   // Something the agent can still do is asked for, instead of ending the run at once as 3.7.0 did.
-  const open = evaluateCompletion({ ...snapshot, tableIssue: "Row 3 is missing." });
-  assert.equal(open.outcome, "blocked"); assert.match(open.reason, /Row 3 is missing/);
+  // Outstanding comparison evidence replaced the specialized row checker.
+  const open = evaluateCompletion({ ...snapshot, uncheckedOutputs: ["other.txt"] });
+  assert.equal(open.outcome, "blocked"); assert.match(open.reason, /other\.txt/);
   assert.equal(evaluateCompletion({ ...snapshot, role: "specialist" }).untested, undefined, "its coordinator tells the user");
+});
+
+test("the owner distinguishes agent-authored comparisons from a user-supplied test", () => {
+  const snapshot = { role: "owner", artifactDuty: true, verificationRequired: true, verification: {fresh: true, passed: true},
+    codingReview: null, pendingReviews: [], unresolvedOperation: false, cleanupSettled: true, recordedOnly: false,
+    outputs: ["result.dat"], candidateAnswer: "Saved result.dat." };
+  const self = evaluateCompletion({ ...snapshot, selfChecked: ["result.dat"] });
+  // A self-authored comparison now needs a blind reconstruction. Closing summaries cannot start one.
+  assert.deepEqual(self, {outcome: "compare", paths: ["result.dat"]});
+  assert.equal(evaluateCompletion({ ...snapshot, selfChecked: ["result.dat"], recordedOnly: true }).outcome, "stop");
+  assert.equal(evaluateCompletion(snapshot).untested, undefined);
+  assert.equal(evaluateCompletion({ ...snapshot, uncheckedOutputs: ["result.dat"] }).outcome, "blocked");
 });
 
 test("a claim of proof is told from a delivery, a warning and a query about verified users", () => {

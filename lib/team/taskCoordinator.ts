@@ -364,11 +364,12 @@ export function settleTaskUsage(id: string, usage: Pick<TaskUsage, "promptTokens
     .run(input, output, input, output, usage.reported ? "reported" : "estimated", usage.error ?? null, usage.error ?? null, id);
 }
 
-/** The task's latest recorded contract, read through the version 2 adapter; null before one is recorded. */
-export function savedTaskContract(runId?: string): TaskContract | null {
+/** The task's latest contract or the version referenced by a successful tool receipt. */
+export function savedTaskContract(runId?: string, version?: number): TaskContract | null {
   const context = taskContext(runId);
   if (!context?.contractVersion) return null;
-  const row = db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?").get(context.taskId, context.contractVersion) as { payload: string } | undefined;
+  const row = db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?")
+    .get(context.taskId, version ?? context.contractVersion) as { payload: string } | undefined;
   return row ? readContract(JSON.parse(row.payload)) : null;
 }
 

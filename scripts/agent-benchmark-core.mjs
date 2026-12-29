@@ -36,6 +36,8 @@ export function benchmarkEnvironment(source, profile, config) {
   const systemRoot = Object.entries(env).find(([key]) => key.toUpperCase() === "SYSTEMROOT")?.[1];
   if (process.platform === "win32" && systemRoot) env.PSModulePath = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules");
   return { ...env, ELECTRON_RUN_AS_NODE: "1", HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile, TMP: profile, TEMP: profile,
+    // The team worker runs project commands outside Electron, with the test runner's Node.
+    ...(process.versions.electron && config.suite === "team" && source.SPARK_TEST_NODE ? { SPARK_TEST_NODE: source.SPARK_TEST_NODE } : {}),
     SPARK_CHAT_PROFILE: profile, SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_CHAT_DB: ":memory:", SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: join(profile, "workspace"),
     SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: "", LLAMA_MODEL_DIRS: join(profile, "no-models"), OLLAMA_LAN_DISCOVERY: "false",
     // Nobody answers an approval card in a benchmark: the worker refuses at once instead of waiting until its time is up (lib/tools/toolApprovalPolicy.ts).

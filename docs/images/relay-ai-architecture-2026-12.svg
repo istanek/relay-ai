@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1802" width="1600" height="1802" font-family="'Noto Sans', 'Liberation Sans', Arial, Helvetica, sans-serif" role="img" aria-labelledby="diagram-title">
-  <title id="diagram-title">Relay AI agent system architecture, release 3.7.0, 26 December 2026</title>
+  <title id="diagram-title">Relay AI agent system architecture, release 3.8.0, 29 December 2026</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c77dff"/></marker>
     <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22d3ee"/></marker>
@@ -30,10 +30,10 @@
   <text x="36" y="78" class="h1">RELAY <tspan fill="#a855f7">AI</tspan></text>
   <text x="38" y="119" fill="#e9e4f5" font-size="22">Agent system architecture</text>
   <rect x="1150" y="26" width="420" height="70" rx="12" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
-  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.7.0 • 26 DEC 2026</text>
-  <text x="1170" y="80" class="s">Runtime changes through d81acb15</text>
+  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.8.0 • 29 DEC 2026</text>
+  <text x="1170" y="80" class="s">Runtime changes through 4cf9a4fd</text>
   <rect x="1150" y="106" width="420" height="34" rx="8" class="new"/>
-  <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.6.0 (25 Dec 2026)</text>
+  <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.7.0 (26 Dec 2026)</text>
 
   <!-- Desktop app boundary: the app, and at the lower right its experience loop -->
   <path d="M406 150 H1144 Q1170 150 1170 176 V1262 Q1170 1288 1196 1288 H1560 Q1586 1288 1586 1314 V1680 Q1586 1706 1560 1706 H406 Q380 1706 380 1680 V176 Q380 150 406 150 Z" fill="none" stroke="#e879f9" stroke-width="2" stroke-dasharray="9 7"/>
@@ -44,7 +44,7 @@
   <rect x="410" y="185" width="730" height="104" rx="12" class="box"/>
   <text x="430" y="216" class="h2">DESKTOP</text>
   <rect x="592" y="196" width="236" height="26" rx="6" class="new"/>
-  <text x="710" y="214" text-anchor="middle" class="s g">Agent cards • model picker</text>
+  <text x="710" y="214" text-anchor="middle" class="s g">Telegram • private chat</text>
   <text x="430" y="241" class="t">Chat • Session • Team map • Browser • Files</text>
   <text x="430" y="259" class="t">Tasks • Agents • Settings • Experience</text>
   <text x="430" y="280" class="sub">Electron + React • Next.js on 127.0.0.1</text>
@@ -97,9 +97,9 @@
   <rect x="614" y="518" width="174" height="62" rx="10" class="inner"/>
   <text x="701" y="543" text-anchor="middle" class="h3">Specialists</text>
   <text x="701" y="563" text-anchor="middle" class="s">assigned files • design</text>
-  <rect x="800" y="518" width="174" height="62" rx="10" class="inner"/>
-  <text x="887" y="543" text-anchor="middle" class="h3">Consultations</text>
-  <text x="887" y="563" text-anchor="middle" class="s">read-only research</text>
+  <rect x="800" y="518" width="174" height="62" rx="10" class="new"/>
+  <text x="887" y="543" text-anchor="middle" class="h3 g">Consultations</text>
+  <text x="887" y="563" text-anchor="middle" class="s g">Optional hybrid advice</text>
   <rect x="986" y="506" width="138" height="86" rx="10" class="inner"/>
   <text x="996" y="534" class="h3">TEAM BOARD</text>
   <text x="996" y="556" class="s">teammates read</text>
@@ -145,7 +145,7 @@
     <rect x="428" y="838" width="118" height="44" rx="8" class="chip"/><text x="487" y="865" text-anchor="middle" class="t">Budget</text>
     <rect x="556" y="838" width="168" height="44" rx="8" class="chip"/><text x="640" y="865" text-anchor="middle" class="t">Permissions</text>
     <rect x="734" y="838" width="140" height="44" rx="8" class="chip"/><text x="804" y="865" text-anchor="middle" class="t">Stop / Continue</text>
-    <rect x="884" y="838" width="240" height="44" rx="8" class="chip"/><text x="1004" y="858" text-anchor="middle" class="t">Contract: fixed requirements,</text><text x="1004" y="874" text-anchor="middle" class="s">checks revised with a reason</text>
+    <rect x="884" y="838" width="240" height="44" rx="8" class="new"/><text x="1004" y="858" text-anchor="middle" class="t g">Plan checks before writing</text><text x="1004" y="874" text-anchor="middle" class="s g">Revise by ID with a reason</text>
   </g>
   <!-- The command review in Auto mode, and a process where nobody answers a card -->
   <rect x="428" y="890" width="340" height="73" rx="8" class="chip"/>
@@ -162,10 +162,10 @@
   <!-- What the contract lost of the request, and what a finished result says about itself -->
   <rect x="428" y="970" width="696" height="41" rx="8" class="chip"/>
   <text x="438" y="987" class="s">User request → named sources and outputs → current reads and saved file versions</text>
-  <text x="438" y="1003" class="s">Compare supported calculations • verify behavior • correct a draft or ask for review</text>
+  <text x="438" y="1003" class="s">Check the saved work against the original inputs • repair or request review</text>
 
   <rect x="428" y="1018" width="696" height="24" rx="8" class="new"/>
-  <text x="436" y="1034" class="tag">NEW</text><text x="472" y="1034" class="s g">Hold unsupported results for review and withdraw conflicting success claims</text>
+  <text x="436" y="1034" class="tag">NEW</text><text x="472" y="1034" class="s g">Independent check • original inputs only • local or optional second model</text>
 
   <rect x="428" y="1048" width="696" height="40" rx="6" class="chip"/>
   <text x="438" y="1064" class="s">work without the user: a pause, Stop everything and an hourly limit of model requests</text>
@@ -212,16 +212,16 @@
   <rect x="428" y="1506" width="320" height="32" rx="7" class="chip"/><text x="588" y="1527" text-anchor="middle" class="t">MCP servers • skills • Obsidian</text>
   <rect x="428" y="1544" width="320" height="32" rx="7" class="chip"/><text x="588" y="1565" text-anchor="middle" class="t">Gmail • Drive • Calendar (granted)</text>
   <rect x="428" y="1582" width="320" height="32" rx="7" class="chip"/><text x="588" y="1603" text-anchor="middle" class="t">Image generation • dictation • speech</text>
-  <rect x="428" y="1620" width="320" height="38" rx="7" class="chip"/>
-  <text x="588" y="1636" text-anchor="middle" class="s">outside content counts for a scheduled run</text>
-  <text x="588" y="1651" text-anchor="middle" class="s">also from its chat's earlier runs and memory</text>
+  <rect x="428" y="1620" width="320" height="38" rx="7" class="new"/>
+  <text x="588" y="1636" text-anchor="middle" class="s g">Teammate instructions</text>
+  <text x="588" y="1651" text-anchor="middle" class="s g">Read • preview or save • verify version</text>
   <text x="588" y="1678" text-anchor="middle" class="s">Permission-controlled • outside content marked</text>
 
   <rect x="784" y="1420" width="356" height="270" rx="14" class="box"/>
   <text x="804" y="1454" class="h2">STATE &amp; CONTEXT</text>
   <rect x="802" y="1468" width="320" height="32" rx="7" class="chip"/><text x="962" y="1489" text-anchor="middle" class="t">SQLite • tasks • events • memory</text>
   <rect x="802" y="1506" width="320" height="32" rx="7" class="chip"/><text x="962" y="1527" text-anchor="middle" class="t">Original request + source evidence</text>
-  <rect x="802" y="1544" width="320" height="32" rx="7" class="new"/><text x="962" y="1565" text-anchor="middle" class="s g">Project recall • task checkpoints</text>
+  <rect x="802" y="1544" width="320" height="32" rx="7" class="chip"/><text x="962" y="1565" text-anchor="middle" class="s">Project recall • task checkpoints</text>
   <rect x="802" y="1582" width="320" height="32" rx="7" class="chip"/><text x="962" y="1603" text-anchor="middle" class="t">Learned procedures • project knowledge</text>
   <rect x="802" y="1620" width="320" height="28" rx="7" class="chip"/>
   <text x="962" y="1639" text-anchor="middle" class="s">kept bot versions • set-aside notes</text>
@@ -380,5 +380,5 @@
   <path class="flow" d="M60 1751 H130" marker-end="url(#a)"/><text x="144" y="1756" class="lbl">Execution / data</text>
   <path class="obs" d="M420 1751 H490" marker-end="url(#c)"/><text x="504" y="1756" class="lbl">Observation / diagnostics</text>
   <path class="adv" d="M800 1751 H870" marker-start="url(#y)" marker-end="url(#y)"/><text x="884" y="1756" class="lbl">Advisory checks</text>
-  <rect x="1130" y="1738" width="48" height="26" rx="6" class="new"/><text x="1140" y="1756" class="tag">NEW</text><text x="1190" y="1756" class="lbl">Since release 3.6.0</text>
+  <rect x="1130" y="1738" width="48" height="26" rx="6" class="new"/><text x="1140" y="1756" class="tag">NEW</text><text x="1190" y="1756" class="lbl">Since release 3.7.0</text>
 </svg>

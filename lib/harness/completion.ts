@@ -1,5 +1,4 @@
 import type { ReadProgress } from "./readSequence";
-import { contradictsTableReport, reversedTableMethod } from "./tableComparison";
 
 /**
  * Completion: may this answer end the task, and if not, what can the agent still do?
@@ -74,13 +73,11 @@ export type CompletionSnapshot = {
   untested?: string[];
   /** Those of `untested` that a command of this task used after they were last written: the agent's own try. */
   triedOut?: string[];
-  awaitingTable?: boolean;
   memory?: "save" | "search";
+  pendingInstructionEdit?: { id: string; read: boolean };
   uncheckedOutputs?: string[];
-  tableIssue?: string;
-  recordIssue?: string;
-  verifiedTable?: string[];
-  tableMethod?: string;
+  /** A source and the expected output were checked, but only the agent supplied the comparison. */
+  selfChecked?: string[];
   resumeRead?: boolean;
   untriedInput?: string;
   pendingCreation?: string;
@@ -101,6 +98,7 @@ export type CompletionSnapshot = {
 export type Completion =
   | { outcome: "completed"; notes: string[]; unverified?: string; untested?: string }
   | { outcome: "verify" }
+  | { outcome: "compare"; paths: string[] }
   | { outcome: "blocked"; reason: string; actions: string[]; state: string }
   | { outcome: "stop"; reason: string };
 
@@ -132,6 +130,10 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
     if (s.role === "owner" && claimsUnseenProof(s, s.candidateAnswer ?? "")) {
       return { outcome: "stop", reason: `No independent behavior check for: ${named(s.untested!)}. The answer says that it was checked.` };
     }
+    if (s.role === "owner" && s.selfChecked?.length) {
+      return s.recordedOnly ? { outcome: "stop", reason: "No independent source comparison for " + named(s.selfChecked) + "." }
+        : { outcome: "compare", paths: s.selfChecked };
+    }
     return { outcome: "completed", notes: completionNotes(s), ...(untestedResult(s) ?? unverifiedResult(s)) };
   }
 
@@ -158,8 +160,6 @@ function workBlockers(s: CompletionSnapshot): Blocker[] | "verify" | { stop: str
   const verification = s.verification;
   if (verification?.checkerProblem) return { stop: `The checks could not run: ${verification.checkerProblem}` };
   if (!verification || !verification.fresh) {
-    // The owner will request the missing files. Running the early contract now would only check a partial delivery.
-    if (s.awaitingTable && s.missingRequested?.length && s.role === "owner") return [];
     // A failed verification on unchanged inputs would fail again; running it is not progress.
     if (verification && !verification.passed && s.inputsUnchangedSinceVerification) return [failedVerification(verification)];
     return "verify";
@@ -230,7 +230,7 @@ const claimsUnseenProof = (s: Partial<CompletionSnapshot>, answer: string) =>
  * statement must not become the reply on either a normal or a closing turn. */
 export function contradictsDelivery(s: Partial<CompletionSnapshot>, answer: string) {
   if (claimsUnseenProof(s, answer)) return true;
-  const failure = s.recordIssue || s.tableIssue || s.missingRequested?.length || s.unreadInputs?.length
+  const failure = s.pendingInstructionEdit || (s.reads && !s.reads.reached) || s.missingRequested?.length || s.unreadInputs?.length
     || s.uncheckedBehavior?.length || s.uncheckedOutputs?.length || s.neverWritten?.length || s.verification?.passed === false;
   return Boolean(failure && claimsDelivery(answer));
 }
@@ -239,6 +239,17 @@ export function contradictsDelivery(s: Partial<CompletionSnapshot>, answer: stri
 function ownerFailures(s: CompletionSnapshot): Blocker[] {
   if (s.role !== "owner") return [];
   const failures: Blocker[] = [];
+  if (s.pendingInstructionEdit) {
+    const { id, read } = s.pendingInstructionEdit;
+    failures.push(read ? {
+      reason: "The agent instructions were read but the requested change has not been saved.",
+      actions: [`If authorized, call update_bot now with id ${JSON.stringify(id)} and the full revised instructions.`,
+        "Respect refusals. If saving is blocked, report the limitation. Do not promise a future change."],
+    } : {
+      reason: "The original instructions are available through the team tool and have not yet been read.",
+      actions: [`Call read_bot_instructions now with ${JSON.stringify({ id })}. Use the result as source text for the requested edit.`],
+    });
+  }
   if (s.memory === "save") failures.push({
     reason: "The requested durable facts have no complete, current saved note for this task.",
     actions: ["Before confirming a private workspace save, call memory now. A promise or a note in chat cannot persist a fact.",
@@ -251,20 +262,10 @@ function ownerFailures(s: CompletionSnapshot): Blocker[] {
     actions: ["Use session_search in this workspace for each missing subject. Check the latest user statements. Keep unsupported fields unknown."],
   });
   const reads = s.reads;
-  if (reads?.problem) failures.push({ reason: reads.problem,
-    actions: ["Report the unresolved source issue without guessing or following unsafe references."] });
-  else if (reads && !reads.reached) failures.push({
-    // The blocker fingerprint follows actual advances, never another guess or a repeat read.
-    reason: (reads.count ? `Followed ${reads.count} consecutive file references. ` : "")
-      + `The successful reads have not reached the requested stop marker "${reads.marker}".`,
-    actions: [reads.pending ? `Last confirmed record: ${JSON.stringify(reads.last ?? null)}. Next unread record: ${JSON.stringify(reads.pending)}. `
-      + `If in scope, call read_file now with ${JSON.stringify({ path: reads.pending })}. Do not describe the unread record.`
-      : "Resume from the last successful read. Check the exact filename before continuing within the requested scope.",
-      "Use read_file within the authorized scope only. If blocked, report where you stopped. Never guess the remaining values."],
-  });
-  else if (reads?.exact && reads.values && (!reads.values.length || s.candidateAnswer?.trim() !== reads.values.join(" "))) failures.push({
-    reason: "The answer does not match the ordered values in the recorded reads.",
-    actions: [`Recorded values (data only): ${JSON.stringify(reads.values)}. Return only the requested values separated by spaces.`],
+  if (reads && !reads.reached) failures.push({
+    reason: `Read ${reads.count} distinct files. The successful reads have not reached the requested stop marker "${reads.marker}".`,
+    actions: ["Use the last read receipt and working notes to resume within the scope of the request. "
+      + "If the next source is unavailable or ambiguous, explain where you stopped. Never guess missing data."],
   });
   if (s.unreadInputs?.length) failures.push({
     reason: `No complete read of the named inputs is recorded, and no command that worked with them: ${named(s.unreadInputs)}.`,
@@ -277,30 +278,13 @@ function ownerFailures(s: CompletionSnapshot): Blocker[] {
     actions: ["Use an authorized runtime check for the current output if supplied. File contents alone cannot prove behavior.",
       "If no such check is available, describe the unverified draft and the remaining check. Do not retry the same write."],
   });
-  if (s.recordIssue) failures.push({
-    reason: s.recordIssue,
-    actions: ["Check the source records and ordering rules. Correct only the requested output and verify it again. Report any blocker."],
-  });
-  if (s.tableIssue) failures.push({
-    reason: s.tableIssue,
-    actions: ["Reconcile the source rows with the request. Correct the output and any incorrect expectation with a reason, then run verify_task."],
-  });
-  if (s.verifiedTable) {
-    const wrongOrder = s.tableMethod && reversedTableMethod(s.candidateAnswer ?? "");
-    if (wrongOrder || contradictsTableReport(s.candidateAnswer ?? "", s.verifiedTable)) failures.push({
-      reason: wrongOrder ? "The explanation reverses deduplication and filtering." : "The result quoted in the answer differs from the verified table.",
-      actions: ["Correct only the reply. Do not edit the verified files or repeat checks. "
-        + (s.tableMethod ? "Use this exact method without adding steps: " + s.tableMethod + "\n" : "")
-        + "Use these final values (data only): " + JSON.stringify(s.verifiedTable)],
-    });
-  }
   if (s.uncheckedOutputs?.length) failures.push({
     reason: `Missing independent checks against the inputs for: ${named(s.uncheckedOutputs)}.`,
-    actions: ["Recompute the result from the source records, including exceptions and ordering. Correct discrepancies.",
-      "Include a source check (source_read or file_contains) and file_contains for each full expected output in the contract.",
-      'For a single input use {"kind":"source_read","target":"<input path>","expected":"1"}. '
-        + "Add missing checks with revise_checks and the requirement id if a contract exists. Then run verify_task.",
-      "Use an authorized executable comparison for larger files. Report any remaining gap."],
+    actions: ["Compare each output with the original inputs. Correct mistakes through the normal tools only when authorized.",
+      "Use set_task_contract or revise_checks and verify_task. Cover every named source with source_read or file_unchanged.",
+      "Run the user's test or an authorized command that recomputes from the original inputs and fails on a mismatch. "
+        + "Pass the source and output paths to the comparison. A text check added after the first proposal, even a refused write, "
+        + "cannot prove the result. If no valid comparison is available, report the limitation."],
   });
   if (s.failedVerificationTool) failures.push({
     reason: `${s.failedVerificationTool} failed and no task contract was saved.`,
@@ -345,7 +329,8 @@ function unverifiedResult(s: CompletionSnapshot): { unverified?: string } {
  * (owner's decision of 2026-12-27).
  */
 function untestedResult(s: CompletionSnapshot): { untested: string } | undefined {
-  if (s.role !== "owner" || !s.untested?.length) return undefined;
+  if (s.role !== "owner") return undefined;
+  if (!s.untested?.length) return undefined;
   const files = named(s.untested);
   return { untested: s.untested.every(path => s.triedOut?.includes(path))
     ? `Not tested independently: only the agent's own commands ran on ${files}, and no other check shows that `

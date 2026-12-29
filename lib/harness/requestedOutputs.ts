@@ -15,10 +15,17 @@ const conditional = /(?:^|[^\p{L}])(?:if|unless|optional(?:ly)?|or|instead|examp
 const pathStart = /^(?:([`"'])([\p{L}\p{N}_. /\\-]+)\1|([\p{L}\p{N}_./\\-]+))(?=$|[ ,:])/u;
 const input = / (?:from|using|based on|with data from|podle|ze?|pomoc[ií]) /iu;
 
-/** Only explicit source comparisons impose an extra duty on ordinary text files. */
-export function asksForComparison(request: string) {
-  return /(?:^|[.!?;\n]\s*)(?:please )?(?:verify|validate|check|compare)\b[^.!?;\n]{0,120}\bagainst (?:the |their |original )*(?:inputs?|sources?)\b/iu
-    .test(outsideFences(request));
+/** Request evidence for an explicit source comparison, or a direct instruction to
+ * verify a deliverable derived from named inputs. Examples and conditions are not orders. */
+export function asksForComparison(request: string, hasInputs = false) {
+  return outsideFences(request).split(/[.!?;](?:\s+|$)|\n/u).some(part => {
+    const line = part.trim().replace(lead, "");
+    if (conditional.test(line)) return false;
+    if (/^(?:verify|validate|check|compare|cross-check|reconcile)\b/i.test(line)
+      && /\b(?:against|with|to) (?:the |their |original |provided )*(?:inputs?|sources?)\b/i.test(line)) return true;
+    const directive = line.replace(/ before (?:reporting|finishing)\b.*$/i, "");
+    return hasInputs && /^(?:verify|validate|check)(?: (?:the |your )?(?:work|results?|outputs?|files?|deliverables?|it|them))?$/i.test(directive);
+  });
 }
 
 /** Destination-last imperatives name the output after a description, never an arbitrary path in prose. */

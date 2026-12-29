@@ -1,6 +1,9 @@
 /** Extract evidence obligations from the user's instructions only. No path or command
  * found here grants access, starts a tool or supplies the expected result. */
 import { czechConstraints, czechDirective, czechRequest, czechTests } from "./czech";
+import type { CheckSpec } from "./checks";
+import { comparisonCommand } from "./inputUse";
+import { asksForComparison } from "./requestedOutputs";
 import { outsideFences } from "./requestedSpans";
 
 const sourceList = /^(?:please )?(?:(?:read|inspect|process|you (?:are|were) (?:given|provided with))\s+|(?:inputs?|sources?)\s*:\s*)/i;
@@ -12,6 +15,14 @@ const listed = /(?:^|[\s,(])([\x60"']?)((?:[\w.-]+\/)*[\w.-]+\.[a-z][\w-]{0,11})
 /** Endings of files people name as a source. "Three.js", "Node.js" or "docs.python.org" look like files and are none. */
 const sourceKinds = new Set(("csv tsv txt md markdown json jsonl ndjson geojson xml yaml yml toml ini cfg conf log sql db sqlite sqlite3 parquet avro dat "
   + "xls xlsx xlsm xlsb ods doc docx odt rtf pdf ppt pptx odp htm html ipynb eml ics png jpg jpeg gif webp bmp svg tif tiff zip gz tar").split(" "));
+
+/** Only an unambiguous list at the start of the user request can justify a direct tool retry. */
+export function directInputs(request: string) {
+  const clause = /^(?:please )?read ([^\n]{1,512}?)\.(?=\s|$)/i.exec(request)?.[1];
+  if (!clause) return;
+  const paths = clause.split(/,\s*(?:and\s+)?|\s+and\s+/i);
+  if (paths.length <= 8 && paths.every(path => /^(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)+$/.test(path))) return paths;
+}
 
 function sources(line: string, exists?: (path: string) => boolean) {
   if (unsafe.test(line) || /\bor\b/i.test(line)) return [];
@@ -52,7 +63,8 @@ export function deliveryRequirements(requests: readonly string[], outputs: reado
       }
     }
   }
-  return { inputs: [...inputs.values()], behavioral };
+  const comparison = targets.size > 0 && requests.some(request => asksForComparison(request, inputs.size > 0 && !behavioral));
+  return { inputs: [...inputs.values()], behavioral, comparison };
 }
 
 function userTests(requests: readonly string[]) {
@@ -75,4 +87,37 @@ export function behavioralEvidence(requests: readonly string[], target: string,
     if (check.kind !== "command" || check.exitCode || !tests.has(check.target)) return false;
     return check.target.split(/\s+/).some(arg => key(arg.replace(/^["']|["']$/g, "").replace(/^\.\//, "")) === key(target));
   });
+}
+
+/** Output checks never establish coverage of an input, even when the file existed already. */
+export function comparisonSources(inputs: readonly string[], outputs: readonly string[], checks: readonly CheckSpec[],
+  key: (path: string) => string) {
+  const sources = new Set(checks.filter(check => check.kind === "source_read" || check.kind === "file_unchanged")
+    .map(check => key(check.target)));
+  for (const output of outputs) sources.delete(key(output));
+  const missing = inputs.filter(input => !sources.has(key(input)));
+  return { sources, missing };
+}
+
+/** The same evidence has to be planned before a write and demonstrated after it.
+ * The caller supplies active checks for planning or passing checks and a byte comparison for verification. */
+export function comparisonCoverage(requests: readonly string[], inputs: readonly string[], outputs: readonly string[],
+  checks: readonly CheckSpec[], key: (path: string) => string) {
+  const { sources, missing } = comparisonSources(inputs, outputs, checks, key);
+  const supplied = hasUserTest(requests);
+  const commands = checks.filter(check => check.kind === "command" && !check.exitCode);
+  function covers(path: string, planned: (check: CheckSpec & { id?: string }) => boolean) {
+    if (!sources.size || missing.length) return;
+    if (supplied) return behavioralEvidence(requests, path, commands, key) ? "user" : undefined;
+    const target = key(path);
+    // A passing command compares the actual delivery with its sources. A check of
+    // the output alone must already have been in the plan at the first proposal.
+    if (commands.some(check => comparisonCommand(check.target, target, sources))) return "agent";
+    for (const check of checks) {
+      if (key(check.target) !== target) continue;
+      if (check.kind === "browser" && planned(check)) return "user";
+      if (check.kind === "file_contains" && check.expected?.trim() && planned(check)) return "agent";
+    }
+  }
+  return { missing, sources, covers };
 }

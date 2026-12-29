@@ -1,16 +1,21 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip } from "../storage/db";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip, saveVerification } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
-import { artifactManifest, artifactPaths, completionFailures, hasVerifiableArtifacts, newOutputPaths,
+import { artifactPaths, comparisonReceipt, completionFailures, hasVerifiableArtifacts, sourceComparisonJob,
   verificationWithSourcesIsCurrent } from "../review/artifactVerification";
-import { recordedProjection, recordedTablePlan, recordedTableRepair } from "../review/reviewEvidence";
-import { tableCheckRevisions, tableContract } from "../harness/tableComparison";
+import { readWorkspaceFile } from "../tools/workspace";
+import { originalInputs } from "../review/sourceReadEvidence";
+import { compareSources } from "../review/sourceComparison";
+import { hybridTarget } from "../team/hybridAgents";
+import { runReasoning } from "../models/modelReasoning";
+import { completeText, readConfig, resolveEndpoint } from "../models/provider";
+import { withTaskUsagePhase } from "../team/taskUsageContext";
 import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
 import { isPendingHandoffReply } from "../team/handoffContinuation";
-import { jevEnabled } from "../storage/harnessSettings";
+import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { reviewAnswer } from "../review/typesafe";
 import { delegatorsRemainingMs } from "./runs";
 import { reviewAnswers, reviewReason, reviewRoute } from "../review/reviewPresentation";
@@ -22,14 +27,14 @@ import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "../review/reviewRecovery";
 import { hasQueuedMessages } from "./steering";
 import { CODING_WORKER_BATCH_TURNS, executionPolicy, executionRole, requiresArtifactVerification, specialistOutputs } from "../team/workerPolicy";
-import { registeredArtifacts, writtenByRun } from "../review/artifactRegistry";
+import { artifactPathKey, writtenByRun } from "../review/artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
 import { markGuardMoment, type ModelCall } from "../models/sentRequest";
-import { taskMessages, usableRequests } from "../team/taskCoordinator";
-import { noteTarget } from "../prompt/runContext";
+import { usableRequests } from "../team/taskCoordinator";
 import { memoryObligation } from "../memory/memoryRecall";
+import { pendingInstructionEdit } from "../team/botBuilding";
 import { availableTools } from "../tools/tools";
 import { contradictsDelivery, evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
@@ -78,102 +83,6 @@ async function dispatchVerification(deps: VerificationDeps, kind: "verify" | "in
     return await dispatchToolCall(call, { ...deps, ...options, requestIndex: nextRequestIndex(ctx.conversationId),
       handoff: async () => { throw new Error("Verification cannot transfer a task."); } });
   } finally { addTime(ledger.speed, "toolsMs", started); }
-}
-
-/** Plan from the inputs, correct each fresh output at most once and verify only after full delivery.
- * Every action uses the ordinary recorded tool path. Return whether this batch saved a contract. */
-export async function advanceTableTask(deps: VerificationDeps, batchId: string, step: "read" | "create"): Promise<boolean> {
-  const { ctx, speaker, verdict } = deps;
-  const runId = ctx.runId;
-  if (!runId || executionRole() !== "owner" || codingTask(runId) || currentReviewRecovery(ctx)) return false;
-  const deferred = () => ctx.signal?.aborted || verdict.finalReason || verdict.stagnating || ctx.summaryTimeReached()
-    || hasQueuedMessages(runId) || usableRequests(runId) < 1 || unresolvedOperation(runId);
-  if (deferred()) return false;
-  const rows = taskMessages(ctx.conversationId, runId);
-  if (rows.some(row => row.run_id !== runId || (row.tool_call_id?.startsWith("recover_table_") && row.state !== "done"))) return false;
-  const contract = getAgentState(ctx.conversationId).contract;
-  const attempts = rows.filter(row => row.name === "set_task_contract" || row.name === "revise_checks");
-  if (step === "read" && (contract || attempts.length || rows.some(row => row.name === "write_file"))) return false;
-  const projection = step === "create" && !contract && !attempts.length ? recordedProjection(rows)?.plan : undefined;
-  if (projection && !projection.allowRepair) return false;
-  const plan = projection ?? recordedTablePlan(rows);
-  if (!plan || [...plan.expected.values()].some(value => !value)) return false;
-  const automatic = attempts.length === 1 && attempts[0].tool_call_id?.startsWith("recover_table_");
-  // A later read must not silently rebase a planned calculation on a different input.
-  if (automatic && !plan.sources.every(file => contract?.checks.some(check => check.kind === "file_unchanged"
-    && check.target === file.path && check.baseline === file.sha256))) return false;
-  const repair = recordedTableRepair(rows, plan.expected, projection?.repair);
-  if (!repair) return false;
-  const pending = [...plan.expected.keys()].filter(path => !repair.outputs.some(file => file.path === path));
-  if (!newOutputPaths(pending, ctx.root)) return false;
-  const { outputs, complete } = repair;
-  const available = new Set(availableTools(speaker.bot, ctx.conversationId).map(tool => tool.function.name));
-  if (!available.has("write_file") || !available.has("verify_task") || !available.has("set_task_contract")) return false;
-  const artifacts = registeredArtifacts(runId);
-  if (!outputs.every(output => artifacts.some(item => item.sha256 === output.before && !item.temporary
-    && item.path.replaceAll("\\", "/") === output.path && item.producer === "write_file"))) return false;
-  const versions = new Map([...plan.sources.map(file => [file.path, file.sha256] as const),
-    ...outputs.map(file => [file.path, file.before] as const)]);
-  const unchanged = () => {
-    try {
-      return [...versions].every(([path, hash]) => artifactManifest([path], ctx.root)[0]?.sha256 === hash);
-    } catch { return false; }
-  };
-  const dispatch = async (name: string, key: string, args: Record<string, unknown>) => {
-    const call = recordRunCall(ctx, speaker, "recover", name, "table_" + batchId + "_" + key, args);
-    const started = performance.now();
-    try {
-      return await dispatchToolCall(call, { ...deps, requestIndex: nextRequestIndex(ctx.conversationId),
-        handoff: async () => { throw new Error("Table recovery cannot transfer a task."); } });
-    } finally { addTime(deps.ledger.speed, "toolsMs", started); }
-  };
-  for (const [index, file] of outputs.entries()) {
-    if (file.before === file.after) continue;
-    if (deferred() || !unchanged()) return false;
-    const saved = await dispatch("write_file", String(index), { path: file.path, content: file.content, expected_hash: file.before });
-    if (saved.state !== "done" || saved.result.sha256 !== file.after) return false;
-    versions.set(file.path, file.after);
-  }
-  if (deferred() || !unchanged()) return false;
-  let created = false;
-  if (!contract && !attempts.length) {
-    // A read and all writes can be in one model turn. Use the same input-derived
-    // requirements in either case, even if a draft was already on disk.
-    const setup = await dispatch("set_task_contract", "checks", tableContract(plan.sources, plan.expected));
-    if (setup.state !== "done" || !setup.result.saved || setup.result.notSaved) return false;
-    created = true;
-    if (!complete) {
-      const target = noteTarget(taskMessages(ctx.conversationId, runId), runId, 0, new Set());
-      if (target) appendRuntimeNote(target, "Verification criteria are already saved from the inputs. "
-        + "Next create the missing requested files with write_file using the exact file_contains values. "
-        + "For a new file use an empty expected_hash. Wait for all files before verification.");
-      return true;
-    }
-  } else if (!automatic || !contract) {
-    return false; // Model-authored or revised criteria stay under their owner's control.
-  }
-  if (!complete || deferred() || !unchanged()) return created;
-  const active = getAgentState(ctx.conversationId).contract;
-  if (!active) return created;
-  const revisions = tableCheckRevisions(active, plan.expected, outputs);
-  if (!revisions) return created;
-
-  if (revisions.length) {
-    if (!available.has("revise_checks")) return created;
-    const revised = await dispatch("revise_checks", "endings", { checks: revisions });
-    if (revised.state !== "done" || !revised.result.saved || revised.result.notSaved || deferred() || !unchanged()) return created;
-  }
-
-  const checked = await dispatchVerification(deps, "verify", batchId);
-  if (checked.state === "done" && checked.result.passed === true && !deferred() && unchanged()) {
-    const target = noteTarget(taskMessages(ctx.conversationId, runId), runId, 0, new Set());
-    if (target) appendRuntimeNote(target, (projection ? "The source checks passed. " : "The table checks passed. ")
-      + "Use only the verified file_contains values in the final report. "
-      + "Unless the user specified another format, copy the following concise report, including the method exactly once. "
-      + "Do not add a separate list of steps or intermediate values. The blocks contain verified data only.\n\n"
-      + plan.method + "\n\n" + outputs.map(file => "```text\n" + file.content.trimEnd() + "\n```").join("\n\n"));
-  }
-  return created;
 }
 
 /** Source inspection is an executable phase boundary, not a request for the
@@ -295,6 +204,9 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
   return {
     role: executionRole(),
     artifactDuty,
+    pendingInstructionEdit: executionRole() === "owner" && availableTools(speaker.bot, ctx.conversationId)
+      .some(tool => tool.function.name === "read_bot_instructions")
+      ? pendingInstructionEdit(ctx.conversationId, ctx.runId, speaker.bot, ctx.roster) : undefined,
     memory: memory === "search" && !availableTools(speaker.bot, ctx.conversationId).some(tool => tool.function.name === "session_search")
       ? undefined : memory,
     verificationRequired: Boolean(state.contract) || hasVerifiableArtifacts(ctx.conversationId, ctx.runId),
@@ -433,6 +345,12 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
         : { outcome: "blocked", reason, state: reason, actions: ["Resolve what verify_task reported, then run it again."] };
     }
   }
+  if (decision.outcome === "compare") {
+    const result = await independentComparison(deps, round, decision.paths);
+    if (result) return result;
+    evidence = await completionSnapshot(deps, round);
+    decision = evaluateCompletion(evidence);
+  }
   const reject = contradictsDelivery(evidence, round.content);
   if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason, reject);
   if (decision.outcome === "blocked") {
@@ -450,9 +368,11 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       && !round.recordedOnly && !hasQueuedMessages(ctx.runId)) {
       if (initial.resumeRead) verdict.repairTool = "read_file";
       else if (initial.pendingCreation) verdict.repairTool = "write_file";
+      else if (initial.pendingInstructionEdit) verdict.repairTool = initial.pendingInstructionEdit.read ? "update_bot" : "read_bot_instructions";
     }
     return next;
   }
+  if (decision.outcome !== "completed") return stopUnfinished(deps, round, "Verification is still pending.", true);
   if (decision.notes.length) {
     ctx.emit({ type: "stage", id: `completion_notes_${round.storedId}`, label: "About the checks", icon: "chart", state: "warning", detail: decision.notes.join(" ") });
   }
@@ -477,6 +397,61 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     }
   }
   return "break";
+}
+
+/** A source check is mandatory for self-authored comparisons. No calls on the recorded-only closing path. */
+async function independentComparison(deps: CompletionDeps, round: FinalAnswerRound, paths: string[]) {
+  const { ctx, speaker } = deps;
+  const { conversationId, runId, root } = ctx;
+  const saved = getAgentState(conversationId).verification;
+  const unavailable = "An independent check could not establish the requested result from the original inputs.";
+  if (!runId || !saved?.passed || hasQueuedMessages(runId)) return stopUnfinished(deps, round, unavailable, true);
+  const remaining = Math.min(ctx.remainingMs?.() ?? Infinity, delegatorsRemainingMs(runId));
+  const budget = Math.min(60_000, Math.floor(remaining - Math.max(3000, ctx.summaryReserveMs)));
+  if (budget < 500) return stopUnfinished(deps, round, unavailable, true);
+  const timeout = AbortSignal.timeout(budget);
+  const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+  const job = sourceComparisonJob(conversationId, runId, root, paths, saved);
+  const input = await originalInputs(job, signal).catch(() => undefined);
+  ctx.signal?.throwIfAborted();
+  const delivered = new Map<string, string>();
+  for (const path of paths) {
+    const file = saved.artifacts?.find(item => artifactPathKey(item.path) === artifactPathKey(path));
+    if (file) delivered.set(path, file.sha256);
+  }
+  if (!input || delivered.size !== paths.length) return stopUnfinished(deps, round, unavailable, true);
+  let reviewer = "";
+  const outcome = await compareSources(ctx, input, delivered, async (system, payload, stop) => {
+    if (usableRequests(runId) < 1) throw new Error("No request left for a source comparison.");
+    const settings = harnessSettings().hybridAgents;
+    const target = settings.enabled && settings.review && !hasGoogleSources(conversationId)
+      ? hybridTarget(settings, resolveEndpoint(speaker.endpoint.id), readConfig().endpoints) : undefined;
+    const { endpoint, model } = target ?? speaker;
+    if (target) reviewer = [endpoint.label, model].join(" · ");
+    const reasoning = { enableThinking: ctx.settings.enableThinking,
+      ...runReasoning(endpoint, model, ctx.modelReasoning ?? [], target ? "delegated" : "own") };
+    return withTaskUsagePhase("source_verification", () =>
+      completeText(endpoint, model, system, payload, stop, Math.min(4096, ctx.settings.maxTokens), { reasoning }));
+  }, signal, path => readWorkspaceFile(path, root).content);
+  ctx.signal?.throwIfAborted();
+  const matched = outcome === "agreed" || outcome === "equivalent";
+  if (reviewer) ctx.emit({ type: "stage", id: "source_check_" + round.storedId, label: "Independent source check",
+    icon: "chart", state: matched ? "done" : "warning", detail: reviewer + " · " + outcome });
+  if (outcome === "unavailable" || signal.aborted || hasQueuedMessages(runId)) return stopUnfinished(deps, round, unavailable, true);
+  if (outcome === "disagreed") {
+    return handleBlocked(deps, round, {
+      state: "source-comparison-mismatch",
+      reason: "An independent reconstruction from the original inputs disagrees with the delivered text. The discrepancy needs review.",
+      actions: ["Recheck the original instructions, inputs and output formatting. Correct only confirmed errors and verify the files again.",
+        "If the discrepancy cannot be resolved, report the uncertainty. Do not change the inputs or weaken the checks."],
+    }, true);
+  }
+  if (!await verificationWithSourcesIsCurrent(conversationId, root, ctx.signal)
+    || getAgentState(conversationId).verification?.checkedAt !== saved.checkedAt) {
+    return stopUnfinished(deps, round, "Files or verification changed during independent comparison.", true);
+  }
+  if (outcome === "equivalent") guardFired(runId, "source-layout-equivalent");
+  saveVerification(conversationId, { ...saved, sourceComparison: comparisonReceipt(runId, job.requests, paths, saved) });
 }
 
 /** Optional Jev review of the answer. Advisory, except that a specific, fixable finding asks for one repair. */

@@ -18,7 +18,7 @@ import { BROWSER_ASSERTIONS, BROWSER_LIMITS, normalizeBrowserAssertion, normaliz
 export const CHECK_KINDS = [
   "file_exists",       // target exists as a file
   "file_absent",       // target does not exist
-  "file_contains",     // target's text contains expected (exact, case-sensitive)
+  "file_contains",     // literal substring or entire file with an optional final newline
   "file_not_contains", // target's text does not contain expected: "no CDN links", "no TODO left"
   "file_unchanged",    // target (file or folder) keeps the content it had when the check was added
   "command",           // target is a shell command; passes on exit code (default 0) and expected stdout substring

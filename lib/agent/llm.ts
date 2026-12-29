@@ -4,6 +4,7 @@ import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
 import { availableTools } from "../tools/tools";
+import { instructionTarget } from "../team/botBuilding";
 import { restrictedDiscovery } from "../harness/requestLimits";
 import { toolExecutionPolicy } from "../tools/toolRegistry";
 import { codingInstruction, codingIntakeInstruction } from "../team/codingOrchestrationState";
@@ -23,7 +24,9 @@ import { memoryObligation, recallTaskMemory } from "../memory/memoryRecall";
 import { evidenceGuidance, LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runIdentity, runTime,
   runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
-import { jevEnabled } from "../storage/harnessSettings";
+import { hybridTarget } from "../team/hybridAgents";
+import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
+import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { workspaceRoot } from "../tools/workspace";
 import type { Emit, RunStats, RunStatus } from "../types";
@@ -65,7 +68,7 @@ import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { collectTeamResults, dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { abandonDetachedBatch, detachedBatch } from "../team/detachedBatch";
 import { MODEL_SLOT_WAIT } from "../team/stalledTeammate";
-import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, advanceTableTask,
+import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer,
   runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "../models/turnTelemetry";
@@ -179,6 +182,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const key = teamKey();
     team = isWorker() ? "" : await teamCard(speaker.bot, roster, speaker, { resolve: resolveEndpoint, windowLimit: contextLimit }, options.signal,
       () => delegatedRunEndings(Date.now() - TEAM_RECORD_DAYS * 86_400_000));
+    const choice = harnessSettings().hybridAgents;
+    if (!isWorker() && choice.enabled && settings.endpoints.some(item => item.id === choice.endpoint) && !hasGoogleSources(conversationId)) {
+      const hybrid = hybridTarget(choice, resolveEndpoint(speaker.endpoint.id), settings.endpoints);
+      if (hybrid) team = [team, "Hybrid agents enabled. For a read-only second opinion use delegate_tasks with bot_id "
+        + JSON.stringify(speaker.bot.id) + " and just a title and prompt. This sends the consultation to "
+        + JSON.stringify(hybrid.model) + " on " + JSON.stringify(hybrid.endpoint.label) + ". Share only necessary task data."].filter(Boolean).join("\n");
+    }
     teamOf = key;
   };
   // Local recall is immediate. Opt-in semantic selection overlaps model discovery and has its own short deadline.
@@ -512,10 +522,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
     baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), handoffReference: blockParts.handoffReference,
       limit: earlierLimit ? Infinity : undefined, self: selfLine(), team };
-    const guidance = isWorker() ? "" : evidenceGuidance(requests, excluded,
-      new Set(availableTools(speaker.bot, conversationId).map(tool => tool.function.name)),
+    const offered = new Set(availableTools(speaker.bot, conversationId).map(tool => tool.function.name));
+    const guidance = isWorker() ? "" : evidenceGuidance(requests, excluded, offered,
       memoryObligation(conversationId, options.runId, root, speaker.bot.id, "") === "save", path => standsInside(path, root));
-    firstNote = [baseline.correction, guidance].filter(Boolean).join("\n");
+    const target = offered.has("read_bot_instructions") && instructionTarget(users.at(-1)?.content ?? "", speaker.bot, roster);
+    const editing = target && "First call read_bot_instructions with " + JSON.stringify({ id: target.id }) + ". "
+      + (target.preview ? "Show a draft only. Do not change the bot." : "Use update_bot to save the edited text.");
+    firstNote = [baseline.correction, guidance, editing].filter(Boolean).join("\n");
     setBlock(null);
     statements = [{ told: { ...baseline } }];
     // One closing answer is allowed after the bounded action budget. The shared
@@ -869,7 +882,6 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
       let explicitVerification: RecordedToolOutcome | undefined;
-      let tableStep: "read" | "create" | undefined;
       try {
         for (const call of turn.toolCalls) {
           // A later effect in this same tool group makes the earlier check an
@@ -879,17 +891,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const outcome = await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
           if (call.function.name === "verify_task") explicitVerification = outcome;
-          if (outcome.state === "done" && typeof outcome.result.path === "string") {
-            if (call.function.name === "read_file" && /\.(csv|tsv)$/i.test(outcome.result.path)) tableStep ??= "read";
-            if (call.function.name === "write_file" && outcome.result.replaced === false && /\.(csv|tsv|txt|json)$/i.test(outcome.result.path)) {
-              tableStep = "create";
-            }
-          }
         }
       } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
-      const tableContract = tableStep && await advanceTableTask({ ctx: stepCtx, speaker, verdict, ledger }, stored.id, tableStep);
       // Once per run, the first time a contract is recorded: somebody who did not write the plan reads it.
-      if (!planJudged && (tableContract || turn.toolCalls.some(call => call.function.name === "set_task_contract"))) {
+      if (!planJudged && turn.toolCalls.some(call => call.function.name === "set_task_contract")) {
         planJudged = true;
         try { await reportPlanJudgment(); } catch { /* An opinion about the plan is never worth ending a run for. */ }
       }

@@ -149,6 +149,7 @@ export type SettingsBase = { revision: string; credentialRevision: string };
 /** What one save beside the settings editor did to them (lib/storage/settingsRevision.ts settingsStep). */
 export type SettingsStep = { before: SettingsBase; after: SettingsBase };
 export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
+  hybridAgents: import("./team/hybridAgents").HybridAgents;
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/prompt/attachmentFiles.ts). */
   saveAttachments: boolean;
   /** Keep how a deleted chat's runs went and what they met on the way, as counts without any text, for the team outcome
@@ -327,6 +328,8 @@ export type TaskContract = import("./harness/contract").TaskContract;
 /** checkId: the contract check this result belongs to; absent for project and artifact checks the harness adds. */
 export type CheckResult = { checkId?: string; check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
+  /** Run-scoped receipt for a blind reconstruction that agreed with all requested file digests. */
+  sourceComparison?: string;
   /** Digest of what the checks ran on (verificationInputsDigest, lib/review/verification.ts). Equal later: a rerun would repeat the result. */
   inputs?: string;
   /** Stop after a settled check retains its unsuccessful receipt, never freshness or completion. */

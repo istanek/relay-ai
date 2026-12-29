@@ -1,4 +1,5 @@
 import { clearTeamOutcomeArchive, getSetting, setSetting } from "./db";
+import { hybridSettings } from "../team/hybridAgents";
 import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
 import { RECOMMENDED_OUTPUT_TOKENS, RECOMMENDED_RUN_SECONDS } from "../agent/outputBudget";
@@ -20,6 +21,7 @@ export function harnessSettings(): HarnessSettings {
     maxRunSeconds: runSeconds !== undefined && runSeconds !== null && runSeconds !== "" && Number(runSeconds) === 0 ? 0 : boundedNumber(runSeconds, RECOMMENDED_RUN_SECONDS, 10, 7200),
     contextTokens: boundedNumber(saved.contextTokens ?? process.env.LLM_CONTEXT_TOKENS, 32768, 4096, 1000000),
     maxOutputTokens: boundedNumber(saved.maxOutputTokens ?? process.env.LLM_MAX_TOKENS, RECOMMENDED_OUTPUT_TOKENS, 128, 65536),
+    hybridAgents: hybridSettings(saved.hybridAgents),
     reducerEndpoint: String(saved.reducerEndpoint ?? process.env.REDUCER_ENDPOINT ?? ""),
     reducerModel: String(saved.reducerModel ?? process.env.REDUCER_MODEL ?? ""),
     typeSafeEnabled: process.env.SPARK_PORTABLE_FIXER === "1" ? false : saved.typeSafeEnabled ?? process.env.TYPESAFE_ENABLED === "true",

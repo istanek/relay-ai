@@ -6,7 +6,8 @@ import { BOOKKEEPING_TOOLS, FILE_WRITERS } from "../tools/toolRegistry";
 const MAX_NEUTRAL_BOOKKEEPING = 2;
 const CONTRACT_STALLS = 2;
 const CONTRACT_CORRECTION = "Repeated contract calls saved no changes. Stop resending the batch. Read the saved requirements and the last refusal. "
-  + "For a missing check, send one corrected revise_checks item with its requirement id and only fields for its kind. "
+  + "Send one corrected revise_checks item. Set ref to the requirement id to add a check or the check id to replace it. "
+  + "Give a reason and only the fields for this kind. "
   + "If already saved, use the existing checks. If blocked, state what remains unverified. Never weaken a requirement.";
 /** Calls without new evidence before the correction is shown, and after its delivery before the run closes. */
 const STALLS_BEFORE_CORRECTION = 4, STALLS_AFTER_CORRECTION = 3;
