@@ -2,7 +2,7 @@ import { pendingQuestion, answerQuestion } from "../agent/userQuestions";
 import { currentAgent } from "./telegramAgents";
 import { runAnswer } from "../agent/execution";
 import { sendToChat } from "../agent/queuedContinuations";
-import { stopRun } from "../agent/runs";
+import { runClosedSignal, stopRun } from "../agent/runs";
 import { getUserCommand } from "../agent/userCommands";
 import { integrationMessages, integrationRun, telegramConversation } from "../storage/integrationState";
 import type { TelegramLink } from "../storage/telegramLink";
@@ -26,6 +26,11 @@ function linkedRun(link: TelegramLink) {
   const command = getUserCommand(link.commandId);
   if (!command?.run_id || command.kind !== "chat" || command.conversation_id !== link.conversationId) return null;
   return integrationRun(link.conversationId, command.run_id);
+}
+
+export function telegramRunClosed(link: TelegramLink) {
+  const run = linkedRun(link);
+  return run?.status === "running" ? runClosedSignal(run.id) : undefined;
 }
 
 export function telegramQuestion(link: TelegramLink) {

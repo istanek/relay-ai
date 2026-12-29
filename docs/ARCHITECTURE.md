@@ -53,7 +53,11 @@ conversation and a command ID derived from the link and update. The normal chat 
 The sealed link also holds the chosen agent and separate chat IDs. `telegramAgents` reads the live roster for
 `/agent`. `telegramMenus` keeps single-use button keys in memory and checks the paired account and message ID
 before accepting a choice. A removed agent cannot redirect a message to another agent.
-Only the matching command's run can be stopped or answered. `runAnswer` supplies final text for the Telegram transport.
+Only the matching command's run can be stopped or answered. `telegramActivity` renews the typing indicator
+while Relay works. When the run closes, the gateway reads the committed answer with `runAnswer` and sends it
+without waiting for the open poll. The same poll still supplies the next batch of incoming updates.
+`telegramFormat` renders chat Markdown as masked text with Telegram formatting ranges local to each part.
+A rejected formatting request can fall back to plain text. The desktop conversation keeps its original Markdown.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { TelegramLink } from "../storage/telegramLink";
 import { acknowledgeButton, safeTelegramText, sendTelegram, type TelegramUpdate } from "./telegramApi";
 import { selectedAgentId, selectAgent, telegramAgents } from "./telegramAgents";
-import { replyToQuestion, telegramQuestion } from "./telegramChat";
+import { replyToQuestion, type telegramQuestion } from "./telegramChat";
 
 type Menu = { messageId: number; keys: string[] } & (
   | { kind: "agents"; ids: string[]; expires: number }
@@ -26,15 +26,12 @@ export async function showAgents(session: MenuSession) {
   session.menu = { ...sent, kind: "agents", ids: roster.map(agent => agent.id), expires: Date.now() + 600000 };
 }
 
-export async function showQuestion(session: MenuSession, repeat = false) {
-  const question = telegramQuestion(session.link);
-  if (!question) return false;
-  if (!repeat && session.menu?.kind === "question" && session.menu.id === question.id) return true;
+export async function showQuestion(session: MenuSession, question: NonNullable<ReturnType<typeof telegramQuestion>>, repeat = false) {
+  if (!repeat && session.menu?.kind === "question" && session.menu.id === question.id) return;
   const choices = question.options.map((text, i) => (i + 1) + ". " + text);
   const text = [question.question, ...choices, "Choose an option or type your own answer."].join("\n");
   const sent = await keyboard(session, text, choices);
   session.menu = { ...sent, kind: "question", id: question.id };
-  return true;
 }
 
 export function answerFromText(session: MenuSession, text: string, messageId?: number) {

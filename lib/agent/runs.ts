@@ -9,6 +9,8 @@ import { cancelRunLearning, pendingRunLearning } from "../memory/runLearning";
 import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number;
+  /** Notifies local observers after the owner has committed the outcome and released the run. */
+  closed: AbortSignal;
   /** The time limit is for the agent's work. Once its loop has returned an outcome, finishing up (title, cleanup, the
    *  final freshness check) must not be cut off by it; Stop still aborts the controller. */
   stopClock: () => void;
@@ -17,6 +19,10 @@ type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => vo
   restForTeammate: () => () => void };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
 const active = () => shared.sparkChatRuns ??= new Map();
+
+export function runClosedSignal(runId: string) {
+  return active().get(runId)?.closed;
+}
 
 export function activeRun(conversationId: string): AgentRun | undefined {
   return [...active().values()].find(entry => entry.run.conversation_id === conversationId)?.run
@@ -49,7 +55,9 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   // Never pass Infinity to setTimeout: Node would turn it into a 1 ms timer.
   let timer = Number.isFinite(remaining) ? setTimeout(expire, remaining) : undefined;
   let teammatesWaiting = 0, resumeAfterTeammates = () => {};
-  const entry: ActiveRun = { run, controller, dispose: () => { clearTimeout(timer); active().delete(run.id); },
+  const closed = new AbortController();
+  const entry: ActiveRun = { run, controller, closed: closed.signal,
+    dispose: () => { clearTimeout(timer); active().delete(run.id); closed.abort(); },
     remainingMs: () => Math.max(0, paused ? remaining : deadline - Date.now()),
     stopClock: () => { clearTimeout(timer); timer = undefined; },
     restForTeammate: () => {

@@ -21,7 +21,7 @@ export function validToken(token: unknown): token is string {
   return typeof token === "string" && /^\d{5,20}:[A-Za-z0-9_-]{20,128}$/.test(token);
 }
 
-type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "answerCallbackQuery";
+type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "sendChatAction" | "answerCallbackQuery";
 
 // A bot token is part of the path. Keep it out of Next's fetch traces and never follow a redirect.
 function post(token: string, method: Method, data: object, signal: AbortSignal) {
@@ -55,6 +55,12 @@ async function call<T>(token: string, method: Method, data: object, signal: Abor
     if (response.status === 429) {
       const after = Number(result?.parameters?.retry_after);
       throw new TelegramError("Telegram is rate limiting this bot.", Number.isFinite(after) ? Math.max(1, after) : 30);
+    }
+    if (response.status === 400 && method === "sendMessage" && result?.ok === false && "entities" in data) {
+      // Only a definitive rejection can be retried without risking a duplicate message.
+      const plain = { ...data };
+      delete plain.entities;
+      return call<T>(token, method, plain, signal);
     }
     if (response.status === 200 && result?.ok === true) return result.result;
   } catch (error) {
@@ -97,12 +103,25 @@ export function telegramParts(text: string, token: string) {
 }
 
 export type TelegramButton = { text: string; callback_data: string };
-export async function sendTelegram(token: string, chatId: number, text: string, signal: AbortSignal, buttons?: TelegramButton[][]) {
+export type TelegramEntity = {
+  type: "bold" | "italic" | "strikethrough" | "code" | "pre" | "text_link";
+  offset: number; length: number; url?: string;
+};
+export type TelegramText = { text: string; entities?: TelegramEntity[] };
+
+export async function sendTelegram(token: string, chatId: number, message: string | TelegramText, signal: AbortSignal, buttons?: TelegramButton[][]) {
+  const { text, entities } = typeof message === "string" ? { text: message } : message;
+  const safe = safeTelegramText(text, token);
   const result = await call<{ message_id: number }>(token, "sendMessage", {
-    chat_id: chatId, text: safeTelegramText(text, token), link_preview_options: { is_disabled: true },
+    chat_id: chatId, text: safe, link_preview_options: { is_disabled: true },
+    ...(entities?.length && text === safe && { entities }),
     ...(buttons && { reply_markup: { inline_keyboard: buttons } }),
   }, signal);
   return result.message_id;
+}
+
+export async function sendTyping(token: string, chatId: number, signal: AbortSignal) {
+  await call(token, "sendChatAction", { chat_id: chatId, action: "typing" }, signal);
 }
 
 export async function acknowledgeButton(token: string, id: string, text: string, signal: AbortSignal) {

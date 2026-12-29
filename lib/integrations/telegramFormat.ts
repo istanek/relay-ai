@@ -1,0 +1,112 @@
+import type { Nodes, Root } from "mdast";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+import { safeTelegramText, telegramParts, type TelegramEntity, type TelegramText } from "./telegramApi";
+
+// Use the same Markdown dialect as chat. Telegram takes UTF-16 offsets, which are JS string indices.
+// Explicit entities keep literal code, filenames and punctuation out of Telegram's markup parser.
+const markdown = unified().use(remarkParse).use(remarkGfm).freeze();
+type Style = Pick<TelegramEntity, "type" | "url">;
+
+function webLink(url: string | undefined, token: string): Style | undefined {
+  if (!url || url.includes("[redacted]") || safeTelegramText(url, token) !== url) return;
+  try {
+    const target = new URL(url);
+    if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) return;
+    if (safeTelegramText(target.href, token) === target.href) return { type: "text_link", url: target.href };
+  } catch { /* A local or malformed destination leaves the visible label intact. */ }
+}
+
+function render(root: Root, token: string) {
+  let text = "";
+  const entities: TelegramEntity[] = [];
+  const references = new Map<string, string>();
+  for (const node of root.children) if (node.type === "definition") references.set(node.identifier, node.url);
+
+  // Adjacent runs never overlap, including code inside a bold heading or a link.
+  function append(value: string, style?: Style) {
+    if (!value) return;
+    if (style) {
+      const first = value.trimStart(), length = first.trimEnd().length;
+      if (length) entities.push({ ...style, offset: text.length + value.length - first.length, length });
+    }
+    text += value;
+  }
+
+  function visit(node: Nodes, style?: Style, depth = 0) {
+    switch (node.type) {
+      case "text": case "html": return append(node.value, style);
+      case "inlineCode": return append(node.value, { type: "code" });
+      case "code": return append(node.value, { type: "pre" });
+      case "break": return append("\n");
+      case "thematicBreak": return append("────────");
+      case "definition": return;
+      case "footnoteReference": return append("[" + node.identifier + "]");
+      case "image": case "imageReference": {
+        const url = node.type === "image" ? node.url : references.get(node.identifier);
+        return append(node.alt || "Image", webLink(url, token));
+      }
+      case "heading": case "strong": if (style?.type !== "text_link") style = { type: "bold" }; break;
+      case "emphasis": if (style?.type !== "text_link") style = { type: "italic" }; break;
+      case "delete": if (style?.type !== "text_link") style = { type: "strikethrough" }; break;
+      case "link": case "linkReference": {
+        const url = node.type === "link" ? node.url : references.get(node.identifier);
+        if (node.children.length === 1 && node.children[0].type === "text" && node.children[0].value === url) {
+          return append(url, style);
+        }
+        style = webLink(url, token) ?? style;
+        break;
+      }
+      case "list":
+        node.children.forEach((item, index) => {
+          if (index) append("\n");
+          const marker = node.ordered ? (node.start ?? 1) + index + ". " : "• ";
+          append("  ".repeat(depth) + (item.checked == null ? marker : item.checked ? "☑ " : "☐ "));
+          visit(item, style, depth + 1);
+        });
+        return;
+      case "tableRow": case "table": break;
+      case "blockquote": append("│ "); break;
+      case "footnoteDefinition": append("[" + node.identifier + "] "); break;
+    }
+    if (!("children" in node)) return;
+    const separator = node.type === "root" || node.type === "blockquote" ? "\n\n"
+      : node.type === "table" || node.type === "listItem" ? "\n" : node.type === "tableRow" ? "  |  " : "";
+    let hasContent = false;
+    for (const child of node.children) {
+      if (child.type === "definition") continue;
+      if (hasContent) append(separator);
+      visit(child, style, depth);
+      hasContent = true;
+    }
+  }
+  visit(root);
+  return { text, entities };
+}
+
+export function telegramAnswerParts(answer: string, token: string): TelegramText[] {
+  const safe = safeTelegramText(answer, token);
+  const plain = () => telegramParts(safe, token).map(text => ({ text }));
+  try {
+    const { text, entities } = render(markdown.parse(safe), token);
+    if (!text.trim()) return plain();
+    // A character reference or split Markdown span could have reconstructed a masked value.
+    const clean = safeTelegramText(text, token);
+    let at = 0, first = 0;
+    return telegramParts(clean, token).map(part => {
+      const start = clean.indexOf(part, at);
+      at = start + part.length;
+      const spans: TelegramEntity[] = [];
+      while (first < entities.length && entities[first].offset + entities[first].length <= start) first++;
+      if (clean === text && start >= 0) {
+        for (let i = first; i < entities.length && entities[i].offset < at; i++) {
+          const entity = entities[i], offset = Math.max(start, entity.offset);
+          const length = Math.min(at, entity.offset + entity.length) - offset;
+          if (length > 0) spans.push({ ...entity, offset: offset - start, length });
+        }
+      }
+      return spans.length ? { text: part, entities: spans } : { text: part };
+    });
+  } catch { return plain(); }
+}

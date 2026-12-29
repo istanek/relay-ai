@@ -2,14 +2,17 @@ import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { integrationBusy } from "../storage/integrationState";
 import { canSaveTelegramLink, readTelegramLink, removeTelegramLink, saveTelegramLink } from "../storage/telegramLink";
-import { handleTelegramText, privateMessage, telegramAnswer, telegramHelp } from "./telegramChat";
-import { inspectBot, pollTelegram, sendTelegram, TelegramError, telegramParts, validToken, type TelegramUpdate } from "./telegramApi";
+import { handleTelegramText, privateMessage, telegramAnswer, telegramHelp, telegramQuestion, telegramRunClosed } from "./telegramChat";
+import { inspectBot, pollTelegram, sendTelegram, TelegramError, validToken, type TelegramText, type TelegramUpdate } from "./telegramApi";
+import { telegramAnswerParts } from "./telegramFormat";
 import { answerFromText, pressButton, showAgents, showQuestion, type MenuSession } from "./telegramMenus";
 import { currentAgent } from "./telegramAgents";
+import { startTyping, updatesOrCompletion } from "./telegramActivity";
 import { isPortableFixer } from "./portableFixer";
 
 type Session = MenuSession & {
   persistent: boolean;
+  typing?: AbortController;
   pairing?: { code: string; expires: number }; error?: string;
 };
 type Gateway = { expired?: boolean; started?: boolean; session?: Session; connecting?: AbortController; error?: string };
@@ -22,9 +25,14 @@ function checkpoint(session: Session) {
   if (session.persistent && !session.pairing) saveTelegramLink(session.link);
 }
 
-function reply(session: Session, text: string) {
+function reply(session: Session, text: string | TelegramText) {
   const { token, chatId } = session.link;
   return sendTelegram(token, chatId, text, session.controller.signal);
+}
+
+function stopTyping(session: Session) {
+  session.typing?.abort();
+  delete session.typing;
 }
 
 async function receive(session: Session, update: TelegramUpdate) {
@@ -49,15 +57,23 @@ async function receive(session: Session, update: TelegramUpdate) {
     checkpoint(session);
     return showAgents(session);
   }
-  if (message.text === "/status" && link.commandId && await showQuestion(session, true)) {
-    checkpoint(session);
-    return;
+  if (message.text === "/status" && link.commandId) {
+    const question = telegramQuestion(link);
+    if (question) {
+      stopTyping(session);
+      checkpoint(session);
+      return showQuestion(session, question, true);
+    }
   }
   if (answerFromText(session, message.text, update.message?.message_id)) {
     checkpoint(session);
     return;
   }
-  const response = await handleTelegramText(link, message.text, update.update_id, () => checkpoint(session));
+  const response = await handleTelegramText(link, message.text, update.update_id, () => {
+    checkpoint(session);
+    session.typing ??= startTyping(link, session.controller.signal);
+  });
+  if (!link.commandId) stopTyping(session);
   if (link.commandId && session.menu?.kind === "agents") delete session.menu;
   checkpoint(session);
   if (response) await reply(session, response);
@@ -65,14 +81,20 @@ async function receive(session: Session, update: TelegramUpdate) {
 
 async function deliverAnswer(session: Session) {
   const { link, controller } = session;
-  if (!link.commandId) return;
-  const answer = telegramAnswer(link);
+  const answer = link.commandId ? telegramAnswer(link) : undefined;
   if (answer === null) {
-    await showQuestion(session);
+    const question = telegramQuestion(link);
+    if (question) {
+      stopTyping(session);
+      return showQuestion(session, question);
+    }
+    session.typing ??= startTyping(link, controller.signal);
     return;
   }
+  stopTyping(session);
+  if (!answer) return;
   delete session.menu;
-  const parts = telegramParts(answer, link.token);
+  const parts = telegramAnswerParts(answer, link.token);
   for (let index = link.delivered ?? 0; index < parts.length; index++) {
     if (index) await sleep(1050, undefined, { signal: controller.signal, ref: false });
     await reply(session, parts[index]);
@@ -96,12 +118,15 @@ async function listen(session: Session) {
       await deliverAnswer(session);
       signal.throwIfAborted();
       const timeout = link.commandId ? 2 : session.pairing ? 5 : 20;
-      const updates = await pollTelegram(link.token, link.offset, timeout, signal);
+      const closed = link.commandId ? telegramRunClosed(link) : undefined;
+      const poll = pollTelegram(link.token, link.offset, timeout, signal);
+      const updates = closed ? await updatesOrCompletion(poll, closed, () => deliverAnswer(session)) : await poll;
       for (const update of updates) await receive(session, update);
       session.error = undefined;
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof TelegramError)) {
+        stopTyping(session);
         gateway().error = "Telegram paused. Disconnect and pair again to recover.";
         gateway().session = undefined;
         return;

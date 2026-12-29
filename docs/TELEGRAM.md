@@ -14,6 +14,10 @@ and the replies, which may contain private information from your workspace.
    Keep the code private until the bot confirms the connection.
 4. Send a short question. Follow-ups stay in the same conversation, which is also available on the desktop.
 
+While the agent works, look for the typing indicator in your chat. It pauses when the agent asks
+you a question. Relay sends the final answer when the task finishes. Long replies may arrive in
+several messages. Bold text, code samples and links use Telegram’s own formatting.
+
 ## Choose an agent
 
 Send `/agent` in the paired private chat. Tap a name to switch. The check mark shows the current agent.
@@ -51,5 +55,6 @@ Use `/stop` first to cancel it. If the token may have leaked, revoke it in @BotF
 The desktop saves the link using the operating system's key store. Without secure storage it lasts for this session only.
 
 Relay uses outbound HTTPS [long polling](https://core.telegram.org/bots/api#getupdates). No public port or webhook is required.
+If pairing fails, check whether your network or VPN allows access to `api.telegram.org`.
 If another service uses this bot, create a separate bot. When the computer has been asleep, check `/status` and the desktop
 conversation before resending a task. A model or tool that needs local approval may be waiting for you.

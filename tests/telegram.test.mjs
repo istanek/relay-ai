@@ -50,19 +50,25 @@ function telegram(t) {
       const method = options.path.split("/").pop(), input = JSON.parse(body);
       requests.push({ method, input });
       let result;
+      let failure = api.failure;
       if (method === "getMe") result = { username: "relay_test_bot", is_bot: true };
       else if (method === "getWebhookInfo") result = { url: api.webhook };
       else if (method === "getUpdates") {
+        if (input.timeout === 2) await api.activePoll;
         await sleep(30);
         if (options.signal.aborted) { request.emit("error", new Error("Cancelled")); return; }
         result = queued.splice(0, 20);
       } else if (method === "sendMessage") {
         result = { message_id: sent.length + 1 };
-        sent.push({ ...input, ...result });
+        if (api.rejectEntities && input.entities) failure = 400;
+        else sent.push({ ...input, ...result });
+      } else if (method === "sendChatAction") {
+        if (api.rejectTyping) failure = 429;
+        result = true;
       } else if (method === "answerCallbackQuery") result = true;
       else throw new Error("Unexpected bot API method.");
-      const response = Readable.from([JSON.stringify(api.failure ? { ok: false, description: token } : { ok: true, result })]);
-      response.statusCode = api.failure || 200;
+      const response = Readable.from([JSON.stringify(failure ? { ok: false, description: token } : { ok: true, result })]);
+      response.statusCode = failure || 200;
       callback(response);
     };
     return request;
@@ -158,6 +164,50 @@ test("a one-time code binds one account, a duplicate update starts one task, and
   api.queued.push(message(8, "ignored"));
   await sleep(80);
   assert.equal(api.sent.length, 3);
+});
+
+test("typing renews until the final answer and a pending poll cannot hold up delivery or lose the next message", async t => {
+  const model = Promise.withResolvers(), poll = Promise.withResolvers();
+  const provider = await fakeProvider(async (_body, response) => {
+    await model.promise;
+    reply(response, { content: "🙂 **Ready**" });
+  });
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const api = telegram(t), pairing = await operation("pair", token);
+  api.activePoll = poll.promise;
+  const actions = () => api.requests.filter(row => row.method === "sendChatAction");
+  try {
+    api.queued.push(message(1, pairing.command), message(2, "Tell me when you are ready."));
+    await waitFor(() => api.requests.some(row => row.method === "getUpdates" && row.input.timeout === 2));
+    await waitFor(() => actions().length >= 2);
+    assert.ok(actions().every(row => row.input.chat_id === 12345678 && row.input.action === "typing"));
+    const typing = globalThis.__relayTelegram.session.typing;
+    model.resolve();
+    await waitFor(() => api.sent.at(-1)?.text === "🙂 Ready");
+    assert.deepEqual(api.sent.at(-1).entities, [{ type: "bold", offset: 3, length: 5 }]);
+    assert.ok(typing.signal.aborted);
+    api.queued.push(message(3, "/status"));
+  } finally {
+    model.resolve();
+    poll.resolve();
+  }
+  await waitFor(() => api.sent.at(-1)?.text.startsWith("Current agent:"));
+  assert.equal(api.sent.length, 3);
+});
+
+test("rejected typing and formatting still deliver the readable answer once", async t => {
+  const provider = await fakeProvider((_body, response) => reply(response, { content: "**Ready**" }));
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const api = telegram(t), pairing = await operation("pair", token);
+  api.rejectEntities = api.rejectTyping = true;
+  api.queued.push(message(1, pairing.command), message(2, "Are you ready?"));
+  await waitFor(() => api.sent.at(-1)?.text === "Ready" && !readTelegramLink()?.commandId);
+  assert.equal(api.requests.filter(row => row.method === "sendChatAction").length, 1);
+  const attempts = api.requests.filter(row => row.method === "sendMessage" && row.input.text === "Ready");
+  assert.deepEqual(attempts.map(row => Boolean(row.input.entities)), [true, false]);
+  assert.equal(api.sent.length, 2);
 });
 
 function tap(id, sent, row, account = 12345678, key = sent.reply_markup.inline_keyboard[row][0].callback_data) {
@@ -256,6 +306,7 @@ for (const mode of ["button", "text", "stop"]) test("an agent question over Tele
   await waitFor(() => api.sent.at(-1)?.reply_markup);
   const menu = api.sent.at(-1);
   assert.match(menu.text, /Which audience/);
+  assert.equal(globalThis.__relayTelegram.session.typing, undefined);
   assert.equal(menu.reply_markup.inline_keyboard.length, 2);
   api.queued.push(tap(3, menu, 0, 33), message(4, "Sent before the prompt", 12345678, { message_id: 1 }),
     message(5, "/agent"), message(6, "/status"));
