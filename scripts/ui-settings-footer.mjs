@@ -123,11 +123,11 @@ try {
   await settings.locator("fieldset.sp-settings-body").waitFor();
   const chooser = list.getByRole("combobox", { name: "Settings section", exact: true });
   const labels = await list.locator(".relay-nav-list button").allInnerTexts();
-  // Pairing from the desktop adds a dedicated Telegram page. Keep all earlier pages reachable too.
+  // Each saved agent now owns its Telegram connection. The global list and compact picker must omit it.
   assert.deepEqual(labels, [
     "Connections", "Local models", "Image generator", "Voice", "Search",
     "Agent", "Answer checks", "Identity & memory", "Skills",
-    "Google Workspace", "MCP servers", "Telegram", "Obsidian",
+    "Google Workspace", "MCP servers", "Obsidian",
     "Appearance", "Import & export", "Backup & restore", "Diagnostics", "About",
   ], "The grouped navigation contains every settings page");
   assert.deepEqual(await list.locator("select option").allTextContents(), labels, "The compact section picker reaches the same pages");
