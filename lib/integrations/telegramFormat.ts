@@ -18,11 +18,55 @@ function webLink(url: string | undefined, token: string): Style | undefined {
   } catch { /* A local or malformed destination leaves the visible label intact. */ }
 }
 
-function render(root: Root, token: string) {
+// Never submit model-supplied HTML or media to Telegram. Only the tags below can reach the rich API.
+const escapeHtml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+function richHtml(root: Root, token: string, references: Map<string, string>) {
+  function html(node: Nodes): string {
+    const children = () => "children" in node ? node.children.map(html).join("") : "";
+    switch (node.type) {
+      case "text": case "html": return escapeHtml(node.value).replaceAll("\n", "<br>");
+      case "break": return "<br>";
+      case "thematicBreak": return "<hr/>";
+      case "paragraph": return "<p>" + children() + "</p>";
+      case "heading": return "<h" + node.depth + ">" + children() + "</h" + node.depth + ">";
+      case "strong": return "<b>" + children() + "</b>";
+      case "emphasis": return "<i>" + children() + "</i>";
+      case "delete": return "<s>" + children() + "</s>";
+      case "inlineCode": return "<code>" + escapeHtml(node.value) + "</code>";
+      case "code": {
+        const lang = node.lang && /^[a-z0-9_+-]{1,32}$/i.test(node.lang) ? ' class="language-' + node.lang + '"' : "";
+        return "<pre><code" + lang + ">" + escapeHtml(node.value) + "</code></pre>";
+      }
+      case "link": case "linkReference": case "image": case "imageReference": {
+        const url = webLink("url" in node ? node.url : references.get(node.identifier), token)?.url;
+        const label = "alt" in node ? escapeHtml(node.alt || "Image") : children();
+        return url ? '<a href="' + escapeHtml(url) + '">' + label + "</a>" : label;
+      }
+      case "list": return node.ordered ? '<ol start="' + (node.start ?? 1) + '">' + children() + "</ol>" : "<ul>" + children() + "</ul>";
+      case "listItem": {
+        const box = node.checked == null ? "" : '<input type="checkbox"' + (node.checked ? " checked" : "") + ">";
+        return "<li>" + box + children() + "</li>";
+      }
+      case "blockquote": {
+        const paragraphs = node.children.map(child => child.type === "paragraph" ? child.children.map(html).join("") : html(child));
+        return "<blockquote>" + paragraphs.join("<br><br>") + "</blockquote>";
+      }
+      case "table": return "<table bordered striped>" + node.children.map((row, i) => {
+        const tag = i ? "td" : "th";
+        return "<tr>" + row.children.map(cell => "<" + tag + ">" + html(cell) + "</" + tag + ">").join("") + "</tr>";
+      }).join("") + "</table>";
+      case "footnoteReference": return "[" + escapeHtml(node.identifier) + "]";
+      case "footnoteDefinition": return "[" + escapeHtml(node.identifier) + "] " + children();
+      default: return children();
+    }
+  }
+  return html(root);
+}
+
+function render(root: Root, token: string, references: Map<string, string>) {
   let text = "";
   const entities: TelegramEntity[] = [];
-  const references = new Map<string, string>();
-  for (const node of root.children) if (node.type === "definition") references.set(node.identifier, node.url);
 
   // Adjacent runs never overlap, including code inside a bold heading or a link.
   function append(value: string, style?: Style) {
@@ -85,16 +129,18 @@ function render(root: Root, token: string) {
   return { text, entities };
 }
 
-export function telegramAnswerParts(answer: string, token: string): TelegramText[] {
+export function telegramDelivery(answer: string, token: string): { parts: TelegramText[]; html?: string } {
   const safe = safeTelegramText(answer, token);
-  const plain = () => telegramParts(safe, token).map(text => ({ text }));
+  const plain = () => ({ parts: telegramParts(safe, token).map(text => ({ text })) });
   try {
-    const { text, entities } = render(markdown.parse(safe), token);
+    const root = markdown.parse(safe), references = new Map<string, string>();
+    for (const node of root.children) if (node.type === "definition") references.set(node.identifier, node.url);
+    const { text, entities } = render(root, token, references);
     if (!text.trim()) return plain();
     // A character reference or split Markdown span could have reconstructed a masked value.
     const clean = safeTelegramText(text, token);
     let at = 0, first = 0;
-    return telegramParts(clean, token).map(part => {
+    const parts = telegramParts(clean, token).map(part => {
       const start = clean.indexOf(part, at);
       at = start + part.length;
       const spans: TelegramEntity[] = [];
@@ -108,5 +154,14 @@ export function telegramAnswerParts(answer: string, token: string): TelegramText
       }
       return spans.length ? { text: part, entities: spans } : { text: part };
     });
+    // A single short paragraph needs no block formatting. Rich replies retain the ordinary parts for older servers.
+    const simple = root.children.length === 1 && root.children[0].type === "paragraph" && root.children[0].children.every(n => n.type === "text");
+    if (simple || clean !== text) return { parts };
+    const html = richHtml(root, token, references);
+    return html && safeTelegramText(html, token) === html ? { parts, html } : { parts };
   } catch { return plain(); }
+}
+
+export function telegramAnswerParts(answer: string, token: string) {
+  return telegramDelivery(answer, token).parts;
 }

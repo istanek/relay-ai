@@ -16,7 +16,9 @@ and the replies, which may contain private information from your workspace.
 
 While the agent works, look for the typing indicator in your chat. It pauses when the agent asks
 you a question. Relay sends the final answer when the task finishes. Long replies may arrive in
-several messages. Bold text, code samples and links use Telegram’s own formatting.
+several messages. Relay sends formatted answers as [Telegram rich messages](https://core.telegram.org/bots/api#sendrichmessage)
+with headings, lists, quotations, tables and code. If Telegram rejects the rich format, Relay tries
+a simpler layout. Short plain replies and menu buttons work as before.
 
 ## Choose an agent
 
@@ -27,6 +29,21 @@ conversation. `/new` starts over only for the selected agent. The old chat remai
 
 If you remove the selected agent in Relay, choose another before sending more work. Open a fresh menu
 if the buttons have expired. A saved pairing remembers your selection after a restart.
+
+## Choose a model and thinking level
+
+Finish the current task or use `/stop` first. Send `/model` and tap a model from a configured connection.
+The current model and pinned models appear first. Use the page buttons to browse, or send `/model qwen`
+to search by model or connection name. Check the connection on the button. Your next message will send
+the conversation context to that provider. Use `/new` before sending it if you want to start fresh.
+
+Send `/thinking` and tap a level. The choices depend on the model and its server. Some models offer
+only On and Off, or have no adjustable thinking. Use `/status` between tasks to check the selection.
+
+The pairing remembers a model for each agent and a thinking choice for each agent and model.
+Switching agents and starting a new chat preserve those choices. Choose **Use agent default** in
+`/model` or **Use Relay setting** in `/thinking` to follow the desktop again. These choices do not
+edit the desktop settings. Disconnecting removes the pairing and its choices.
 
 ## Answer a question
 
@@ -42,6 +59,8 @@ requests on the desktop. Never provide passwords or other secrets in a reply.
 | `/agent` | Choose a Relay agent from the list. |
 | `/status` | Show the current agent, progress or an open question. |
 | `/stop` | Request cancellation of that task. Other chats are unaffected. |
+| `/model` | Choose a model. Add a name to filter the list. |
+| `/thinking` | Choose how much the selected model should think. |
 | `/new` | Start a new conversation with your next message. The previous chat remains on the desktop. |
 | `/help` | Show the controls. |
 

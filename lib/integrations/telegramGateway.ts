@@ -3,9 +3,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { integrationBusy } from "../storage/integrationState";
 import { canSaveTelegramLink, readTelegramLink, removeTelegramLink, saveTelegramLink } from "../storage/telegramLink";
 import { handleTelegramText, privateMessage, telegramAnswer, telegramHelp, telegramQuestion, telegramRunClosed } from "./telegramChat";
-import { inspectBot, pollTelegram, sendTelegram, TelegramError, validToken, type TelegramText, type TelegramUpdate } from "./telegramApi";
-import { telegramAnswerParts } from "./telegramFormat";
-import { answerFromText, pressButton, showAgents, showQuestion, type MenuSession } from "./telegramMenus";
+import { inspectBot, pollTelegram, sendRichTelegram, sendTelegram, TelegramError, validToken, type TelegramText, type TelegramUpdate } from "./telegramApi";
+import { telegramDelivery } from "./telegramFormat";
+import { answerFromText, pressButton, showAgents, showModelSettings, showQuestion, type MenuSession } from "./telegramMenus";
 import { currentAgent } from "./telegramAgents";
 import { startTyping, updatesOrCompletion } from "./telegramActivity";
 import { isPortableFixer } from "./portableFixer";
@@ -57,6 +57,10 @@ async function receive(session: Session, update: TelegramUpdate) {
     checkpoint(session);
     return showAgents(session);
   }
+  if (!link.commandId && (message.text === "/thinking" || /^\/model(?:\s|$)/.test(message.text))) {
+    checkpoint(session);
+    return showModelSettings(session, message.text);
+  }
   if (message.text === "/status" && link.commandId) {
     const question = telegramQuestion(link);
     if (question) {
@@ -74,7 +78,7 @@ async function receive(session: Session, update: TelegramUpdate) {
     session.typing ??= startTyping(link, session.controller.signal);
   });
   if (!link.commandId) stopTyping(session);
-  if (link.commandId && session.menu?.kind === "agents") delete session.menu;
+  if ((link.commandId || message.text === "/new") && session.menu?.kind !== "question") delete session.menu;
   checkpoint(session);
   if (response) await reply(session, response);
 }
@@ -94,8 +98,9 @@ async function deliverAnswer(session: Session) {
   stopTyping(session);
   if (!answer) return;
   delete session.menu;
-  const parts = telegramAnswerParts(answer, link.token);
-  for (let index = link.delivered ?? 0; index < parts.length; index++) {
+  const { parts, html } = telegramDelivery(answer, link.token);
+  const sent = !link.delivered && html && await sendRichTelegram(link.token, link.chatId, html, controller.signal);
+  for (let index = link.delivered ?? 0; !sent && index < parts.length; index++) {
     if (index) await sleep(1050, undefined, { signal: controller.signal, ref: false });
     await reply(session, parts[index]);
     link.delivered = index + 1;

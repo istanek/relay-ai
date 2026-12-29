@@ -21,7 +21,7 @@ export function validToken(token: unknown): token is string {
   return typeof token === "string" && /^\d{5,20}:[A-Za-z0-9_-]{20,128}$/.test(token);
 }
 
-type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "sendChatAction" | "answerCallbackQuery";
+type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "sendRichMessage" | "sendChatAction" | "answerCallbackQuery";
 
 // A bot token is part of the path. Keep it out of Next's fetch traces and never follow a redirect.
 function post(token: string, method: Method, data: object, signal: AbortSignal) {
@@ -45,10 +45,15 @@ function post(token: string, method: Method, data: object, signal: AbortSignal) 
   });
 }
 
+class RichMessageRejected extends TelegramError {}
+
 async function call<T>(token: string, method: Method, data: object, signal: AbortSignal): Promise<T> {
   if (!validToken(token)) throw new TelegramError("Enter the bot token from @BotFather.");
   try {
     const response = await post(token, method, data, signal);
+    if (method === "sendRichMessage" && (response.status === 400 || response.status === 404) && JSON.parse(response.body)?.ok === false) {
+      throw new RichMessageRejected("Telegram rejected the rich message.");
+    }
     if (response.status === 401 || response.status === 404) throw new TelegramError("Telegram rejected the token. Check it in @BotFather.", 60);
     if (response.status === 409) throw new TelegramError("Another service is using this bot. Use a dedicated bot for Relay.", 60);
     const result = JSON.parse(response.body);
@@ -118,6 +123,18 @@ export async function sendTelegram(token: string, chatId: number, message: strin
     ...(buttons && { reply_markup: { inline_keyboard: buttons } }),
   }, signal);
   return result.message_id;
+}
+
+// Fall back only after a negative acknowledgement. A timeout may already have delivered the message.
+export async function sendRichTelegram(token: string, chatId: number, html: string, signal: AbortSignal) {
+  if (safeTelegramText(html, token) !== html) return false;
+  try {
+    await call(token, "sendRichMessage", { chat_id: chatId, rich_message: { html, skip_entity_detection: true } }, signal);
+    return true;
+  } catch (error) {
+    if (error instanceof RichMessageRejected) return false;
+    throw error;
+  }
 }
 
 export async function sendTyping(token: string, chatId: number, signal: AbortSignal) {

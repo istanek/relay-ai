@@ -1,5 +1,6 @@
 import { pendingQuestion, answerQuestion } from "../agent/userQuestions";
 import { currentAgent } from "./telegramAgents";
+import { modelSummary, telegramSelection } from "./telegramModels";
 import { runAnswer } from "../agent/execution";
 import { sendToChat } from "../agent/queuedContinuations";
 import { runClosedSignal, stopRun } from "../agent/runs";
@@ -8,7 +9,10 @@ import { integrationMessages, integrationRun, telegramConversation } from "../st
 import type { TelegramLink } from "../storage/telegramLink";
 import type { TelegramUpdate } from "./telegramApi";
 
-export const telegramHelp = "Use /agent to choose a Relay agent, /new for a fresh chat, /status for progress or /stop to cancel the current task.";
+export const telegramHelp = [
+  "/agent · Choose an agent", "/model · Choose a model", "/thinking · Change reasoning depth",
+  "/new · Start a fresh chat", "/status · Check progress", "/stop · Cancel the task",
+].join("\n");
 
 export function privateMessage(update: TelegramUpdate, since: number, now: number) {
   const msg = update.message;
@@ -57,7 +61,7 @@ export function telegramAnswer(link: TelegramLink) {
 export async function handleTelegramText(link: TelegramLink, text: string, updateId: number, checkpoint: () => void) {
   if (text === "/help" || text === "/start") return telegramHelp;
   if (text === "/status") {
-    if (!link.commandId) return "Current agent: " + (currentAgent(link)?.name ?? "unavailable") + ". Use /agent to switch.";
+    if (!link.commandId) return "Current agent: " + (currentAgent(link)?.name ?? "unavailable") + "\n" + modelSummary(link) + "\nUse /agent to switch.";
     return linkedRun(link)?.status === "running" ? "Working. Check the desktop for any approval requests." : "Sending the result.";
   }
   if (text === "/stop") {
@@ -76,6 +80,8 @@ export async function handleTelegramText(link: TelegramLink, text: string, updat
   if (text.startsWith("/")) return telegramHelp;
   if (text.includes(link.token)) return "That message contains the bot token. Revoke it in @BotFather and pair again.";
 
+  const selection = telegramSelection(link);
+  if (selection === null) return "This model or connection is unavailable. Use /model to choose another.";
   link.conversationId = telegramConversation(link.conversationId, link.username, agent.id, agent.name);
   link.commandId = "telegram_" + link.id + "_" + updateId;
   // Save before admission. A crash or retry must never run the same instruction twice.
@@ -84,7 +90,7 @@ export async function handleTelegramText(link: TelegramLink, text: string, updat
   try {
     const response = await sendToChat({
       conversationId: link.conversationId, commandId: link.commandId, message: { content: text }, keepCurrentBot: true,
-    });
+    }, selection);
     accepted = response?.ok === true;
   } catch { /* A committed command still belongs to Relay even if its response was interrupted. */ }
   if (accepted || linkedRun(link)) return null;

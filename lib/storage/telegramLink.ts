@@ -3,11 +3,13 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { configPath, type SecureStorage } from "../security/secretStore";
 import { replaceFile } from "../platform/replaceFile";
+import type { ModelReasoning, ModelReference } from "./uiPreferenceTypes";
 
 /** Keep the binding and cursor together, outside chat backups. Restoring a chat must never restore remote access. */
 export type TelegramLink = {
   token: string; username: string; id: string; chatId: number; offset: number; since: number;
   agentId?: string; conversationId?: string; otherChats?: { agentId: string; conversationId: string }[];
+  preferences?: { agentId: string; choice?: ModelReference; thinking?: ModelReasoning[] }[];
   commandId?: string; delivered?: number;
 };
 

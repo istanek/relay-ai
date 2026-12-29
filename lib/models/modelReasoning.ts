@@ -1,5 +1,5 @@
 import { uiPreferences } from "../storage/uiPreferences";
-import { modelReasoningFor, type ModelReasoning } from "../storage/uiPreferenceTypes";
+import { modelReasoningFor, sameModel, type ModelReasoning } from "../storage/uiPreferenceTypes";
 import { harnessSettings, selfAdjustments } from "../storage/harnessSettings";
 import { adjustmentFor, appliesNow, type AdjustmentRole, type SelfAdjustment } from "../storage/selfAdjustments";
 import type { Endpoint } from "./provider";
@@ -19,7 +19,10 @@ export type RunReasoning = { reasoningChoice: ModelReasoningChoice | undefined; 
 
 /** The per-model choices as a run starts. The run keeps them for a handoff recipient and hands them to its delegated
  * workers, so a change made while a task runs applies from the next message. */
-export const modelReasoningSnapshot = (): readonly ModelReasoning[] => uiPreferences().modelReasoning;
+export function modelReasoningSnapshot(override?: ModelReasoning): readonly ModelReasoning[] {
+  const saved = uiPreferences().modelReasoning;
+  return override ? [...saved.filter(item => !sameModel(item, override)), override] : saved;
+}
 
 /** The user's own choice: the model's from the model menu, else its connection's. */
 export function ownReasoning(endpoint: Endpoint, model: string, choices: readonly ModelReasoning[]): RunReasoning {

@@ -9,8 +9,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 import { POST } from "../app/api/integrations/route.ts";
 import { privateMessage } from "../lib/integrations/telegramChat.ts";
-import { telegramParts } from "../lib/integrations/telegramApi.ts";
+import { sendRichTelegram, telegramParts } from "../lib/integrations/telegramApi.ts";
 import { closeDb, getConversation, listMessages } from "../lib/storage/db.ts";
+import { uiPreferences } from "../lib/storage/uiPreferences.ts";
 import { readTelegramLink } from "../lib/storage/telegramLink.ts";
 import { bots, saveBot, writeBotProfiles } from "../lib/team/bots.ts";
 
@@ -58,6 +59,14 @@ function telegram(t) {
         await sleep(30);
         if (options.signal.aborted) { request.emit("error", new Error("Cancelled")); return; }
         result = queued.splice(0, 20);
+      } else if (method === "sendRichMessage") {
+        // Simulate an older server by default, so the existing entity delivery tests still exercise the fallback.
+        failure = api.richStatus ?? 404;
+        if (failure === 200) {
+          failure = 0;
+          result = { message_id: sent.length + 1 };
+          sent.push({ ...input, ...result });
+        }
       } else if (method === "sendMessage") {
         result = { message_id: sent.length + 1 };
         if (api.rejectEntities && input.entities) failure = 400;
@@ -216,6 +225,146 @@ function tap(id, sent, row, account = 12345678, key = sent.reply_markup.inline_k
     message: { message_id: sent.message_id, date: now(), chat: { id: account, type: "private" } },
   } };
 }
+
+test("a rich reply is one native Telegram message with headings, a table and code", async t => {
+  const content = "## Café 🙂\n\n- One\n- Two\n\n|Name|Value|\n|---|---|\n|A|2|\n\n`report.md`";
+  const provider = await fakeProvider((_body, response) => reply(response, { content }));
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const api = telegram(t), pairing = await operation("pair", token);
+  api.richStatus = 200;
+  api.queued.push(message(1, pairing.command), message(2, "Write a short report."));
+  await waitFor(() => api.sent.length >= 2 && !readTelegramLink()?.commandId);
+  assert.equal(api.sent.length, 2);
+  const rich = api.sent.at(-1).rich_message;
+  assert.ok(rich.skip_entity_detection);
+  for (const tag of ["<h2>Café 🙂</h2>", "<ul>", "<table", "<th>Name</th>", "<td>2</td>", "<code>report.md</code>"]) {
+    assert.ok(rich.html.includes(tag), tag);
+  }
+  assert.ok(listMessages(readTelegramLink().conversationId).some(message => message.content === content));
+});
+
+test("rich fallback requires an explicit rejection and never retries throttling or uncertain delivery", async t => {
+  const api = telegram(t);
+  const send = () => sendRichTelegram(token, 12345678, "<p>Example</p>", new AbortController().signal);
+  for (const status of [400, 404]) {
+    api.richStatus = status;
+    assert.equal(await send(), false);
+  }
+  for (const status of [401, 429, 500]) {
+    api.richStatus = status;
+    await assert.rejects(send());
+  }
+  assert.equal(api.requests.length, 5);
+  assert.equal(api.sent.length, 0);
+});
+
+async function modelFixture(t) {
+  const models = ["test-model", "qwen-thinking", ...Array.from({ length: 10 }, (_, i) => "other-" + i)];
+  const bodies = [];
+  const provider = await fakeProvider((body, response, _n, request) => {
+    if (request.url === "/v1/models") return response.end(JSON.stringify({ data: models.map(id => ({ id })) }));
+    if (request.url === "/props") return response.end(JSON.stringify({
+      model_alias: "qwen-thinking", chat_template: "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}",
+    }));
+    if (body.stream) bodies.push(body);
+    reply(response, { content: "Got it." });
+  }, { metadata: true });
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const api = telegram(t), pairing = await operation("pair", token);
+  api.queued.push(message(1, pairing.command));
+  await waitFor(() => api.sent.length === 1);
+  let id = 1;
+  async function send(text, account) {
+    const count = api.sent.length;
+    api.queued.push(typeof text === "string" ? message(++id, text, account) : tap(++id, text.menu, text.row, account));
+    // Ignored senders advance the live poll cursor without writing to the paired account's saved state.
+    if (account) return waitFor(() => api.requests.some(row => row.method === "getUpdates" && row.input.offset > id));
+    await waitFor(() => readTelegramLink().offset > id);
+    await waitFor(() => api.sent.length > count && !readTelegramLink().commandId);
+    return api.sent.at(-1);
+  }
+  const pick = (menu, pattern) => {
+    const row = menu.reply_markup.inline_keyboard.findIndex(([button]) => pattern.test(button.text));
+    assert.notEqual(row, -1, String(pattern));
+    return { menu, row };
+  };
+  return { api, bodies, models, send, pick };
+}
+
+test("Telegram keeps model and thinking choices per agent across restart without editing the desktop", async t => {
+  const { bodies, send, pick } = await modelFixture(t);
+  const original = bots();
+  writeBotProfiles(original.map(bot => bot.id === "spark" ? { ...bot, endpoint: "test", model: "test-model" } : bot), { author: "user" });
+  const preferences = uiPreferences();
+  const menu = await send("/model qwen");
+  assert.equal(menu.reply_markup.inline_keyboard.length, 1);
+  const choice = pick(menu, /qwen-thinking/);
+  await send(choice, 77);
+  assert.equal(readTelegramLink().preferences, undefined);
+  await send(choice);
+  const thinking = await send("/thinking");
+  await send(pick(thinking, /^Off/));
+  assert.equal(bodies.length, 0);
+  await send("Send a greeting.");
+  const first = readTelegramLink().conversationId;
+  assert.equal(bodies.at(-1).model, "qwen-thinking");
+  assert.equal(bodies.at(-1).chat_template_kwargs.enable_thinking, false);
+  assert.equal(bots().find(b => b.id === "spark").model, "test-model");
+  assert.deepEqual(uiPreferences().modelReasoning, preferences.modelReasoning);
+  await send(pick(await send("/agent"), /Scout/));
+  assert.doesNotMatch((await send("/status")).text, /qwen-thinking/);
+  globalThis.__relayTelegram.session.controller.abort();
+  delete globalThis.__relayTelegram;
+  assert.equal((await operation("status")).state, "connected");
+  await send(pick(await send("/agent"), /Spark/));
+  assert.equal(readTelegramLink().conversationId, first);
+  assert.match((await send("/status")).text, /qwen-thinking.+\nThinking: off/);
+  await send(pick(await send("/thinking"), /Use Relay setting/));
+  await send(pick(await send("/model"), /Use agent default/));
+  await send("Send another greeting.");
+  assert.equal(bodies.at(-1).model, "test-model");
+  assert.equal(readTelegramLink().conversationId, first);
+});
+
+test("a removed connection cannot reroute the next message and a model without thinking offers no fake controls", async t => {
+  const { send, pick, bodies } = await modelFixture(t);
+  await send(pick(await send("/model"), /qwen-thinking/));
+  const { LLM_TEST_TYPE, LLM_ENDPOINTS } = process.env;
+  try {
+    process.env.LLM_TEST_TYPE = "anthropic";
+    const note = await send("/thinking");
+    assert.equal(note.reply_markup, undefined);
+    assert.match(note.text, /not supported/);
+    process.env.LLM_ENDPOINTS = "missing";
+    const blocked = await send("Do not switch providers.");
+    assert.match(blocked.text, /unavailable/);
+    assert.equal(bodies.length, 0);
+  } finally {
+    Object.assign(process.env, { LLM_TEST_TYPE, LLM_ENDPOINTS });
+  }
+});
+
+test("model pages expire and reject removed models and unpaired accounts", async t => {
+  const { send, pick, models, api } = await modelFixture(t);
+  await send("/model", 77);
+  assert.equal(api.sent.length, 1);
+  const page = await send("/model");
+  const next = await send(pick(page, /Next/));
+  assert.match(next.text, /2\/2/);
+  assert.ok(pick(next, /Previous/));
+  const choice = pick(next, /other-9/);
+  models.pop();
+  assert.match((await send(choice)).text, /no longer available/);
+  const previous = await send("/model");
+  globalThis.__relayTelegram.session.menu.expires = Date.now() - 1;
+  const count = api.sent.length;
+  api.queued.push(tap(40, previous, 1));
+  await waitFor(() => readTelegramLink().offset === 41);
+  assert.equal(api.sent.length, count);
+  assert.equal(readTelegramLink().preferences, undefined);
+});
 
 test("the agent menu uses the live roster and preserves separate chats across selection, restart and /new", async t => {
   const provider = await fakeProvider((_body, response) => reply(response, { content: "Received." }));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { telegramAnswerParts } from "../lib/integrations/telegramFormat.ts";
+import { telegramAnswerParts, telegramDelivery } from "../lib/integrations/telegramFormat.ts";
 
 const token = "123456789:" + "mock".repeat(9);
 const format = text => telegramAnswerParts(text, token);
@@ -19,6 +19,23 @@ test("Telegram renders accents, emoji, inline filenames, code and links at their
   assert.equal(part.entities.find(e => e.type === "text_link").url, "https://example.org/help");
   assert.ok(part.text.endsWith("1. São Paulo\n2. Zürich"));
   assert.doesNotMatch(part.text, /[`*\\]/);
+});
+
+test("rich markup is generated from safe nodes and never activates raw HTML, buttons, media or hidden credentials", () => {
+  const text = [
+    "# Example", "", "> **Bold** and *italic*", "", "```python", "print('<test>')", "```", "",
+    '<tg-button type="callback_data" data="x">Click</tg-button>', "", "![Image](tg://photo?id=1)",
+    "[Unsafe](javascript:alert)", "[Link](https://example.org/a?x=1&y=2)", "[Secret](https://example.org/" + token + ")",
+  ].join("\n");
+  const { html } = telegramDelivery(text, token);
+  assert.match(html, /<blockquote>.*<b>Bold<\/b> and <i>italic<\/i>/);
+  assert.ok(html.includes('<pre><code class="language-python">'));
+  assert.ok(html.includes("&lt;test&gt;"));
+  assert.ok(html.includes('href="https://example.org/a?x=1&amp;y=2"'));
+  assert.ok(!html.includes(token));
+  assert.doesNotMatch(html, /<tg-button|<img|tg:\/\/|javascript:|href="[^"]*redacted/);
+  assert.equal(telegramDelivery("**" + token.replace(":", "&#58;") + "**", token).html, undefined);
+  assert.equal(telegramDelivery("Hello!", token).html, undefined);
 });
 
 test("multipart formatting clips an entity at each boundary without breaking a surrogate pair", () => {
