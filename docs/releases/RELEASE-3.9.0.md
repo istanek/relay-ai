@@ -15,6 +15,11 @@ conversation. If you want a fresh start, `/new` affects only the agent you’ve 
 Finish the current task or send `/stop` before switching. If you’ve already paired Telegram, you
 can keep using the same bot. For a first connection, open **Settings → Telegram** on your computer.
 
+## See when your agent is working
+
+Telegram shows a typing indicator while your agent works. Relay sends the answer as soon as the task
+finishes. Headings, links and code are easier to read, with fewer stray asterisks and backticks.
+
 ## Answer a question and keep going
 
 Ask for an invitation and your agent might ask whether it should sound friendly, playful or formal.

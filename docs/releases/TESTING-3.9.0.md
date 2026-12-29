@@ -18,6 +18,13 @@ Use a test folder and invented data. Record the model and connection you choose.
 5. Remove the test agent while it is selected. The next message should ask you to choose again.
    Check that it never starts a task with another agent.
 
+## Check a reply on your phone
+
+Ask for a short travel guide with a bold heading, an emoji, a name with accents and a filename
+in inline code. Watch for the typing indicator while the agent works. Compare the reply with the
+finished desktop answer. Check the formatting, accents and emoji. The filename should appear as code.
+Try a longer answer and check the text at the end of one message and the start of the next.
+
 ## Answer questions
 
 1. Use an interactive agent with **Planning and checks**. Ask for a one-sentence invitation
