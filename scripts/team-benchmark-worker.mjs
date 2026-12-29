@@ -65,8 +65,10 @@ try {
     instructions: "Lead the user's bounded workspace task with your teammates the way the request says, check what they return, preserve unrelated content and verify the result. Do not use network services or files outside this workspace." });
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxTaskRequests: 80, maxRounds: rounds, maxRunSeconds: seconds });
   if (scenario.coding) {
-    // Project checks (npm test) run with the Node that runs this benchmark.
-    database.setSetting("development.node", process.execPath);
+    // Project checks need Node and npm even when the worker itself runs under Electron.
+    const nodeRuntime = process.versions.electron ? process.env.SPARK_TEST_NODE : process.execPath;
+    if (!nodeRuntime) throw new Error("The native test runner must supply SPARK_TEST_NODE");
+    database.setSetting("development.node", nodeRuntime);
     saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1 });
   }
   const conversation = database.createConversation(`Team benchmark ${scenario.id}`, "spark");

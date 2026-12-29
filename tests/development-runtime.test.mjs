@@ -92,7 +92,9 @@ test("Command environments prepend managed runtimes and only this project's venv
 // Python/Node installation." The Python that was there had been found and had failed the check, and the reason was
 // dropped, so the message said the same as where there is no Python at all.
 test("where no runtime can be downloaded, a failed check names the runtime it found and what the check said", async () => {
-  const root = setup(), python = process.execPath;
+  // External commands do not keep Electron's Node-mode flag.
+  const root = setup(), python = process.versions.electron ? process.env.SPARK_TEST_NODE : process.execPath;
+  assert.ok(python, "The native test runner must supply SPARK_TEST_NODE");
   // A stand-in for a Python without what the check asks for: this Node, set as the app's Python, refuses the check's "-I".
   setSetting("development.python", python);
   const actual = Object.getOwnPropertyDescriptor(process, "platform");
