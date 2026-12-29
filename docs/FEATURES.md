@@ -398,7 +398,10 @@ enter a dedicated bot token and choose **Start pairing**. Send the one-time comm
 chat with that bot. Keep Relay running and the computer online. Send /agent to see your agents and tap a name.
 Spark is selected at first. Each agent keeps its own chat. Use /new to start over with the current agent,
 /status to check the task or show a question again, and /stop to cancel. Only the paired account can send requests.
-Approvals and files stay on the desktop. Telegram handles the messages and replies. Keep the token
+Send /model to pick a model or /model qwen to filter by name. Use /thinking to choose a reasoning level.
+These choices apply to that agent in Telegram. Your desktop preferences stay the same. The selected
+connection receives the conversation context when you send your next message. Telegram can show headings,
+lists, tables and code in replies. Approvals and files stay on the desktop. Keep the token
 and pairing code private. Choose **Disconnect** to stop receiving requests.
 
 ### Answering agent questions

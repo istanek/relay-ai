@@ -15,10 +15,19 @@ conversation. If you want a fresh start, `/new` affects only the agent you’ve 
 Finish the current task or send `/stop` before switching. If you’ve already paired Telegram, you
 can keep using the same bot. For a first connection, open **Settings → Telegram** on your computer.
 
+## Choose a model from your phone
+
+Send `/model` and tap the model you want. If the list is long, type part of a name, like `/model qwen`.
+Check the connection before you choose. It will receive the chat context with your next message.
+
+Use `/thinking` to choose between a quicker reply and more time to think, where the model supports it.
+Each agent remembers your Telegram choices. Your usual desktop settings stay the same.
+
 ## See when your agent is working
 
 Telegram shows a typing indicator while your agent works. Relay sends the answer as soon as the task
-finishes. Headings, links and code are easier to read, with fewer stray asterisks and backticks.
+finishes. A travel plan can arrive with headings and a packing list, a comparison as a table,
+and a code sample in its own block.
 
 ## Answer a question and keep going
 

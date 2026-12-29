@@ -18,12 +18,20 @@ Use a test folder and invented data. Record the model and connection you choose.
 5. Remove the test agent while it is selected. The next message should ask you to choose again.
    Check that it never starts a task with another agent.
 
+## Change models in Telegram
+
+1. Send `/model`, try filtering by part of a name and choose a model on a test connection.
+2. Send `/thinking`, choose a supported setting, then ask a question. Check the actual model
+   in Relay and use `/status` after completion. Check that the desktop's defaults have not changed.
+3. Switch agents, return and restart Relay. Check that the selection follows only that agent.
+   Restore the defaults using the two menus. A stale button should never change the selection.
+
 ## Check a reply on your phone
 
 Ask for a short travel guide with a bold heading, an emoji, a name with accents and a filename
 in inline code. Watch for the typing indicator while the agent works. Compare the reply with the
 finished desktop answer. Check the formatting, accents and emoji. The filename should appear as code.
-Try a longer answer and check the text at the end of one message and the start of the next.
+Request a table, a quote and a code block. Check a long reply for missing text or repeated sections.
 
 ## Answer questions
 
