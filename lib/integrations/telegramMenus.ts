@@ -1,12 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { TelegramLink } from "../storage/telegramLink";
 import { acknowledgeButton, safeTelegramText, sendTelegram, type TelegramUpdate } from "./telegramApi";
-import { selectedAgentId, selectAgent, telegramAgents } from "./telegramAgents";
 import { replyToQuestion, type telegramQuestion } from "./telegramChat";
 import { applyModelPick, modelMenu, thinkingMenu, type ModelMenu } from "./telegramModels";
 
 type Menu = { messageId: number; keys: string[] } & (
-  | { kind: "agents"; ids: string[]; expires: number }
   | { kind: "models"; agentId: string; rows: ModelMenu["rows"]; expires: number }
   | { kind: "question"; id: string }
 );
@@ -21,13 +19,6 @@ async function keyboard(session: MenuSession, text: string, labels: string[]) {
   return { messageId, keys };
 }
 
-export async function showAgents(session: MenuSession) {
-  const selected = selectedAgentId(session.link), roster = telegramAgents();
-  const rows = roster.map(agent => (selected === agent.id ? "✓ " : "") + agent.name);
-  const sent = await keyboard(session, "Choose a Relay agent. Each keeps a separate chat.", rows);
-  session.menu = { ...sent, kind: "agents", ids: roster.map(agent => agent.id), expires: Date.now() + 600000 };
-}
-
 const catalogError = "Could not read the model settings. Check Connections in Relay.";
 
 async function showModelRows(session: MenuSession, menu: ModelMenu) {
@@ -38,7 +29,7 @@ async function showModelRows(session: MenuSession, menu: ModelMenu) {
     return;
   }
   const sent = await keyboard(session, menu.text, menu.rows.map(row => row.label));
-  session.menu = { ...sent, kind: "models", agentId: selectedAgentId(link), rows: menu.rows, expires: Date.now() + 600000 };
+  session.menu = { ...sent, kind: "models", agentId: link.agentId, rows: menu.rows, expires: Date.now() + 600000 };
 }
 
 export async function showModelSettings(session: MenuSession, command: string) {
@@ -74,10 +65,7 @@ export async function pressButton(session: MenuSession, query: NonNullable<Teleg
   let confirm = false;
   if (menu && index >= 0) {
     delete session.menu;
-    if (menu.kind === "agents" && Date.now() < menu.expires) {
-      notice = selectAgent(link, menu.ids[index]);
-      confirm = true;
-    } else if (menu.kind === "models" && Date.now() < menu.expires && selectedAgentId(link) === menu.agentId) {
+    if (menu.kind === "models" && Date.now() < menu.expires && link.agentId === menu.agentId) {
       const result = await applyModelPick(link, menu.rows[index].pick).catch(() => catalogError);
       if (typeof result === "string") {
         notice = result;

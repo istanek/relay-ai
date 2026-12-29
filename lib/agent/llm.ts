@@ -605,7 +605,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           icon: "chart", state: waiting ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: waiting ? "Another request is using this model server. This task will continue automatically; Stop cancels the wait."
             : step.signal?.aborted ? "Stopped before this request was sent to the model." : "The queued request has started." }),
-        onModelLoading: (loading: boolean) => emit({ type: "stage", id: `model_loading_${stored.id}`,
+        onModelLoading: (loading: boolean) => emit({ type: "stage", loadingModel: loading, id: `model_loading_${stored.id}`,
           label: loading ? "Loading the model…" : step.signal?.aborted ? "Model load cancelled" : "Model loaded",
           icon: "chart", state: loading ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: loading ? MODEL_LOADING_DETAIL : step.signal?.aborted ? "Stopped before the model answered." : "The model answered." }),

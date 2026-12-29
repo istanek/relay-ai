@@ -1,6 +1,7 @@
 import { commandDigest, commandStore, CommandConflict, type UserCommand } from "./userCommands";
 import { taskTransaction } from "../storage/taskSchema";
 import { log } from "../platform/log";
+import type { RunParticipant } from "../types";
 import type { ModelReference } from "../storage/uiPreferenceTypes";
 import type { ModelReasoningChoice } from "../models/reasoning";
 
@@ -40,22 +41,26 @@ export function retainUncontinuableMessages(conversationId?: string) {
 
 export type ChatModelSelection = ModelReference & { agentId: string; reasoning?: ModelReasoningChoice };
 
+export type ParticipantObserver = (participant: RunParticipant | { role: "loading" }) => void;
+
 /** A server-owned selection for this invocation. JSON and headers from the renderer cannot set it. */
 export class InternalChatRequest extends Request {
   readonly selection?: ChatModelSelection;
+  readonly onParticipant?: ParticipantObserver;
 
-  constructor(body: Record<string, unknown>, selection?: ChatModelSelection) {
+  constructor(body: Record<string, unknown>, selection?: ChatModelSelection, onParticipant?: ParticipantObserver) {
     super("http://127.0.0.1/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     this.selection = selection;
+    this.onParticipant = onParticipant;
   }
 }
 
 /** A message the app sends by itself takes the ordinary chat admission, as a window's does: there is no second way to
  * start a run. Its answer is not followed, the server owns the run. null: the app is closing and nothing was sent. */
-export async function sendToChat(body: Record<string, unknown>, selection?: ChatModelSelection): Promise<Response | null> {
+export async function sendToChat(body: Record<string, unknown>, selection?: ChatModelSelection, onParticipant?: ParticipantObserver): Promise<Response | null> {
   const { POST } = await import("../../app/api/chat/route");
   if (shared.relayQueueStopped) return null;
-  const response = await POST(new InternalChatRequest(body, selection));
+  const response = await POST(new InternalChatRequest(body, selection, onParticipant));
   await response.body?.cancel();
   return response;
 }

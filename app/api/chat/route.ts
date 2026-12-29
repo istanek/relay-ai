@@ -39,6 +39,19 @@ export async function GET(request: Request) {
   return Response.json(commandProjection(saved), { headers: { "cache-control": "no-store" } });
 }
 
+// The internal caller detaches from the text stream but still follows its own run's team.
+function teamObserver(request: Request, name: string, connection: string, model: string) {
+  const observer = request instanceof InternalChatRequest ? request.onParticipant : undefined;
+  if (!observer) return;
+  return (event: StreamEvent) => {
+    try {
+      if (event.type === "run" && event.run.status === "running") observer({ role: "owner", name, connection, model });
+      if (event.type === "stage" && event.participant) observer(event.participant);
+      if (event.type === "stage" && event.loadingModel) observer({ role: "loading" });
+    } catch { /* Optional progress reporting cannot interrupt a run. */ }
+  };
+}
+
 export async function POST(request: Request) {
   let body;
   try { body = await request.json(); } catch { return Response.json({ error: "Expected a JSON body." }, { status: 400 }); }
@@ -97,6 +110,7 @@ export async function POST(request: Request) {
   const attachmentRows: { id: string; file: Attachment }[] = [];
   let model = "";
   let endpoint!: Endpoint;
+  let ownerName: string;
   let entry!: ReturnType<typeof beginRun>;
   const reservation: { entry?: ReturnType<typeof beginRun> } = {};
   try {
@@ -123,6 +137,7 @@ export async function POST(request: Request) {
     const chosenModel = resume && typeof body.continueModel === "string" ? body.continueModel.trim() : "";
     const chosen = selection ?? (chosenModel
       ? { model: chosenModel, endpoint: typeof body.continueEndpoint === "string" ? body.continueEndpoint : undefined } : null);
+    ownerName = bot.name;
     model = chosen?.model || bot.model || String(body?.model || readConfig().defaultModel);
     if (!model) throw new Error("Choose a model.");
     endpoint = resolveEndpoint(chosen?.endpoint || bot.endpoint || body?.endpoint);
@@ -198,7 +213,9 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const observe = teamObserver(request, ownerName, endpoint.label, model);
       const emit = (event: StreamEvent) => {
+        observe?.(event);
         if (closed) return;
         try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); }
         catch { closed = true; }

@@ -397,6 +397,12 @@ export type EndpointModels = {
   thinking?: Record<string, ModelThinking>;
 };
 
+/** A participant selected by the run, without any task text or tool arguments. */
+export type RunParticipant = {
+  role: "owner" | "teammate" | "coding" | "advisor" | "reviewer";
+  name: string; model: string; connection: string;
+};
+
 /** Everything the UI can receive over the SSE channel. */
 export type StreamEvent =
   | { type: "speaker"; messageId: string; bot: BotIdentity }
@@ -409,6 +415,8 @@ export type StreamEvent =
   // break the first time a label is reworded.
   | {
       type: "stage";
+      participant?: RunParticipant;
+      loadingModel?: boolean;
       id: string;
       label: string;
       detail?: string;

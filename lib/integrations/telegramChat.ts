@@ -2,17 +2,14 @@ import { pendingQuestion, answerQuestion } from "../agent/userQuestions";
 import { currentAgent } from "./telegramAgents";
 import { modelSummary, telegramSelection } from "./telegramModels";
 import { runAnswer } from "../agent/execution";
-import { sendToChat } from "../agent/queuedContinuations";
+import { sendToChat, type ParticipantObserver } from "../agent/queuedContinuations";
 import { runClosedSignal, stopRun } from "../agent/runs";
 import { getUserCommand } from "../agent/userCommands";
 import { integrationMessages, integrationRun, telegramConversation } from "../storage/integrationState";
 import type { TelegramLink } from "../storage/telegramLink";
 import type { TelegramUpdate } from "./telegramApi";
 
-export const telegramHelp = [
-  "/agent · Choose an agent", "/model · Choose a model", "/thinking · Change reasoning depth",
-  "/new · Start a fresh chat", "/status · Check progress", "/stop · Cancel the task",
-].join("\n");
+export const telegramHelp = "/new · Start a fresh chat\n/model · Choose a model or thinking level";
 
 export function privateMessage(update: TelegramUpdate, since: number, now: number) {
   const msg = update.message;
@@ -58,10 +55,10 @@ export function telegramAnswer(link: TelegramLink) {
   return run.status === "needs_review" ? "Needs review\n\n" + answer : answer;
 }
 
-export async function handleTelegramText(link: TelegramLink, text: string, updateId: number, checkpoint: () => void) {
+export async function handleTelegramText(link: TelegramLink, text: string, updateId: number, checkpoint: () => void, onParticipant: ParticipantObserver) {
   if (text === "/help" || text === "/start") return telegramHelp;
   if (text === "/status") {
-    if (!link.commandId) return "Current agent: " + (currentAgent(link)?.name ?? "unavailable") + "\n" + modelSummary(link) + "\nUse /agent to switch.";
+    if (!link.commandId) return "Current agent: " + (currentAgent(link)?.name ?? "unavailable") + "\n" + modelSummary(link);
     return linkedRun(link)?.status === "running" ? "Working. Check the desktop for any approval requests." : "Sending the result.";
   }
   if (text === "/stop") {
@@ -72,7 +69,7 @@ export async function handleTelegramText(link: TelegramLink, text: string, updat
   }
   if (link.commandId) return "A task is already in progress. This message was not queued. Use /status or /stop.";
   const agent = currentAgent(link);
-  if (!agent) return "This agent is unavailable. Choose another with /agent.";
+  if (!agent) return "This agent is unavailable. Check Relay on the desktop.";
   if (text === "/new") {
     delete link.conversationId;
     return "Your next message starts a new chat with " + agent.name + ".";
@@ -90,7 +87,7 @@ export async function handleTelegramText(link: TelegramLink, text: string, updat
   try {
     const response = await sendToChat({
       conversationId: link.conversationId, commandId: link.commandId, message: { content: text }, keepCurrentBot: true,
-    }, selection);
+    }, selection, onParticipant);
     accepted = response?.ok === true;
   } catch { /* A committed command still belongs to Relay even if its response was interrupted. */ }
   if (accepted || linkedRun(link)) return null;

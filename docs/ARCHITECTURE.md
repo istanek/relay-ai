@@ -44,20 +44,29 @@ model's measured speed and the engine line, none of which fills a field being ty
 read again only until a read has succeeded, and the recommendations are not read on a return: they read when
 **Get models** first opens, when the server context window changes and on **Refresh recommendations**.
 
-**[Telegram](TELEGRAM.md)** is an opt-in desktop integration. Its pane polls status only while visible. The same-origin
-integrations route starts a five-minute, single-use pairing challenge or revokes the link. After key recovery,
-`desktopServices` restores one long poller per server process. The portable profile stays disconnected. The OS storage
-bridge seals the token, private account binding and cursor together in the desktop profile, outside database backups.
-Without that bridge the link lives in memory. An incoming private text goes through `sendToChat` with its own
-conversation and a command ID derived from the link and update. The normal chat route owns admission and approvals.
-The sealed link also holds the chosen agent and separate chat IDs. `telegramAgents` reads the live roster for
-`/agent`. `telegramMenus` keeps single-use button keys in memory and checks the paired account and message ID
-before accepting a choice. A removed agent cannot redirect a message to another agent.
+**[Telegram](TELEGRAM.md)** is optional in each saved agent's editor. Only the visible pane polls status.
+The same-origin integrations route starts a five-minute, single-use challenge or revokes the named agent's
+link. After key recovery, `desktopServices` restores one long poller per bot. The process registry reserves
+each bot identity before contacting Telegram. The portable profile stays disconnected. The OS storage
+bridge seals the private links and update cursors together in the desktop profile, outside database backups.
+Each checkpoint replaces only that agent's entry in the encrypted collection. Without secure storage
+a new link lives in memory. A shared v1 link restores Spark's own conversation and preferences. Pending work
+for any other agent stays on the desktop.
+An incoming private text goes through `sendToChat` with its own conversation and a command ID derived from
+the link and update. The normal chat route owns admission and approvals. `telegramMenus` keeps single-use
+button keys in memory and checks the bot session, paired account and message ID before accepting a choice. A removed agent cannot redirect a message to another agent.
 `telegramModels` lists configured providers through `listModels` and uses the desktop's `reasoningMenu`.
+`telegramLocalModels` includes the managed chat inventory, checks the selected file again on the next prompt
+and uses the desktop runtime and model lock for a cold start. A pending prompt can be withdrawn before
+admission. Telegram receives the display name and opaque buttons. File paths stay on the desktop.
 The sealed link stores a model selection per agent and a reasoning choice per agent and model. The gateway
 passes this selection on an in-process `InternalChatRequest`. The chat route validates the owner, checks
 model availability and gives `executeRun` a reasoning snapshot. Ordinary HTTP request bodies cannot supply
 this override. Bot profiles and desktop preferences stay unchanged.
+The internal caller can observe typed participant and loading events after detaching from the text stream.
+Delegation marks the actual hybrid route, coding workers report their pinned model and the source checker
+reports the selected reviewer. `telegramTeam` edits one silent message per run using only names, roles,
+models and connection labels. The agent loop never waits for a progress message.
 Only the matching command's run can be stopped or answered. `telegramActivity` renews the typing indicator
 while Relay works. When the run closes, the gateway reads the committed answer with `runAnswer` and sends it
 without waiting for the open poll. The same poll still supplies the next batch of incoming updates.

@@ -159,7 +159,8 @@ function batchPlaces(tasks: DelegatedTask[], parent: AgentRun, context: ToolCont
     return hybridTarget(settings, resolveEndpoint(owner), readConfig().endpoints);
   };
   const hybrid = consult();
-  const route = (task: DelegatedTask, target: BotProfile) => hybrid && hybridConsultation(task, sender.id) ? hybrid : {
+  const route = (task: DelegatedTask, target: BotProfile) => hybrid && hybridConsultation(task, sender.id) ? { ...hybrid, advisor: true } : {
+    advisor: false,
     endpoint: resolveEndpoint((task.bot_id ? target.endpoint : "") || owner),
     model: (task.bot_id ? target.model : "") || context.model || parent.model,
   };
@@ -397,6 +398,16 @@ export async function collectDetachedBatch(context: ToolContext): Promise<unknow
   return first;
 }
 
+function announceTeammate(run: AgentRun, title: string, sender: string, advisor: boolean, connection: string, emit?: Emit) {
+  const worker = JSON.parse(run.bot_snapshot!) as BotProfile;
+  const label = advisor ? "Hybrid advisor · " + run.model : worker.avatar + " " + worker.name;
+  const step = { id: run.id, label: label + ": " + title, icon: "list" };
+  const stepDetail = advisor ? connection + " · Requested by " + sender : "Delegated by " + sender;
+  emit?.({ type: "stage", ...step, detail: stepDetail, state: "active",
+    participant: { role: advisor ? "advisor" : "teammate", name: worker.name, model: run.model, connection } });
+  return { step, stepDetail, worker };
+}
+
 /** Parent awaits the whole batch, so it cannot mutate the shared workspace
  * while its workers read. Child policy is enforced at tool dispatch as well. A step the user interrupts returns
  * while the teammates go on (StillWorking); the run's own signal, not the step's, is what stops them. */
@@ -430,7 +441,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   context.signal.throwIfAborted();
   const allowance = answerAllowance(contextLimit(resolveEndpoint(context.endpoint || parent.endpoint)), tasks.length);
   // Reserve the complete batch synchronously, before any provider request.
-  const entries: (BatchEntry & { entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string } })[] = [];
+  const entries: (BatchEntry & { advisor: boolean; connection: string; entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string } })[] = [];
   db().exec("BEGIN IMMEDIATE");
   try {
     assertGoogleConversationAccess(context.conversationId, sender.id);
@@ -439,7 +450,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const target = task.bot_id ? getBot(task.bot_id) : sender;
       if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
       assertGoogleConversationAccess(context.conversationId, target.id);
-      const { endpoint, model } = taskRoute(task, target);
+      const { endpoint, model, advisor } = taskRoute(task, target);
       if (localModelChanging(endpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
       const conversation = createConversation(`Worker: ${task.title}`, target.id);
       bindGoogleWorkerConversation(conversation.id);
@@ -447,7 +458,8 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       // Consultations inherit the configured deadline and shared task allowance,
       // including unlimited settings; read-only work has no separate hidden timer.
       const entry = beginRun(conversation.id, parent.workspace, endpoint.id, model, undefined, { parentRunId: parent.id });
-      entries.push({ entry, task, outputs: outputsByTask[index], commands: commandsByTask[index], delegates: delegatesByTask[index] });
+      entries.push({ entry, task, advisor, connection: endpoint.label,
+        outputs: outputsByTask[index], commands: commandsByTask[index], delegates: delegatesByTask[index] });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       recordDelegatedWork(entry.run.id, outputsByTask[index].length ? "files" : commandsByTask[index] ? "commands" : "read");
       const message = addMessage(conversation.id, "user", nested ? task.prompt + readingNote() : task.prompt, { runId: entry.run.id });
@@ -458,15 +470,13 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     db().exec("ROLLBACK"); for (const { entry } of entries) entry.dispose(); throw error;
   }
   const turn = workspaceTurns();
-  const batch = Promise.all(entries.map(async ({ entry, task, outputs, commands, delegates }) => {
+  const batch = Promise.all(entries.map(async ({ entry, task, advisor, connection, outputs, commands, delegates }) => {
     const specialist = outputs.length > 0, { start, finish } = turn(specialist ? "files" : commands ? "commands" : "read");
     const cancel = () => entry.controller.abort(runSignal.reason);
     runSignal.addEventListener("abort", cancel, { once: true });
     if (runSignal.aborted) cancel();
     try {
-      const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
-      const step = { id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, icon: "list" }, stepDetail = `Delegated by ${sender.name}`;
-      context.emit?.({ type: "stage", ...step, detail: stepDetail, state: "active" });
+      const { step, stepDetail, worker } = announceTeammate(entry.run, task.title, sender.name, advisor, connection, context.emit);
       await start;
       const result = await runTeammate(entry, { outputs, commands, delegates }, context, childWriteProgress(context.emit, step, stepDetail));
       // A command may have changed the files: the parent's earlier verification no longer covers them.
@@ -484,7 +494,8 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       // them. Preserve both ordinary abstentions and uncertain negative leans.
       const review = runReview(result.run), route = review ? reviewRoute(review) : null;
       const uncertain = result.run.status === "completed" && review?.status === "uncertain";
-      context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}${uncertain ? ` · ${reviewSummary(review)?.label ?? NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? uncertain ? route === "needs_review" ? "warning" : "unverified" : "done" : "warning", icon: "list" });
+      context.emit?.({ type: "stage", id: entry.run.id, label: advisor ? step.label : task.title,
+        detail: `Worker ${result.run.status}${uncertain ? ` · ${reviewSummary(review)?.label ?? NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? uncertain ? route === "needs_review" ? "warning" : "unverified" : "done" : "warning", icon: "list" });
       return { ...consultationResult(task, worker, result.run, result.answer, allowance),
         ...(specialist ? { outputs: specialistOutputReport(entry.run.id, outputs, parent.workspace) } : {}) };
     } catch (error) {

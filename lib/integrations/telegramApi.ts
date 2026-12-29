@@ -21,7 +21,7 @@ export function validToken(token: unknown): token is string {
   return typeof token === "string" && /^\d{5,20}:[A-Za-z0-9_-]{20,128}$/.test(token);
 }
 
-type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "sendRichMessage" | "sendChatAction" | "answerCallbackQuery";
+type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "editMessageText" | "sendRichMessage" | "sendChatAction" | "answerCallbackQuery";
 
 // A bot token is part of the path. Keep it out of Next's fetch traces and never follow a redirect.
 function post(token: string, method: Method, data: object, signal: AbortSignal) {
@@ -126,6 +126,14 @@ export async function sendTelegram(token: string, chatId: number, message: strin
 }
 
 // Fall back only after a negative acknowledgement. A timeout may already have delivered the message.
+export async function sendTeamUpdate(token: string, chatId: number, text: string, signal: AbortSignal, messageId?: number) {
+  const data = { chat_id: chatId, text: safeTelegramText(text, token), link_preview_options: { is_disabled: true } };
+  const result = await call<{ message_id: number }>(token, messageId ? "editMessageText" : "sendMessage", {
+    ...data, ...(messageId ? { message_id: messageId } : { disable_notification: true }),
+  }, signal);
+  return result.message_id;
+}
+
 export async function sendRichTelegram(token: string, chatId: number, html: string, signal: AbortSignal) {
   if (safeTelegramText(html, token) !== html) return false;
   try {

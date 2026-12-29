@@ -228,7 +228,8 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   const step = { id: child.run.id, label: `${worker.name}: ${input.title}`, icon: "draft" };
   const batch = `${repairAttempts(children).length + 1}${limit === Infinity ? "" : `/${limit}`}`;
   const stepDetail = `Coding worker ${batch}; ${getBot(config.orchestratorBotId).name} remains responsible.`;
-  context.emit?.({ type: "stage", ...step, state: "active", detail: stepDetail });
+  context.emit?.({ type: "stage", ...step, state: "active", detail: stepDetail,
+    participant: { role: "coding", name: worker.name, model: child.run.model, connection: endpoint.label } });
   const writeProgress = childWriteProgress(context.emit, step, stepDetail);
   try {
     // Loaded only after the loop/catalog have initialized; completion also imports the evidence gate below.
