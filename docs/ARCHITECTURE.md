@@ -219,6 +219,11 @@ sequenceDiagram
 (system prompt, persona, catalog) must stay byte-identical across a run's requests, and a change to prompt or tool
 text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptions and personas as stable bytes.
 
+`systemPrompt` separates the content sent to a service from the reply in chat. When tools are available, the
+same instruction applies to direct tool arguments and API calls in generated code. An action alone does not
+call for a public comment or result. Requested content keeps its required type and format. The model makes
+this decision before the call. Dispatch and approval use the actual arguments without rewriting them.
+
 Steering (`lib/agent/steering.ts`) delivers messages the user types during a run at the start of the next round, or
 interrupts the round ("Send now"). A batch of delegated teammates is not stopped by that, and a message written while
 the owner waits for the batch ends the wait by itself: the batch goes on, and the run collects it once the owner has answered (`lib/team/detachedBatch.ts`; [AUTONOMY.md](AUTONOMY.md), section 3). Turn rewind (`lib/agent/turnRewind.ts`) takes back the latest exchange so it can be
