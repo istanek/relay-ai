@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
   try {
     const body = await request.json();
-    if (body.action === "telegram") return telegramSettings(body.operation, body.token);
+    if (body.action === "telegram") return telegramSettings(body.operation, body.token, body.agentId);
     if (body.action === "browse") { const folder = await picker()?.(String(body.path || skillsHome() || "")); return Response.json({ folder: folder ?? null }, { headers }); }
     if (body.action === "read-skill") return Response.json(previewSkill(String(body.id), typeof body.file === "string" ? body.file : undefined), { headers });
     if (body.action === "mcp-oauth-cancel") { cancelMcpSignIn(String(body.id)); return Response.json(summary(), { headers }); }

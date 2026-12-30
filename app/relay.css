@@ -198,7 +198,7 @@
 }
 /* Keep the floating surface in flow so messages and popovers remain visible. */
 .sp-panel .sp-composer { position: relative; }
-.sp-panel .sp-composer, .sp-agent-grid .sp-task-card {
+.sp-panel .sp-composer, .sp-panel .sp-question, .sp-agent-grid .sp-task-card {
   border-radius: var(--sp-raised-radius);
   border: 1px solid var(--sp-raised-edge);
   background: var(--sp-raised-surface);
@@ -233,7 +233,7 @@
 }
 .sp-panel .sp-composer-meta .sp-composer-hint { font-size: inherit; visibility: hidden; }
 .sp-composer-wrap:focus-within .sp-composer-meta .sp-composer-hint { visibility: visible; }
-.sp-composer-wrap:has(.sp-tool-approval:focus-within) .sp-composer-meta .sp-composer-hint { visibility: hidden; }
+.sp-composer-wrap:has(.sp-tool-approval:focus-within, .sp-question:focus-within) .sp-composer-meta .sp-composer-hint { visibility: hidden; }
 .sp-composer-actions .rs-auto, .sp-composer-actions .sp-approval-mode-error {
   position: absolute; inset: auto auto 54px 8px; z-index: 20; width: min(365px, calc(100% - 16px)); padding: 14px;
   max-height: min(50dvh, 320px); overflow: auto; font-size: 13px; line-height: 1.5; color: var(--sp-ink); background: var(--sp-surface);
@@ -284,17 +284,19 @@
 .sp-shell .sp-session :is(p, small, button) { font-size: 13px; }
 .sp-shell .sp-session h2 { font: 400 22px/1.3 var(--sp-font-heading); }
 .sp-shell .sp-session h3 { font-size: 12px; letter-spacing: 0; text-transform: none; }
-.sp-chat-layout:has(.rs-compact-session) > .sp-panel:not(:has(.sp-tool-approval)),
-.sp-chat-layout.sp-review-stacked.sp-chat-reviewing > .sp-panel:not(:has(.sp-tool-approval)) { display: none; }
+.sp-chat-layout:has(.rs-compact-session) > .sp-panel:not(:has(.sp-tool-approval, .sp-question)),
+.sp-chat-layout.sp-review-stacked.sp-chat-reviewing > .sp-panel:not(:has(.sp-tool-approval, .sp-question)) { display: none; }
 .sp-chat-layout .rs-compact-session, .rs-compact-session .sp-session { flex: 1; width: 100%; }
 .sp-chat-layout.sp-review-stacked > .sp-review-pane { flex: 1; height: 100%; }
-.sp-chat-layout:has(.sp-tool-approval) .rs-compact-session,
-.sp-chat-layout.sp-review-stacked:has(.sp-tool-approval) > .sp-review-pane,
+.sp-chat-layout:has(.sp-tool-approval, .sp-question) .rs-compact-session,
+.sp-chat-layout.sp-review-stacked:has(.sp-tool-approval, .sp-question) > .sp-review-pane,
 .sp-composer-wrap:has(.sp-tool-approval) > .rs-start { display: none; }
 /* A waiting approval card stands between the conversation and the message box. The conversation keeps a share of the
    panel and scrolls, the message box keeps its height, and the card takes what is left up to its limit: its details
    scroll, and the plan and the task line give way before the card does. */
+.sp-panel:has(.sp-question) > .sp-stream,
 .sp-panel:has(.sp-tool-approval) > .sp-stream { min-height: min(15dvh, 120px); }
+.sp-panel:has(.sp-question) > :is(.sp-agent-plan, .sp-context-note),
 .sp-panel:has(.sp-tool-approval) > :is(.sp-agent-plan, .sp-context-note) { flex-shrink: 99; }
 /* Where the window has the height, each of the two keeps its first line (a line of the shell, its padding and border
    from app/interface.css) and scrolls: with less than a line they were strips of cut text between conversation and card. */
@@ -302,7 +304,9 @@
   .sp-panel:has(.sp-tool-approval) > .sp-agent-plan { min-height: calc(1.45em + 15px); }
   .sp-panel:has(.sp-tool-approval) > .sp-context-note { min-height: calc(1.45em + 8px); }
 }
+.sp-panel > .sp-composer-wrap:has(.sp-question),
 .sp-panel > .sp-composer-wrap:has(.sp-tool-approval) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.sp-composer-wrap:has(.sp-question) > :not(.sp-question),
 .sp-composer-wrap:has(.sp-tool-approval) > :not(.sp-tool-approval) { flex-shrink: 0; }
 .sp-panel .sp-tool-approval {
   display: flex; flex-direction: column; flex: 0 1 auto; min-height: 96px; max-height: min(50dvh, 520px); overflow: hidden auto;
@@ -397,7 +401,7 @@
 .sp-shell .sp-tool-approval > header { overflow: hidden; min-height: 65px; }
 .sp-shell .sp-tool-approval > header span { order: -1; }
 .sp-shell .rs-options .sp-obsidian-export > small { font-size: 12px; }
-.sp-chat-layout:has(.rs-compact-session):not(:has(.sp-tool-approval)) > .rs-compact-session {
+.sp-chat-layout:has(.rs-compact-session):not(:has(.sp-tool-approval, .sp-question)) > .rs-compact-session {
   max-width: 100%; background: var(--sp-bg);
 }
 .sp-review-stacked .sp-task-panel-tabs:has(.rs-panel-stop) { flex-wrap: wrap; }

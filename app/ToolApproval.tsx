@@ -5,6 +5,8 @@ import type { BrowserApprovalPreview } from "@/lib/integrations/browserTypes";
 import { STAGE_LABELS } from "@/lib/tools/toolMetadata";
 import { canAllowForTask, canStopAskingForApproval, commandDownloads } from "@/lib/tools/toolApprovalPolicy";
 import BotAvatar from "./BotAvatar";
+import type { UserQuestion } from "@/lib/agent/userQuestions";
+import UserQuestionCard from "./UserQuestionCard";
 
 function AutoDecision({ confirm, busy }: { confirm: () => void; busy: boolean }) {
   const [confirming, setConfirming] = useState(false);
@@ -23,6 +25,7 @@ function AutoDecision({ confirm, busy }: { confirm: () => void; busy: boolean })
 export default function ToolApproval({ conversationId, runId, botName, onStop, stopping }: {
   conversationId: string; runId: string; botName: string; onStop: () => void; stopping: boolean;
 }) {
+  const [question, setQuestion] = useState<UserQuestion>();
   const [request, setRequest] = useState<ToolApprovalRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -33,9 +36,11 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const response = await fetch(`/api/tool-approvals?conversationId=${encodeURIComponent(conversationId)}`, { signal: controller.signal, cache: "no-store" });
+        const params = new URLSearchParams({ conversationId, runId });
+        const response = await fetch("/api/tool-approvals?" + params, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error("Could not check pending approvals.");
-        const data: { approvals: ToolApprovalRequest[] } = await response.json();
+        const data: { approvals: ToolApprovalRequest[]; question?: UserQuestion } = await response.json();
+        if (!controller.signal.aborted) setQuestion(data.question);
         if (!controller.signal.aborted) setRequest(data.approvals.find(item => item.runId === runId || item.parentRunId === runId) ?? null);
       } catch { /* The next poll recovers; Stop remains available in the composer. */ }
       finally { if (!controller.signal.aborted) timer = setTimeout(poll, 1000); }
@@ -56,7 +61,8 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
     } catch (caught) { setError((caught as Error).message); }
     finally { setBusy(false); }
   };
-  if (!request) return null;
+  if (!request) return question ? <UserQuestionCard key={question.id} prompt={question} botName={botName}
+    stopping={stopping} onAnswered={() => setQuestion(current => current?.id === question.id ? undefined : current)} /> : null;
   const handoff = request.tool === "handoff_to_bot" ? request.handoff : undefined;
   const schedule = request.tool === "schedule_task" ? request.schedule : undefined;
   const browser = request.tool === "browser" ? request.browser : undefined;

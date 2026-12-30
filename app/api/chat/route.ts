@@ -23,7 +23,8 @@ import { isPortableFixer, portableBot } from "@/lib/integrations/portableFixer";
 import { commandDigest, commandId, commandProjection, commandStore, CommandConflict, consumeRetainedCommands, existingCommand, getUserCommand, queuedCommandIds, recordChatCommand } from "@/lib/agent/userCommands";
 import { taskTransaction } from "@/lib/storage/taskSchema";
 import { normalizeImageAttachments } from "@/lib/prompt/attachmentNormalization";
-import { assertQueuedContinuation } from "@/lib/agent/queuedContinuations";
+import { modelReasoningSnapshot } from "@/lib/models/modelReasoning";
+import { assertQueuedContinuation, InternalChatRequest } from "@/lib/agent/queuedContinuations";
 import { codingFollowUpAction } from "@/lib/team/codingRequest";
 import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 
@@ -38,13 +39,27 @@ export async function GET(request: Request) {
   return Response.json(commandProjection(saved), { headers: { "cache-control": "no-store" } });
 }
 
+// The internal caller detaches from the text stream but still follows its own run's team.
+function teamObserver(request: Request, name: string, connection: string, model: string) {
+  const observer = request instanceof InternalChatRequest ? request.onParticipant : undefined;
+  if (!observer) return;
+  return (event: StreamEvent) => {
+    try {
+      if (event.type === "run" && event.run.status === "running") observer({ role: "owner", name, connection, model });
+      if (event.type === "stage" && event.participant) observer(event.participant);
+      if (event.type === "stage" && event.loadingModel) observer({ role: "loading" });
+    } catch { /* Optional progress reporting cannot interrupt a run. */ }
+  };
+}
+
 export async function POST(request: Request) {
   let body;
   try { body = await request.json(); } catch { return Response.json({ error: "Expected a JSON body." }, { status: 400 }); }
+  const selection = request instanceof InternalChatRequest ? request.selection : undefined;
   const conversationId = String(body?.conversationId ?? "");
   const conversation = getConversation(conversationId);
   if (!conversation) return Response.json({ error: "No such conversation." }, { status: 404 });
-  if (isPortableFixer() && (conversation.bot_id !== portableBot().id || body.codingTask === true
+  if (isPortableFixer() && (selection || conversation.bot_id !== portableBot().id || body.codingTask === true
     || body.endpoint !== undefined && body.endpoint !== "portable" || body.model !== undefined && body.model !== portableBot().model
     || body.continueModel !== undefined || body.continueEndpoint !== undefined)) {
     return Response.json({ error: "Portable Fixer uses its own bot and configured connection." }, { status: 400 });
@@ -77,6 +92,7 @@ export async function POST(request: Request) {
     intentId = commandId(body.commandId); queuedIds = queuedCommandIds(body.queuedMessageIds);
     intentHash = commandDigest({ conversationId, content, attachments, queuedIds, ...(queueSourceRunId ? { queueSourceRunId } : {}), resume,
       ...(selectedWorker ? { codingWorkerBotId: selectedWorker } : {}),
+      ...(selection && { selection }),
       ...(resume && body.continueModel ? { continueModel: String(body.continueModel), continueEndpoint: body.continueEndpoint ?? null } : {}),
       model: body.model ?? null, endpoint: body.endpoint ?? null, keepCurrentBot: body.keepCurrentBot === true, codingTask: body.codingTask === true, codingMode: body.codingMode ?? null });
     const saved = existingCommand(intentId, conversationId, "chat", intentHash);
@@ -94,6 +110,7 @@ export async function POST(request: Request) {
   const attachmentRows: { id: string; file: Attachment }[] = [];
   let model = "";
   let endpoint!: Endpoint;
+  let ownerName: string;
   let entry!: ReturnType<typeof beginRun>;
   const reservation: { entry?: ReturnType<typeof beginRun> } = {};
   try {
@@ -113,9 +130,14 @@ export async function POST(request: Request) {
     let bot;
     try { bot = getBot(approvedOwner || conversation.bot_id); }
     catch (error) { if (approvedOwner) throw new Error("The bot responsible for this task no longer exists. Restore that bot or start a new task with a chosen bot; Continue cannot silently choose a replacement."); throw error; }
+    if (selection && (selection.agentId !== bot.id || selection.agentId !== conversation.bot_id)) {
+      throw new Error("The agent for this chat has changed. Choose the agent again.");
+    }
     // Continue after "Model not offered": the model or connection the user chose for this run only. Nothing saved on the bot or the task changes.
     const chosenModel = resume && typeof body.continueModel === "string" ? body.continueModel.trim() : "";
-    const chosen = chosenModel ? { model: chosenModel, endpoint: typeof body.continueEndpoint === "string" ? body.continueEndpoint : undefined } : null;
+    const chosen = selection ?? (chosenModel
+      ? { model: chosenModel, endpoint: typeof body.continueEndpoint === "string" ? body.continueEndpoint : undefined } : null);
+    ownerName = bot.name;
     model = chosen?.model || bot.model || String(body?.model || readConfig().defaultModel);
     if (!model) throw new Error("Choose a model.");
     endpoint = resolveEndpoint(chosen?.endpoint || bot.endpoint || body?.endpoint);
@@ -191,7 +213,9 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const observe = teamObserver(request, ownerName, endpoint.label, model);
       const emit = (event: StreamEvent) => {
+        observe?.(event);
         if (closed) return;
         try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); }
         catch { closed = true; }
@@ -202,7 +226,9 @@ export async function POST(request: Request) {
       const opening = priorCount === 0 ? content : listMessages(conversationId).find(row => row.role === "user")?.content ?? "";
       const unnamed = () => (priorCount === 0 || resume) && getConversation(conversationId)?.title === "New chat";
       try {
-        await executeRun(entry, emit, { resume, beforeFinish: async () => {
+        const modelReasoning = selection?.reasoning
+          ? modelReasoningSnapshot({ endpoint: endpoint.id, model, reasoning: selection.reasoning }) : undefined;
+        await executeRun(entry, emit, { resume, modelReasoning, beforeFinish: async () => {
           if (unnamed()) {
             try {
               const answer = listMessages(conversationId).filter(row => row.role === "assistant").map(row => row.content).join("\n");

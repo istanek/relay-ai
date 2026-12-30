@@ -6,6 +6,7 @@ import { computerToolAllowed } from "@/lib/security/computerAccessPolicy";
 import type { EndpointModels } from "@/lib/types";
 import BotAvatar from "./BotAvatar";
 import { DraftNavigation, DraftRegistry, useDraftRegistry } from "./SettingsDrafts";
+import TelegramSettings from "./TelegramSettings";
 import BotHistory from "./BotHistory";
 import BotIconEditor from "./BotIconEditor";
 import ComputerAccessSettings from "./ComputerAccessSettings";
@@ -24,7 +25,7 @@ function useBotForm({ bot, memory, onClose, onSaved }: BotSettingsProps) {
   const dirty = changed || drafts.length > 0;
   const tabs = [
     ["profile", "Profile"], ["instructions", "Instructions"], ...(memory ? [["memory", "Memory"]] : []),
-    ["collaboration", "Collaboration"], ["model", "Model"], ["access", "Tools & access"], ...(bot ? [["history", "Versions"]] : [])
+    ["collaboration", "Collaboration"], ["model", "Model"], ["access", "Tools & access"], ...(bot ? [["telegram", "Telegram"], ["history", "Versions"]] : [])
   ];
   const close = (go: () => void = onClose) => {
     if (!dirty) { go(); return; }
@@ -166,6 +167,9 @@ export default function BotSettings(props: BotSettingsProps) {
       </fieldset>
       <p className="sp-modal-note">Bot and model settings apply to new runs. Your workspace and personal profile are shared; computer access is configured per bot. General approvals are below the message field, and troubleshooting commands always require confirmation. Each bot keeps its own task history and learned notes; an existing schedule keeps its saved model.</p>
       </section>
+      {bot && <section role="tabpanel" id="bot-panel-telegram" aria-labelledby="bot-tab-telegram" data-bot-tab="telegram" hidden={tab !== "telegram"}>
+        <TelegramSettings key={bot.id} active={tab === "telegram"} agentId={bot.id} name={bot.name} />
+      </section>}
       {bot && <section role="tabpanel" id="bot-panel-history" aria-labelledby="bot-tab-history" data-bot-tab="history" hidden={tab !== "history"}>
         {dirty && <p className="sp-modal-note">Save or discard your edits before restoring a version.</p>}
         {tab === "history" && <BotHistory botId={bot.id} disabled={busy || dirty} onRestored={onSaved} />}</section>}

@@ -80,6 +80,18 @@ try {
   // Settings of a row: the editor of today over the page, and the row says what was saved.
   await row("Mia").getByRole("button", { name: "Settings · Mia", exact: true }).click(); await dialog.waitFor();
   await dialog.getByRole("heading", { name: "Mia settings", exact: true }).waitFor(); await capture("agent-settings.png");
+  // Pairing belongs to a saved agent now. Opening its tab must query that profile alone.
+  const agentId = (await profiles()).find(bot => bot.name === "Mia").id;
+  const statusRequest = page.waitForRequest(request => request.url().endsWith("/api/integrations")
+    && request.method() === "POST" && request.postDataJSON()?.action === "telegram");
+  await dialog.getByRole("tab", { name: "Telegram", exact: true }).click();
+  const status = (await statusRequest).postDataJSON();
+  assert.equal(status.operation, "status");
+  assert.equal(status.agentId, agentId);
+  await dialog.getByText("Not connected", { exact: true }).waitFor();
+  const token = dialog.getByLabel("Bot token");
+  assert.equal(await token.getAttribute("type"), "password");
+  assert.equal(await token.inputValue(), "");
   await dialog.getByRole("tab", { name: "Model", exact: true }).click();
   await dialog.getByLabel("Connection", { exact: true }).selectOption("test");
   await dialog.getByRole("combobox", { name: "Model", exact: true }).selectOption("second-model");
@@ -123,6 +135,8 @@ try {
   await activeBot(page, "Elon").waitFor(); await message.waitFor(); assert.equal(await agents.count(), 0);
   await (await openAgents(page)).getByRole("button", { name: "New agent", exact: true }).click();
   const create = page.getByRole("dialog", { name: "New bot", exact: true });
+  await create.waitFor();
+  assert.equal(await create.getByRole("tab", { name: "Telegram", exact: true }).count(), 0, "Save the agent before pairing");
   await create.getByLabel("Name", { exact: true }).fill("Planner with a rather long name for rows"); await create.getByLabel("Specialty", { exact: true }).fill("Planning projects of every size and saying what each of their steps needs before it can begin.");
   await create.getByRole("tab", { name: "Instructions", exact: true }).click(); await create.getByLabel("Personality and instructions", { exact: true }).fill("Plan.");
   await create.getByRole("button", { name: "Save bot", exact: true }).click(); await activeBot(page, "Planner with a rather long name for rows").waitFor();

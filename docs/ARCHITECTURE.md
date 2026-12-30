@@ -44,13 +44,36 @@ model's measured speed and the engine line, none of which fills a field being ty
 read again only until a read has succeeded, and the recommendations are not read on a return: they read when
 **Get models** first opens, when the server context window changes and on **Refresh recommendations**.
 
-**[Telegram](TELEGRAM.md)** is an opt-in desktop integration. Its pane polls status only while visible. The same-origin
-integrations route starts a five-minute, single-use pairing challenge or revokes the link. After key recovery,
-`desktopServices` restores one long poller per server process. The portable profile stays disconnected. The OS storage
-bridge seals the token, private account binding and cursor together in the desktop profile, outside database backups.
-Without that bridge the link lives in memory. An incoming private text goes through `sendToChat` with its own
-conversation and a command ID derived from the link and update. The normal chat route owns admission and approvals.
-Only the matching command's run can be stopped or answered. `runAnswer` supplies final text for the Telegram transport.
+**[Telegram](TELEGRAM.md)** is optional in each saved agent's editor. Only the visible pane polls status.
+The same-origin integrations route starts a five-minute, single-use challenge or revokes the named agent's
+link. After key recovery, `desktopServices` restores one long poller per bot. The process registry reserves
+each bot identity before contacting Telegram. The portable profile stays disconnected. The OS storage
+bridge seals the private links and update cursors together in the desktop profile, outside database backups.
+Each checkpoint replaces only that agent's entry in the encrypted collection. Without secure storage
+a new link lives in memory. A shared v1 link restores Spark's own conversation and preferences. Pending work
+for any other agent stays on the desktop.
+An incoming private text goes through `sendToChat` with its own conversation and a command ID derived from
+the link and update. The normal chat route owns admission and approvals. `telegramMenus` keeps single-use
+button keys in memory and checks the bot session, paired account and message ID before accepting a choice. A removed agent cannot redirect a message to another agent.
+`telegramModels` lists configured providers through `listModels` and uses the desktop's `reasoningMenu`.
+`telegramLocalModels` includes the managed chat inventory, checks the selected file again on the next prompt
+and uses the desktop runtime and model lock for a cold start. A pending prompt can be withdrawn before
+admission. Telegram receives the display name and opaque buttons. File paths stay on the desktop.
+The sealed link stores a model selection per agent and a reasoning choice per agent and model. The gateway
+passes this selection on an in-process `InternalChatRequest`. The chat route validates the owner, checks
+model availability and gives `executeRun` a reasoning snapshot. Ordinary HTTP request bodies cannot supply
+this override. Bot profiles and desktop preferences stay unchanged.
+The internal caller can observe typed participant and loading events after detaching from the text stream.
+Delegation marks the actual hybrid route, coding workers report their pinned model and the source checker
+reports the selected reviewer. `telegramTeam` edits one silent message per run using only names, roles,
+models and connection labels. The agent loop never waits for a progress message.
+Only the matching command's run can be stopped or answered. `telegramActivity` renews the typing indicator
+while Relay works. When the run closes, the gateway reads the committed answer with `runAnswer` and sends it
+without waiting for the open poll. The same poll still supplies the next batch of incoming updates.
+`telegramFormat` renders a masked Markdown tree as safe Telegram rich HTML and as text with formatting
+ranges local to each part. Only generated tags and HTTP(S) links can become markup. If Telegram rejects
+a rich message, the gateway sends the formatted parts. A rejected formatting range can fall back to plain
+text. The desktop conversation keeps its original Markdown.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
@@ -196,11 +219,25 @@ sequenceDiagram
 (system prompt, persona, catalog) must stay byte-identical across a run's requests, and a change to prompt or tool
 text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptions and personas as stable bytes.
 
+`systemPrompt` separates the content sent to a service from the reply in chat. When tools are available, the
+same instruction applies to direct tool arguments and API calls in generated code. An action alone does not
+call for a public comment or result. Requested content keeps its required type and format. The model makes
+this decision before the call. Dispatch and approval use the actual arguments without rewriting them.
+
 Steering (`lib/agent/steering.ts`) delivers messages the user types during a run at the start of the next round, or
 interrupts the round ("Send now"). A batch of delegated teammates is not stopped by that, and a message written while
 the owner waits for the batch ends the wait by itself: the batch goes on, and the run collects it once the owner has answered (`lib/team/detachedBatch.ts`; [AUTONOMY.md](AUTONOMY.md), section 3). Turn rewind (`lib/agent/turnRewind.ts`) takes back the latest exchange so it can be
 edited or regenerated. Continue resumes an unfinished task from its recorded evidence (`lib/agent/continuePrompt.ts`,
 `lib/agent/runRecovery.ts`).
+
+### Interactive questions
+
+The owner of an interactive chat can call `ask_user` alone. A scheduled task, worker or headless run cannot
+pause for a question. `lib/agent/userQuestions.ts` holds the live question by run and conversation, using the
+same clock pause as approval waits. The desktop reads it with the existing polling request to
+`/api/tool-approvals`. Its distinct `answerQuestion` operation and the paired Telegram chat resolve the same
+single-use question. Neither calls the approval decision handler. Stop and step interruption clear the wait.
+The answer returns in the tool result and the agent continues in the same run.
 
 ## 4. Tools
 

@@ -393,12 +393,25 @@ keeps all recorded usage and does not start or resume work automatically.
 
 ### Telegram
 
-To send Spark a private text request from your phone, open **Settings → Telegram**,
-enter a dedicated bot token and choose **Start pairing**. Send the one-time command in a private
-chat with that bot. Keep Relay running and the computer online. Use /status to check the task,
-/stop to cancel it and /new for a new conversation. Only the paired account can send requests.
-Approvals and files stay on the desktop. Telegram handles the messages and replies. Keep the token
+Open **Agents**, choose **Settings** on a saved agent and open **Telegram**. Create a separate bot
+in @BotFather for each agent, paste its token here, choose **Start pairing** and send the one-time
+command in a private chat with that bot. Keep Relay running and the computer online. Existing shared
+pairings belong to Spark. Each agent has its own private conversation. Only the paired account can send
+requests. A quiet message shows who joins a task, including hybrid advisors and their models.
+Use /new for a fresh chat. Use /status to check a task or repeat a question, and /stop to cancel.
+Send /model to pick a model or /model qwen to filter by name. An installed model can load when you
+send the next request. To change the thinking level, choose it in /model or send /thinking.
+These choices apply to that agent in Telegram. Your desktop preferences stay the same. The selected
+connection receives the conversation context when you send your next message. Telegram can show headings,
+lists, tables and code in replies. Approvals and files stay on the desktop. Keep the token
 and pairing code private. Choose **Disconnect** to stop receiving requests.
+
+### Answering agent questions
+
+When a decision is needed, the agent can offer two to five options. On the desktop, use the up and down
+arrows and press Enter, click a choice or type your own answer. In Telegram, tap a button or send text.
+The task pauses until you answer or stop it. Answers never grant permission for an action. For an agent
+with selected tools, enable **Planning and checks** to let it ask questions.
 
 ### Your files
 

@@ -57,6 +57,26 @@ test("every head says once how an answer reads: for a person, with the reference
   }
 });
 
+test("the chat writing style is separate from optional content sent to a service", () => {
+  setup();
+  const identity = "Give the user a detailed summary.";
+  for (const tools of [["run_command"], ["mcp_call"], ["browser"], ["mcp_call", "run_command"]]) {
+    const head = systemPrompt("/w", identity, new Set(tools));
+    const rule = head.indexOf("Before sending data to a service");
+    const chat = head.indexOf("For your reply in chat");
+    assert.ok(rule > head.indexOf(identity) && chat > rule);
+    const guidance = head.slice(rule, chat);
+    assert.match(guidance, /calls inside code/);
+    assert.match(guidance, /omit optional .*fields/);
+    assert.match(guidance, /requested value.*type and format/);
+    assert.equal(occurrences(head, /Before sending data to a service/g), 1);
+    assert.ok(head.indexOf("Answer in prose") > chat);
+  }
+  const chatOnly = systemPrompt("/w", identity, new Set());
+  assert.doesNotMatch(chatOnly, /Before sending data to a service/);
+  assert.match(chatOnly, /For your reply in chat/);
+});
+
 test("the response language is stated once per request, at its end", async () => {
   const root = setup();
   const conversation = createConversation("Language once");

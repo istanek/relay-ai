@@ -10,7 +10,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-No changes since 3.8.0.
+No changes since 3.9.0.
 
 ## Published releases
 
@@ -19,6 +19,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 3.9.0 | 2026-12-29 | Pick an agent in Telegram, return to each conversation and answer questions on your phone or computer. | [notes](RELEASE-3.9.0.md), [tester guide](TESTING-3.9.0.md) |
 | 3.8.0 | 2026-12-29 | Talk to Spark from Telegram, let a local agent consult a second model and review how it checked your files. Teammate instructions can be translated from the chat. | [notes](RELEASE-3.8.0.md), [tester guide](TESTING-3.8.0.md) |
 | 3.7.0 | 2026-12-26 | A new model picker and agent cards, clearer chat selection, project memory and checks on delivered files. | [notes](RELEASE-3.7.0.md), [tester guide](TESTING-3.7.0.md) |
 | 3.6.0 | 2026-12-25 | Work that gets finished. A bot waits for a model server that is away and goes on, a local model that stops by itself is loaded again, and a chat cut off when Relay was closed goes on by itself at the next start. One run may take two hours instead of fifteen minutes. A bot that works without having written down the requirements is reminded in time, and one that says it wrote files although every write failed is sent back. A file made by mistake where a folder should be is named as such. A page of all agents, a chat that says when the local model is loading, and a warning before the download of a model that llama.cpp cannot open. | [notes](RELEASE-3.6.0.md), [tester guide](TESTING-3.6.0.md), [Czech checklist](TESTING-3.6.0-cs.md) |

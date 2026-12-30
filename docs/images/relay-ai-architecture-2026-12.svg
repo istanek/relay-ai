@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1802" width="1600" height="1802" font-family="'Noto Sans', 'Liberation Sans', Arial, Helvetica, sans-serif" role="img" aria-labelledby="diagram-title">
-  <title id="diagram-title">Relay AI agent system architecture, release 3.8.0, 29 December 2026</title>
+  <title id="diagram-title">Relay AI agent system architecture, release 3.9.0, 29 December 2026</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c77dff"/></marker>
     <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22d3ee"/></marker>
@@ -30,8 +30,8 @@
   <text x="36" y="78" class="h1">RELAY <tspan fill="#a855f7">AI</tspan></text>
   <text x="38" y="119" fill="#e9e4f5" font-size="22">Agent system architecture</text>
   <rect x="1150" y="26" width="420" height="70" rx="12" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
-  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.8.0 • 29 DEC 2026</text>
-  <text x="1170" y="80" class="s">Runtime changes through 4cf9a4fd</text>
+  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 3.9.0 • 29 DEC 2026</text>
+  <text x="1170" y="80" class="s">Runtime changes through 00cb444a</text>
   <rect x="1150" y="106" width="420" height="34" rx="8" class="new"/>
   <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.7.0 (26 Dec 2026)</text>
 
@@ -44,7 +44,7 @@
   <rect x="410" y="185" width="730" height="104" rx="12" class="box"/>
   <text x="430" y="216" class="h2">DESKTOP</text>
   <rect x="592" y="196" width="236" height="26" rx="6" class="new"/>
-  <text x="710" y="214" text-anchor="middle" class="s g">Telegram • private chat</text>
+  <text x="710" y="214" text-anchor="middle" class="s g">Telegram per agent • team • models</text>
   <text x="430" y="241" class="t">Chat • Session • Team map • Browser • Files</text>
   <text x="430" y="259" class="t">Tasks • Agents • Settings • Experience</text>
   <text x="430" y="280" class="sub">Electron + React • Next.js on 127.0.0.1</text>
@@ -69,9 +69,10 @@
   <rect x="436" y="456" width="234" height="28" rx="6" class="chip"/>
   <text x="553" y="474" text-anchor="middle" class="s">chat before scheduled work</text>
 
-  <rect x="700" y="372" width="210" height="80" rx="10" class="inner"/>
-  <text x="805" y="404" text-anchor="middle" class="h3">Spark / selected agent</text>
-  <text x="805" y="428" text-anchor="middle" class="s">Task owner</text>
+  <rect x="700" y="372" width="210" height="80" rx="10" class="new"/>
+  <text x="805" y="395" text-anchor="middle" class="h3 g">Selected agent</text>
+  <text x="805" y="416" text-anchor="middle" class="s g">Pause for a choice</text>
+  <text x="805" y="436" text-anchor="middle" class="s g">Desktop or Telegram reply</text>
 
   <rect x="928" y="372" width="196" height="120" rx="10" class="inner"/>
   <text x="940" y="398" class="h3">RUN CONTEXT</text>

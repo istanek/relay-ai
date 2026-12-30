@@ -427,7 +427,12 @@ async function independentComparison(deps: CompletionDeps, round: FinalAnswerRou
     const target = settings.enabled && settings.review && !hasGoogleSources(conversationId)
       ? hybridTarget(settings, resolveEndpoint(speaker.endpoint.id), readConfig().endpoints) : undefined;
     const { endpoint, model } = target ?? speaker;
-    if (target) reviewer = [endpoint.label, model].join(" · ");
+    if (target && !reviewer) {
+      reviewer = [endpoint.label, model].join(" · ");
+      ctx.emit({ type: "stage", id: "source_check_" + round.storedId, label: "Independent source check",
+        icon: "chart", state: "active", detail: reviewer,
+        participant: { role: "reviewer", name: speaker.bot.name, model, connection: endpoint.label } });
+    }
     const reasoning = { enableThinking: ctx.settings.enableThinking,
       ...runReasoning(endpoint, model, ctx.modelReasoning ?? [], target ? "delegated" : "own") };
     return withTaskUsagePhase("source_verification", () =>

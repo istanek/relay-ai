@@ -147,6 +147,9 @@ const ENTRIES: Record<string, Entry> = {
   session_search: { group: "memory", label: "Searching past chats", icon: "search", execution: READ, asksFirst: false, coordinator: true,
     computer: "diagnostic", outsideText: "never", runsCode: false, rewindSafe: true },
 
+  // Only an interactive owner can ask. A choice supplies information and cannot authorize a tool.
+  ask_user: { group: "planning", label: "Waiting for your answer", icon: "list", execution: CONTROL, asksFirst: false,
+    coordinator: true, computer: "diagnostic", outsideText: "never", runsCode: false, rewindSafe: true },
   update_plan: { group: "planning", label: "Updating the plan", icon: "list", execution: CONTROL, asksFirst: false, workers: EVERY_WORKER,
     coordinator: true, computer: "diagnostic", outsideText: "never", runsCode: false, rewindSafe: true, bookkeeping: true },
   set_task_contract: { group: "planning", label: "Defining the task", icon: "list", execution: CONTROL, asksFirst: false, coordinator: true,
