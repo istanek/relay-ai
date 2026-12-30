@@ -220,8 +220,9 @@ sequenceDiagram
 text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptions and personas as stable bytes.
 
 `systemPrompt` separates the content sent to a service from the reply in chat. When tools are available, the
-same instruction applies to direct tool arguments and API calls in generated code. An action alone does not
-call for a public comment or result. Requested content keeps its required type and format. The model makes
+same instruction applies to direct tool arguments and API calls in generated code. It asks the model to omit
+optional reply fields by default, even when a sample call fills them. The user's request determines what to share
+with the service. Requested content keeps its required type and format. The model makes
 this decision before the call. The file declaration reminder in `lib/review/artifactRegistry.ts` keeps the
 destinations separate after a command or MCP call. Relay needs the local file list for verification. A
 completion summary belongs in chat unless the user asked to send it elsewhere. Dispatch and approval

@@ -171,8 +171,11 @@ in the generated Settings fields, never in chat. Report registration and connect
     { when: has("install_skill"), text: "To install a named skill (or npx skills add), use install_skill so the app registers it; do not download it with run_command." },
     { when: has("ensure_runtime"), text: developmentInstructions() },
     { when: Boolean(personalContext.trim()), text: personalContext },
-    { when: !offered || offered.size > 0, text: `Before sending data to a service (including calls inside code), check the destination.
-For actions alone, omit optional answer and comment fields. Otherwise send only the requested value in its required type and format.` },
+    {
+      when: !offered || offered.size > 0,
+      text: `Before sending data to a service (including calls inside code), omit optional reply fields by default, even if examples fill them.
+Send only what the user asks to share. Keep the requested value's type and format.`,
+    },
     // Keep chat style separate from tool inputs. A status message belongs in the conversation by default.
     { when: true, text: `For your reply in chat, default to this style.
 Answer in prose a person can read without the code open: whole sentences, the outcome and what it

@@ -57,6 +57,16 @@ test("every head says once how an answer reads: for a person, with the reference
   }
 });
 
+test("sample arguments do not authorize a service reply, even for a bot asked to summarize in chat", () => {
+  setup();
+  for (const tool of ["browser", "run_command", "mcp_call"]) {
+    const head = systemPrompt("/w", "Summarize every change in chat.", new Set([tool]));
+    const guidance = head.slice(head.indexOf("Before sending data to a service"), head.indexOf("For your reply in chat"));
+    assert.match(guidance, /omit optional reply fields by default, even if examples fill them/);
+    assert.match(guidance, /Send only what the user asks to share/);
+  }
+});
+
 test("the chat writing style is separate from optional content sent to a service", () => {
   setup();
   const identity = "Give the user a detailed summary.";
