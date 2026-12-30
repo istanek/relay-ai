@@ -222,7 +222,10 @@ text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptio
 `systemPrompt` separates the content sent to a service from the reply in chat. When tools are available, the
 same instruction applies to direct tool arguments and API calls in generated code. An action alone does not
 call for a public comment or result. Requested content keeps its required type and format. The model makes
-this decision before the call. Dispatch and approval use the actual arguments without rewriting them.
+this decision before the call. The file declaration reminder in `lib/review/artifactRegistry.ts` keeps the
+destinations separate after a command or MCP call. Relay needs the local file list for verification. A
+completion summary belongs in chat unless the user asked to send it elsewhere. Dispatch and approval
+use the actual arguments without rewriting them.
 
 Steering (`lib/agent/steering.ts`) delivers messages the user types during a run at the start of the next round, or
 interrupts the round ("Send now"). A batch of delegated teammates is not stopped by that, and a message written while

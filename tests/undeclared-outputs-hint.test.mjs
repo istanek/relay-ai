@@ -86,12 +86,14 @@ test("a command without outputs is told what it left open; one with outputs, [] 
   assert.ok(!hints.some(line => JSON.stringify(line).includes("secret-token-123")));
 });
 
+// The owner requested that action confirmations stay in chat. The three exact text checks below now pin the
+// distinction between Relay's local file declaration and anything a service should receive.
 // Terminal-Bench, 2026-12-20 (build-pov-ray): a command named a folder it was about to make as its output. The name
 // was kept, and no later declaration was taken. Owner's decision of that day: the name is not kept, the command's
 // result says so, and the scope is open as after a command that named nothing.
 test("a command that made a folder under a name it gave as an output is told so with its result", async () => {
-  assert.equal(FOLDER_OUTPUTS_HINT, "A name given in outputs is a folder now (folderOutputs), so it was not recorded: outputs are files, and a final answer is not accepted yet."
-    + " Before answering, call verify_task with outputs: the files this call delivered, at most 32, or [] if none of them is a deliverable. Do not repeat the call.");
+  assert.equal(FOLDER_OUTPUTS_HINT, "Relay skipped a folder in outputs (folderOutputs). Only files count."
+    + " Before replying in chat, call verify_task with outputs: up to 32 delivered file paths or [] for none. Do not repeat the call.");
   const { root, runId, run, call } = dispatcher();
   process.env.SPARK_LOG_DIR = join(root, "logs");
   const made = await run("mkdir tree", { outputs: ["tree"] });
@@ -113,9 +115,10 @@ test("a command that made a folder under a name it gave as an output is told so 
 });
 
 test("the text a model reads is pinned, and it stands before the browser hint when both are due", async () => {
-  assert.equal(UNDECLARED_OUTPUTS_HINT, "No outputs were given, so the files this call delivered are unknown and a final answer is not accepted yet."
-    + " Before answering, call verify_task with outputs: those files, or [] if it delivered none. Do not repeat the call."
-    + " Give outputs with every later command or MCP call.");
+  assert.equal(UNDECLARED_OUTPUTS_HINT, "Relay needs a local file list."
+    + " Before replying in chat, call verify_task with outputs: delivered file paths or [] for none."
+    + " Do not repeat this call. Include outputs on later commands and MCP calls."
+    + " Keep completion summaries in chat. For an action alone, omit optional replies to the service, even in code.");
   const fake = installFakeBrowser(); cleanups.push(() => fake.uninstall());
   const { run } = dispatcher();
   const both = await run(say("agent-browser open index.html"));
@@ -124,8 +127,8 @@ test("the text a model reads is pinned, and it stands before the browser hint wh
 });
 
 test("while the scope stays open, the result of another tool reminds of it; a command that gave its outputs and verify_task do not", async () => {
-  assert.equal(UNDECLARED_OUTPUTS_REMINDER, "An earlier command or MCP call in this run gave no outputs, so a final answer is not accepted yet."
-    + " Before answering, call verify_task with outputs: the files it delivered, or [] if it delivered none.");
+  assert.equal(UNDECLARED_OUTPUTS_REMINDER, "An earlier command or MCP call left the local file list open."
+    + " Before replying in chat, call verify_task with outputs: delivered file paths or [] for none.");
   const { runId, run, call } = dispatcher();
   // Nothing is open before a command left its outputs out.
   const before = await call("list_files", { path: "." });
@@ -181,6 +184,19 @@ test("a model that reads the result declares the scope first and writes its answ
   assert.equal(requests.length, 3, "the command, the declaration, the answer");
   assert.deepEqual(answers.map(row => row.content), [ANSWER], "the answer was written once");
   assert.ok(!notes.some(note => note.includes("TASK NOT FINISHED")), "no answer was refused");
+});
+
+test("the model sees a local file check beside the result without sending its summary through the command", { timeout: 60000 }, async () => {
+  const { requests, rows, answers } = await wholeRun(results =>
+    !results.length ? command : results.length === 1 ? declare : { content: ANSWER });
+  const result = requests[1].messages.find(message => message.role === "tool" && message.name === "run_command");
+  const receipt = JSON.parse(result.content);
+  assert.match(receipt.undeclaredOutputs, /Before replying in chat, call verify_task with outputs/);
+  assert.match(receipt.undeclaredOutputs, /action alone, omit optional replies to the service, even in code/);
+  assert.match(receipt.stdout, /marker-41/);
+  const calls = rows.flatMap(row => JSON.parse(row.tool_calls || "[]")).filter(call => call.function.name === "run_command");
+  assert.deepEqual(calls.map(call => JSON.parse(call.function.arguments)), [command.calls[0].args]);
+  assert.deepEqual(answers.map(row => row.content), [ANSWER]);
 });
 
 test("a model that ignores the hint is stopped by the same check as before, and finishes once it has declared the scope", { timeout: 60000 }, async () => {

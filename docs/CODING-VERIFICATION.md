@@ -195,7 +195,9 @@ starts then fails its `Declared output scope` check, the answer is not accepted,
 `verify_task` with `outputs` and answer again. So that it need not answer twice, the result of such a call says so
 at once, in the field `undeclaredOutputs` (`UNDECLARED_OUTPUTS_HINT`; `undeclaredOutputsNote` in
 `lib/agent/runLoopDispatch.ts`): declare the outputs with `verify_task` before answering, do not repeat the call,
-and give `outputs` with later calls. It is said only where an answer would be held: the role verifies its files (the
+and give `outputs` with later calls. The reminder distinguishes this local check from an external submission.
+An action alone needs no optional message in the service, even if the agent makes the call from code.
+The reminder appears only where an answer would be held: the role verifies its files (the
 task owner, a coding worker), the scope is open, and `verify_task` is among the bot's tools. Every such call is
 told, since each one opens the scope again. While the scope stays open, the result of any other tool carries a
 shorter reminder in the same field (`UNDECLARED_OUTPUTS_REMINDER`): with two real models the note was followed in 8
