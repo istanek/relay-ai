@@ -103,8 +103,15 @@ never evidence for a new refusal or clearance of a disputed text. Schema and rep
 An unresolved dispute gets one correction. An identical retry stops without a new model request. Another
 conflict or an inconclusive recheck closes for review. During a correction, the last successful call on
 the same channel cannot be replayed unchanged or with only optional fields removed. A successful action
-clears the dispute for that tool. Receipts for this check last for one run. No proposed arguments are
-rewritten or automatically resubmitted.
+clears the dispute for that tool. No proposed arguments are rewritten or automatically resubmitted.
+
+Even outside a correction, a service call containing direct text cannot repeat the last successful
+input to the same server and tool within this task. Object key order is irrelevant. Changed arguments,
+quoted literals alone and tools advertised as read-only do not trigger this check. On a match the model
+gets one opportunity to continue from the confirmed result. A repeated replay stops for review.
+Continue restores the last successful service inputs by matching saved calls and results by attempt,
+call ID and tool name. Earlier attempts cannot supply missing optional-field metadata. Disputes and
+advisory counters remain local to the run.
 
 ### Requirements and verification
 

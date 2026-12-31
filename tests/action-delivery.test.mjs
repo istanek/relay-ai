@@ -158,6 +158,79 @@ test("advisory time comes from work time and leaves room for finishing", () => {
   assert.equal(deliveryReviewBudget(0, Infinity, Infinity).timeoutMs, 25000);
 });
 
+test("a successful message is not dispatched again, even when review credits are gone", async () => {
+  const review = new ActionReview();
+  const first = service({ id: 8, note: "On the way", parts: [1, 2] });
+  const check = proposal => review.check({ requests: [request], proposal, opinions: 0 });
+  assert.equal(await check(first), "uncertain");
+  assert.equal(await check(first), "uncertain", "a proposal alone is not a receipt");
+  review.completed(first);
+  assert.equal(await check(service({ parts: [1, 2], note: "On the way", id: 8 })), "replay");
+  assert.equal(await check(service({ ...first.input, id: 9 })), "uncertain");
+  assert.equal(await check(service({ ...first.input, note: "Awaiting shipment" })), "uncertain");
+  assert.equal(await check(service({ ...first.input, parts: [2, 1] })), "uncertain");
+  assert.equal(await check(first), "stop");
+  review.completed(service({ ...first.input, id: 9 }));
+  assert.equal(await check(first), "uncertain", "only the latest success per channel is compared");
+  assert.equal(service(first.input, { readOnly: true, schema: {} }), null);
+  const script = service({ program: 'inspect("On the way")' });
+  review.completed(script);
+  assert.equal(await check(script), "uncertain", "a literal inside a program is not a direct delivery");
+});
+
+test("Continue restores successful deliveries from the same task only, before any model or service call", async () => {
+  const env = { ...process.env }, temp = tempWorkspace(), path = join(temp.path, "receipt.txt");
+  const provider = await fakeProvider(() => { throw new Error("A replay must not contact the model"); });
+  let entry;
+  try {
+    const server = { id: "fixture", name: "Fixture", enabled: true, transport: "stdio", command: process.env.SPARK_TEST_NODE || process.execPath,
+      args: [resolve("tests/fixtures/mcp-mutator.mjs"), path], env: {} };
+    useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"),
+      SPARK_MCP_SERVERS: Buffer.from(JSON.stringify([server])).toString("base64") });
+    process.env.SPARK_CHAT_CONFIG_FILE = join(temp.path, "config.env");
+    saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+    const conversationId = createConversation("Receipts", "spark").id;
+    const start = resume => beginRun(conversationId, temp.path, "test", "test-model", undefined, { resume });
+    const call = (id, note) => ({ id, type: "function", function: { name: "mcp_call",
+      arguments: JSON.stringify({ server: "fixture", tool: "overwrite", arguments: JSON.stringify({ note }), outputs: [] }) } });
+    entry = start(false);
+    const runId = entry.run.id;
+    addMessage(conversationId, "user", request, { runId });
+    for (const [id, note, state] of [["a", "Ready for review", "done"], ["b", "Other value", "error"]]) {
+      addMessage(conversationId, "assistant", "", { runId, toolCalls: JSON.stringify([call(id, note)]) });
+      addMessage(conversationId, "tool", "Recorded", { runId, toolCallId: id, name: "mcp_call", state });
+    }
+    finishRun(runId, "stopped");
+    entry.dispose();
+    entry = start(true);
+    const dispatch = () => {
+      const ctx = { conversationId, runId: entry.run.id, root: temp.path, emit() {}, settings: readConfig(), summaryReserveMs: 1000,
+        remainingMs: () => 4000, summaryTimeReached: () => false, progress: new RunProgress() };
+      const speaker = { bot: getBot(), endpoint: resolveEndpoint("test"), model: "test-model", handoffs: 0 };
+      return dispatchToolCall(call("c", "Ready for review"), { ctx, speaker, verdict: {}, ledger: { toolCount: 0, rounds: 1 }, requestIndex: 1 });
+    };
+    const repeated = await dispatch();
+    assert.match(repeated.result.error, /already succeeded/);
+    assert.equal(existsSync(path), false);
+    assert.equal(provider.requests.length, 0);
+    finishRun(entry.run.id, "stopped");
+    entry.dispose();
+    entry = start(false);
+    addMessage(conversationId, "user", request, { runId: entry.run.id });
+    const fresh = await dispatch();
+    assert.equal(fresh.state, "done", fresh.detail);
+    assert.equal(existsSync(path), true);
+  } finally {
+    if (entry) { finishRun(entry.run.id, "stopped"); entry.dispose(); }
+    await disconnectMcp();
+    closeDb();
+    await provider.close();
+    for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
+    Object.assign(process.env, env);
+    temp.cleanup();
+  }
+});
+
 test("dispatch withholds the unrequested delivery before any MCP effect and accounts for the independent review", async () => {
   const env = { ...process.env }, temp = tempWorkspace(), path = join(temp.path, "receipt.txt");
   const provider = await fakeProvider((_body, response) => {

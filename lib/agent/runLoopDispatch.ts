@@ -5,7 +5,9 @@ import { restrictedDiscovery } from "../harness/requestLimits";
 import { isTaskBudgetError, savedTaskContract, taskMessages, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsagePhase } from "../team/taskUsageContext";
 import { ActionReview } from "../review/actionReview";
-import type { ProposedDelivery } from "../harness/actionDelivery";
+import { reviewToolCalls } from "../review/reviewEvidence";
+import { toolSpec } from "../tools/toolRegistry";
+import { serviceAction, type ProposedDelivery } from "../harness/actionDelivery";
 import { STAGE_ICONS, STAGE_LABELS } from "../tools/toolMetadata";
 import { classifyFailure, notStarted } from "../tools/failures";
 import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes";
@@ -137,16 +139,34 @@ function assertTurnAllowed(ctx: RunContext, name: string) {
   }
 }
 
+/** Continue shares service receipts with earlier attempts of this task. A call alone is not
+ * evidence of success. Match the result in the same attempt, even if a provider reused IDs. */
+function* priorServiceActions(earlier: MessageRow[]) {
+  const calls = new Map<string, { name: string; arguments: string }>();
+  for (const row of earlier) {
+    if (row.role === "assistant") {
+      for (const [id, call] of reviewToolCalls([row])) calls.set(`${row.run_id}:${id}`, call);
+      continue;
+    }
+    if (row.role !== "tool" || row.state !== "done" || toolSpec(row.name).delivery !== "service") continue;
+    const call = calls.get(`${row.run_id}:${row.tool_call_id}`);
+    if (call?.name !== row.name) continue;
+    try {
+      yield serviceAction(JSON.parse(call.arguments));
+    } catch { /* An incomplete historical call cannot establish a receipt. */ }
+  }
+}
+
 /** Use only the active speaker's connection and task-local user messages, including later corrections.
  * Reviews spend the same request budget as other work and leave room for a repair and a closing answer. */
 async function reviewDelivery(deps: DispatchDeps, proposal: ProposedDelivery) {
   const { ctx, speaker, verdict } = deps;
   if (!ctx.runId) return;
-  const requests = proposal.candidates.length
-    ? taskMessages(ctx.conversationId, ctx.runId).filter(row => row.role === "user").map(row => row.content) : [];
+  const rows = proposal.candidates.length || !verdict.actionReview ? taskMessages(ctx.conversationId, ctx.runId) : [];
+  const requests = proposal.candidates.length ? rows.filter(row => row.role === "user").map(row => row.content) : [];
   const remaining = (waitDeadline(ctx) ?? Infinity) - Date.now();
   const budget = deliveryReviewBudget(deps.ledger.rounds ?? 0, requests.length ? usableRequests(ctx.runId) : 0, remaining);
-  const review = verdict.actionReview ??= new ActionReview();
+  const review = verdict.actionReview ??= new ActionReview(priorServiceActions(rows.filter(row => row.run_id !== ctx.runId)));
   const choice = await review.check({ requests, contract: requests.length ? savedTaskContract(ctx.runId) : null, proposal,
     opinions: budget.opinions, ask: async (system, input) => {
       const timeout = AbortSignal.timeout(budget.timeoutMs);
@@ -164,6 +184,9 @@ async function reviewDelivery(deps: DispatchDeps, proposal: ProposedDelivery) {
   if (ctx.summaryTimeReached()) {
     closeForLimit(verdict, SUMMARY_TIME_REASON);
     throw notStarted(new Error("Time reserved for closing. No action was started."));
+  }
+  if (choice === "replay") {
+    throw notStarted(new Error("This exact action already succeeded. No duplicate was sent. Use the confirmed result and proceed with any remaining work."));
   }
   if (choice === "stop") {
     const reason = "The proposed delivery still needs review. The disputed action was not sent.";

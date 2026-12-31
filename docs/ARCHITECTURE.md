@@ -184,6 +184,8 @@ sequenceDiagram
   `runBudget` paces advisory requests by completed model rounds and protects the closing reserve.
   `ActionReview` spends that allowance across all tools in the run, prioritizing direct messages and
   corrections. Schema, replay and dispute checks remain active without a model request.
+  On Continue, only matching successful tool results in the same task's earlier attempts restore
+  service receipts. A duplicate delivery returns the existing success to the agent before dispatch.
   A confirmed conflict defers the call and the rest of that batch before approval, journaling or dispatch.
   The model can propose a correction. The normal tool admission and approval rules apply again.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the

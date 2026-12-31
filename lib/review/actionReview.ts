@@ -17,7 +17,7 @@ If any candidate is extra, copy a short exact quote of it. Otherwise leave the e
 Return only one JSON object. No explanation, no Markdown.
 Schema: {"destination":"external"|"local"|"unknown","decision":"extra"|"allow"|"uncertain","excerpt":"..."}`;
 
-export type ReviewChoice = "clear" | "uncertain" | "revise" | "invalid" | "stop";
+export type ReviewChoice = "clear" | "uncertain" | "revise" | "invalid" | "replay" | "stop";
 type ReviewInput = { requests: readonly string[]; contract?: TaskContract | null; proposal: ProposedDelivery;
   opinions?: number;
   ask?: (system: string, input: string) => Promise<string> };
@@ -27,11 +27,15 @@ type ReviewInput = { requests: readonly string[]; contract?: TaskContract | null
 export class ActionReview {
   private opinionsUsed = 0;
   private refused = new Map<string, string>();
-  private confirmed = new Map<string, ProposedDelivery>();
+  private confirmed = new Map<string, Pick<ProposedDelivery, "input" | "optional"> & { repeated?: boolean }>();
+
+  constructor(earlier: Iterable<Pick<ProposedDelivery, "channel" | "input">> = []) {
+    for (const { channel, input } of earlier) this.confirmed.set(channel, { input, optional: [] });
+  }
 
   /** Called only after successful dispatch. Failed or uncertain writes never establish a receipt. */
   completed(proposal: ProposedDelivery) {
-    this.confirmed.set(proposal.channel, proposal);
+    this.confirmed.set(proposal.channel, { input: proposal.input, optional: proposal.optional });
     this.refused.delete(proposal.channel);
   }
 
@@ -43,11 +47,17 @@ export class ActionReview {
       this.refused.set(channel, proposal.problem);
       return "invalid";
     }
-    // Only during correction. Repeating the previous write with an optional field left out
-    // is still a replay. Distinct targets or new values remain independent actions.
-    const last = previous && this.confirmed.get(channel);
-    if (last && Object.keys(input).every(key => Object.hasOwn(last.input, key) && isDeepStrictEqual(last.input[key], input[key]))
+    const last = this.confirmed.get(channel);
+    // During correction, dropping optional fields does not make a confirmed action new.
+    if (previous && last && Object.keys(input).every(key => Object.hasOwn(last.input, key) && isDeepStrictEqual(last.input[key], input[key]))
       && Object.keys(last.input).every(key => Object.hasOwn(input, key) || last.optional.includes(key))) return "stop";
+    // A successful delivery is evidence, not a reason to send the same message again.
+    // Allow one turn to use the receipt. Never infer equivalence from similar wording.
+    if (last && proposal.directText && isDeepStrictEqual(last.input, input)) {
+      if (last.repeated) return "stop";
+      last.repeated = true;
+      return "replay";
+    }
     if (!proposal.candidates.length) return "clear";
     const payload = JSON.stringify({ ...deliveryScope(requests, contract), channel, input, optional, candidates: proposal.candidates });
     if (previous === payload) return "stop";

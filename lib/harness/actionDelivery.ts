@@ -34,25 +34,29 @@ function textInputs(input: unknown, optional: boolean, proposal: ProposedDeliver
   }
 }
 
-const deliveryChannel = (source: Source, args: Record<string, unknown>) =>
-  source === "command" ? "command" : JSON.stringify([args.server, args.tool]);
+/** Use the same identity and decoded arguments for live calls and saved service receipts. */
+export function serviceAction(args: Record<string, unknown>) {
+  let input;
+  try { input = JSON.parse(String(args.arguments)); } catch { throw new Error("MCP arguments must be valid JSON."); }
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("MCP arguments must be a JSON object.");
+  return { channel: JSON.stringify([args.server, args.tool]), input: input as Record<string, unknown> };
+}
 
 export function proposedDelivery(source: Source, args: Record<string, unknown>, hints?: InputHints): ProposedDelivery | null {
-  let input: Record<string, unknown>;
+  let input: Record<string, unknown>, channel = "command";
   if (source === "command") {
     const command = String(args.command);
     // Local shell work alone is not evidence of an outgoing message.
     if (!/https?:\/\//i.test(command) || !/["']/.test(command)) return null;
     input = { command };
   } else {
-    try { input = JSON.parse(String(args.arguments)); } catch { throw new Error("MCP arguments must be valid JSON."); }
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("MCP arguments must be a JSON object.");
+    ({ channel, input } = serviceAction(args));
     const problem = hints && discoveredInputProblem(input, hints.schema);
-    if (problem) return { channel: deliveryChannel(source, args), input, optional: [], candidates: [], problem };
+    if (problem) return { channel, input, optional: [], candidates: [], problem };
     if (hints?.readOnly) return null;
   }
   const optional = Object.keys(input).filter(key => Object.hasOwn(hints?.schema.properties ?? {}, key) && !hints?.schema.required?.includes(key));
-  const proposal: ProposedDelivery = { channel: deliveryChannel(source, args), input, optional, candidates: [] };
+  const proposal: ProposedDelivery = { channel, input, optional, candidates: [] };
   for (const [key, value] of Object.entries(input)) textInputs(value, optional.includes(key), proposal);
   return proposal.candidates.length || (source === "service" && hints) ? proposal : null;
 }
