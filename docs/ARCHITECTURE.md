@@ -181,6 +181,9 @@ sequenceDiagram
   check outgoing text. `lib/harness/actionDelivery.ts` selects candidates and checks the evidence in a
   verdict. `lib/review/actionReview.ts` tracks a disputed action for the run. `runLoopDispatch` supplies
   the task's user turns and a separate, tool-free request to the same model under `action_review`.
+  `runBudget` paces advisory requests by completed model rounds and protects the closing reserve.
+  `ActionReview` spends that allowance across all tools in the run, prioritizing direct messages and
+  corrections. Schema, replay and dispute checks remain active without a model request.
   A confirmed conflict defers the call and the rest of that batch before approval, journaling or dispatch.
   The model can propose a correction. The normal tool admission and approval rules apply again.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the

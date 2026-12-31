@@ -9,7 +9,7 @@ import type { ProposedDelivery } from "../harness/actionDelivery";
 import { STAGE_ICONS, STAGE_LABELS } from "../tools/toolMetadata";
 import { classifyFailure, notStarted } from "../tools/failures";
 import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes";
-import { SUMMARY_TIME_REASON } from "./runBudget";
+import { deliveryReviewBudget, SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "../platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "../integrations/browserGuidance";
 import { FOLDER_OUTPUTS_HINT, UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMINDER, unresolvedArtifactScope } from "../review/artifactRegistry";
@@ -145,10 +145,11 @@ async function reviewDelivery(deps: DispatchDeps, proposal: ProposedDelivery) {
   const requests = proposal.candidates.length
     ? taskMessages(ctx.conversationId, ctx.runId).filter(row => row.role === "user").map(row => row.content) : [];
   const remaining = (waitDeadline(ctx) ?? Infinity) - Date.now();
+  const budget = deliveryReviewBudget(deps.ledger.rounds ?? 0, requests.length ? usableRequests(ctx.runId) : 0, remaining);
   const review = verdict.actionReview ??= new ActionReview();
   const choice = await review.check({ requests, contract: requests.length ? savedTaskContract(ctx.runId) : null, proposal,
-    ask: !requests.length || remaining < 1000 || usableRequests(ctx.runId) < 4 ? undefined : async (system, input) => {
-      const timeout = AbortSignal.timeout(Math.floor(Math.min(remaining, 25000)));
+    opinions: budget.opinions, ask: async (system, input) => {
+      const timeout = AbortSignal.timeout(budget.timeoutMs);
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
       try {
         return await withTaskUsagePhase("action_review", () => completeText(speaker.endpoint, speaker.model, system, input, signal, 192));

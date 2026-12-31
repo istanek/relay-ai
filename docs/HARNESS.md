@@ -92,6 +92,14 @@ For candidates, the active model gets a separate question without tools or the a
 Only a verdict identifying both an external destination and a matching excerpt of an extra report can
 defer the original call. A first uncertain opinion leaves normal approval in place. The review skips
 oversized inputs and preserves the closing budget. Each model request counts against the task allowance.
+The run starts with one advisory request and earns another per ten work rounds. Multiple calls in
+one response share the allowance. Short labels embedded in programs can spend only surplus requests.
+Direct text and sentence-like literals can use the last one. A changed proposal after a dispute may
+borrow one request against later rounds. Failed opinions count too. With fewer than four usable requests
+or four seconds of work time left, no opinion is requested, even on a correction. Each opinion can use
+at most a quarter of remaining work time, capped at 25 seconds. Skipping an opinion is inconclusive,
+never evidence for a new refusal or clearance of a disputed text. Schema and replay checks still run.
+
 An unresolved dispute gets one correction. An identical retry stops without a new model request. Another
 conflict or an inconclusive recheck closes for review. During a correction, the last successful call on
 the same channel cannot be replayed unchanged or with only optional fields removed. A successful action

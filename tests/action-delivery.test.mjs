@@ -6,6 +6,7 @@ import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 import { contractDigest, contractForModel, defineContract, readContract, reviseChecks } from "../lib/harness/contract.ts";
 import { deliveryDecision, deliveryScope, proposedDelivery } from "../lib/harness/actionDelivery.ts";
 import { ActionReview } from "../lib/review/actionReview.ts";
+import { deliveryReviewBudget } from "../lib/agent/runBudget.ts";
 import { dispatchToolCall } from "../lib/agent/runLoopDispatch.ts";
 import { RunProgress } from "../lib/agent/runProgress.ts";
 import { beginRun } from "../lib/agent/runs.ts";
@@ -96,6 +97,65 @@ test("a refusal gets one correction, with no repeat review of an identical propo
   review.completed(service({ note: "Approved as requested" }));
   assert.equal(await review.check(args), "revise", "a later action has its own repair opportunity");
   assert.equal(await new ActionReview().check({ ...args, ask: async () => allow }), "clear");
+});
+
+test("long runs pace advisory calls by work rounds and keep a late message and its correction reviewable", async () => {
+  const review = new ActionReview();
+  let calls = 0;
+  const check = (round, input, decision = allow) => review.check({
+    requests: [request], proposal: service(input), ...deliveryReviewBudget(round, Infinity, Infinity),
+    ask: async () => { calls++; return decision; },
+  });
+  for (let round = 1; round <= 250; round++) {
+    for (let i = 0; i < 3; i++) {
+      const result = await check(round, { program: 'select("New folder ' + round + '-' + i + '")' });
+      assert.ok(["clear", "uncertain"].includes(result));
+    }
+    assert.equal(calls, Math.floor(round / 10));
+  }
+  assert.equal(await check(250, { program: "publish('" + extra + "')" }, report), "revise");
+  assert.equal(await check(250, { program: "publish('" + extra + "')" }, report), "stop");
+  assert.equal(await check(251, { program: 'select("New folder")' }), "clear");
+  assert.equal(calls, 27);
+});
+
+test("disputed actions, schema validation and replay protection survive exhausted advisory budgets", async () => {
+  const hints = { schema: { required: ["id"], properties: { note: {} } } };
+  const review = new ActionReview();
+  const check = (input, opinions = 0) => review.check({
+    requests: [request], proposal: service(input, hints), opinions,
+    ask: async () => { assert.ok(opinions > 0); return report; },
+  });
+  const first = { id: 1, note: "Keep dry" };
+  assert.equal(await check(first), "uncertain");
+  review.completed(service(first, hints));
+  assert.equal(await check({ id: 2, note: extra }, 1), "revise");
+  assert.equal(await check({ id: 2, note: "Different message" }), "stop");
+  assert.equal(await check({ id: 1 }), "stop");
+  assert.equal(await check({ id: 2 }), "clear");
+  review.completed(service({ id: 2 }, hints));
+  assert.equal(await check({ note: "missing id" }), "invalid");
+  assert.equal(await check({ note: "missing id" }), "stop");
+});
+
+test("short direct values retain priority, unsuccessful opinions spend budget and batches cannot earn it", async () => {
+  const review = new ActionReview();
+  let calls = 0;
+  const check = proposal => review.check({ requests: [request], proposal, opinions: 1, ask: async () => { calls++; return ""; } });
+  assert.equal(await check(service({ program: 'load("North Wing")' })), "uncertain");
+  assert.equal(calls, 0);
+  assert.equal(await check(service({ nested: [{ title: "North Wing" }] })), "uncertain");
+  assert.equal(calls, 1);
+  assert.equal(await check(service({ note: extra })), "uncertain");
+  assert.equal(calls, 1);
+});
+
+test("advisory time comes from work time and leaves room for finishing", () => {
+  assert.equal(deliveryReviewBudget(120, 3, Infinity).opinions, 0);
+  assert.equal(deliveryReviewBudget(120, Infinity, 3999).opinions, 0);
+  assert.equal(deliveryReviewBudget(1, 4, 4000).timeoutMs, 1000);
+  assert.equal(deliveryReviewBudget(50, 8, 32000).timeoutMs, 8000);
+  assert.equal(deliveryReviewBudget(0, Infinity, Infinity).timeoutMs, 25000);
 });
 
 test("dispatch withholds the unrequested delivery before any MCP effect and accounts for the independent review", async () => {

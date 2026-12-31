@@ -9,6 +9,7 @@ export type ProposedDelivery = {
   input: Record<string, unknown>;
   optional: string[];
   candidates: string[];
+  directText?: boolean;
   problem?: string;
 };
 
@@ -16,17 +17,20 @@ export type ProposedDelivery = {
  * language-specific calls or code evaluation. A match can ask for review, never refuse a call. */
 const prose = (value: string) => /\p{L}[ \t]+\p{L}|\p{L}[.!?。！？](?:\s|$)|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2}/u.test(value);
 
-function textInputs(input: unknown, optional: boolean, values: string[], depth = 0) {
+function textInputs(input: unknown, optional: boolean, proposal: ProposedDelivery, depth = 0) {
   if (typeof input === "string") {
     if (!input.trim()) return;
     if (!optional && /["']/.test(input) && (/[()]/.test(input) || /https?:\/\//i.test(input))) {
       for (const match of input.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g)) {
         const literal = match[1] ?? match[2];
-        if (prose(literal)) values.push(literal);
+        if (prose(literal)) proposal.candidates.push(literal);
       }
-    } else if (optional || prose(input)) values.push(input);
+    } else if (optional || prose(input)) {
+      proposal.candidates.push(input);
+      proposal.directText = true;
+    }
   } else if (input && typeof input === "object" && depth < 8) {
-    for (const value of Object.values(input)) textInputs(value, optional, values, depth + 1);
+    for (const value of Object.values(input)) textInputs(value, optional, proposal, depth + 1);
   }
 }
 
@@ -47,10 +51,17 @@ export function proposedDelivery(source: Source, args: Record<string, unknown>, 
     if (problem) return { channel: deliveryChannel(source, args), input, optional: [], candidates: [], problem };
     if (hints?.readOnly) return null;
   }
-  const candidates: string[] = [];
   const optional = Object.keys(input).filter(key => Object.hasOwn(hints?.schema.properties ?? {}, key) && !hints?.schema.required?.includes(key));
-  for (const [key, value] of Object.entries(input)) textInputs(value, optional.includes(key), candidates);
-  return candidates.length || (source === "service" && hints) ? { channel: deliveryChannel(source, args), input, optional, candidates } : null;
+  const proposal: ProposedDelivery = { channel: deliveryChannel(source, args), input, optional, candidates: [] };
+  for (const [key, value] of Object.entries(input)) textInputs(value, optional.includes(key), proposal);
+  return proposal.candidates.length || (source === "service" && hints) ? proposal : null;
+}
+
+/** Prefer text supplied directly to a service and sentence-like literals over short labels inside
+ * scripts. This affects the order in which the advisory budget is spent, never tool admission. */
+export function deliveryPriority(proposal: ProposedDelivery) {
+  return proposal.directText || proposal.candidates.some(text => /[.!?。！？](?:\s|$)|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)
+    || (text.match(/\p{L}+/gu)?.length ?? 0) >= 4);
 }
 
 /** A service task may have no files and thus no artifact contract. Rebuild the same delivery scope

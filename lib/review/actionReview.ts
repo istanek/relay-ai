@@ -1,4 +1,4 @@
-import { deliveryDecision, deliveryScope, type ProposedDelivery } from "../harness/actionDelivery";
+import { deliveryDecision, deliveryPriority, deliveryScope, type ProposedDelivery } from "../harness/actionDelivery";
 import type { TaskContract } from "../harness/contract";
 import { isDeepStrictEqual } from "node:util";
 
@@ -19,11 +19,13 @@ Schema: {"destination":"external"|"local"|"unknown","decision":"extra"|"allow"|"
 
 export type ReviewChoice = "clear" | "uncertain" | "revise" | "invalid" | "stop";
 type ReviewInput = { requests: readonly string[]; contract?: TaskContract | null; proposal: ProposedDelivery;
+  opinions?: number;
   ask?: (system: string, input: string) => Promise<string> };
 
 /** Per run. Only the tool's normal dispatch can execute an action. A reviewer can request a new proposal
  * once per disputed action. If that dispute persists, stop instead of sending it or paying for another repair. */
 export class ActionReview {
+  private opinionsUsed = 0;
   private refused = new Map<string, string>();
   private confirmed = new Map<string, ProposedDelivery>();
 
@@ -33,7 +35,7 @@ export class ActionReview {
     this.refused.delete(proposal.channel);
   }
 
-  async check({ requests, contract, proposal, ask }: ReviewInput): Promise<ReviewChoice> {
+  async check({ requests, contract, proposal, opinions = Infinity, ask }: ReviewInput): Promise<ReviewChoice> {
     const { channel, input, optional } = proposal;
     const previous = this.refused.get(channel);
     if (proposal.problem) {
@@ -51,6 +53,11 @@ export class ActionReview {
     if (previous === payload) return "stop";
     const uncertain = previous ? "stop" : "uncertain";
     if (!requests.length || !ask || payload.length > 12000) return uncertain;
+    // Hold the last ordinary opinion for likely messages. A dispute may borrow one more
+    // for a changed proposal, but never from the shared closing or time reserves.
+    const limit = previous ? opinions + 1 : deliveryPriority(proposal) ? opinions : opinions - 1;
+    if (opinions <= 0 || this.opinionsUsed >= limit) return uncertain;
+    this.opinionsUsed += 1;
     const choice = deliveryDecision(await ask(REVIEW, payload), proposal);
     if (choice === "uncertain") return uncertain;
     if (choice === "clear") return "clear";
