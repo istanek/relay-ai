@@ -685,3 +685,29 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 
 The order of work: splitting the two largest functions into pure decisions and thin adapters
 (the `lib/harness/` pattern), a data layer, then automatic CI.
+
+## Scene workflows and working context
+
+The [scene workflow](SCENE-WORKFLOW.md) extends `view_image`, `read_skill` and `mcp_call` through the same admission,
+workspace and operation journal paths. `lib/tools/onDemandTools.ts` recognizes user requests, `lib/tools/sceneSkills.ts`
+contains the packaged guides and `lib/integrations/sceneWorkflow.ts` runs the fixed editor steps. A server schema
+cache belongs to a single live MCP client. Listing explicitly bypasses it. Scene measurements come from editor
+scripts in `sceneScripts.ts` and `sceneGeometry.ts`. The optional Unreal editor module lives in `extras/RelayViewport`.
+The optional RealityScan guide and four local helpers are copied by `scripts/bundle.mjs` into the standalone
+server's private skills directory. `read_skill` accepts exact filenames and returns the helper path for normal
+`run_command` execution. Reading the guide causes no installation, process launch or workspace mutation.
+
+`workingInputBudget` in `lib/prompt/assembly.ts` applies a soft history budget to ordinary planning and restoration.
+The model's physical input and reply limits remain in the request window. Indispensable current evidence may
+exceed this history target. See [HARNESS.md](HARNESS.md) for proof requirements.
+
+For photoreal reconstructions, `lib/review/sceneCritique.ts` defines the isolated, tool-free image review.
+It uses the active image-capable endpoint within the task's usage budget. A comparison binds both images to their
+hashes. The first PIE frame has a separate framing check. A missing verdict leaves the relevant check open.
+`lib/harness/planCadence.ts` asks the owner to refresh a stale plan after successful tool batches. Only an
+explicit plan update changes the saved steps. A new gain in plan progress never settles an uncertain operation.
+
+For large Unreal discovery results and recognized Poly Haven asset catalogs, `lib/integrations/sceneCatalog.ts`
+projects an index with a recall handle.
+The observation archive keeps complete schemas. Ordinary method results, errors and explicit full-history
+restoration retain the original data. Use `describe_tools` for selected methods.

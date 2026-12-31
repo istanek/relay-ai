@@ -122,6 +122,41 @@ test("optional-field fallbacks stay scoped to their endpoint", async () => {
 // The NVIDIA gateway (litellm) on 2026-10-07: Claude Opus 5.5 rejected the template fields, then think, then the
 // temperature, and the run failed; the first two were remembered for the whole URL, so every other model there lost them.
 const litellmRejection = message => JSON.stringify({ error: { message: `litellm.BadRequestError: AnthropicException - ${JSON.stringify({ type: "error", error: { type: "invalid_request_error", message } })}. Received Model Group=azure/anthropic/claude-opus-5-5\nAvailable Model Group Fallbacks=None`, type: null, param: null, code: "400" } });
+test("Mistral tokenizer refusal removes only the sent template kwargs for that model", async () => {
+  const fake = await setup((body, response) => {
+    if (body.model === "mistral-5-flash" && body.chat_template_kwargs) {
+      response.writeHead(400);
+      return response.end(JSON.stringify({error:{message:"chat_template is not supported for Mistral tokenizers. (parameter=chat_template)"}}));
+    }
+    reply(response, {content:"ok"});
+  });
+  const turn = model => streamTurn([{role:"user", content:"hello"}], {...cfg(),model}, callbacks());
+  for (const model of ["mistral-5-flash","mistral-5-flash","another"]) assert.equal((await turn(model)).content,"ok");
+  assert.deepEqual(fake.requests.map(r=>Boolean(r.chat_template_kwargs)), [true,false,false,true]);
+  assert.equal(fake.requests[1].think, fake.requests[0].think);
+});
+
+test("Mistral can require leading system messages after a tool call without changing its neighbours", async () => {
+  const fake = await setup((body, response) => {
+    if (body.model === "mistral-5-flash" && body.messages.at(-1).role === "system") {
+      response.writeHead(400);
+      return response.end(JSON.stringify({error:{message:"Unexpected role 'system' after role 'tool'"}}));
+    }
+    reply(response, {content:"ok"});
+  });
+  const messages = [
+    {role:"system",content:"instructions"}, {role:"user",content:"Please inspect the scene."},
+    {role:"assistant",content:null,tool_calls:[{id:"abc123xyz",type:"function",function:{name:"inspect",arguments:"{}"}}]},
+    {role:"tool",tool_call_id:"abc123xyz",content:"ok"}, {role:"system",content:"verification"},
+  ];
+  for (const model of ["mistral-5-flash","mistral-5-flash","another"]) await streamTurn(messages, {...cfg(),model}, callbacks());
+  assert.equal(fake.requests.length, 4);
+  for (const body of fake.requests.slice(1,3)) {
+    assert.deepEqual(body.messages, [{role:"system", content:"instructions\n\nverification"}, ...messages.slice(1,-1)]);
+  }
+  assert.deepEqual(fake.requests.at(-1).messages, messages);
+});
+
 test("a gateway model that rejects temperature and the thinking fields learns that alone, and its neighbours keep all three", async () => {
   const claude = "azure/anthropic/claude-opus-5-5";
   const fake = await setup((body, response) => {

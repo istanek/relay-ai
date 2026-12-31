@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { posix } from "node:path";
-import { getAgentState, listMessages, saveVerification } from "../storage/db";
+import { dirname, relative, join, posix } from "node:path";
+import { getAgentState, listMessages, saveVerification, type MessageRow } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "../tools/workspace";
 import { excerpt } from "../platform/limits";
@@ -24,6 +24,12 @@ import { activeChecks, statusForModel, type ContractCheck } from "../harness/con
 import { checkFileText } from "../harness/fileText";
 import { pathDigest } from "./pathDigest";
 import { sourceReadEvidence } from "./sourceReadEvidence";
+
+import { gamePresentation, missingViews, sceneFocus, unsafeSceneCheck, type SceneVerdict } from "./sceneCritique";
+import { dimensions, type evaluateBounds } from "../integrations/sceneGeometry";
+import type { TaskContract } from "../harness/contract";
+import { sceneRequirements, sceneAdvice, type SceneCheck } from "../harness/sceneRequirements";
+import { readImageEvidence } from "../tools/imageEvidence";
 import { verificationScope } from "./verificationScope";
 
 /** Freeze discovery before the approval dialog; execution never substitutes a newly discovered command. */
@@ -160,6 +166,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   // An HTML deliverable saved under a new version filename: a saved command or project script has no binding to the new file.
   const redirected = plan.versions.bindings.length > 0 || plan.versions.issues.length > 0;
   const checks = contract ? activeChecks(contract) : [];
+  const hasScene = paths.some(file => /\.blend\d*$/i.test(file)) || /\bblender\w*/i.test(contract?.objective ?? "");
   const browserBatches = browserCheckBatches(checks, check => uniqueArtifactPaths([htmlVerificationTarget(check.target, root, plan.versions)], root)[0]);
   for (const [index, check] of checks.entries()) {
     if (signal?.aborted) return stopped();
@@ -179,22 +186,18 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         passed = result.passed; detail = result.detail; evidence = result.evidence;
       } else if (check.kind === "command") {
         const issue = commandIssues.find(problem => problem.checkIndex === index);
-        if (redirected) {
+        if (unsafeSceneCheck(check.target, hasScene, file => readWorkspaceFile(file, root).content)) {
+          detail = "Protected Blender scene. Use revise_checks to replace the builder with read-only checks and use relay.blender.measure. "
+            + "Build and render separately with run_command to versioned outputs.";
+          evidence = { notRun: true, protectedScene: true };
+        } else if (redirected) {
           evidence = { htmlVersionReviewRequired: true, versions: plan.versions.bindings };
           detail = HTML_VERSION_COMMAND_BLOCKER;
         } else if (issue) {
           evidence = { invalidAcceptanceCommand: issue };
           detail = `Saved command was not run: ${issue.message}. Replace the check with revise_checks.`;
         } else {
-          const outcome = await runWorkspaceCommand(check.target, 120000, root, signal);
-          const wantedExit = check.exitCode ?? 0;
-          passed = outcome.exitCode === wantedExit && !outcome.timedOut && !outcome.cancelled && !outcome.terminationError;
-          if (check.expected) passed &&= outcome.stdout.includes(check.expected);
-          evidence = { ...outcome, stdout: excerpt(outcome.stdout, 6000), stderr: excerpt(outcome.stderr, 6000) };
-          detail = outcome.terminationError || `Exit ${outcome.exitCode}${wantedExit ? ` (expected ${wantedExit})` : ""}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}`
-            + (check.expected && !outcome.stdout.includes(check.expected) ? "; expected output not found" : "")
-            + (passed ? "" : missingScriptNote(check.target, root));
-          unsettledCommand = Boolean(outcome.terminationError);
+          ({ passed, detail, evidence, unsettledCommand } = await checkCommand(check, root, signal));
         }
       } else if (check.kind === "file_exists" || check.kind === "file_absent") {
         const actualTarget = htmlVerificationTarget(check.target, root, plan.versions);
@@ -301,6 +304,8 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   let inputs: string | undefined;
   try { inputs = await verificationInputsDigest(plan, conversationId, root, runId, signal); } catch { /* No digest. */ }
   if (signal?.aborted) return stopped();
+  if (runId) results.push(...await sceneChecks(listMessages(conversationId), contract, runId, root, signal));
+  if (signal?.aborted) return stopped();
   const checksPassed = results.every(result => result.passed);
   const acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, projectCoverageResults(project.results, projectPlan), runId);
   const verification: Verification = { passed: checksPassed && (!acceptanceCoverage || acceptanceCoverage.complete), checksPassed,
@@ -340,6 +345,18 @@ function browserCheckBatches(checks: ContractCheck[], pageOf: (check: ContractCh
   return batches;
 }
 
+async function checkCommand(check: { target: string; exitCode?: number; expected?: string }, root: string, signal?: AbortSignal) {
+  const outcome = await runWorkspaceCommand(check.target, 120000, root, signal);
+  const wantedExit = check.exitCode ?? 0;
+  let passed = outcome.exitCode === wantedExit && !outcome.timedOut && !outcome.cancelled && !outcome.terminationError;
+  if (check.expected) passed &&= outcome.stdout.includes(check.expected);
+  const evidence = { ...outcome, stdout: excerpt(outcome.stdout, 6000), stderr: excerpt(outcome.stderr, 6000) };
+  const detail = outcome.terminationError || `Exit ${outcome.exitCode}${wantedExit ? ` (expected ${wantedExit})` : ""}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}`
+    + (check.expected && !outcome.stdout.includes(check.expected) ? "; expected output not found" : "")
+    + (passed ? "" : missingScriptNote(check.target, root));
+  return { passed, detail, evidence, unsettledCommand: Boolean(outcome.terminationError) };
+}
+
 /** A command check that runs a workspace script fails when the script was deleted; say so instead of only "exit 1". */
 function missingScriptNote(command: string, root: string): string {
   const scripts = [...command.matchAll(/(?:^|[\s"'])([\w./\-]+\.(?:ps1|py|js|mjs|cjs|ts|sh|bat|cmd))(?=$|[\s"'])/gi)].map(match => match[1]);
@@ -347,4 +364,181 @@ function missingScriptNote(command: string, root: string): string {
     try { return !existsSync(resolveInside(script, root)); } catch { return false; }
   });
   return missing.length ? `; the script ${missing.join(", ")} it runs does not exist in the workspace (keep files that a check runs)` : "";
+}
+
+function parse(text: string) {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+type Photo = { path: string; sha256: string };
+async function current(photo: Photo | undefined, root: string, signal?: AbortSignal) {
+  if (!photo?.path || !photo.sha256) return false;
+  try { return (await readImageEvidence(photo.path, root, signal, undefined, 64)).metadata.sha256 === photo.sha256; }
+  catch { signal?.throwIfAborted(); return false; }
+}
+
+const observed: Record<SceneCheck, string> = {
+  "scene-fidelity": "A tool-free visual review found the requested paired views consistent. This is a model assessment.",
+  "scene-game-detail": "The model reported a detailed player view free of editor UI.",
+  "scene-framing": "The visual review found the subject visible in the player view.",
+  "scene-geometry": "Evaluated mesh spans match non-estimated measurements. Check the source interpretation separately.",
+  "scene-routes": "The specified capsule sweeps found support and clearance, and the control was blocked.",
+  "scene-walk": "Observed a short grounded move. Full routes need separate collision tests.",
+  "scene-modes": "Observed Lit to Path Tracing and back in PIE. This does not test custom key bindings.",
+  "scene-reference": "Compared current image inputs. Similarity and visual quality still require review.",
+};
+
+type ComparedView = { reference: Photo; render: Photo; critique?: SceneVerdict };
+
+async function reviewedViews(pairs: ComparedView[], target: ReturnType<typeof sceneFocus>, root: string, signal?: AbortSignal) {
+  const views = new Set<string>(), seen = new Set<string>();
+  const accepted: ComparedView[] = [];
+  let feedback = "";
+  for (const pair of pairs.slice(-24).reverse()) {
+    if (!pair.critique || seen.has(pair.render.sha256) || pair.reference.sha256 === pair.render.sha256) continue;
+    if (!await current(pair.render, root, signal) || !await current(pair.reference, root, signal)) continue;
+    seen.add(pair.render.sha256);
+    if (!pair.critique.passed) { feedback ||= pair.critique.fix; continue; }
+    views.add(pair.critique.view);
+    accepted.push(pair);
+    if (!missingViews(views, target).length) break;
+  }
+  const missing = missingViews(views, target);
+  return { passed: missing.length === 0, accepted, missing, feedback };
+}
+
+function currentGeometry(root: string, geometry?: ReturnType<typeof evaluateBounds>) {
+  if (!geometry?.matched) return false;
+  try {
+    // The root manifest is authoritative. Otherwise require a single adjacent manifest, never a recursive filename search.
+    const folder = dirname(resolveInside(geometry.file, root));
+    const locations = new Set([folder, dirname(folder)]);
+    const adjacent = [...locations].map(dir => relative(root, join(dir, "scene.json")))
+      .filter(path => !path.startsWith("..") && existsSync(resolveInside(path, root)));
+    const main = existsSync(resolveInside("scene.json", root));
+    if (!main && adjacent.length !== 1) return false;
+    const plan = JSON.parse(readWorkspaceFile(main ? "scene.json" : adjacent[0], root).content);
+    const measured = dimensions.parse({ measurements: plan.measurements }).measurements;
+    return measured.length === geometry.checks.length && measured.every((entry, i) =>
+      Object.entries(entry).every(([k, v]) => geometry.checks[i][k as keyof typeof entry] === v));
+  } catch { return false; }
+}
+
+function sceneEvidence(relevant: MessageRow[]) {
+  const calls = new Map<string, { tool: string; server: string }>();
+  const pairs: ComparedView[] = [];
+  let geometry: ReturnType<typeof evaluateBounds> | undefined;
+  let expiredPreview = false;
+  let expiredGeometry = false;
+  let preview: { framing?: SceneVerdict & { sha256: string };
+    scene?: { project: string; map: string; game: string; pawn: string; camera: string; walking: boolean;
+    routeChecks?: { pass: boolean; expectedBlocked: boolean }[];
+    movedCm: number; modeRoundTrip: boolean; rt: number; pt: number; frames: {view: string; camera: string}[] }; pictures?: Photo[] } | undefined;
+  let source = "";
+  for (const row of relevant) {
+    if (row.role === "assistant") {
+      const proposed = parse(row.tool_calls);
+      if (Array.isArray(proposed)) for (const call of proposed) {
+        if (call.function?.name === "mcp_call") calls.set(call.id, parse(call.function.arguments));
+      }
+    }
+    if (row.role !== "tool") continue;
+    if (row.name === "view_image" && row.state === "done") {
+      const pair = parse(splitHandle(row.content).content);
+      if (pair?.reference && pair.render) pairs.push(pair);
+    }
+    if (row.name === "run_command" || row.name === "write_file" || row.name === "edit_file") {
+      if (preview?.scene) expiredPreview = true;
+      if (geometry) expiredGeometry = true;
+      preview = undefined;
+      geometry = undefined;
+    }
+    if (row.name !== "mcp_call") continue;
+    const call = calls.get(row.tool_call_id);
+    // A bounded Blender read cannot change a different editor. Other MCP calls still invalidate the preview.
+    if (call?.tool !== "relay.blender.measure" && call?.tool !== "relay.blender.inspect") {
+      if (preview?.scene) expiredPreview = true;
+      preview = undefined;
+    }
+    if (call?.tool !== "relay.unreal.preview" && call?.tool !== "relay.unreal.preflight" && call?.tool !== "relay.blender.inspect") {
+      if (geometry) expiredGeometry = true;
+      geometry = undefined;
+    }
+    if (row.state === "done" && call?.tool === "relay.blender.measure") {
+      geometry = parse(splitHandle(row.content).content)?.geometry;
+    }
+    if (row.state === "done" && call?.tool === "relay.unreal.preview") {
+      preview = parse(splitHandle(row.content).content);
+      source = call.server;
+    }
+  }
+  return { pairs, geometry, preview, source, expiredPreview, expiredGeometry };
+}
+
+/** Only an actual host workflow invocation from this attempt may supply editor evidence.
+ * Shell output and lookalike fields on other MCP replies are never used as measurements. */
+export async function sceneChecks(rows: MessageRow[], task: TaskContract | null | undefined, runId: string, root: string, signal?: AbortSignal) {
+  const contract = task ?? { objective: "", requirements: [], runId };
+  const relevant = rows.filter(row => row.run_id === runId);
+  const request = rows.filter(row => row.role === "user" && (row.run_id === runId || row.run_id === contract.runId))
+    .map(row => row.content).join("\n");
+  const scope = [request, contract.objective, ...contract.requirements.map(r => r.text)].join("\n");
+  if (!/\b(?:unreal\w*|blender\w*|ue5|ue|PIE)\b/i.test(scope)) return [];
+  const needed = new Set([request, contract.objective, ...contract.requirements.map(r => r.text)]
+    .flatMap(text => sceneRequirements(text, scope)));
+  const target = sceneFocus(request);
+  if (target.paired) needed.add("scene-fidelity");
+  if (target.game) { needed.add("scene-framing"); needed.add("scene-game-detail"); }
+  if (target.game && target.paired) needed.add("scene-routes");
+  if (!needed.size) return [];
+  const { pairs, geometry, preview, source, expiredPreview, expiredGeometry } = sceneEvidence(relevant);
+  const checks: CheckResult[] = [];
+  const scene = preview?.scene;
+  const live = Boolean(scene?.project && scene.map && scene.game && scene.pawn && source && scene.frames?.length);
+  for (const key of needed) {
+    let passed = false;
+    let evidence: object = {};
+    let advice: string = sceneAdvice[key];
+    if (key === "scene-fidelity") {
+      const match = await reviewedViews(pairs, target, root, signal);
+      passed = match.passed;
+      evidence = match;
+      if (!passed) advice += " Missing " + match.missing.join(", ") + ". " + match.feedback;
+    } else if (key === "scene-framing" || key === "scene-game-detail") {
+      const framing = preview?.framing, shot = preview?.pictures?.[0];
+      passed = Boolean(live && framing?.passed && framing.sha256 === shot?.sha256 && await current(shot, root, signal));
+      if (key === "scene-game-detail") passed &&= gamePresentation(framing);
+      if (!passed && framing) advice += " " + framing.fix;
+      evidence = { framing, shot };
+    } else if (key === "scene-geometry") {
+      passed = currentGeometry(root, geometry);
+      evidence = { geometry };
+    } else if (key === "scene-reference") {
+      for (const pair of pairs.slice(-16).reverse()) {
+        if (pair.reference.sha256 === pair.render.sha256 || !await current(pair.render, root, signal)
+          || !await current(pair.reference, root, signal)) continue;
+        passed = true;
+        evidence = { source: pair.reference, output: pair.render };
+        break;
+      }
+    } else if (live && scene && await current(preview?.pictures?.[0], root, signal)) {
+      evidence = { server: source, scene, frames: preview?.pictures };
+      const routes = scene.routeChecks ?? [];
+      passed = key === "scene-routes" ? routes.some(r => r.expectedBlocked) && routes.some(r => !r.expectedBlocked) && routes.every(r => r.pass)
+        : key === "scene-walk" ? scene.walking && scene.movedCm >= 1 && routes.every(r => r.pass)
+        : scene.rt === 1 && scene.pt === 1 && scene.modeRoundTrip === true
+          && scene.frames[0].view === "lit" && scene.frames[1]?.view === "pathtracing"
+          && scene.frames[0].camera === scene.frames[1].camera && await current(preview?.pictures?.[1], root, signal);
+    }
+    if (!passed && key === "scene-geometry" && !geometry && expiredGeometry) {
+      advice = "Later commands, writes or MCP actions invalidated the measurement. " + advice;
+    }
+    if (!passed && key === "scene-walk" && !scene && expiredPreview) {
+      advice = "The preview expired after another action. Finish commands and edits first. "
+        + "Use mcp_call tool=relay.unreal.preview with all requested options together, then verify_task directly. " + advice;
+    }
+    checks.push({ checkId: key, check: { kind: "command", target: "Relay evidence for " + key, description: key },
+      passed, detail: passed ? observed[key] : advice, evidence: { ...evidence, sceneProbe: key } });
+  }
+  return checks;
 }

@@ -167,7 +167,7 @@ export const LIMIT_NOTE_PREFIX = "Response limit";
  * 1 KiB the line is only the number: that is where every token counts, and the head already asks for small mutations. */
 export function limitNote(limit: number | undefined): string {
   if (limit === undefined) return `${LIMIT_NOTE_PREFIX}: the full response budget again.`;
-  const guide = limit >= 1024 ? ` (about ${argumentCharGuide(limit).toLocaleString("en-US")} characters of tool arguments per mutation)` : "";
+  const guide = limit >= 1024 ? ` (about ${argumentCharGuide(limit).toLocaleString("en-US")} characters of tool arguments per mutation, fresh allowance each response)` : "";
   return `${LIMIT_NOTE_PREFIX}: ${limit.toLocaleString("en-US")} tokens${guide}.`;
 }
 

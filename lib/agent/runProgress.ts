@@ -143,7 +143,8 @@ export class RunProgress {
   private stalled = 0;
   private bookkeeping = 0;
   private unchangedContracts = 0;
-  private correction?: "contract" | "inspection";
+  private correction?: "contract" | "inspection" | "mcp";
+  private lastMcpFailure = "";
   private correctedAt: number | null = null;
   private recent: string[] = [];
   private archives = new Map<string, { pages: number[]; lines: { start: number; end: number; key: string }[] }>();
@@ -445,6 +446,14 @@ export class RunProgress {
       add(`evidence:${name}:${hash(stableResult(evidence))}`);
     }
     const restored = !fresh && state === "done" && this.restoredContext(name, result);
+    if (name === "mcp_call" && state === "error") {
+      const signature = hash(JSON.stringify([args.server, args.tool, args.arguments]));
+      if (this.lastMcpFailure === signature && !this.correction) {
+        this.correction = "mcp";
+        return { ...this.recordProgress(name, args, false, false), warning: true };
+      }
+      this.lastMcpFailure = signature;
+    }
     return this.recordProgress(name, args, fresh, restored);
   }
 
@@ -478,6 +487,7 @@ export class RunProgress {
   resetForUserMessage() { this.stalled = 0; this.newEpisode(); }
   /** A new progress episode: the correction and the bounded restoring of evicted context start again. */
   private newEpisode() {
+    this.lastMcpFailure = "";
     this.bookkeeping = this.unchangedContracts = 0;
     this.correction = undefined;
     this.version++; this.correctedAt = null; this.recovered.clear(); this.recoveryImages = 0; this.recoveryBytes = 0;
@@ -485,7 +495,10 @@ export class RunProgress {
   /** Changes only for measured evidence/output or an explicit new user instruction. */
   revision() { return this.version; }
 
-  correctionText() { return this.correction === "contract" ? CONTRACT_CORRECTION : PROGRESS_CORRECTION; }
+  correctionText() {
+    if (this.correction === "mcp") return "Repeated MCP failure. Inspect actual state and current schema. Change approach. Never replay uncertain writes.";
+    return this.correction === "contract" ? CONTRACT_CORRECTION : PROGRESS_CORRECTION;
+  }
   instruction() { return this.correction ? `\n\n${this.correctionText()}\nRecent measured activity: ${JSON.stringify(this.recent)}` : ""; }
   reason() {
     return this.correction === "contract"

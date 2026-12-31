@@ -18,6 +18,7 @@
  *     active check for it passed.
  */
 import { createHash } from "node:crypto";
+import { sceneRequirements, sceneAdvice } from "./sceneRequirements";
 import { behaviorProofInWords, checkProblems, checkProves, normalizeCheck, REQUIREMENT_KINDS, SPEC_FIELDS, type CheckPolicy, type CheckSpec,
   type RequirementKind } from "./checks";
 
@@ -410,7 +411,10 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
   const checks = checksOf(contract, requirement.id);
   const { kind, corrected } = requirement;
   const projects = requirement.projectChecks ?? [];
+  const probes = sceneRequirements(requirement.text, contract.objective + " " + requirement.text);
+  const proofOfAction = probes.filter(key => key !== "scene-reference" && kind === "behavior");
   const provers = [
+    ...proofOfAction,
     ...checks.filter(check => corrected ? readsContent(check) : checkProves(kind, check)).map(check => check.id),
     ...projects.filter(name => (kind === "artifact" && !corrected) || (kind === "behavior" && projectCheckRunsBehavior(name))),
   ];
@@ -419,8 +423,10 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
       : kind === "source" ? "a source_url or source_read check" : corrected ? CONTENT_CHECK : "a check";
     return { ...base, state: "unverified", detail: `${NEEDS}${need}; add one with revise_checks`, needsCheck: true };
   }
+  if (!outcomes && probes.length) return { ...base, state: "unverified", detail: probes.map(key => sceneAdvice[key]).join(" ") };
   if (!outcomes) return { ...base, state: "unverified", detail: "not verified yet; run verify_task" };
   const results = [
+    ...probes.map(id => ({ id, outcome: outcomes.checks[id] })),
     ...checks.map(check => ({ id: check.id, outcome: outcomes.checks[check.id] })),
     ...projects.map(name => ({ id: name, outcome: outcomes.projectChecks?.[name] })),
   ];

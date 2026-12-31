@@ -1213,3 +1213,16 @@ know today:
 | Code detection is an extension list | `isCodeArtifact`; a script type that is not on the list can be assigned to a specialist in a coding task |
 | Nothing new runs inside the time reserve | With a time limit set, an answer given after the reserve is reached cannot be verified by the harness, because tool dispatch refuses new actions then; the run ends as `needs_review` |
 | Jev reads text only | Images are left out of its evidence and it is told so; a claim about what a page looks like cannot be confirmed by it. After a continued cut-off answer it is given only the last part |
+
+## Scene evidence
+
+`lib/harness/sceneRequirements.ts` detects explicit English and Czech scene requirements. During verification,
+`sceneChecks` in `lib/review/verification.ts` combines the current request, objective and requirements and checks
+current-run receipts. Behavior checks may be proved by the corresponding host probe. A revised command or a
+different PNG hash cannot stand in for a missing probe. Images are reopened and checked against their recorded
+hashes. Changes after preview can invalidate a result. Completion rechecks recorded scene evidence before using a pass.
+`lib/agent/runProgress.ts` advises inspecting the schema and live state after a repeated MCP failure.
+
+The [scene workflow](SCENE-WORKFLOW.md) documents what was measured and which judgments still need a reviewer.
+`tests/scene-workflow.test.mjs` includes the disabled-RT case, missing proof, changed evidence, movement, a
+doorway blocker and a measured span mismatch.

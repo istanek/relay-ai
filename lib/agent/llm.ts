@@ -1,3 +1,4 @@
+import { planCadence, planReminder } from "../harness/planCadence";
 import { appendRuntimeNote, delegatedRunEndings, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks,
   guardFired, saveRunContextBlock, taskWorkerRuns, updateMessage } from "../storage/db";
 import { responseLanguage } from "../prompt/responseLanguage";
@@ -426,6 +427,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress, modelReasoning };
   const handoffDeps: HandoffDeps = { ctx, cfg, speaker, guard, budget, ledger, identity };
   const stats = () => runStats(ledger, started, speaker.endpoint.label);
+  const checkpoints = planCadence(options.resume ? startState.plan : []);
   let planJudged = false;
   let clarifyOnly = false;
   let clarificationChromeRead = false;
@@ -621,7 +623,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           && canRecoverOutput({ ...recoveryEpisode.at(progress.revision()), currentKind: "reasoning", thinkingOff: true, round, maxRounds }) }),
         telemetry: newTurnTelemetry(),
       };
-      const repairTool = !final && !steered.size ? verdict.repairTool : undefined;
+      const checkpointDue = checkpoints.consume() && roundTools?.some(t => t.function.name === "update_plan");
+      const repairTool = !final && !steered.size ? verdict.repairTool ?? (checkpointDue ? "update_plan" : undefined) : undefined;
       verdict.repairTool = undefined;
       const sendTurn = () => {
         if (draft) draft.sent = true;
@@ -884,6 +887,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
       let explicitVerification: RecordedToolOutcome | undefined;
+      const batch: Parameters<typeof checkpoints.observe>[0][number][] = [];
       try {
         for (const call of turn.toolCalls) {
           // A later effect in this same tool group makes the earlier check an
@@ -892,9 +896,17 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           if (toolExecutionPolicy(call.function.name).invalidatesVerification) explicitVerification = undefined;
           const outcome = await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
+          const steps = call.function.name === "update_plan" && Array.isArray(outcome.result.steps) ? outcome.result.steps : undefined;
+          const requirements = call.function.name === "set_task_contract" && outcome.result.saved
+            ? getAgentState(conversationId).contract?.requirements.length : undefined;
+          batch.push({ name: call.function.name, done: outcome.state === "done", steps, requirements });
           if (call.function.name === "verify_task") explicitVerification = outcome;
         }
       } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
+      if (!isWorker() && !step.signal?.aborted && !verdict.repairTool && roundTools?.some(tool => tool.function.name === "update_plan")
+        && roomForAnotherRound(ctx, round, requestsLeft()) && checkpoints.observe(batch)) {
+        appendRuntimeNote(stored.id, planReminder);
+      }
       // Once per run, the first time a contract is recorded: somebody who did not write the plan reads it.
       if (!planJudged && turn.toolCalls.some(call => call.function.name === "set_task_contract")) {
         planJudged = true;
