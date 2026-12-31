@@ -56,7 +56,8 @@ import { attachmentImageEvidence, readImageEvidence } from "./imageEvidence";
 import { approveCodingAction } from "./toolApprovals";
 import { activeRunSignal } from "../agent/runs";
 import { publishCodeProgress } from "../agent/codeProgress";
-import { mcpServers, listMcpTools, callMcpTool } from "../integrations/mcpServers";
+import { mcpServers, listMcpTools, callMcpTool, mcpInputHints } from "../integrations/mcpServers";
+import { proposedDelivery, type ProposedDelivery } from "../harness/actionDelivery";
 import { skillRegistry, readSkill } from "./skills";
 import { readLearnedProcedure } from "../memory/learnedProcedures";
 import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime";
@@ -98,6 +99,8 @@ export type ToolContext = { conversationId: string; workspace?: string; signal?:
   modelReasoning?: readonly ModelReasoning[]; progress?: (detail: string) => void; waitUntil?: number;
   /** Server-computed escaped source-result allowance for this tool batch. */
   sourcePageBytes?: number;
+  /** The active speaker reviews the normalized proposal. No tool argument can supply this callback. */
+  reviewDelivery?: (proposal: ProposedDelivery) => Promise<void>;
   /** Server-owned Continue prologue; rerun saved checks before the model inspects the new attempt. Never a tool argument. */
   verificationIntent?: "resume" };
 export type ToolRunner = (name: string, args: Record<string, unknown>, context: ToolContext) => Promise<ToolOutcome>;
@@ -458,6 +461,14 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: { error: "Write deferred. No file was changed. Save the verification plan first.", recordRequirements: plan },
         detail: "Waiting for a verification plan before writing" };
     }
+  }
+  const source = toolSpec(name).delivery;
+  if (source) {
+    const hints = source === "service" ? mcpInputHints(String(args.server), String(args.tool), context.runId) : undefined;
+    const proposal = proposedDelivery(source, args, hints);
+    if (proposal) await context.reviewDelivery?.(proposal);
+    if (proposal?.problem) throw notStarted(new Error(proposal.problem + " Check the discovered schema. Nothing was sent."));
+    context.signal?.throwIfAborted();
   }
   if (name === "control_shared_window") return controlSharedWindow(name, args, context, root);
   const verificationPlan = name === "verify_task" ? await prepareVerifyTask(args, context, root, parentCoding) : undefined;

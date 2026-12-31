@@ -15,10 +15,12 @@ import { savePictures, type McpPicture } from "./mcpImages";
 import { assertOperationMayCommit, operationEffects, operationId, operationLocalWriteStarted, operationRunId, withOperationEffects, type OperationEffects } from "../tools/operationEffects";
 import { ContainedMcpTransport } from "./containedMcpTransport";
 import { attachOperationResource, recordOperationDispatch } from "../tools/toolOperations";
+import type { InputHints } from "../harness/actionDelivery";
 
 export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; publicEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
 /** stale: made with a sign-in that has since been replaced, kept only while an agent runs (startMcpSignIn). */
-type Session = { client: Client; fingerprint: string; toolCount: number; stale?: boolean; transport?: ContainedMcpTransport };
+type Session = { client: Client; fingerprint: string; toolCount: number; stale?: boolean; transport?: ContainedMcpTransport;
+  inputs?: Map<string, InputHints> };
 const shared = globalThis as typeof globalThis & { sparkMcpSessions?: Map<string, Session>; sparkMcpConnecting?: Map<string, Promise<Session>>; sparkMcpOpening?: Map<string, Client>; sparkMcpErrors?: Map<string, string>; sparkMcpGenerations?: Map<string, number>; sparkMcpControllers?: Map<string, AbortController>; sparkMcpShownKey?: Buffer };
 const sessions = () => shared.sparkMcpSessions ??= new Map();
 const connecting = () => shared.sparkMcpConnecting ??= new Map();
@@ -284,6 +286,12 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
   try { return await promise; } finally { connecting().delete(key); }
 }
 
+/** Only use hints from an already discovered session. Looking up an input must never start a server. */
+export function mcpInputHints(id: string, tool: string, runId?: string) {
+  const session = (runId && sessions().get(`${id}::${runId}`)) || sessions().get(id);
+  return session?.stale ? undefined : session?.inputs?.get(tool);
+}
+
 export async function listMcpTools(id: string, signal?: AbortSignal) {
   let session: Session | undefined;
   try {
@@ -300,6 +308,10 @@ export async function listMcpTools(id: string, signal?: AbortSignal) {
     if (seen.has(cursor)) throw new Error("MCP server repeated a tool-list cursor."); seen.add(cursor);
   }
   session.toolCount = tools.length;
+  session.inputs = new Map(tools.map(tool => [tool.name, {
+    readOnly: tool.annotations?.readOnlyHint === true,
+    schema: tool.inputSchema,
+  }]));
   return tools;
   } catch (error) {
     if (session?.transport) { await session.client.close().catch(() => {}); await session.transport.close().catch(() => {}); }

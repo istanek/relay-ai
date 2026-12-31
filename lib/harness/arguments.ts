@@ -1,5 +1,22 @@
 import type { Schema } from "../tools/toolTypes";
 
+/** Unconditional constraints from a discovered service. Its schema is external data. Do not execute
+ * patterns, follow references, coerce arguments or assume all objects are closed like Relay's own tools. */
+export type DiscoveredInput = { required?: readonly string[]; properties?: Readonly<Record<string, unknown>> };
+
+export function discoveredInputProblem(input: Record<string, unknown>, schema: DiscoveredInput): string | undefined {
+  for (const key of schema.required ?? []) {
+    if (!Object.hasOwn(input, key)) return "Missing required tool input.";
+  }
+  for (const [key, value] of Object.entries(input)) {
+    const field = schema.properties?.[key];
+    if (!field || typeof field !== "object" || !("enum" in field) || !Array.isArray(field.enum)) continue;
+    if (field.enum.every(item => item === null || typeof item !== "object") && !field.enum.includes(value)) {
+      return "Unsupported tool input.";
+    }
+  }
+}
+
 /**
  * Checking a tool call's arguments against its schema, for every tool (lib/tools/tools.ts executeTool) and for a schema
  * that holds the same fields a second time (a browser call's steps, lib/integrations/browserTool.ts). Every rejection names the

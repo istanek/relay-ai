@@ -1,10 +1,13 @@
 import { addAttachment, addMessage, db, getObservation, updateMessage, type MessageRow } from "../storage/db";
 import { archiveIfLarge, splitHandle, withHandle } from "../prompt/observations";
-import { availableTools, executeTool } from "../tools/tools";
+import { availableTools, executeTool, type ToolContext } from "../tools/tools";
 import { restrictedDiscovery } from "../harness/requestLimits";
-import { taskMessages } from "../team/taskCoordinator";
+import { isTaskBudgetError, savedTaskContract, taskMessages, usableRequests } from "../team/taskCoordinator";
+import { withTaskUsagePhase } from "../team/taskUsageContext";
+import { ActionReview } from "../review/actionReview";
+import type { ProposedDelivery } from "../harness/actionDelivery";
 import { STAGE_ICONS, STAGE_LABELS } from "../tools/toolMetadata";
-import { classifyFailure } from "../tools/failures";
+import { classifyFailure, notStarted } from "../tools/failures";
 import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "../platform/log";
@@ -13,14 +16,14 @@ import { FOLDER_OUTPUTS_HINT, UNDECLARED_OUTPUTS_HINT, UNDECLARED_OUTPUTS_REMIND
 import { CONTRACT_REQUEST, contractRequestDue } from "../review/taskContractTools";
 import { comparisonPlanNeeded } from "../review/artifactVerification";
 import { executionRole, requiresArtifactVerification } from "../team/workerPolicy";
-import type { ToolCall } from "../models/provider";
+import { completeText, type ToolCall } from "../models/provider";
 import type { Attachment, RunTaskPhase } from "../types";
 import { inspectExternalContent } from "../review/jevAssistance";
 import { assertReviewRecoveryTool, currentReviewRecovery } from "../review/reviewRecovery";
 import { withReviewRecoveryScope } from "../review/reviewRecoveryScope";
 import { recordRunContext } from "./runContextEvents";
 import { runActivity } from "./runActivity";
-import { closeForLimit, waitDeadline, type LoopVerdict, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
+import { closeForLimit, closeRun, waitDeadline, type LoopVerdict, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
  * Execution and recording of one tool call inside the agent loop, the
@@ -134,6 +137,65 @@ function assertTurnAllowed(ctx: RunContext, name: string) {
   }
 }
 
+/** Use only the active speaker's connection and task-local user messages, including later corrections.
+ * Reviews spend the same request budget as other work and leave room for a repair and a closing answer. */
+async function reviewDelivery(deps: DispatchDeps, proposal: ProposedDelivery) {
+  const { ctx, speaker, verdict } = deps;
+  if (!ctx.runId) return;
+  const requests = proposal.candidates.length
+    ? taskMessages(ctx.conversationId, ctx.runId).filter(row => row.role === "user").map(row => row.content) : [];
+  const remaining = (waitDeadline(ctx) ?? Infinity) - Date.now();
+  const review = verdict.actionReview ??= new ActionReview();
+  const choice = await review.check({ requests, contract: requests.length ? savedTaskContract(ctx.runId) : null, proposal,
+    ask: !requests.length || remaining < 1000 || usableRequests(ctx.runId) < 4 ? undefined : async (system, input) => {
+      const timeout = AbortSignal.timeout(Math.floor(Math.min(remaining, 25000)));
+      const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+      try {
+        return await withTaskUsagePhase("action_review", () => completeText(speaker.endpoint, speaker.model, system, input, signal, 192));
+      } catch (error) {
+        ctx.signal?.throwIfAborted();
+        if (isTaskBudgetError(error)) throw error;
+        return ""; // An unavailable or malformed opinion cannot establish a conflict.
+      }
+    } });
+  ctx.signal?.throwIfAborted();
+  if (proposal.candidates.length || choice !== "clear") log("info", "delivery.review", { runId: ctx.runId, choice });
+  if (ctx.summaryTimeReached()) {
+    closeForLimit(verdict, SUMMARY_TIME_REASON);
+    throw notStarted(new Error("Time reserved for closing. No action was started."));
+  }
+  if (choice === "stop") {
+    const reason = "The proposed delivery still needs review. The disputed action was not sent.";
+    closeRun(verdict, "stagnation", reason);
+    throw notStarted(new Error(reason));
+  }
+  if (choice === "invalid" || choice === "revise") {
+    verdict.deferredBatch = deps.requestIndex;
+    if (choice === "invalid") throw notStarted(new Error(proposal.problem + " Nothing was sent. Check the discovered schema for any remaining work. "
+      + "Do not repeat a successful action to inspect its result. If the task is already complete, report the confirmed result."));
+    throw notStarted(new Error("This call was not executed. It appears to send an unrequested progress or completion report. "
+      + "Propose the requested action again without that extra message. Preserve required data. Report progress here in chat. Do not repeat earlier actions."));
+  }
+}
+
+function reviewedToolContext(deps: DispatchDeps, name: string, progress: ToolContext["progress"]) {
+  const { ctx, speaker } = deps;
+  const toolRemainingMs = name === "x_search" ? ctx.remainingMs?.() : undefined;
+  const signal = toolRemainingMs !== undefined && Number.isFinite(toolRemainingMs)
+    ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(toolRemainingMs - ctx.summaryReserveMs)))])
+    : ctx.signal;
+  const context: ToolContext & { delivery?: ProposedDelivery } = {
+    conversationId: ctx.conversationId, workspace: ctx.root, signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot,
+    endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
+    progress, waitUntil: waitDeadline(ctx), verificationIntent: deps.verificationIntent, sourcePageBytes: ctx.sourcePageBytes,
+    reviewDelivery: async proposal => {
+      await reviewDelivery(deps, proposal);
+      context.delivery = proposal;
+    },
+  };
+  return context;
+}
+
 export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Promise<RecordedToolOutcome> {
   const { ctx, speaker, verdict, ledger } = deps;
   // Captured before executeTool so a handoff row keeps the sender's identity.
@@ -150,6 +212,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   try {
     ctx.signal?.throwIfAborted();
     if (verdict.stagnating) throw new Error(`${ctx.progress.reason()} No further action was started.`);
+    if (verdict.deferredBatch === deps.requestIndex) throw notStarted(new Error("An earlier call was deferred. This batch stopped before this action."));
     if (ctx.summaryTimeReached()) {
       // The same limit as at the start of a round (lib/agent/llm.ts): it takes over a worker's handback, and its answer is budget_exhausted.
       closeForLimit(verdict, SUMMARY_TIME_REASON);
@@ -159,12 +222,8 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     ledger.toolCount += 1;
     assertReviewRecoveryTool(ctx, name, args);
     assertTurnAllowed(ctx, name);
-    const toolRemainingMs = name === "x_search" ? ctx.remainingMs?.() : undefined;
-    const toolSignal = toolRemainingMs !== undefined && Number.isFinite(toolRemainingMs)
-      ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(toolRemainingMs - ctx.summaryReserveMs)))])
-      : ctx.signal;
-    const result = await withReviewRecoveryScope(Boolean(currentReviewRecovery(ctx)), () => executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
-      progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx), verificationIntent: deps.verificationIntent, sourcePageBytes: ctx.sourcePageBytes }));
+    const toolContext = reviewedToolContext(deps, name, detail => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail }));
+    const result = await withReviewRecoveryScope(Boolean(currentReviewRecovery(ctx)), () => executeTool(name, args, toolContext));
     // What the model reads of the result: the tool's own fields, and what a call without outputs has left open.
     const open = undeclaredOutputsNote(ctx, speaker, name, args, result.result, result.withdrawnOutputs);
     const noted = open ? { ...result.result as object, undeclaredOutputs: open } : result.result;
@@ -177,6 +236,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0 && !outcome?.running)) state = "error";
     if (outcome?.cancelled) state = "stopped";
     if (state === "done") {
+      if (toolContext.delivery) verdict.actionReview?.completed(toolContext.delivery);
       try {
         const advice = await inspectExternalContent(name, args, result.result, ctx.progress,
           { conversationId: ctx.conversationId, runId: ctx.runId, signal: ctx.signal, waitUntil: waitDeadline(ctx) });

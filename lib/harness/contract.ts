@@ -28,6 +28,8 @@ export type Requirement = {
   id: string;
   text: string;
   kind: RequirementKind;
+  /** Verbatim delivery instruction from the user. This records intent and never grants permission. */
+  delivery?: string;
   /** Names of project checks (discovered build/test commands) that prove this requirement. */
   projectChecks?: string[];
   /** On a requirement whose kind was corrected: the kind it was recorded with, and why that was wrong. */
@@ -104,7 +106,7 @@ export const lateContractNote = (afterActions?: number): string => (afterActions
 /** set_task_contract input, as the model writes it. */
 export type DefineInput = {
   objective: string;
-  requirements: { requirement: string; kind: RequirementKind; checks?: CheckSpec[]; projectChecks?: string[] }[];
+  requirements: { requirement: string; kind: RequirementKind; delivery?: string; checks?: CheckSpec[]; projectChecks?: string[] }[];
   reviews?: ReviewObligation[];
 };
 
@@ -123,6 +125,7 @@ export type ReviseInput = {
 
 export type ContractContext = {
   runId: string;
+  userRequests?: readonly string[];
   policy: CheckPolicy;
   /** Work has started: requirements are fixed and check replacements are recorded as revisions. */
   frozen: boolean;
@@ -193,6 +196,11 @@ export function defineContract(input: DefineInput, previous: TaskContract | null
     ...(!previous && ctx.actions ? { afterActions: ctx.actions } : {}) };
   rows.forEach((row, index) => {
     const requirement = requirements[index];
+    if (row.delivery !== undefined) {
+      const quote = text(row.delivery, `requirements[${index}].delivery`, CONTRACT_LIMITS.requirement);
+      if (ctx.userRequests?.some(request => request.includes(quote))) requirement.delivery = quote;
+      else rejected.push({ at: `requirements[${index}].delivery`, problems: ["Quote the user's delivery instruction exactly or omit it."] });
+    }
     for (const [checkIndex, spec] of (row.checks ?? []).entries()) {
       const at = `requirements[${index}].checks[${checkIndex}]`;
       const problems = checkProblems(spec, ctx.policy);
@@ -212,7 +220,8 @@ function redefineFrozen(input: DefineInput, texts: string[], previous: TaskContr
   // A requirement whose kind was corrected is the same requirement under either kind: the correction stands.
   const sameKind = (requirement: Requirement, kind: RequirementKind) => requirement.kind === kind || requirement.corrected?.from === kind;
   const sameRequirements = texts.length === previous.requirements.length
-    && previous.requirements.every((requirement, index) => requirement.text === texts[index] && sameKind(requirement, input.requirements[index].kind));
+    && previous.requirements.every((requirement, index) => requirement.text === texts[index] && sameKind(requirement, input.requirements[index].kind)
+      && (input.requirements[index].delivery === undefined || input.requirements[index].delivery?.trim() === requirement.delivery));
   if (!sameRequirements || input.objective.trim() !== previous.objective) {
     throw new ContractError("Work has started, so the requirements are fixed (only a new user message can change them). "
       + "To add or fix checks, call revise_checks with the requirement or check ids shown in the task state.");
@@ -464,6 +473,7 @@ export function contractForModel(contract: TaskContract, status?: ContractStatus
     const state = status?.requirements.find(item => item.id === requirement.id);
     const kind = `${requirement.kind}${requirement.corrected ? `, was ${requirement.corrected.from}` : ""}`;
     lines.push(`${requirement.id} [${kind}${state ? `, ${state.state}` : ""}] ${requirement.text}${state && state.state !== "covered" ? ` — ${state.detail}` : ""}`);
+    if (requirement.delivery) lines.push(`  Delivery instruction: ${JSON.stringify(requirement.delivery)}`);
     for (const check of checksOf(contract, requirement.id)) {
       lines.push(`  ${check.id} ${check.description}${check.replaces ? ` (replaces ${check.replaces})` : ""}`);
     }

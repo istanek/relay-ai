@@ -177,6 +177,12 @@ sequenceDiagram
   each requested destination, including declared command and MCP outputs. Missing checks defer the
   action before approval or registration. The agent can save or amend the plan and issue a new call.
   File formats and task wording cannot trigger implicit writes or supply a computed answer.
+  At the same boundary, tools marked for delivery review in the registry can ask the active speaker to
+  check outgoing text. `lib/harness/actionDelivery.ts` selects candidates and checks the evidence in a
+  verdict. `lib/review/actionReview.ts` tracks a disputed action for the run. `runLoopDispatch` supplies
+  the task's user turns and a separate, tool-free request to the same model under `action_review`.
+  A confirmed conflict defers the call and the rest of that batch before approval, journaling or dispatch.
+  The model can propose a correction. The normal tool admission and approval rules apply again.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
@@ -222,8 +228,8 @@ text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptio
 `systemPrompt` separates the content sent to a service from the reply in chat. When tools are available, the
 same instruction applies to direct tool arguments and API calls in generated code. It asks the model to omit
 optional reply fields by default, even when a sample call fills them. The user's request determines what to share
-with the service. Requested content keeps its required type and format. The model makes
-this decision before the call. The file declaration reminder in `lib/review/artifactRegistry.ts` keeps the
+with the service. Requested content keeps its required type and format. The delivery review described
+above checks proposals after generation. The file declaration reminder in `lib/review/artifactRegistry.ts` keeps the
 destinations separate after a command or MCP call. Relay needs the local file list for verification. A
 completion summary belongs in chat unless the user asked to send it elsewhere. Dispatch and approval
 use the actual arguments without rewriting them.

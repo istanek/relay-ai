@@ -73,6 +73,33 @@ Design rules that the rest of this document applies:
 
 ## 3. The task contract
 
+### Delivery before an external action
+
+Each requirement can carry a `delivery` quote saying what to send and where. The contract accepts only a
+verbatim passage from a user turn in this task. The quote is part of the requirement and its digest. It
+freezes with that requirement. A quote helps locate the request and grants no permissions. Service work
+without files needs no extra planning call. The review reads the original task turns and later corrections
+through `taskMessages`, so it survives context compression and Continue. A worker sees its own assignment.
+
+The registry marks MCP calls and shell commands for inspection. Before model review, a discovered MCP
+schema checks top-level required fields and choices from scalar enumerations. Other constraints remain
+the server's responsibility. Discovery hints can exclude read-only MCP tools from model review and
+identify optional fields. Inspection uses visible text, including quoted prose in scripts.
+For shell commands it requires a visible HTTP destination. This is a limited review of proposed text.
+It cannot establish all effects of a program, detect every dynamically computed value or replace approval.
+
+For candidates, the active model gets a separate question without tools or the agent's previous reasoning.
+Only a verdict identifying both an external destination and a matching excerpt of an extra report can
+defer the original call. A first uncertain opinion leaves normal approval in place. The review skips
+oversized inputs and preserves the closing budget. Each model request counts against the task allowance.
+An unresolved dispute gets one correction. An identical retry stops without a new model request. Another
+conflict or an inconclusive recheck closes for review. During a correction, the last successful call on
+the same channel cannot be replayed unchanged or with only optional fields removed. A successful action
+clears the dispute for that tool. Receipts for this check last for one run. No proposed arguments are
+rewritten or automatically resubmitted.
+
+### Requirements and verification
+
 A contract (`TaskContract` in `lib/harness/contract.ts`) has an `objective`, `requirements` (`r1`, `r2`, …: what the
 user asked for, each an artifact, a behavior or a source), `checks` (`c1`, `c2`, …: the agent's tests, each for one
 requirement) and `reviews` (teammates the user asked to review, and the files they read). Its integrity rules:
