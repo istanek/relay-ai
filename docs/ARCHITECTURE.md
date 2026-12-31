@@ -704,6 +704,8 @@ exceed this history target. See [HARNESS.md](HARNESS.md) for proof requirements.
 For photoreal reconstructions, `lib/review/sceneCritique.ts` defines the isolated, tool-free image review.
 It uses the active image-capable endpoint within the task's usage budget. A comparison binds both images to their
 hashes. The first PIE frame has a separate framing check. A missing verdict leaves the relevant check open.
+An explicit user instruction to defer Unreal pauses the automatic game checks. The user can restore them
+by requesting a walkthrough again. See [HARNESS.md](HARNESS.md#scene-evidence) for the scope of this change.
 `lib/harness/planCadence.ts` asks the owner to refresh a stale plan after successful tool batches. Only an
 explicit plan update changes the saved steps. A new gain in plan progress never settles an uncertain operation.
 

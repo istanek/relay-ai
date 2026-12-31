@@ -28,7 +28,7 @@ import { sourceReadEvidence } from "./sourceReadEvidence";
 import { gamePresentation, missingViews, sceneFocus, unsafeSceneCheck, type SceneVerdict } from "./sceneCritique";
 import { dimensions, type evaluateBounds } from "../integrations/sceneGeometry";
 import type { TaskContract } from "../harness/contract";
-import { sceneRequirements, sceneAdvice, type SceneCheck } from "../harness/sceneRequirements";
+import { deferredUnreal, gameProbe, sceneRequest, sceneRequirements, sceneAdvice, type SceneCheck } from "../harness/sceneRequirements";
 import { readImageEvidence } from "../tools/imageEvidence";
 import { verificationScope } from "./verificationScope";
 
@@ -480,8 +480,7 @@ function sceneEvidence(relevant: MessageRow[]) {
 export async function sceneChecks(rows: MessageRow[], task: TaskContract | null | undefined, runId: string, root: string, signal?: AbortSignal) {
   const contract = task ?? { objective: "", requirements: [], runId };
   const relevant = rows.filter(row => row.run_id === runId);
-  const request = rows.filter(row => row.role === "user" && (row.run_id === runId || row.run_id === contract.runId))
-    .map(row => row.content).join("\n");
+  const request = sceneRequest(rows, runId, contract.runId);
   const scope = [request, contract.objective, ...contract.requirements.map(r => r.text)].join("\n");
   if (!/\b(?:unreal\w*|blender\w*|ue5|ue|PIE)\b/i.test(scope)) return [];
   const needed = new Set([request, contract.objective, ...contract.requirements.map(r => r.text)]
@@ -490,6 +489,7 @@ export async function sceneChecks(rows: MessageRow[], task: TaskContract | null 
   if (target.paired) needed.add("scene-fidelity");
   if (target.game) { needed.add("scene-framing"); needed.add("scene-game-detail"); }
   if (target.game && target.paired) needed.add("scene-routes");
+  if (deferredUnreal(request)) for (const key of needed) if (gameProbe(key)) needed.delete(key);
   if (!needed.size) return [];
   const { pairs, geometry, preview, source, expiredPreview, expiredGeometry } = sceneEvidence(relevant);
   const checks: CheckResult[] = [];

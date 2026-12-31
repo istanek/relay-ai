@@ -1221,6 +1221,11 @@ know today:
 current-run receipts. Behavior checks may be proved by the corresponding host probe. A revised command or a
 different PNG hash cannot stand in for a missing probe. Images are reopened and checked against their recorded
 hashes. Changes after preview can invalidate a result. Completion rechecks recorded scene evidence before using a pass.
+An explicit user deferral of the Unreal walkthrough suppresses automatic game probes until the user requests it
+again. The original and current run's user messages determine this scope. Tool output and model-authored checks
+cannot defer a probe. Explicit checks must still pass. Corrected game-only requirements with passing replacement
+checks appear separately as deferred in the receipt. Mixed requirements, measurements and photo comparisons
+remain in scope.
 `lib/agent/runProgress.ts` advises inspecting the schema and live state after a repeated MCP failure.
 
 The [scene workflow](SCENE-WORKFLOW.md) documents what was measured and which judgments still need a reviewer.

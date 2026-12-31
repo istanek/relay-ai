@@ -219,6 +219,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     </section>}
     {coverage && <details className="sp-verification-notes" open={!coverage.complete}>
       <summary>Requirement checks · {coveredRequirements}/{coverage.requirements.length}</summary>
+      {!!coverage.deferredUnreal?.length && <p>Unreal walkthrough deferred by the user. No game verification for {coverage.deferredUnreal.join(", ")}.</p>}
       <ul>{coverage.requirements.map(requirement => <li key={requirement.id}>
         {requirement.state === "covered" ? "✓" : requirement.state === "failed" ? "✗" : "?"} {requirement.text}: {requirement.detail}
       </li>)}</ul>
