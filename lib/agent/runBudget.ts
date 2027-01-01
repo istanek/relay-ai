@@ -19,8 +19,10 @@ export function attemptToolRounds(configured: number, remaining?: number | null,
  * allowance. Leave room both in the shared request ledger and before the summary deadline. */
 export function deliveryReviewBudget(rounds: number, requestsLeft: number, workMs: number) {
   const timeoutMs = Math.min(25000, Math.floor(workMs / 4));
-  if (requestsLeft < 4 || timeoutMs < 1000) return { opinions: 0, timeoutMs: 0 };
-  return { opinions: 1 + Math.floor(rounds / 10), timeoutMs };
+  if (requestsLeft < 4 || timeoutMs < 1000) return { opinions: 0, priorityOpinions: 0, timeoutMs: 0 };
+  // Embedded labels share a slow allowance. A likely message can use one opinion per
+  // completed work round, including unused rounds. Both draw on the same spend.
+  return { opinions: 1 + Math.floor(rounds / 10), priorityOpinions: Math.max(1, rounds), timeoutMs };
 }
 
 export function closingInstruction(reason: string, toolCalls: number, stagnation = false): string {

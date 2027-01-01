@@ -20,6 +20,7 @@ Schema: {"destination":"external"|"local"|"unknown","decision":"extra"|"allow"|"
 export type ReviewChoice = "clear" | "uncertain" | "revise" | "invalid" | "replay" | "stop";
 type ReviewInput = { requests: readonly string[]; contract?: TaskContract | null; proposal: ProposedDelivery;
   opinions?: number;
+  priorityOpinions?: number;
   ask?: (system: string, input: string) => Promise<string> };
 
 /** Per run. Only the tool's normal dispatch can execute an action. A reviewer can request a new proposal
@@ -39,7 +40,7 @@ export class ActionReview {
     this.refused.delete(proposal.channel);
   }
 
-  async check({ requests, contract, proposal, opinions = Infinity, ask }: ReviewInput): Promise<ReviewChoice> {
+  async check({ requests, contract, proposal, opinions = Infinity, priorityOpinions = opinions, ask }: ReviewInput): Promise<ReviewChoice> {
     const { channel, input, optional } = proposal;
     const previous = this.refused.get(channel);
     if (proposal.problem) {
@@ -63,9 +64,8 @@ export class ActionReview {
     if (previous === payload) return "stop";
     const uncertain = previous ? "stop" : "uncertain";
     if (!requests.length || !ask || payload.length > 12000) return uncertain;
-    // Hold the last ordinary opinion for likely messages. A dispute may borrow one more
-    // for a changed proposal, but never from the shared closing or time reserves.
-    const limit = previous ? opinions + 1 : deliveryPriority(proposal) ? opinions : opinions - 1;
+    // A changed proposal may borrow one priority opinion, never from closing or time reserves.
+    const limit = previous ? priorityOpinions + 1 : deliveryPriority(proposal) ? priorityOpinions : opinions - 1;
     if (opinions <= 0 || this.opinionsUsed >= limit) return uncertain;
     this.opinionsUsed += 1;
     const choice = deliveryDecision(await ask(REVIEW, payload), proposal);

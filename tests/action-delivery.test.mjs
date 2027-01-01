@@ -150,6 +150,21 @@ test("short direct values retain priority, unsuccessful opinions spend budget an
   assert.equal(calls, 1);
 });
 
+test("routine checks cannot crowd out later deliveries, even when several messages need review", async () => {
+  const review = new ActionReview();
+  let calls = 0;
+  const check = (round, input, decision, left = 20) => review.check({
+    requests: [request], proposal: service(input), ...deliveryReviewBudget(round, left, Infinity),
+    ask: async () => { calls++; return decision; },
+  });
+  assert.equal(await check(10, { program: 'select("Main Hall")' }, allow), "clear");
+  assert.equal(await check(11, { program: 'select("Large Hall")' }, allow), "uncertain");
+  assert.equal(await check(12, { note: "The package is waiting." }, allow), "clear");
+  assert.equal(await check(13, { program: "publish('" + extra + "')" }, report), "revise");
+  assert.equal(await check(14, { note: "Changed proposal" }, allow, 3), "stop");
+  assert.equal(calls, 3);
+});
+
 test("advisory time comes from work time and leaves room for finishing", () => {
   assert.equal(deliveryReviewBudget(120, 3, Infinity).opinions, 0);
   assert.equal(deliveryReviewBudget(120, Infinity, 3999).opinions, 0);

@@ -168,7 +168,7 @@ async function reviewDelivery(deps: DispatchDeps, proposal: ProposedDelivery) {
   const budget = deliveryReviewBudget(deps.ledger.rounds ?? 0, requests.length ? usableRequests(ctx.runId) : 0, remaining);
   const review = verdict.actionReview ??= new ActionReview(priorServiceActions(rows.filter(row => row.run_id !== ctx.runId)));
   const choice = await review.check({ requests, contract: requests.length ? savedTaskContract(ctx.runId) : null, proposal,
-    opinions: budget.opinions, ask: async (system, input) => {
+    opinions: budget.opinions, priorityOpinions: budget.priorityOpinions, ask: async (system, input) => {
       const timeout = AbortSignal.timeout(budget.timeoutMs);
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
       try {
