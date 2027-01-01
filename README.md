@@ -1,6 +1,6 @@
 # Relay AI
 
-Relay AI is a local-first desktop assistant for programming, research, documents and files. It is an Electron
+Relay AI is a local-first desktop assistant for 3D scenes, programming, research, documents and files. It is an Electron
 application whose interface and server (Next.js) both run on the user's computer. A team of bots, each with its own
 persona, model connection and tools, works in a folder the user chooses. The models are local (llama.cpp, vLLM,
 Ollama) or remote (any OpenAI-compatible endpoint, Anthropic). Tools that change files, run commands or reach
@@ -8,13 +8,15 @@ outside the computer ask for approval according to the selected mode. An agent h
 contract of requirements and checks, runs the checks, and treats work under a contract as complete only when they
 pass on the current files.
 
+[3D workflows](docs/SCENE-WORKFLOW.md) cover editable Blender scenes, static transfers to Unreal Engine and optional RealityScan reconstruction.
+
 ## Status and platforms
 
-The current release is **3.9.0**. See the [release notes](docs/releases/RELEASE-3.9.0.md) and the
-[tester guide](docs/releases/TESTING-3.9.0.md). The [release index](docs/releases/README.md) lists every earlier
+The current release is **4.0.0**. See the [release notes](docs/releases/RELEASE-4.0.0.md) and the
+[tester guide](docs/releases/TESTING-4.0.0.md). The [release index](docs/releases/README.md) lists every earlier
 release.
 
-| Platform | 3.9.0 package | Notes |
+| Platform | 4.0.0 package | Notes |
 | --- | --- | --- |
 | Windows ARM64 | Installer | Unsigned. Built on Windows ARM64; desktop checks ran on this platform. |
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Cross-built on Windows ARM64 and checked for its target architecture; native validation of this package is outstanding. |
@@ -23,7 +25,7 @@ release.
 | Linux x64 | None | Not built or tested. |
 
 Packages, checksums and package manifests are published on the project's GitLab releases and on the
-[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v3.9.0) of tag `v3.9.0`.
+[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v4.0.0) of tag `v4.0.0`.
 
 [Telegram](docs/TELEGRAM.md) gives each agent a private chat. Pair a bot in **Agents → Settings → Telegram**. In **Settings → Agent**,
 **Hybrid agents** lets a local agent consult another model. Both features are optional and off by default.
@@ -94,10 +96,10 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 
 ## How it works
 
-![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation on two levels with the team board, the coding loop, what the contract and a finished result say about themselves, the limits on work without the user, the chats that go on after the app was closed, the review of commands in Auto mode and the refusal where nobody answers, scheduled tasks and reasoning control), tools, persisted state and the experience the app counts and acts on, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2026-12.svg)
+![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation on two levels with the team board, the coding loop, what the contract and a finished result say about themselves, the limits on work without the user, the chats that go on after the app was closed, the review of commands in Auto mode and the refusal where nobody answers, scheduled tasks and reasoning control), tools, persisted state and the experience the app counts and acts on, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2027-01.svg)
 
-*Component overview of version 3.9.0, 29 December 2026
-([notes](docs/images/relay-ai-architecture-2026-12.md)). Green boxes mark additions since release 3.7.0.*
+*Component overview of version 4.0.0, 1 January 2027
+([notes](docs/images/relay-ai-architecture-2027-01.md)). Green boxes mark additions since release 3.7.0.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on
   127.0.0.1 and opens the window on that address.

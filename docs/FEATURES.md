@@ -575,6 +575,17 @@ arguments as a list, and three placeholders — `{text_path}` for the file holdi
 `{output_path}.wav`), and `{voice}` for the voice name. It is a list rather than a command line, so
 nothing in an answer can be read as a command.
 
+### Working on a 3D scene
+
+Give an agent a workspace with a copy of your floor plan or reference photos. With a vision
+model and a connected Blender installation, ask for a first layout, an editable file and
+several views. Tell the agent which dimensions are known and what to leave alone. Check the
+scale and the view from the side before you approve a revision.
+
+Relay includes guides and helpers for Blender, Unreal Engine and RealityScan. The applications
+and their connections are separate. The [scene workflow](SCENE-WORKFLOW.md) covers setup, static
+scene transfer, camera checks and optional reconstruction from overlapping photos.
+
 ### Skills and MCP servers
 
 Install a skill (a packaged set of instructions) or connect an MCP server, and its tools become
@@ -638,6 +649,14 @@ happened, so it stops writing in that folder rather than repeat it. Open Run det
 check what it did, and choose **I have reviewed it · release**.
 
 ---
+
+### Messages sent through tools
+
+Relay can ask the active model to check whether a proposed message belongs in a connected
+service or only in the chat. Likely messages take priority over short labels in scripts.
+If the same service tool already confirmed an identical action with direct text in this task,
+Relay can withhold the repeat, even after Continue. A changed target or message is a different
+action. These checks cannot identify every effect of a script. Keep approvals on for sensitive work.
 
 ## Approvals: what it asks before doing
 
