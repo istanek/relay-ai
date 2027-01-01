@@ -279,3 +279,23 @@ test("the desktop copier accepts the actual prepared recipe and creates the port
     assert.ok(!existsSync(join(result.job.outputPath, "runtime/resources/portable-export")));
   } finally { await exporter?.shutdown(); temp.cleanup(); }
 });
+
+test("portable export includes exactly the scene helpers verified during staging", async () => {
+  const temp = tempWorkspace();
+  try {
+    const input = fixture(temp.path);
+    const path = ".next/standalone/skills/relay-blender/scene_kit.py";
+    const source = "# packaged scene helper";
+    const sceneHelpers = new Map([[path, createHash("sha256").update(source).digest("hex")]]);
+    const options = { runtime: input.runtime, sceneHelpers };
+    await assert.rejects(preparePortableExport(options), /missing a staged scene helper/);
+    input.write(join(input.app, path), "# edited after staging");
+    await assert.rejects(preparePortableExport(options), /unexpected or changed scene helper/);
+    input.write(join(input.app, path), source);
+    await assert.rejects(preparePortableExport({ runtime: input.runtime }), /unexpected or changed scene helper/);
+    await preparePortableExport(options);
+    const archive = join(input.runtime, "resources/portable-export/app.asar");
+    assert.equal(extractFile(archive, join(path)).toString(), source);
+    assert.equal(sceneHelpers.size, 1);
+  } finally { temp.cleanup(); }
+});

@@ -185,7 +185,7 @@ for (const arch of arches) {
   const files = auditRelease(stage, secrets);
   // A reused stage can predate a helper or contain stale files. Check it too.
   const prefix = ".next/standalone/skills/";
-  const stagedHelpers = new Set(files.filter(item => item.path.startsWith(prefix)).map(item => item.path));
+  const stagedHelpers = new Map(files.filter(item => item.path.startsWith(prefix)).map(item => [item.path, item.sha256]));
   if (stagedHelpers.size !== scenePaths.length || scenePaths.some(file => !stagedHelpers.has(".next/standalone/" + file))) {
     throw new Error("Unexpected or missing staged scene helpers. Rebuild without --reuse-stage.");
   }
@@ -228,7 +228,7 @@ for (const arch of arches) {
         // electron-builder runs this hook after resource editing even when
         // signExecutable is false. No profile/config data enters the overlay.
         if (!packagedFiles) throw new Error("Audit the app before preparing its portable export.");
-        const portable = await preparePortableExport({ runtime: context.appOutDir, arch, secrets });
+        const portable = await preparePortableExport({ runtime: context.appOutDir, arch, secrets, sceneHelpers: stagedHelpers });
         portableExportFiles = auditRelease(join(context.appOutDir, "resources", "portable-export"), secrets);
         console.log(`Prepared ${portable.files.length} verified Fixer export entries for ${arch}.`);
       }

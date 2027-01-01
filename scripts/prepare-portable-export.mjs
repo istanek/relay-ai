@@ -107,7 +107,7 @@ function architecture(file) {
 }
 
 /** Returns the manifest written under resources/portable-export. No profile is read or exported. */
-export async function preparePortableExport({ runtime, arch, secrets = [] }) {
+export async function preparePortableExport({ runtime, arch, secrets = [], sceneHelpers = new Map() }) {
   fail(typeof runtime === "string", "Supply the unpacked main application's runtime folder.");
   const root = resolve(runtime);
   fail(samePath(root, realpathSync(root)) && !lstatSync(root).isSymbolicLink(), "Portable export runtime cannot be redirected.");
@@ -161,11 +161,17 @@ export async function preparePortableExport({ runtime, arch, secrets = [] }) {
     addFile(`locales/${entry.name}`, `runtime/locales/${entry.name}`);
   }
   const audited = auditRelease(app, secrets), archiveInputs = [];
+  const pendingHelpers = new Map(sceneHelpers);
   for (const file of audited) {
     fail(/^(?:electron\/|build\/|\.next\/standalone\/|package\.json$)/.test(file.path) || CHROME_EXTENSION_FILES.has(file.path), "Portable export app contains an unexpected top-level file.");
     if (file.path.startsWith(".next/standalone/")) {
       const within = file.path.slice(".next/standalone/".length);
-      fail(within === "server.js" || within === "package.json" || ["node_modules/", "public/", `${buildDir}/`].some(prefix => within.startsWith(prefix)), "Portable export standalone contains an unexpected file.");
+      if (within.startsWith("skills/")) {
+        fail(pendingHelpers.get(file.path) === file.sha256, "Portable export contains an unexpected or changed scene helper.");
+        pendingHelpers.delete(file.path);
+      } else {
+        fail(within === "server.js" || within === "package.json" || ["node_modules/", "public/", `${buildDir}/`].some(prefix => within.startsWith(prefix)), "Portable export standalone contains an unexpected file.");
+      }
       fail(!within.startsWith(`${buildDir}/cache/`), "Portable export must not include a build cache.");
     }
     if (file.path === "package.json") continue; // Replaced by the immutable Fixer overlay.
@@ -181,6 +187,7 @@ export async function preparePortableExport({ runtime, arch, secrets = [] }) {
       archiveInputs.push({ ...file, bytes: value.length, sha256: digest(value), value });
     } else archiveInputs.push(file);
   }
+  fail(pendingHelpers.size === 0, "Portable export is missing a staged scene helper.");
   const overlays = new Map([
     ["Fixer.exe", portableExecutableIcon(readFileSync(executable), readFileSync(join(app, "build", "fixer-icon.ico")))],
     ["package.json", JSON.stringify({ name: "spark-fixer-portable", productName: "Fixer", version: metadata.version, private: true, type: "module", main: "electron/main.js" }, null, 2) + "\n"],
