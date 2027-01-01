@@ -3,6 +3,7 @@ import { workspaceRoot } from "../tools/workspace";
 import { imageGenerationInstruction } from "../tools/imageGeneration";
 import { harnessSettings } from "../storage/harnessSettings";
 import { mcpInstructions } from "../integrations/mcpServers";
+import { sceneInstructions } from "../tools/sceneSkills";
 import { skillInstructions } from "../tools/skills";
 import { developmentInstructions } from "../tools/developmentRuntime";
 import { researchBudgetInstruction } from "../tools/researchBudget";
@@ -168,6 +169,7 @@ or survey images; inspect others only for missing details or requested compariso
 mcp_list_servers, then call install_mcp_server with the documented endpoint or command (not the docs URL). Credentials go
 in the generated Settings fields, never in chat. Report registration and connection separately.` },
     { when: has("read_skill"), text: skillInstructions() },
+    { when: has("read_skill"), text: sceneInstructions },
     { when: has("install_skill"), text: "To install a named skill (or npx skills add), use install_skill so the app registers it; do not download it with run_command." },
     { when: has("ensure_runtime"), text: developmentInstructions() },
     { when: Boolean(personalContext.trim()), text: personalContext },

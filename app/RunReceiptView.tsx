@@ -96,11 +96,13 @@ function EvidenceLinks({ receipt, sources, show }: {
   const results = receipt.verification?.results ?? [];
   const claims = receipt.semanticReview && claimSummary(receipt.semanticReview);
   const passed = results.filter(result => result.passed).length;
+  const pending = receipt.operations?.some(op => op.state === "remote_outcome_unknown" || op.state === "outcome_unknown");
   if (!results.length && !sources && !claims?.claims && !claims?.unresolved) return null;
   return <div className="sp-evidence-links" role="group" aria-label="Evidence for this answer">
     {!!results.length && <button type="button" data-concern={passed < results.length} onClick={() => show("checks")}>
       {passed}/{results.length} checks passed
     </button>}
+    {pending && results.length > 0 && passed === results.length && <span>These checks cover the outputs. An action still needs review.</span>}
     {!!sources && <button type="button" onClick={() => show("sources")}>{sources} {sources === 1 ? "source" : "sources"}</button>}
     {!!claims?.claims && <button type="button" onClick={() => show("claims")}>Source checks</button>}
     {!!claims?.conflicts && <button type="button" data-concern onClick={() => show("conflicts")}>
@@ -217,6 +219,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     </section>}
     {coverage && <details className="sp-verification-notes" open={!coverage.complete}>
       <summary>Requirement checks · {coveredRequirements}/{coverage.requirements.length}</summary>
+      {!!coverage.deferredUnreal?.length && <p>Unreal walkthrough deferred by the user. No game verification for {coverage.deferredUnreal.join(", ")}.</p>}
       <ul>{coverage.requirements.map(requirement => <li key={requirement.id}>
         {requirement.state === "covered" ? "✓" : requirement.state === "failed" ? "✗" : "?"} {requirement.text}: {requirement.detail}
       </li>)}</ul>

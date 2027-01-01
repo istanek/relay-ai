@@ -1,0 +1,10 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "FriendlyName": "Relay Viewport",
+  "Description": "Local viewport readback and optional first-person walkthrough for Unreal Editor.",
+  "Category": "Editor",
+  "CanContainContent": false,
+  "Modules": [{ "Name": "RelayViewport", "Type": "Runtime", "LoadingPhase": "Default" }]
+}

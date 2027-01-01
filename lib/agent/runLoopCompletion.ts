@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip, saveVerification } from "../storage/db";
+import { addMessage, appendRuntimeNote, listMessages, getAgentState, getRun, guardFired, nextRequestIndex, saveJevSkip, saveVerification } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
 import { artifactPaths, comparisonReceipt, completionFailures, hasVerifiableArtifacts, sourceComparisonJob,
@@ -11,7 +11,8 @@ import { hybridTarget } from "../team/hybridAgents";
 import { runReasoning } from "../models/modelReasoning";
 import { completeText, readConfig, resolveEndpoint } from "../models/provider";
 import { withTaskUsagePhase } from "../team/taskUsageContext";
-import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
+import { claimsSceneSuccess, completionFailure } from "../harness/sceneRequirements";
+import { prepareVerificationPlan, sceneChecks, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
 import { isPendingHandoffReply } from "../team/handoffContinuation";
@@ -176,6 +177,18 @@ async function verificationInputs(ctx: RunContext, signal = ctx.signal) {
 const unresolvedOperation = (runId?: string) => Boolean(runId)
   && operationsForRun(runId!).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state));
 
+/** A passing verification is about the current artifacts. An interrupted write can still require the user's review. */
+export function pendingActionMessage(operations: ReturnType<typeof operationsForRun>, fallback: string) {
+  const unknown = operations.filter(item => item.state === "remote_outcome_unknown");
+  if (!unknown.length || operations.some(item => item.state === "executing" || item.state === "outcome_unknown")) return fallback;
+  const last = unknown.at(-1)!;
+  const probe = last.detail.match(/^relay\.(?:unreal\.(?:preview|preflight)|blender\.(?:inspect|measure))(?: \(connection failed\))?/);
+  const title = probe?.[0] ?? last.tool;
+  const when = new Date(last.started).toISOString().slice(11, 19);
+  return fallback + " " + title + " at " + when + " UTC has no confirmed external result. "
+    + "The check count describes current outputs. Inspect the external state in Run details before repeating any action.";
+}
+
 /** How long the run's own processes get to settle before a check: at most 20 s, and never into the closing reserve. */
 const settleBudgetMs = (ctx: RunContext) => Math.min(20_000, Math.max(1, (ctx.remainingMs?.() ?? Infinity) - ctx.summaryReserveMs));
 
@@ -184,6 +197,13 @@ const missingSpecialistOutputs = (runId?: string) => {
   const written = new Set(writtenByRun(runId, specialistOutputs()));
   return specialistOutputs().filter(path => !written.has(path));
 };
+
+async function unverifiedSceneClaim(ctx: RunContext, content: string) {
+  if (!ctx.runId || !claimsSceneSuccess(content)) return false;
+  const state = getAgentState(ctx.conversationId);
+  const checks = await sceneChecks(listMessages(ctx.conversationId), state.contract, ctx.runId, ctx.root, ctx.signal);
+  return checks.some(c => !c.passed);
+}
 
 /** One snapshot of the recorded evidence, for lib/harness/completion.ts. Settles owned processes first. */
 async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound): Promise<CompletionSnapshot> {
@@ -196,7 +216,12 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
     settleBudgetMs(ctx)) : { settled: true };
   ctx.signal?.throwIfAborted();
   const state = getAgentState(ctx.conversationId), saved = state.verification;
-  const fresh = saved ? await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal) : false;
+  let fresh = saved ? await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal) : false;
+  if (fresh && ctx.runId && saved?.results.some(r => r.checkId?.startsWith("scene-"))) {
+    const current = await sceneChecks(listMessages(ctx.conversationId), state.contract, ctx.runId, ctx.root, ctx.signal);
+    fresh = current.length > 0 && current.every(c => c.passed && saved.results.some(r =>
+      r.checkId === c.checkId && JSON.stringify(r.evidence) === JSON.stringify(c.evidence)));
+  }
   const inputs = saved && !fresh ? await verificationInputs(ctx) : { currentFailure: false };
   const codingGap = artifactDuty && ctx.runId ? codingReviewState(ctx.runId) ?? (fresh ? codingReviewState(ctx.runId, true, true) : null) : null;
   const reviews = ctx.runId && executionPolicy().mayDelegate ? finalReviewEvidence(ctx.runId).reviews.filter(review => review.status !== "current") : [];
@@ -213,7 +238,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
     verification: saved ? {
       fresh, passed: saved.passed,
       ...(invalidCheckerReason(saved) ? { checkerProblem: invalidCheckerReason(saved)! } : {}),
-      failures: saved.results.filter(result => !result.passed).map(result => `${result.checkId ? `${result.checkId} ` : ""}${result.check.description}: ${result.detail}`.slice(0, 300)),
+      failures: saved.results.filter(result => !result.passed).map(completionFailure),
       ...(saved.acceptanceCoverage ? { requirements: saved.acceptanceCoverage } : {}),
     } : null,
     inputsUnchangedSinceVerification: inputs.currentFailure,
@@ -292,6 +317,18 @@ function staleHandoffReply(deps: CompletionDeps, round: FinalAnswerRound): "cont
   return "break";
 }
 
+/** A closing summary can be promoted only on positive recorded evidence of delivered work. */
+async function stopUnverifiedClosing({ ctx, speaker, verdict }: CompletionDeps, round: FinalAnswerRound) {
+  const recorded = getAgentState(ctx.conversationId).verification;
+  if (requiresArtifactVerification(speaker.bot) && recorded?.artifacts?.length && recorded.results.length) return false;
+  const failures = await completionFailures(ctx.conversationId, ctx.runId, ctx.root, false, undefined, ctx.signal);
+  if (contradictsDelivery(failures, round.content) || await unverifiedSceneClaim(ctx, round.content)) {
+    round.retractCandidate(verdict.finalReason || "Delivery remains unverified.");
+  }
+  verdict.status = verdict.closingStatus;
+  return true;
+}
+
 /**
  * The model answered without tool calls. Decide whether that answer ends the task:
  *  1. a stale handoff reply is corrected once;
@@ -301,7 +338,7 @@ function staleHandoffReply(deps: CompletionDeps, round: FinalAnswerRound): "cont
  * the work has a current, passing verification.
  */
 export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnswerRound): Promise<"continue" | "break"> {
-  const { ctx, speaker, verdict } = deps;
+  const { ctx, verdict } = deps;
   if (!round.content.trim()) throw new Error("The model returned no answer.");
   ctx.signal?.throwIfAborted();
   if (round.recordedOnly && hasQueuedMessages(ctx.runId)) {
@@ -311,16 +348,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   const handoff = staleHandoffReply(deps, round);
   if (handoff) return handoff;
 
-  // A closing summary can be promoted only on positive recorded evidence: a verification of delivered work.
-  if (round.recordedOnly) {
-    const recorded = getAgentState(ctx.conversationId).verification;
-    if (!requiresArtifactVerification(speaker.bot) || !recorded?.artifacts?.length || !recorded.results.length) {
-      const failures = await completionFailures(ctx.conversationId, ctx.runId, ctx.root, false, undefined, ctx.signal);
-      if (contradictsDelivery(failures, round.content)) round.retractCandidate(verdict.finalReason || "Delivery remains unverified.");
-      verdict.status = verdict.closingStatus;
-      return "break";
-    }
-  }
+  if (round.recordedOnly && await stopUnverifiedClosing(deps, round)) return "break";
 
   const initial = await completionSnapshot(deps, round);
   let evidence = initial;
@@ -351,8 +379,16 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     evidence = await completionSnapshot(deps, round);
     decision = evaluateCompletion(evidence);
   }
-  const reject = contradictsDelivery(evidence, round.content);
-  if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason, reject);
+  const unverified = await unverifiedSceneClaim(ctx, round.content);
+  const reject = contradictsDelivery(evidence, round.content) || unverified;
+  if (unverified && decision.outcome === "completed") {
+    return stopUnfinished(deps, round, "Scene behavior remains unverified. Inspect the active scene before claiming success.", true);
+  }
+  if (decision.outcome === "stop") {
+    const reason = evidence.unresolvedOperation && ctx.runId
+      ? pendingActionMessage(operationsForRun(ctx.runId), decision.reason) : decision.reason;
+    return stopUnfinished(deps, round, reason, reject);
+  }
   if (decision.outcome === "blocked") {
     const first = !blockedAnswers.has(ctx);
     const next = handleBlocked(deps, round, decision, reject);

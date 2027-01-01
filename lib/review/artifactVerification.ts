@@ -9,6 +9,7 @@ import type { CheckResult, Verification } from "../types";
 import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan, type ProjectCheckScope } from "./projectChecks";
 import { codingArtifactPaths, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { activeChecks, contractDigest as digestContract, contractStatus, type Outcomes } from "../harness/contract";
+import { deferredUnreal, sceneRequest } from "../harness/sceneRequirements";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactPathKey, deliverableArtifactPaths, outputReceipts, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
@@ -52,7 +53,10 @@ function checkOutcomes(results: readonly CheckResult[], projectResults: readonly
  */
 export function taskAcceptanceCoverage(conversationId: string, results: readonly CheckResult[], projectResults: readonly CheckResult[], runId?: string) {
   const contract = getAgentState(conversationId).contract;
-  return contract ? contractStatus(contract, checkOutcomes(results, projectResults), { allowCommands: contractTakesCommands(runId) }) : undefined;
+  if (!contract) return;
+  const deferUnreal = !!runId && contract.requirements.some(r => r.corrected)
+    && deferredUnreal(sceneRequest(listMessages(conversationId), runId, contract.runId));
+  return contractStatus(contract, checkOutcomes(results, projectResults), { allowCommands: contractTakesCommands(runId), deferUnreal });
 }
 
 /** Only checks selected by the harness's trusted current project plan qualify;

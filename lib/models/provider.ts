@@ -138,11 +138,13 @@ export function contextLimit(endpoint: Endpoint): number {
 
 type Quirks = { chatTemplateKwargs: boolean; thinkField: boolean; thinkingBudget: boolean };
 const quirks = new Map<string, Quirks>();
-const leadingSystemEndpoints = new Set<string>();
+const leadingSystemModels = new Set<string>();
 const llamaGrammarEndpoints = new Set<string>();
 // An error naming the thinking budget is about it, even when it also echoes the template fields; it is checked only when sent.
 const optional = [
   { key: "thinkingBudget" as const, rejected: /reasoning_budget/, sent: "reasoning_budget_tokens" },
+  // vLLM names chat_template when its Mistral tokenizer refuses the optional kwargs.
+  { key: "chatTemplateKwargs" as const, rejected: /\bchat_template is not supported for mistral tokenizers\b/, sent: "chat_template_kwargs" },
   { key: "chatTemplateKwargs" as const, rejected: /chat_template_kwargs|enable_thinking/ },
   { key: "thinkField" as const, rejected: /\bthink\b/ },
 ];
@@ -196,8 +198,8 @@ function learnedShape(cfg: TurnConfig, known: Quirks, rejection: Rejection): str
   // never disable tools or validation.
   if (rejection.status === 400 && rejection.grammar) { llamaGrammarEndpoints.add(cfg.endpoint.baseUrl); return "llama-grammar"; }
   // Some gateways hide llama.cpp metadata. Retry only its explicit template rejection.
-  if (template && rejection.systemFirst && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)) {
-    leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
+  if (template && rejection.systemFirst && !cfg.systemMessagesFirst && !leadingSystemModels.has(effortKey(cfg))) {
+    leadingSystemModels.add(effortKey(cfg));
     return "system-first";
   }
   // A chat template that fails on an effort it does not name (Qwen3.8) makes llama-server answer 500.
@@ -235,7 +237,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     // A server that rejected the thinking budget gets the request without it, and the log says so.
     const reasoning = known.thinkingBudget || effortless.kind !== "template" ? effortless : { ...effortless, budget: undefined };
     const body: Record<string, unknown> = {
-      model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemEndpoints.has(cfg.endpoint.baseUrl) ? systemMessagesFirst(messages) : messages, stream,
+      model: cfg.model, messages: cfg.systemMessagesFirst || leadingSystemModels.has(effortKey(cfg)) ? systemMessagesFirst(messages) : messages, stream,
       ...(hosted === "openai" ? { max_completion_tokens: cfg.maxTokens } : { max_tokens: cfg.maxTokens, ...(temperatureRejected.has(effortKey(cfg)) ? {} : { temperature: cfg.temperature }) }),
       ...(stream ? { stream_options: { include_usage: true } } : {}),
       ...(toolDefinitions ? { tools: projected ? compatibleTools!.tools : toolDefinitions } : {}),
@@ -277,7 +279,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       choice = undefined;
       continue;
     }
-    const systemFirstRejected = /system message must be at the beginning/i.test(text);
+    const systemFirstRejected = /system message must be at the beginning/i.test(text)
+      || /unexpected role 'system' after role '(?:tool|assistant|user|system)'/i.test(text) && messages.some((m,i)=>i>0 && m.role==="system");
     // An error naming reasoning_effort is about that field, even when it also echoes the template fields.
     const effortOffender = body.reasoning_effort !== undefined && EFFORT_REJECTED.test(text.toLowerCase());
     // The same complaint when no effort was sent and thinking was switched off: the template wants one with Off.
@@ -340,7 +343,7 @@ export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (te
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
 /** The order the server sees: template servers and Anthropic take every system message up front. */
 export const sendsSystemFirst = (cfg: TurnConfig): boolean => cfg.endpoint.type === "anthropic"
-  || (!cfg.ollamaContext && (Boolean(cfg.systemMessagesFirst) || leadingSystemEndpoints.has(cfg.endpoint.baseUrl)));
+  || (!cfg.ollamaContext && (Boolean(cfg.systemMessagesFirst) || leadingSystemModels.has(effortKey(cfg))));
 export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
   assertImageInputSupported(messages, cfg);
   const activity = runActivity(taskUsageRunId())?.model();

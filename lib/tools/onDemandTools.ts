@@ -1,3 +1,4 @@
+import { sceneTopic } from "./sceneSkills";
 import { db } from "../storage/db";
 import { wantsBotBuilding, wantsBotInstructions } from "../team/botBuilding";
 
@@ -98,6 +99,12 @@ export function onDemandToolsFor(conversationId?: string): ReadonlySet<string> {
     return new Set();
   }
   const granted = new Set<string>();
+  if (said.some(text => sceneTopic.test(text))) granted.add("read_skill");
+  // Keep the small single-image schema for ordinary attachments. Extra modes apply to collections, crops and comparisons.
+  if (said.some(text => /\b(?:fot(?:ek|k\w*)|fotograf\w*|photos|crops?|pudorys\w*|vykres\w*|obrazk\w*|contact sheets?|vyrez\w*)/.test(plain(text))
+    || /\b(?:images?|pictures?)\b/i.test(text) && /\b(?:folder|directory|compare|comparison|reference|sheet|gallery|region|batch)\b/i.test(text))) {
+    granted.add("image-details");
+  }
   for (const entry of ON_DEMAND_TOOLS) if (said.some(text => entry.asked(text))) for (const name of entry.names) granted.add(name);
   return granted;
 }

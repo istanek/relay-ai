@@ -18,6 +18,7 @@
  *     active check for it passed.
  */
 import { createHash } from "node:crypto";
+import { gameOnlyRequirement, sceneRequirements, sceneAdvice } from "./sceneRequirements";
 import { behaviorProofInWords, checkProblems, checkProves, normalizeCheck, REQUIREMENT_KINDS, SPEC_FIELDS, type CheckPolicy, type CheckSpec,
   type RequirementKind } from "./checks";
 
@@ -384,6 +385,8 @@ export type Revision = { check: string; replaces: string; reason: string };
 
 export type ContractStatus = {
   requirements: RequirementStatus[];
+  /** Game behavior explicitly deferred by the user. Never count it as tested. */
+  deferredUnreal?: string[];
   /** Every requirement covered. */
   complete: boolean;
   /** Checks replaced after work started; always shown with the result. */
@@ -402,24 +405,36 @@ const projectCheckRunsBehavior = (name: string) => /^Existing project test: /.te
 const NEEDS = "needs ";
 
 /** What the contract's owner may write. The sentence of a requirement that needs a check names only those checks. */
-type StatusPolicy = Pick<CheckPolicy, "allowCommands">;
+type StatusPolicy = Pick<CheckPolicy, "allowCommands"> & { deferUnreal?: boolean };
 
 /** `policy` is the contract owner's; without it the sentences name every kind of check. */
 export function contractStatus(contract: TaskContract, outcomes: Outcomes | null, policy: StatusPolicy = { allowCommands: true }): ContractStatus {
-  const requirements = contract.requirements.map(requirement => requirementStatus(contract, requirement, outcomes, policy));
+  const deferredUnreal: string[] = [];
+  const requirements = contract.requirements.flatMap(requirement => {
+    const probes = sceneRequirements(requirement.text, contract.objective + " " + requirement.text);
+    const defer = policy.deferUnreal && requirement.corrected && gameOnlyRequirement(requirement.text, probes);
+    const result = requirementStatus(contract, requirement, outcomes, policy, defer ? [] : probes);
+    if (!defer || result.state !== "covered") return [result];
+    deferredUnreal.push(requirement.id);
+    return [];
+  });
   const revisions = contract.checks
     .filter(check => check.revisedAfterFreeze && check.replaces)
     .map(check => ({ check: check.id, replaces: check.replaces!, reason: check.reason ?? "" }));
-  return { requirements, complete: requirements.every(item => item.state === "covered"), revisions,
+  return { requirements, complete: (!deferredUnreal.length || requirements.length > 0) && requirements.every(item => item.state === "covered"), revisions,
+    ...(deferredUnreal.length ? { deferredUnreal } : {}),
     ...(contract.afterActions ? { afterActions: contract.afterActions } : {}) };
 }
 
-function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null, policy: StatusPolicy): RequirementStatus {
+function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null,
+  policy: StatusPolicy, probes: ReturnType<typeof sceneRequirements>): RequirementStatus {
   const base = { id: requirement.id, text: requirement.text, kind: requirement.kind, ...(requirement.corrected ? { corrected: requirement.corrected } : {}) };
   const checks = checksOf(contract, requirement.id);
   const { kind, corrected } = requirement;
   const projects = requirement.projectChecks ?? [];
+  const proofOfAction = probes.filter(key => key !== "scene-reference" && kind === "behavior");
   const provers = [
+    ...proofOfAction,
     ...checks.filter(check => corrected ? readsContent(check) : checkProves(kind, check)).map(check => check.id),
     ...projects.filter(name => (kind === "artifact" && !corrected) || (kind === "behavior" && projectCheckRunsBehavior(name))),
   ];
@@ -428,8 +443,10 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
       : kind === "source" ? "a source_url or source_read check" : corrected ? CONTENT_CHECK : "a check";
     return { ...base, state: "unverified", detail: `${NEEDS}${need}; add one with revise_checks`, needsCheck: true };
   }
+  if (!outcomes && probes.length) return { ...base, state: "unverified", detail: probes.map(key => sceneAdvice[key]).join(" ") };
   if (!outcomes) return { ...base, state: "unverified", detail: "not verified yet; run verify_task" };
   const results = [
+    ...probes.map(id => ({ id, outcome: outcomes.checks[id] })),
     ...checks.map(check => ({ id: check.id, outcome: outcomes.checks[check.id] })),
     ...projects.map(name => ({ id: name, outcome: outcomes.projectChecks?.[name] })),
   ];
@@ -563,7 +580,8 @@ function storedCheck(spec: CheckSpec): CheckSpec & { description: string } {
  */
 export function readContractStatus(value: unknown): ContractStatus | null {
   if (!value || typeof value !== "object") return null;
-  const stored = value as { complete?: unknown; requirements?: unknown[]; revisions?: ContractStatus["revisions"]; afterActions?: unknown };
+  const stored = value as Partial<ContractStatus>;
+  const deferredUnreal = Array.isArray(stored.deferredUnreal) ? stored.deferredUnreal.filter(id => typeof id === "string") : [];
   const requirements = (Array.isArray(stored.requirements) ? stored.requirements : []).map((item, index): RequirementStatus => {
     const row = (item ?? {}) as Record<string, unknown>;
     const state = String(row.state ?? row.status ?? "unverified"), detail = String(row.detail ?? "");
@@ -578,6 +596,7 @@ export function readContractStatus(value: unknown): ContractStatus | null {
     };
   });
   return { requirements, complete: stored.complete === true, revisions: Array.isArray(stored.revisions) ? stored.revisions : [],
+    ...(deferredUnreal.length ? { deferredUnreal } : {}),
     ...(typeof stored.afterActions === "number" ? { afterActions: stored.afterActions } : {}) };
 }
 
