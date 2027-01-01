@@ -82,6 +82,22 @@ const stamp = readBuildStamp(buildDir);
 const origin = { commit: stamp.commit, dirty: stamp.dirty, sourceDigest: stamp.sourceDigest, buildId: stamp.buildId };
 console.log(`Packaging ${manifest.version}, BUILD_ID ${stamp.buildId}, commit ${stamp.commit ?? "unknown"}${stamp.dirty ? " with uncommitted changes" : ""}.`);
 const secrets = secretNeedles(root);
+// Keep this allowlist in sync with bundle.mjs. The photo runtime is generated
+// separately by bundlePhoto. Never stage a user's entire skills directory.
+const sceneHelpers = {
+  "relay-blender": ["quick_primitives.py", "scene_kit.py", "dining_set.py", "scene_transfer.py",
+    "PHOTO.md", "photo.mjs", "photo-runtime.cjs", "photo_workflow.mjs", "photo_build.py", "photo_space.py", "photo_shapes.py", "photo_context.py",
+    "photo_fit.py", "photo_evidence.mjs", "photo_inputs.mjs", "photo_room.py", "photo_furniture.py", "photo_decor.py", "photo_room_audit.py", "photo_spacing.py",
+    "photo_measure.py", "photo_vision.py", "photo_stereo.py", "photo_segments.py", "photo_depth.py",
+    "photo_depth_pose.py", "photo_room_fit.py", "photo_object_fit.py", "photo_occlusion.py",
+    "photo_preflight.py",
+    "photo_exterior.py", "photo_glazing.py", "photo_envelope.py", "photo_outdoors.py",
+    "STUDIO.md", "architecture.py", "furniture.py", "materials.py", "placement.py", "vision.py", "site_3d.py",
+    "studio.cjs", "director.py", "seating.py", "styling.py", "studio-example.json", "projection.py", "cycles_preview.py"],
+  "relay-unreal": ["scene_sync.py", "scene_check.cjs"],
+  "relay-realityscan": ["SKILL.md", "align.cjs", "mesh.cjs", "fragment.py", "landmarks.cjs"],
+};
+const scenePaths = Object.entries(sceneHelpers).flatMap(([skill, files]) => files.map(file => `skills/${skill}/${file}`));
 for (const arch of arches) {
   const stage = join(work, `app-${platform}-${arch}`);
   const server = join(stage, ".next", "standalone");
@@ -89,6 +105,14 @@ for (const arch of arches) {
   removeStage(stage); mkdirSync(stage, { recursive: true });
   mkdirSync(server, { recursive: true });
   const dependencyAliases = [];
+  const bundledRoot = realpathSync(source);
+  for (const file of scenePaths) {
+    const path = join(source, file);
+    if (!lstatSync(path).isFile() || realpathSync(path) !== join(bundledRoot, file)) {
+      throw new Error("Missing or redirected scene helper " + file);
+    }
+    cpSync(path, join(server, file));
+  }
   // Only runtime entry points and runtime dependencies. Never recursively ship
   // everything copied by Next's filesystem tracer.
   for (const name of ["server.js", "package.json", ".next-release", "node_modules", "public"]) {
@@ -159,6 +183,12 @@ for (const arch of arches) {
   }
   if (JSON.parse(readFileSync(join(stage, "package.json"), "utf8")).version !== manifest.version) throw new Error("The staged app version does not match this release.");
   const files = auditRelease(stage, secrets);
+  // A reused stage can predate a helper or contain stale files. Check it too.
+  const prefix = ".next/standalone/skills/";
+  const stagedHelpers = new Map(files.filter(item => item.path.startsWith(prefix)).map(item => [item.path, item.sha256]));
+  if (stagedHelpers.size !== scenePaths.length || scenePaths.some(file => !stagedHelpers.has(".next/standalone/" + file))) {
+    throw new Error("Unexpected or missing staged scene helpers. Rebuild without --reuse-stage.");
+  }
   writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, ...origin, files }, null, 2));
   console.log(`Audited ${files.length} files for ${platform} ${arch}.`);
   let packagedFiles, portableExportFiles;
@@ -198,7 +228,7 @@ for (const arch of arches) {
         // electron-builder runs this hook after resource editing even when
         // signExecutable is false. No profile/config data enters the overlay.
         if (!packagedFiles) throw new Error("Audit the app before preparing its portable export.");
-        const portable = await preparePortableExport({ runtime: context.appOutDir, arch, secrets });
+        const portable = await preparePortableExport({ runtime: context.appOutDir, arch, secrets, sceneHelpers: stagedHelpers });
         portableExportFiles = auditRelease(join(context.appOutDir, "resources", "portable-export"), secrets);
         console.log(`Prepared ${portable.files.length} verified Fixer export entries for ${arch}.`);
       }

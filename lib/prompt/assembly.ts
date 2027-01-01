@@ -327,7 +327,9 @@ function messageUnits(conversationId: string, count: TokenCounter, current?: Run
           // Commit its packed state just like an ingestion-time archive; the
           // original journal row deliberately still has no archive prefix.
           if (packResult && mode !== "full" && effectiveHandle && getObservation(effectiveHandle)?.packed_at === null) handles.push(effectiveHandle);
-          messages.push({ role: "tool", tool_call_id: call.id, name: result.name, content: project(botToolText(result.name, content), effectiveHandle, mode === "full" ? "full" : packResult ? "pack" : "stored", tally) });
+          const projection = project(botToolText(result.name, content), effectiveHandle, mode === "full" ? "full" : packResult ? "pack" : "stored",
+            tally, result.name === "mcp_call" ? call.function.arguments : undefined);
+          messages.push({ role: "tool", tool_call_id: call.id, name: result.name, content: projection });
         }
         // Chat Completions only permits text in tool-result content. Supply its
         // pixels as a transient user-role evidence envelope after ALL call results,
@@ -641,17 +643,25 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   return { ...deferred, before: plan.before, compacted: true, forced: true, headMemory: { botId, original, limit } };
 }
 
+/** Retention policy only. The physical limit and provider output reserve are unchanged. */
+export function workingInputBudget(input: number, setting = process.env.SPARK_WORKING_CONTEXT_TOKENS) {
+  const value = Number(setting);
+  if (value === 0 && setting?.trim()) return input;
+  return Math.min(input, Number.isSafeInteger(value) && value >= 16384 ? value : 96000);
+}
+
 function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspace: string, pressure: number, bot: ToolBot | undefined, hard: number | undefined, historicalMemory: string): Plan {
   const state = getAgentState(conversationId);
   const window = requestWindow(cfg, bot, conversationId), { count, limit } = window;
-  const budget = Math.floor(window.budget.input * pressure);
+  const workingInput = workingInputBudget(window.budget.input);
+  const budget = Math.floor(workingInput * pressure);
   // The physical ceiling: what the window leaves with a 128-token reply.
   const ceiling = hard ?? Math.floor(inputRoom(window.budget, 128) * pressure);
   const human = humanConversationContext(conversationId, cfg.runContext?.runId);
   let wire = contextWire(cfg, workspace, conversationId, bot, historicalMemory, human, window, budget, ceiling, state.compaction?.humanContext);
   // Sized at pressure 1: a retry after a context rejection sends back the same reasoning as the request before it. The
   // horizon and the rows left out are stored state, so every request until the next step makes the same choices.
-  const sized = { limit, historyBudget: window.budget.input };
+  const sized = { limit, historyBudget: workingInput };
   const echoAt = (from: string, omitted: Iterable<string>) => reasoningEcho(cfg, sized, bot?.id, from, omitted);
   let echo = echoAt(state.reasoningFrom, state.omittedIds);
   let units = messageUnits(conversationId, count, cfg.runContext, "stored", echo, workspace);

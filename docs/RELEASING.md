@@ -72,6 +72,10 @@ refused.
 
 `scripts/release.mjs` creates separate architecture-specific artifacts and verifies
 the native canvas/sharp dependencies against `package-lock.json` integrity values.
+The Fixer export uses the same scene helper list as the Windows installer.
+Each helper must match the path and SHA-256 recorded during staging. Missing,
+modified or additional files in the standalone skills directory stop packaging.
+
 Windows x64 and ARM64 can both be packaged on a Windows host. macOS DMG/ZIP builds
 must run on macOS; they cannot be produced by this project's electron-builder on
 Windows. Native macOS testing remains necessary even when Windows tests pass.

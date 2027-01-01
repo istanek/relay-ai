@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "sceneId": "StudioDemo",
+  "house": {
+    "width": 6.4,
+    "depth": 5,
+    "height": 2.9,
+    "levels": 1,
+    "roof": "gable",
+    "pitch": 31,
+    "beams": [{ "x": 3.78, "width": 0.18, "drop": 0.24 }],
+    "openings": [
+      {
+        "id": "Entry",
+        "side": "south",
+        "kind": "door",
+        "offset": 1,
+        "width": 1.04,
+        "open": true
+      },
+      {
+        "id": "View",
+        "side": "north",
+        "kind": "window",
+        "offset": 1.4,
+        "width": 1.55,
+        "height": 1.2,
+        "sill": 0.85
+      },
+      {
+        "id": "Side",
+        "side": "west",
+        "kind": "window",
+        "offset": 1.52,
+        "width": 1.46
+      }
+    ]
+  },
+  "materials": {
+    "floor": {
+      "preset": "planks",
+      "resolution": 512,
+      "scale": 2.4
+    },
+    "linen": {
+      "color": "#243d58"
+    },
+    "seat": {
+      "color": "#9babb0"
+    }
+  },
+  "items": [
+    {
+      "id": "Table",
+      "kind": "table",
+      "at": [
+        2.15,
+        3.8,
+        0
+      ]
+    },
+    {
+      "id": "ChairA",
+      "kind": "chair",
+      "at": [
+        1.65,
+        2.9,
+        0
+      ]
+    },
+    {
+      "id": "ChairB",
+      "kind": "chair",
+      "at": [
+        2.65,
+        2.9,
+        0
+      ]
+    },
+    {
+      "id": "Pendant",
+      "kind": "pendant",
+      "at": [
+        2.15,
+        3.8,
+        1.84
+      ]
+    },
+    {
+      "id": "Reading",
+      "kind": "armchair",
+      "at": [
+        4.8,
+        4,
+        0
+      ],
+      "yaw": 315
+    },
+    {
+      "id": "Books",
+      "kind": "bookshelf",
+      "at": [
+        6.16,
+        2.9,
+        0
+      ],
+      "yaw": 270
+    }
+  ],
+  "seating": [
+    {
+      "table": "Table",
+      "side": "front",
+      "chairs": [
+        "ChairA",
+        "ChairB"
+      ]
+    }
+  ],
+  "style": {
+    "curtains": [
+      "View",
+      "Side"
+    ],
+    "settings": [
+      "Table"
+    ]
+  },
+  "repair": {
+    "locked": [
+      "Table"
+    ],
+    "maxMove": 0.75,
+    "step": 0.05
+  },
+  "player": {
+    "at": [
+      3,
+      1,
+      0.91
+    ],
+    "yaw": 90
+  },
+  "cameras": [
+    {
+      "id": "Dining",
+      "location": [
+        3.92,
+        0.63,
+        1.41
+      ],
+      "target": [
+        2.35,
+        3.7,
+        1.2
+      ],
+      "fov": 77
+    }
+  ],
+  "render": {
+    "width": 1440,
+    "height": 960,
+    "samples": 64
+  }
+}

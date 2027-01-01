@@ -293,7 +293,14 @@ export function recordOperationDispatch(id: string) {
   });
 }
 
-const operationHash = (name: string, args: Record<string, unknown>) => createHash("sha256").update(JSON.stringify({ name, args })).digest("hex");
+function operationHash(name: string, args: Record<string, unknown>) {
+  // Previewing returned pixels changes presentation only. Keep the existing identity for uncertain writes.
+  if (name === "mcp_call" && Object.hasOwn(args, "inspect")) {
+    args = { ...args };
+    delete args.inspect;
+  }
+  return createHash("sha256").update(JSON.stringify({ name, args })).digest("hex");
+}
 
 /** Browser requests can leave the machine without owning a workspace writer.
  * Keep the effect receipt after Stop, independently of the cancelled tool result. */
@@ -372,12 +379,17 @@ export async function runToolOperation<T extends { result: unknown; holdOperatio
     const effects = operationEffects(error);
     if (effects) {
       const uncertain = effects.dispatch === "dispatched_unknown" || effects.dispatch === "succeeded";
+      // Only fixed host actions, never arbitrary IDs, raw arguments, stdout or endpoint strings.
+      const probe = name === "mcp_call" && typeof args.tool === "string"
+        && /^relay\.(?:unreal\.(?:preview|preflight)|blender\.(?:inspect|measure))$/.test(args.tool) ? args.tool : "";
+      const prefix = probe ? probe + (error instanceof Error && /fetch failed/i.test(error.message) ? " (connection failed)" : "") + ". " : "";
       const detail = !effects.localExecutionSettled ? "Local execution termination is not confirmed; writer ownership retained."
         : uncertain ? "Local execution settled; no further adapter workspace write can occur. The external action may have completed; automatic replay of this operation is blocked."
         : effects.dispatch === "not_dispatched" ? effects.localWriteStarted ? "Local execution settled without an external dispatch. Inspect recorded files before retrying." : "Action failed before external dispatch or local writes; nothing was sent or written."
         : "The external service rejected the action; local execution settled.";
       store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=?,dispatch_state=?,local_settled=?,local_write_started=? WHERE id=?")
-        .run(!effects.localExecutionSettled ? "outcome_unknown" : uncertain ? "remote_outcome_unknown" : "failed", Date.now(), detail, effects.dispatch, effects.localExecutionSettled ? 1 : 0, effects.localWriteStarted ? 1 : 0, id);
+        .run(!effects.localExecutionSettled ? "outcome_unknown" : uncertain ? "remote_outcome_unknown" : "failed", Date.now(),
+          prefix + detail, effects.dispatch, effects.localExecutionSettled ? 1 : 0, effects.localWriteStarted ? 1 : 0, id);
       releaseWorkspaceWriter(runId);
       throw error;
     }

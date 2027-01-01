@@ -21,6 +21,8 @@ export type ToolSpec = Readonly<{
   label: string;
   icon?: string;
   execution: ToolExecutionPolicy;
+  /** Where a proposed action can carry text for another service. Never an authorization rule. */
+  delivery?: "service" | "command";
   /** Ask mode shows an approval card before it runs (approveCodingAction). verify_task asks only for command checks. */
   asksFirst: boolean;
   /** Its approval card may offer "Stop asking": false where another consent stands behind the card. */
@@ -98,6 +100,7 @@ const ENTRIES: Record<string, Entry> = {
     approvalNote: "Changes part of the file shown below.", workers: ["specialist", "implementation"], outsideText: "never",
     runsCode: false, writesFiles: true },
   run_command: { group: "editing", label: "Running a command", icon: "chart", execution: policy("mixed", true, true), stopAsking: true,
+    delivery: "command",
     approvalNote: "Runs the command shown below on this computer, with your Windows permissions.", workers: ["implementation"],
     computer: "command", outsideText: "never", runsCode: true },
   ensure_runtime: { group: "editing", label: "Preparing the development environment", icon: "chart", execution: policy("write", true),
@@ -169,6 +172,7 @@ const ENTRIES: Record<string, Entry> = {
   mcp_list_tools: { group: "setup", label: "Discovering MCP tools", icon: "list", execution: policy("mixed", true, true), asksFirst: false,
     coordinator: true, outsideText: "never", runsCode: false, rewindSafe: true },
   mcp_call: { group: "setup", label: "Using an MCP tool", icon: "chart", execution: policy("unknown", true, true), stopAsking: true,
+    delivery: "service",
     outsideText: "always", runsCode: true },
   install_mcp_server: { group: "setup", label: "Setting up an MCP server", icon: "chart", execution: policy("write", true), stopAsking: true,
     approvalNote: "Sets up the tool server shown below.", outsideText: "never", runsCode: true },

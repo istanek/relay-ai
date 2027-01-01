@@ -2,6 +2,7 @@ import type { Emit, RunStats, RunStatus } from "../types";
 import type { BotHandoff, BotProfile } from "../team/botTypes";
 import type { Endpoint, LlmConfig } from "../models/provider";
 import type { RunProgress } from "./runProgress";
+import type { ActionReview } from "../review/actionReview";
 import type { ModelReasoning } from "../storage/uiPreferenceTypes";
 import { speedStats, type SpeedLedger } from "./runTelemetry";
 
@@ -38,6 +39,8 @@ export type ClosingCause = "stagnation" | "worker_handback" | "limit";
 /** How the run ends: the reason, the status a closing turn adopts, and the final status.
  * repairNote: an evidence-backed semantic recovery instruction, retained until a request actually sees it. */
 export type LoopVerdict = {
+  actionReview?: ActionReview;
+  deferredBatch?: number;
   finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: ClosingCause; repairNote?: string;
   /** A named tool for a single recovery request. Never carries arguments or grants permission. */
   repairTool?: string;

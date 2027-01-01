@@ -73,6 +73,48 @@ Design rules that the rest of this document applies:
 
 ## 3. The task contract
 
+### Delivery before an external action
+
+Each requirement can carry a `delivery` quote saying what to send and where. The contract accepts only a
+verbatim passage from a user turn in this task. The quote is part of the requirement and its digest. It
+freezes with that requirement. A quote helps locate the request and grants no permissions. Service work
+without files needs no extra planning call. The review reads the original task turns and later corrections
+through `taskMessages`, so it survives context compression and Continue. A worker sees its own assignment.
+
+The registry marks MCP calls and shell commands for inspection. Before model review, a discovered MCP
+schema checks top-level required fields and choices from scalar enumerations. Other constraints remain
+the server's responsibility. Discovery hints can exclude read-only MCP tools from model review and
+identify optional fields. Inspection uses visible text, including quoted prose in scripts.
+For shell commands it requires a visible HTTP destination. This is a limited review of proposed text.
+It cannot establish all effects of a program, detect every dynamically computed value or replace approval.
+
+For candidates, the active model gets a separate question without tools or the agent's previous reasoning.
+Only a verdict identifying both an external destination and a matching excerpt of an extra report can
+defer the original call. A first uncertain opinion leaves normal approval in place. The review skips
+oversized inputs and preserves the closing budget. Each model request counts against the task allowance.
+Two ceilings govern the same running count of opinions. Short labels inside programs can spend at
+most one per ten completed work rounds. Direct text and sentence-like literals can use up to one per
+work round, including unused rounds. A batch earns no extra allowance. A changed proposal after a
+dispute may borrow one priority opinion. Failed opinions count too. With fewer than four usable requests
+or four seconds of work time left, no opinion is requested, even on a correction. Each opinion can use
+at most a quarter of remaining work time, capped at 25 seconds. Skipping an opinion is inconclusive,
+never evidence for a new refusal or clearance of a disputed text. Schema and replay checks still run.
+
+An unresolved dispute gets one correction. An identical retry stops without a new model request. Another
+conflict or an inconclusive recheck closes for review. During a correction, the last successful call on
+the same channel cannot be replayed unchanged or with only optional fields removed. A successful action
+clears the dispute for that tool. No proposed arguments are rewritten or automatically resubmitted.
+
+Even outside a correction, a service call containing direct text cannot repeat the last successful
+input to the same server and tool within this task. Object key order is irrelevant. Changed arguments,
+quoted literals alone and tools advertised as read-only do not trigger this check. On a match the model
+gets one opportunity to continue from the confirmed result. A repeated replay stops for review.
+Continue restores the last successful service inputs by matching saved calls and results by attempt,
+call ID and tool name. Earlier attempts cannot supply missing optional-field metadata. Disputes and
+advisory counters remain local to the run.
+
+### Requirements and verification
+
 A contract (`TaskContract` in `lib/harness/contract.ts`) has an `objective`, `requirements` (`r1`, `r2`, …: what the
 user asked for, each an artifact, a behavior or a source), `checks` (`c1`, `c2`, …: the agent's tests, each for one
 requirement) and `reviews` (teammates the user asked to review, and the files they read). Its integrity rules:
@@ -1213,3 +1255,21 @@ know today:
 | Code detection is an extension list | `isCodeArtifact`; a script type that is not on the list can be assigned to a specialist in a coding task |
 | Nothing new runs inside the time reserve | With a time limit set, an answer given after the reserve is reached cannot be verified by the harness, because tool dispatch refuses new actions then; the run ends as `needs_review` |
 | Jev reads text only | Images are left out of its evidence and it is told so; a claim about what a page looks like cannot be confirmed by it. After a continued cut-off answer it is given only the last part |
+
+## Scene evidence
+
+`lib/harness/sceneRequirements.ts` detects explicit English and Czech scene requirements. During verification,
+`sceneChecks` in `lib/review/verification.ts` combines the current request, objective and requirements and checks
+current-run receipts. Behavior checks may be proved by the corresponding host probe. A revised command or a
+different PNG hash cannot stand in for a missing probe. Images are reopened and checked against their recorded
+hashes. Changes after preview can invalidate a result. Completion rechecks recorded scene evidence before using a pass.
+An explicit user deferral of the Unreal walkthrough suppresses automatic game probes until the user requests it
+again. The original and current run's user messages determine this scope. Tool output and model-authored checks
+cannot defer a probe. Explicit checks must still pass. Corrected game-only requirements with passing replacement
+checks appear separately as deferred in the receipt. Mixed requirements, measurements and photo comparisons
+remain in scope.
+`lib/agent/runProgress.ts` advises inspecting the schema and live state after a repeated MCP failure.
+
+The [scene workflow](SCENE-WORKFLOW.md) documents what was measured and which judgments still need a reviewer.
+`tests/scene-workflow.test.mjs` includes the disabled-RT case, missing proof, changed evidence, movement, a
+doorway blocker and a measured span mismatch.

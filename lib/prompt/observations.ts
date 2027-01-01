@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { addObservation, db, getObservation, newId, type AttachmentRow } from "../storage/db";
 import { boundedNumber, excerpt } from "../platform/limits";
 import { projectGoogleObservation } from "../integrations/googleObservation";
+import { projectAssetCatalog, projectSceneCatalog } from "../integrations/sceneCatalog";
 import { projectVerificationObservation } from "../review/verificationObservation";
 
 export const PACK_THRESHOLD_BYTES = 10 * 1024;
@@ -64,10 +65,19 @@ export function archiveIfLarge(conversationId: string, tool: string, content: st
  * as the same packed view: its summary is written in that step, before the view is first sent. mode "pack": the view
  * the step would send; "full": ignore packed_at (a restored history). `tally.packed` counts packed views.
  */
-export function project(storedContent: string, handle: string | null, mode: "stored" | "pack" | "full" = "stored", tally?: { packed: number }): string {
+export function project(storedContent: string, handle: string | null, mode: "stored" | "pack" | "full" = "stored",
+  tally?: { packed: number }, mcpArguments?: string): string {
   if (!handle) return storedContent;
   const observation = getObservation(handle);
   if (!observation) return storedContent;
+  if (mode === "stored" && observation.packed_at == null && observation.tool === "fetch_page") {
+    const index = projectAssetCatalog(observation.content, handle, Math.ceil(observation.bytes / RECALL_PAGE_BYTES));
+    if (index) return index;
+  }
+  if (mode === "stored" && observation.packed_at == null && observation.tool === "mcp_call" && mcpArguments) {
+    const index = projectSceneCatalog(observation.content, mcpArguments, handle, Math.ceil(observation.bytes / RECALL_PAGE_BYTES));
+    if (index) return index;
+  }
   const verification = mode !== "full" ? projectVerificationObservation(observation.tool, observation.content, observation.handle, observation.bytes, RECALL_PAGE_BYTES) : null;
   if (verification !== null) {
     if (tally && (mode === "pack" || observation.packed_at != null)) tally.packed += 1;

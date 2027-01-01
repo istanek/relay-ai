@@ -15,6 +15,16 @@ export function attemptToolRounds(configured: number, remaining?: number | null,
   return Math.max(0, Math.min(limit, requested === undefined ? Infinity : Math.max(0, requested), available ?? Infinity));
 }
 
+/** Pace optional delivery opinions by work already performed. A tool batch earns no extra
+ * allowance. Leave room both in the shared request ledger and before the summary deadline. */
+export function deliveryReviewBudget(rounds: number, requestsLeft: number, workMs: number) {
+  const timeoutMs = Math.min(25000, Math.floor(workMs / 4));
+  if (requestsLeft < 4 || timeoutMs < 1000) return { opinions: 0, priorityOpinions: 0, timeoutMs: 0 };
+  // Embedded labels share a slow allowance. A likely message can use one opinion per
+  // completed work round, including unused rounds. Both draw on the same spend.
+  return { opinions: 1 + Math.floor(rounds / 10), priorityOpinions: Math.max(1, rounds), timeoutMs };
+}
+
 export function closingInstruction(reason: string, toolCalls: number, stagnation = false): string {
   return `${reason} Tool execution is now disabled for this closing answer. ${toolCalls} tool attempts were recorded in this attempt; use their actual recorded results, not this count, as evidence. Summarize verified findings with available source links, precise coverage, remaining work and blockers. Distinguish snippets from full content, estimates from exact counts, and failed/skipped calls from successful results. Do not say that no tools were used merely because tools are disabled now. Clearly state why this attempt stopped; do not claim unfinished work is complete or invent missing findings.${stagnation ? " Repeated tool use stopped; that does not invalidate successful recorded checks. If all required work, source review and findings are resolved on the current artifacts, deliver the supported result and its limitations. Otherwise state the remaining work; do not infer success from the guard." : ""}`;
 }

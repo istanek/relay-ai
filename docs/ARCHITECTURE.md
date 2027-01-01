@@ -177,6 +177,17 @@ sequenceDiagram
   each requested destination, including declared command and MCP outputs. Missing checks defer the
   action before approval or registration. The agent can save or amend the plan and issue a new call.
   File formats and task wording cannot trigger implicit writes or supply a computed answer.
+  At the same boundary, tools marked for delivery review in the registry can ask the active speaker to
+  check outgoing text. `lib/harness/actionDelivery.ts` selects candidates and checks the evidence in a
+  verdict. `lib/review/actionReview.ts` tracks a disputed action for the run. `runLoopDispatch` supplies
+  the task's user turns and a separate, tool-free request to the same model under `action_review`.
+  `runBudget` paces advisory requests by completed model rounds and protects the closing reserve.
+  `ActionReview` spends that allowance across all tools in the run, prioritizing direct messages and
+  corrections. Schema, replay and dispute checks remain active without a model request.
+  On Continue, only matching successful tool results in the same task's earlier attempts restore
+  service receipts. A duplicate delivery returns the existing success to the agent before dispatch.
+  A confirmed conflict defers the call and the rest of that batch before approval, journaling or dispatch.
+  The model can propose a correction. The normal tool admission and approval rules apply again.
 - **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects a snapshot of the
   evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
   The owner checks named outputs against artifact records and live files. The pure rules in
@@ -220,9 +231,13 @@ sequenceDiagram
 text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptions and personas as stable bytes.
 
 `systemPrompt` separates the content sent to a service from the reply in chat. When tools are available, the
-same instruction applies to direct tool arguments and API calls in generated code. An action alone does not
-call for a public comment or result. Requested content keeps its required type and format. The model makes
-this decision before the call. Dispatch and approval use the actual arguments without rewriting them.
+same instruction applies to direct tool arguments and API calls in generated code. It asks the model to omit
+optional reply fields by default, even when a sample call fills them. The user's request determines what to share
+with the service. Requested content keeps its required type and format. The delivery review described
+above checks proposals after generation. The file declaration reminder in `lib/review/artifactRegistry.ts` keeps the
+destinations separate after a command or MCP call. Relay needs the local file list for verification. A
+completion summary belongs in chat unless the user asked to send it elsewhere. Dispatch and approval
+use the actual arguments without rewriting them.
 
 Steering (`lib/agent/steering.ts`) delivers messages the user types during a run at the start of the next round, or
 interrupts the round ("Send now"). A batch of delegated teammates is not stopped by that, and a message written while
@@ -685,3 +700,174 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 
 The order of work: splitting the two largest functions into pure decisions and thin adapters
 (the `lib/harness/` pattern), a data layer, then automatic CI.
+
+## Scene workflows and working context
+
+The [scene workflow](SCENE-WORKFLOW.md) extends `view_image`, `read_skill` and `mcp_call` through the same admission,
+workspace and operation journal paths. `lib/tools/onDemandTools.ts` recognizes user requests, `lib/tools/sceneSkills.ts`
+contains the packaged guides and `lib/integrations/sceneWorkflow.ts` runs the fixed editor steps. A server schema
+cache belongs to a single live MCP client. Listing explicitly bypasses it. Scene measurements come from editor
+scripts in `sceneScripts.ts` and `sceneGeometry.ts`. The optional Unreal editor module lives in `extras/RelayViewport`.
+For drawing-based measurements, `sceneReference.ts` validates the independent source and computes the scan geometry.
+The host retains the first reference lock in tool history, compares observations with the pinned dimensions and
+revalidates the saved bytes. The Blender and Unreal guides also expose private Python and Node helpers for
+parametric construction, static export, incremental map synchronization and verification after reopening.
+They run separately from the live MCP connection under ordinary command authorization.
+The [3D Director](../skills/relay-blender/STUDIO.md) accepts a versioned proposal as data. The caller supplies
+the editor locations separately. In Blender, `vision.py` registers plan or photo landmarks, `seating.py` and
+`placement.py` constrain the layout and `director.py` builds and reopens the editable scene. It reads each
+saved camera pose, horizontal field of view and frame size into `measure.json` in export coordinates.
+`cycles_preview.py` selects the compute backend per process. `studio.cjs` checks the camera order, first
+camera against the static export, source hashes and rendered PNG dimensions. Its `blender.json` maps each
+frame to a `view-<camera ID>.json` receipt binding the saved scene and manifest to the camera, render hash
+and any fitted photo hash. Unreal sync, readback and game probes are separate optional stages.
+The optional Blender helper `projection.py` uses mesh triangles and first ray hits to measure visible
+image bounds for selected object prefixes.
+
+The [photo command](../skills/relay-blender/PHOTO.md) runs separately through the regular command
+approval path. The launcher selects the bundled Node runtime or the source modules in `scripts/photo-*.mjs`.
+A temporary profile resolves a single authorized local connection and reads the saved context and output budgets.
+The optional second photo and the selected rasterized PDF sheet go to the planner on that connection.
+A bounded PDF.js worker renders the sheet locally. Numeric dimensions are provided separately as validated
+chains. Only their IDs, lengths and totals reach the planner. The room builder supports measured spans,
+repeated furniture, mounting, support relationships and lighting. It records inferred positions and supplied
+chain IDs separately. The primary photo defines the first camera.
+The optional [local vision installation](PHOTO-VISION.md) adds two-view measurement. The host chooses
+an isolated Python environment. The worker receives bounded, oriented images over stdin, extracts
+lines and object contours, estimates relative inverse depth and verifies correspondences geometrically.
+The model sees the results as data. A Blender probe measures the actual visible mesh surfaces and mask
+overlaps before each render. A robust fit uses the first camera's 3D ray hits and second-image points,
+with a separate set of points reserved for validation. A successful registration adds a second camera
+to the scene. The model reviews both photo-render pairs. Without registration, review uses two orbits
+alongside the primary pair. A verified second view cannot disappear from an accepted revision.
+The result records any camera-only wall cutaway and both matched renders separately.
+The photo adapter appends one bounded detail sheet to eligible calls on the verified route. During review
+the two columns use identical crop coordinates, preserving placement errors. Region selection uses
+inventory, contour and pixel evidence, including partially matching objects from earlier rounds.
+The inventory comes from `view_image` with `scene_extract`. Photo extraction can use up to 32,768 output tokens
+subject to the global setting, available context, reviewer override and provider limits. The same model proposes
+data-only surface contours, depth and materials. Fixed Blender modules build and reopen each immutable revision.
+A regularized fit adjusts reciprocal depth along compatible shared edges without moving the image contours.
+It preserves the proposed planes separately from the geometry receipt. Some occlusions may resemble joints.
+The same model receives first-hit bounds, remaining gaps and a local comparison of color and edges.
+Only matched views are scored. The revision filter rejects
+lost features, worse overall alignment, new residual gaps and large regressions against the original pixels.
+Correcting a physical contact can move a box slightly across the overlap threshold. Repeated pieces keep
+their shared depth estimates. For isolated floor objects the builder fits the projected mesh extrema to
+the observed footprint within travel and collision limits. The reopened scene audit tests intersections
+across different furniture types, including table tops and chair backs.
+
+`scripts/photo-proposals.mjs` requests one to three independent drafts from the same authorized
+planner. Each receives the same fixed inventory and source inputs. Later calls never receive
+earlier answers. Each viable draft has its own immutable build and matched preview. The ranker
+prefers a registered alternate view, then a cutaway, then a single view. Within each group it
+weights mean color and edge agreement at 50%, projected box overlap at 25%, contour overlap at
+15% and visible inventory coverage at 10%. Without three confident masks the box term also
+carries the contour weight. Build, contact and remaining seam issues cost up to 25 percentage
+points. Equal scores retain the earlier candidate. This heuristic does not certify geometric accuracy.
+
+The winning draft can undergo two guarded trials before review. `photo_room_fit.py` estimates
+a level front-facing camera from room lines and independently masked floor contacts when
+dimension chains and a registered pair are unavailable. For an unmeasured exterior, two distinct
+horizontal line families and separated verticals can support a bounded perspective trial.
+The solver assumes perpendicular building axes and rejects ambiguous intersections or a new
+horizon that would put ground vertices behind the camera. `photo_preflight.py` projects actual mesh
+vertices, solves bounded depth and lateral offsets for isolated floor furniture, and tests
+truncation, first hits, support and clearance before rendering the trial. A new render must
+pass the existing revision checks to replace the baseline. Accepted flags carry through subsequent
+builds, including material balancing. The original model draft stays byte-identical in v0.
+The [batch runner](PHOTO-BATCH.md) pins a set of held-out photographs, the software and the
+selected local route before launching any trials. Archived runs never request fresh plans.
+
+For [plan-only experiments](SCENE-WORKFLOW.md#design-from-a-floor-plan-alone), `scripts/scene-plan.mjs`
+uses the native PDF attachment reader and `executeRun` in a fresh benchmark profile. A single
+local model receives the drawing and writes into its workspace. The runner records tool results,
+usage and completion status. It does not enter the photograph reconstruction pipeline.
+
+For exterior drafts, `photo_exterior.py` combines the referenced observations with the planner's
+surface kinds. One sash and a bank of independent openings have different semantics. The latter
+requires an explicit declaration or an unambiguous multi-storey span on a labelled building face.
+`photo_glazing.py` builds recessed frames with wall visible between them. The wall behind a
+frame remains solid. `photo_envelope.py` creates thatch, brick, masonry and gravel in the local
+surface plane. `photo_outdoors.py` supplies atmospheric lighting, mouldings, reflective water
+and short supports. `photo_context.py` distinguishes leafy and bare trees and overhanging branches.
+The source observations remain read-only. Source photos never enter the Blender shaders.
+The geometry receipt records inferred finishes, regularized openings, local contour reversals
+and estimated roof contacts under `fit.exterior`. These inferred details are hypotheses.
+When fitting upright exterior faces against an explicit ground plane, `photo_fit.py` checks
+which side of the projected edge the wall occupies and whether steep edges are consistent
+with ground depth. This separates vertical occlusions from supported lower edges. Accepted
+ground contacts preserve the upright face's zero vertical depth gradient.
+
+`scripts/photo-revisions.mjs` keeps a separate immutable candidate for each review. A failed
+local edit can trigger up to two partial rebuilds that restore changed dependencies along both versions
+of the support, attachment and prototype graph. The original checks run again on the resulting
+geometry and renders. The probe's first-hit label grid identifies changed objects covering a lost
+feature, including room walls. It also checks the previous foreground mesh when a newly visible
+surface extends beyond its observed bounds. Mesh labels are resolved separately in each build. This grid stays
+local. A response cut off at the output limit is discarded and the next review requests a small
+independent set of edits. Eight reviews are allowed by default, up to twelve by configuration. Unchanged
+output, stalled progress and the final render reserve can end the loop early. The selected room may
+then receive a separate constrained furniture fit that combines visible projected extrema,
+shared size estimates, possible cardinal turns and a collision veto. Reliable silhouette profiles can
+distinguish opposite fronts. Ambiguous choices are marked. Exterior trials instead test whether a
+structural surface obscures a confidently observed child opening. The solver preserves the projected
+contours, pinned planes and shared seam depths and the normal assessment evaluates the actual render.
+The host chooses trials and
+checks the source and draft hashes. The planner cannot select a trial by adding keys to its draft.
+The [offline benchmark](PHOTO-BENCHMARK.md) verifies archived runs and keeps held-out inputs
+separate from development cases. Offline replays do not count as new model calls.
+
+If time permits, the pipeline also evaluates a new build from the selected draft with a bounded exposure
+and constant RGB multipliers per material. The renderer records a first-hit material map in a normalized
+256 by 256 grid. The local comparison excludes ambiguous boundaries, deep shadows and saturated highlights.
+Only numeric adjustments reach Blender. The candidate must preserve the layout, visibility and physical
+checks and improve color error without excessive edge or local regressions. The initial version remains
+available. See `balance.json` for the decision and `result.json` for the selected folder.
+The room builder can size a shelf from its supported items. It also checks entire chair rows
+for cumulative spacing errors and tries bounded alternative positions for lamps that collide
+with seats. These are geometric adjustments made before the saved scene is checked.
+The offline `rebuildSelected` function is for regression testing. It checks the hashes of a
+completed run's selected proposal and inventory, then uses the current builder and the same
+source photograph without contacting a model. A replay has a separate receipt and no connection ID.
+
+An optional wall-clock budget reserves time for
+final rendering by limiting review calls and candidate builds. It never interrupts the essential first build.
+No reference marks or Python generated by the model are required. The report can still flag missing geometry
+or a poor match. The temporary input copy is removed when the command exits normally or handles an error.
+The optional RealityScan guide and four local helpers are copied by `scripts/bundle.mjs` into the standalone
+server's private skills directory. `read_skill` accepts exact filenames and returns the helper path for normal
+`run_command` execution. Reading the guide causes no installation, process launch or workspace mutation.
+
+`workingInputBudget` in `lib/prompt/assembly.ts` applies a soft history budget to ordinary planning and restoration.
+The model's physical input and reply limits remain in the request window. Indispensable current evidence may
+exceed this history target. See [HARNESS.md](HARNESS.md) for proof requirements.
+
+For [photo reconstruction](SCENE-WORKFLOW.md#visual-evidence), `view_image` runs tool-free image calls on the
+active image-capable endpoint by default. An operator can select a saved, single-address local reviewer via
+`lib/review/sceneReviewer.ts` within the task budget. Extraction returns structured observations. Configured
+paired reviews and PIE diagnostics also withhold their images from the planner.
+
+`sceneExtraction.ts` validates up to 48 unverified instances per plan or photograph and assigns IDs.
+Only drawings can carry metric dimensions. In `scenePreservation.ts`, `photoHistory` reads completed
+`view_image` receipts in this run and keeps the first inventory and latest accepted match per photo hash.
+For an inventoried pair, `tools.ts` combines the overall `sceneCritique.ts` verdict with independent matches
+in groups of ten from the same reviewer. `sceneLayout.ts` checks ID coverage, relative order, placement,
+proportions, finishes and detail loss per instance. On a changed render, `sceneAppearance.ts` compares
+local edges and color against the original and the hash-checked accepted render. These checks can flag
+regressions but cannot prove the measurements.
+
+For `scene-fidelity`, `verification.ts` requires the latest comparison for every extracted or paired photo,
+distinct current renders and a passing preservation result for each inventory. A later extraction reopens
+that source. Optional `sceneView.ts` bindings revalidate the camera receipt, Blender file and any manifest.
+Linked views of the same scene must agree on revision and file hashes. The first PIE frame has a separate
+framing check. A missing verdict leaves the relevant check open.
+An explicit user instruction to defer Unreal pauses the automatic game checks. The user can restore them
+by requesting a walkthrough again. See [HARNESS.md](HARNESS.md#scene-evidence) for the scope of this change.
+`lib/harness/planCadence.ts` asks the owner to refresh a stale plan after successful tool batches. Only an
+explicit plan update changes the saved steps. A new gain in plan progress never settles an uncertain operation.
+
+For large Unreal discovery results and recognized Poly Haven asset catalogs, `lib/integrations/sceneCatalog.ts`
+projects an index with a recall handle.
+The observation archive keeps complete schemas. Ordinary method results, errors and explicit full-history
+restoration retain the original data. Use `describe_tools` for selected methods.

@@ -87,20 +87,21 @@ export function contractToolDefinitions(allowCommands: boolean, audience: "model
   const check = { type: "object", properties: checkProperties(allowCommands), required: ["kind", "target"] };
   return [
     { type: "function", function: { name: "set_task_contract",
-      description: "Record what the user asked for and how each part will be checked, before changing anything. "
-        + "requirements: the user's request in short items (behavior = a program or page that must work when run; artifact = a file or its content, including its length or wording; "
-        + "source = cited web sources or files to read in full), each with checks that prove it. "
+      description: "Before changes, record each user requirement with checks that prove it. "
+        + "Kinds: behavior = working program or page, artifact = file or content including length or wording, "
+        + "source = cited web sources or files to read in full. "
         // A role without command checks is not told about them (audit 2026-11-11, A12): the coding coordinator has none.
         + `A behavior is proven only by a check that uses it: ${behaviorProofInWords({ allowCommands })}. `
-        + "Negative wishes use negative checks (file_not_contains, absent). A teammate review the user asked for goes in reviews now. "
+        + "Use negative checks (file_not_contains, absent) for exclusions. Record requested teammate reviews now. "
         + (allowCommands ? "A command check may run a script you write: keep that script in the workspace, it is part of the check. " : "")
         + "Use only fields for the chosen kind. File text checks need kind, target and expected. "
-        + "After work starts the requirements are fixed; use revise_checks to add or correct checks.",
+        + "Once work starts, requirements freeze. Add or correct checks with revise_checks.",
       parameters: { type: "object", properties: {
         objective: text("The goal in one sentence.", CONTRACT_LIMITS.objective),
         requirements: { type: "array", maxItems: CONTRACT_LIMITS.requirements, items: { type: "object", properties: {
           requirement: text("One thing the user asked for.", CONTRACT_LIMITS.requirement),
           kind: { type: "string", enum: [...REQUIREMENT_KINDS] },
+          delivery: text("Quote what the user wants sent and where.", CONTRACT_LIMITS.requirement),
           checks: { type: "array", maxItems: CONTRACT_LIMITS.checksPerRequirement, items: check },
           projectChecks: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckNames, description: "Names of discovered project tests/builds that prove it.",
             items: { type: "string", maxLength: CONTRACT_LIMITS.projectCheckName } },
@@ -158,6 +159,7 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const discovered = referencesProjectChecks(args) ? discoveredProjectChecks(context, coding, [...(previous?.checks ?? []), ...contractInputChecks(name, args)]) : undefined;
   const ctx = {
     runId: context.runId ?? "",
+    userRequests: userRequests(context),
     policy: { allowCommands: contractTakesCommands(context.runId), isFolder: (target: string) => isFolder(target, context.root),
       insideWorkspace: (target: string) => { try { resolveInside(target, context.root); return true; } catch { return false; } } },
     frozen: workStarted(context),

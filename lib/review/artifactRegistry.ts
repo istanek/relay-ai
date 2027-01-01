@@ -22,6 +22,9 @@ function store() {
     FOREIGN KEY(run_id,path) REFERENCES run_artifacts(run_id,path) ON DELETE CASCADE)`);
   return handle;
 }
+
+const FILE_DECLARATION = " Before replying in chat, call verify_task with outputs: delivered file paths or [] for none.";
+
 /**
  * What a command or MCP call that gave no outputs is told with its result (lib/agent/runLoopDispatch.ts), where its
  * run has to verify its files. The scope it left unknown fails the "Declared output scope" check of the verification
@@ -29,27 +32,27 @@ function store() {
  * of it: it answered, the answer was withdrawn, it called verify_task with outputs and wrote the same answer again
  * (finding 3 of the report the owner's bot made of its own runs). Told with the result, the model can declare the
  * scope before it answers. The check itself is unchanged: a model that does not follow this is stopped as before.
+ * Distinguish the local check from an optional service reply at the point of use. In a long run the
+ * next tool call can be many thousands of tokens away from the original request.
  */
-export const UNDECLARED_OUTPUTS_HINT = "No outputs were given, so the files this call delivered are unknown and a final answer is not accepted yet."
-  + " Before answering, call verify_task with outputs: those files, or [] if it delivered none. Do not repeat the call."
-  + " Give outputs with every later command or MCP call.";
+export const UNDECLARED_OUTPUTS_HINT = "Relay needs a local file list." + FILE_DECLARATION
+  + " Do not repeat this call. Include outputs on later commands and MCP calls."
+  + " Keep completion summaries in chat. For an action alone, omit optional replies to the service, even in code.";
 /**
  * The same, said with the result of a later call of another tool while the scope is still open. In a trial with two
  * real models on 2026-12-18 the note above was followed every time it stood in the latest result (8 of 8 on each
  * server) and less once another result came after it: the model then answered at once in 1 to 3 requests of 8, and
  * in none of 8 with this line in that later result.
  */
-export const UNDECLARED_OUTPUTS_REMINDER = "An earlier command or MCP call in this run gave no outputs, so a final answer is not accepted yet."
-  + " Before answering, call verify_task with outputs: the files it delivered, or [] if it delivered none.";
+export const UNDECLARED_OUTPUTS_REMINDER = "An earlier command or MCP call left the local file list open."
+  + FILE_DECLARATION;
 /**
  * What a command or MCP call is told when it made a folder under a name it gave as an output (folderOutputs in its
  * result, withdrawFolderOutputs below), where its run has to verify its files. The scope is open then, as after a
  * call that named no outputs.
  */
-export const FOLDER_OUTPUTS_HINT = "A name given in outputs is a folder now (folderOutputs), so it was not recorded:"
-  + " outputs are files, and a final answer is not accepted yet."
-  + " Before answering, call verify_task with outputs: the files this call delivered, at most 32,"
-  + " or [] if none of them is a deliverable. Do not repeat the call.";
+export const FOLDER_OUTPUTS_HINT = "Relay skipped a folder in outputs (folderOutputs). Only files count."
+  + " Before replying in chat, call verify_task with outputs: up to 32 delivered file paths or [] for none. Do not repeat the call.";
 /** Missing output declarations are unknown scope, not proof that no file was produced. */
 export function noteArtifactScope(runId: string | undefined, declared: boolean) {
   if (!runId) return;

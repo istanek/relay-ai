@@ -10,7 +10,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-No changes since 3.9.0.
+No changes since 4.0.0.
 
 ## Published releases
 
@@ -19,6 +19,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 4.0.0 | 2027-01-01 | Build editable scenes from plans or photos, check a Blender to Unreal transfer and catch repeated service messages. | [notes](RELEASE-4.0.0.md), [tester guide](TESTING-4.0.0.md) |
 | 3.9.0 | 2026-12-29 | Pick an agent in Telegram, return to each conversation and answer questions on your phone or computer. | [notes](RELEASE-3.9.0.md), [tester guide](TESTING-3.9.0.md) |
 | 3.8.0 | 2026-12-29 | Talk to Spark from Telegram, let a local agent consult a second model and review how it checked your files. Teammate instructions can be translated from the chat. | [notes](RELEASE-3.8.0.md), [tester guide](TESTING-3.8.0.md) |
 | 3.7.0 | 2026-12-26 | A new model picker and agent cards, clearer chat selection, project memory and checks on delivered files. | [notes](RELEASE-3.7.0.md), [tester guide](TESTING-3.7.0.md) |
