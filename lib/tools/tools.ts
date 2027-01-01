@@ -1,6 +1,12 @@
 import { taskUsageRunId, withTaskUsagePhase } from "../team/taskUsageContext";
-import { routedEndpoint } from "../models/modelAvailability";
+import { connectionModels, routedEndpoint } from "../models/modelAvailability";
 import { gamePresentation, gradeScene, visualPrompt, sceneFocus, type SceneVerdict } from "../review/sceneCritique";
+import { hasSceneReviewer, sceneReviewer } from "../review/sceneReviewer";
+import { extractScene, extractionModes, extractionPrompt } from "../review/sceneExtraction";
+import { matchingCalls, matchPrompt, photoHistory, reviewPreservation } from "../review/scenePreservation";
+import { CONTEXT_MARGIN_TOKENS, countMessages } from "../harness/tokenBudget";
+import type { Message as VisionMessage } from "../models/provider";
+import { bindSceneView, type SceneView } from "../review/sceneView";
 import { askUser } from "../agent/userQuestions";
 import { pauseRunForApproval } from "../agent/runs";
 import { nobodyAnswers } from "./toolApprovalPolicy";
@@ -197,6 +203,8 @@ export const tools: ToolDefinition[] = [
     region: str("Original oriented pixels: left,top,width,height"),
     sheet_page: integer("Folder of reference images, 24 per sheet", 1, 10000),
     compare_with: { ...str("Render file. Set path to the source photograph."), maxLength: 4096 },
+    scene_view: { ...str("With compare_with only, exported view.json binding the camera and saved scene."), maxLength: 4096 },
+    scene_extract: { type: "string", enum: [...extractionModes], description: "3D inventory of a plan or full reference photo." },
   }, ["path"]),
   define("write_file", "Write UTF-8; read before replacing with expected_hash. Stale HTML creates a sibling. Remove new temporary helpers after use, but keep any file a saved check runs.", { path, content: str("Complete file contents.", true), expected_hash: str('"last_read" = the path as this run last read or wrote it; "" = new; or SHA.', true), purpose: { type: "string", enum: ["deliverable", "temporary"], description: "Default deliverable; temporary only for new disposable helpers." }, ...followUp }, ["path", "content"]),
   define("create_bot", "Only user-requested/agreed teammates. Clarify purpose, behavior, tools and teammates in their language; show profile and await agreement. Never create declined bots.", {
@@ -447,48 +455,112 @@ const blank = (value: unknown) => typeof value === "string" && !value.trim();
 const workingNotesProblem = () => `Working notes must be text of at most ${TASK_WORKING_NOTES_CHARS} characters.`;
 
 /** Whether the speaking model takes images, as its server reports it (lib/models/modelContext.ts); unknown counts as yes. */
-async function imageConnection(context: ToolContext, signal = context.signal) {
+async function imageConnection(context: ToolContext, signal = context.signal, reviewing = false) {
   const provider = await import("../models/provider");
   const { resolveEndpoint, contextLimit } = provider;
   const { modelContext } = await import("../models/modelContext");
-  const endpoint = resolveEndpoint(context.endpoint || context.bot?.endpoint);
-  const facts = await modelContext(endpoint, context.model || context.bot?.model || endpoint.model || "", contextLimit(endpoint), signal);
-  return { provider, endpoint, facts };
+  const choice = reviewing ? sceneReviewer(provider.readConfig().endpoints) : undefined;
+  const endpoint = choice?.endpoint ?? resolveEndpoint(context.endpoint || context.bot?.endpoint);
+  const model = choice?.model || context.model || context.bot?.model || endpoint.model || "";
+  if (choice && !(await connectionModels(endpoint, signal))?.some(entry => entry.id === model)) {
+    throw new Error("Requested visual review model is unavailable.");
+  }
+  const facts = await modelContext(endpoint, model, contextLimit(endpoint), signal);
+  if (choice && ((facts.supportsImages === undefined && !choice.verified) || (endpoint.type === "ollama" && !facts.ollamaContext))) {
+    throw new Error("Unconfirmed visual reviewer capabilities.");
+  }
+  return { provider, endpoint, facts, model };
 }
 
 async function modelTakesImages(context: ToolContext): Promise<boolean> {
   return (await imageConnection(context)).facts.supportsImages !== false;
 }
 
-/** A separate, tool-free look at just the pixels. Never route a user's images to a new provider. */
-async function sceneReview(context: ToolContext, images: Attachment[], paired: boolean): Promise<SceneVerdict | undefined> {
-  const { runId, endpoint: connection, model } = context;
-  if (!runId || !connection || !model || taskUsageRunId() !== runId) return;
+class ReviewSizeError extends Error {}
+/** A separate, tool-free look at just the pixels. Only the host can select a different local reviewer. */
+async function visionRequest(context: ToolContext, images: Attachment[], prompt: string, label: string) {
+  const { runId } = context;
+  if (!runId || !context.endpoint || !context.model || taskUsageRunId() !== runId) throw new Error("Missing task usage context.");
+  const extracting = prompt === extractionPrompt;
+  const ms = Math.min(extracting ? 480000 : 90000, (context.waitUntil ?? Infinity) - Date.now());
+  if (ms < 3000 || usableRequests(runId) < 3) throw new Error("Visual inspection unavailable within the remaining task budget.");
+  const signal = AbortSignal.any([AbortSignal.timeout(Math.ceil(ms)), ...(context.signal ? [context.signal] : [])]);
+  const { provider, endpoint, facts, model } = await imageConnection(context, signal, true);
+  const route = await routedEndpoint(endpoint, model, signal);
+  if (facts.supportsImages === false) throw new Error("This endpoint does not accept images.");
+  if (hasSceneReviewer()) context.progress?.("Visual review on " + route.label + " · " + model);
+  const globalMax = provider.readConfig().maxTokens;
+  const defaultCap = extracting ? Math.min(globalMax, 32768) : prompt === matchPrompt ? 4096 : 1800;
+  const cap = boundedNumber(process.env.RELAY_SCENE_REVIEW_MAX_TOKENS, defaultCap, 256, extracting ? 32768 : 16384);
+  const messages: VisionMessage[] = [
+    { role: "system", content: prompt },
+    { role: "user", content: [{ type: "text", text: label },
+      ...images.map(file => ({ type: "image_url" as const, image_url: { url: file.data } }))] },
+  ];
+  const input = countMessages(messages);
+  const room = facts.limit - input.text - input.images - CONTEXT_MARGIN_TOKENS;
+  if (room < 256) throw new ReviewSizeError("Reviewer context too small for this view.");
+  const maxTokens = Math.min(cap, room, globalMax, facts.maxOutputTokens ?? Infinity);
+  const review = await withTaskUsagePhase("scene_visual_review", () => provider.streamTurn(messages, {
+    endpoint: route, model, maxTokens,
+    enableThinking: false, reasoningEffort: "off", temperature: 0.1, supportsImages: facts.supportsImages,
+    ollamaContext: facts.ollamaContext, contextTokens: facts.limit, supportsThinking: facts.supportsThinking },
+  { useTools: false, signal, onThinking: () => {}, onDelta: () => {} }));
+  return { review, reviewer: { connection: route.id, model } };
+}
+
+const pixelsOf = (image: Attachment) => Buffer.from(image.data.split(",")[1], "base64");
+type ImagePair = Awaited<ReturnType<typeof compareImages>>["result"];
+function inventory(rows: ReturnType<typeof listMessages>, hash: string) {
+  return photoHistory(rows.filter(row => row.role === "tool" && row.name === "view_image" && row.state === "done")
+    .map(row => splitHandle(row.content).content), hash);
+}
+
+async function sceneReview(context: ToolContext, images: Attachment[], pair?: ImagePair, sceneView?: SceneView): Promise<SceneVerdict | undefined> {
+  const { runId } = context;
+  if (!runId || !context.endpoint || !context.model || taskUsageRunId() !== runId) return;
   const rows = listMessages(context.conversationId).filter(row => row.run_id === runId);
   const target = sceneFocus(rows.filter(row => row.role === "user").map(row => row.content).join("\n"));
-  if (!(paired ? target.paired : target.game)) return;
-  const verdict = (fix: string) => ({ passed: false as const, fix });
+  const paired = Boolean(pair);
+  const history = pair && inventory(rows, pair.reference.sha256);
+  if (!(paired ? target.paired || sceneView || history?.features : target.game)) return;
+  const verdict = (fix: string) => ({ passed: false as const, fix, ...(sceneView ? { sceneView } : {}) });
   if (images.length !== (paired ? 2 : 1)) return verdict("Image missing. Capture the requested view again.");
-  const ms = Math.min(90000, (context.waitUntil ?? Infinity) - Date.now());
-  if (ms < 3000 || usableRequests(runId) < 3) return verdict("Visual inspection unavailable within the remaining task budget.");
-  const signal = AbortSignal.any([AbortSignal.timeout(Math.ceil(ms)), ...(context.signal ? [context.signal] : [])]);
+  const prior = history?.previous?.render;
+  let previousPixels: Buffer | undefined;
+  if (prior && prior.sha256 !== pair?.render.sha256) {
+    try {
+      const saved = await readImageEvidence(prior.path, context.workspace ?? workspaceRoot(), context.signal);
+      if (saved.metadata.sha256 === prior.sha256) previousPixels = pixelsOf(saved.attachment);
+    } catch { context.signal?.throwIfAborted(); }
+    if (!previousPixels) return verdict("Restore the previous accepted render at " + prior.path + " and save revisions separately.");
+  }
+  if (usableRequests(runId) < 3 + matchingCalls(history?.features?.objects.length ?? 0)) {
+    return verdict("Insufficient requests for a visual review of all instances. Keep this view unverified.");
+  }
   try {
     context.progress?.(paired ? "Reviewing the render against its photograph" : "Checking the game camera framing");
-    const { provider, endpoint, facts } = await imageConnection(context, signal);
-    const route = await routedEndpoint(endpoint, model, signal);
-    if (facts.supportsImages === false) return verdict("This endpoint does not accept images.");
-    const label = paired ? "1. Source photograph. 2. Candidate render. Assess their match, framing and realism."
+    const label = paired ? "1. Reference image. 2. Candidate render. Assess their match, framing and realism."
       : "Single in-game frame. Assess subject visibility, framing and editor overlays. No comparison available.";
-    const review = await withTaskUsagePhase("scene_visual_review", () => provider.streamTurn([
-      { role: "system", content: visualPrompt },
-      { role: "user", content: [{ type: "text", text: label },
-        ...images.map(file => ({ type: "image_url" as const, image_url: { url: file.data } }))] },
-    ], { endpoint: route, model, maxTokens: Math.min(1800, provider.readConfig().maxTokens, facts.maxOutputTokens ?? Infinity),
-      enableThinking: false, reasoningEffort: "off", temperature: 0.1, supportsImages: facts.supportsImages,
-      ollamaContext: facts.ollamaContext, contextTokens: facts.limit, supportsThinking: facts.supportsThinking },
-    { useTools: false, signal, onThinking: () => {}, onDelta: () => {} }));
+    const { review, reviewer } = await visionRequest(context, images, visualPrompt, label);
     if (review.toolCalls.length || review.finishReason === "length") return verdict("Incomplete visual review. Inspect this view again.");
-    return gradeScene(review.content, paired);
+    const grade = { ...gradeScene(review.content, paired), reviewer, ...(sceneView ? { sceneView } : {}) };
+    if (!pair || !history?.features) return grade;
+    context.progress?.("Checking each instance against the reference photograph");
+    const preservation = await reviewPreservation(history, pair.reference, pair.render, images.map(pixelsOf), async label => {
+      const step = await visionRequest(context, images, matchPrompt, label).catch(error => {
+        if (error instanceof ReviewSizeError) return null;
+        throw error;
+      });
+      if (!step || step.review.finishReason === "length") return null;
+      if (step.review.toolCalls.length || step.reviewer.connection !== reviewer.connection || step.reviewer.model !== reviewer.model) {
+        throw new Error("Incomplete feature review.");
+      }
+      return step.review.content;
+    }, previousPixels);
+    const repairs = preservation.issues.slice(0, 3).map(issue => issue.id + " " + issue.reason).join(". ");
+    return { ...grade, preservation, passed: grade.passed && preservation.passed,
+      fix: repairs ? (repairs + (grade.passed ? "" : ". " + grade.fix)).slice(0, 500) : grade.fix };
   } catch {
     context.signal?.throwIfAborted();
     return verdict("Visual review unavailable or inconclusive. Keep this view unverified.");
@@ -877,14 +949,17 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
         return { result: { error }, detail: error };
       }
       const builtIn = tool.startsWith("relay.unreal.") || tool === "relay.blender.inspect" || tool === "relay.blender.measure";
-      const inspect = (args.inspect === true || builtIn) && availableTools(context.bot, context.conversationId)
-        .some(t => t.function.name === "view_image") && await modelTakesImages(context);
+      const offered = (args.inspect === true || builtIn) && availableTools(context.bot, context.conversationId)
+        .some(t => t.function.name === "view_image");
+      const diagnostic = tool === "relay.unreal.preview";
+      const reviewOnly = diagnostic && hasSceneReviewer();
+      const inspect = offered && (reviewOnly || await modelTakesImages(context));
       const { output, pictures } = builtIn
         ? await sceneWorkflow(tool, raw, await listMcpTools(server, context.signal, true),
-          (method, input, signal) => callMcpTool(server, method, JSON.stringify(input), signal, root), context.signal, context.progress)
+          (method, input, signal) => callMcpTool(server, method, JSON.stringify(input), signal, root),
+          context.signal, context.progress, file => resolveInside(file, root))
         : await callMcpTool(server, tool, raw, context.signal, root);
       // A diagnostic is evidence for the agent, never a finished render in the user's gallery.
-      const diagnostic = tool === "relay.unreal.preview";
       if (!diagnostic && context.runId && context.emit) for (const picture of pictures) publishCodeProgress({
         id: `${context.runId}:${picture.path}`, runId: context.runId,
         root, path: picture.path, content: "", phase: "saved", operation: "write", sha256: picture.sha256 }, context.emit);
@@ -901,14 +976,14 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       if (diagnostic && pictures.length) {
         result.note = "Diagnostic game captures only. Inspect the active view. Deliver separate clean renders once the subject is framed.";
         if (inspect && !result.error && images.length === Math.min(4, pictures.length)) {
-          const framing = await sceneReview(context, images.slice(0, 1), false);
+          const framing = await sceneReview(context, images.slice(0, 1));
           if (framing) {
             result.framing = { ...framing, sha256: pictures[0].sha256 };
             result.gamePresentationPassed = gamePresentation(framing);
           }
         }
       }
-      return { result, images, detail: `${args.server} / ${args.tool}${saved}` };
+      return { result, images: reviewOnly ? [] : images, detail: `${args.server} / ${args.tool}${saved}` };
     }
     case "read_skill": return { result: String(args.id).startsWith("learned:")
       ? readLearnedProcedure(String(args.id).slice(8), root, context.bot?.id ?? "spark", recallForTool(root, context).projects)
@@ -1014,14 +1089,24 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
     case "view_image": {
       // Pixels a text-only model cannot take would be sent again on every later turn and break the chat, as Gmail and
       // Drive pictures did before the same check (review 2026-10-21).
-      if (!(await modelTakesImages(context))) throw new Error("This model does not support images. Choose an image-capable model in the model picker, then view the image again.");
-      if ([args.sheet_page, args.compare_with, args.region].filter(v => v !== undefined).length > 1) throw new Error("Choose one image mode.");
+      // When the host selected a critic, never replay a comparison's pixels to the planner, even on review failure.
+      const reviewOnly = (args.compare_with || args.scene_extract) && hasSceneReviewer();
+      if (!reviewOnly && !await modelTakesImages(context)) {
+        throw new Error("This model does not support images. Choose an image-capable model in the model picker, then view the image again.");
+      }
+      const modes = [args.sheet_page, args.compare_with, args.region, args.scene_extract];
+      if (modes.filter(v => v !== undefined).length > 1) throw new Error("Choose one image mode.");
+      if (args.scene_view && !args.compare_with) throw new Error("scene_view requires compare_with.");
       if (args.sheet_page) return referenceSheet(String(args.path), Number(args.sheet_page), root, context.signal);
       if (args.compare_with) {
         const pair = await compareImages(String(args.path), String(args.compare_with), root, context.signal);
-        const critique = await sceneReview(context, pair.images, true);
-        return critique ? { ...pair, result: { ...pair.result, critique },
-          detail: critique.passed ? "Visual review passed for this view" : "Visual review needs attention" } : pair;
+        const view = args.scene_view ? await bindSceneView(root, String(args.scene_view),
+          pair.result.reference.sha256, pair.result.render.sha256, context.signal, resolveInside) : undefined;
+        const critique = await sceneReview(context, pair.images, pair.result, view);
+        if (reviewOnly && !critique) throw new Error("The selected reviewer needs a photo-based 3D task or a scene_view receipt.");
+        if (!critique) return pair;
+        return { result: { ...pair.result, critique }, images: reviewOnly ? [] : pair.images,
+          detail: critique.passed ? "Visual review passed for this view" : "Visual review needs attention" };
       }
       let evidence;
       try { evidence = await readImageEvidence(String(args.path), root, context.signal, args.region as string | undefined); }
@@ -1036,6 +1121,23 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
           }
         }
         throw error;
+      }
+      if (args.scene_extract) {
+        const mode = String(args.scene_extract);
+        if (!extractionModes.some(choice => choice === mode)) throw new Error("Unknown extraction mode.");
+        const source = evidence.metadata;
+        const held = mode !== "plan" && context.runId && inventory(listMessages(context.conversationId)
+          .filter(row => row.run_id === context.runId), source.sha256);
+        if (held && held.features) {
+          return { result: { source, sha256:source.sha256, features:held.features, reviewer:held.reviewer, pinned:true }, images:[],
+            detail:"Retained the first unverified inventory for this photo" };
+        }
+        const label = mode === "plan" ? "Read the floor plan and dimension lines." : "Locate visible instances in this photograph (" + mode + ").";
+        const { review, reviewer } = await visionRequest(context, [evidence.attachment], extractionPrompt, label);
+        if (review.toolCalls.length || review.finishReason === "length") throw new Error("Incomplete scene extraction.");
+        const features = extractScene(mode, review.content, source);
+        return { result: { source, sha256:source.sha256, features, reviewer, pinned:false }, images: [],
+          detail: "Unverified features · " + features.objects.length };
       }
       const contextRecovery = earlierImage(context, evidence.metadata.sha256);
       return { result: { ...evidence.metadata, ...(contextRecovery ? { contextRecovery } : {}), evidence: "Image pixels attached separately to this tool result." },

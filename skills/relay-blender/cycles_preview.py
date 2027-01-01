@@ -54,11 +54,13 @@ def inspect_light(output):
 
 
 
-def select_device(scene):
+def select_device(scene, exclude=()):
     addon = bpy.context.preferences.addons.get("cycles")
     prefs = addon.preferences if addon else None
     if prefs:
         for backend in ("OPTIX", "CUDA", "METAL", "HIP", "ONEAPI"):
+            if backend in exclude:
+                continue
             try:
                 prefs.compute_device_type = backend
                 prefs.refresh_devices()
@@ -73,6 +75,30 @@ def select_device(scene):
                 continue
     scene.cycles.device = "CPU"
     return "CPU", []
+
+
+def render_still(scene, device):
+    """Retry a failed GPU backend once per available alternative, in this background process only."""
+    excluded = set()
+    while True:
+        backend, names = device
+        try:
+            result = bpy.ops.render.render(write_still=True)
+            if "FINISHED" not in result:
+                raise RuntimeError("Render was cancelled")
+            print("RELAY_RENDER_DEVICE", json.dumps(dict(backend=backend, devices=names)), flush=True)
+            return device
+        except RuntimeError as err:
+            message = str(err).lower()
+            if backend == "CPU" or any(token in message for token in
+                    ("permission denied","no space left","failed to write","cannot open file","read-only file")):
+                raise
+            if not any(token in message for token in
+                    ("optix","cuda","gpu","hip error","metal","oneapi","device error","device lost","out of memory")):
+                raise
+            print("CYCLES_FALLBACK", backend, str(err)[:240], flush=True)
+            excluded.add(backend)
+            device = select_device(scene, excluded)
 
 
 def main():
@@ -100,7 +126,8 @@ def main():
     scene.render.use_file_extension = True
     scene.render.use_compositing = False
     scene.render.use_sequencer = False
-    print("CYCLES_DEVICE", *select_device(scene), "SAMPLES", args.samples, flush=True)
+    device = select_device(scene)
+    print("CYCLES_DEVICE", *device, "SAMPLES", args.samples, flush=True)
     for index, camera in enumerate(cameras, start=1):
         scene.camera = camera
         try:
@@ -110,8 +137,8 @@ def main():
         output = destination / ("view-%02d.png" % index)
         scene.render.filepath = str(output)
         start = time.monotonic()
-        result = bpy.ops.render.render(write_still=True)
-        if "FINISHED" not in result or not output.is_file() or not output.stat().st_size:
+        device = render_still(scene, device)
+        if not output.is_file() or not output.stat().st_size:
             raise RuntimeError("Missing preview for " + camera.name)
         print("PREVIEW", camera.name, output.name, round(time.monotonic() - start, 2), "s", flush=True)
         try:

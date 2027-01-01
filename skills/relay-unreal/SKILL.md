@@ -22,6 +22,23 @@ Path Tracing. Do not restart or discard work without authorization.
 Use the host actions directly as mcp_call.tool, never inside call_tool. Do not search environment variables, profiles, secrets, ports
 or other clients for connections. Do not delegate connection discovery. Record missing capabilities and continue independent work.
 
+## Synchronized static scenes
+For automated house and interior builds, request read_skill with id relay-blender and file STUDIO.md.
+The Director can transfer a verified Blender revision into an explicitly authorized Unreal project and recheck it.
+For a measured Blender export read_skill file scene_sync.py and scene_check.cjs. Use an isolated UE project with Geometry Scripting,
+Python Editor Script Plugin, Editor Scripting Utilities and matching RelayViewport. Start with the editor closed. Only use trusted
+task-owned files. Set RELAY_SCENE_PROJECT and RELAY_SCENE_MANIFEST to absolute .uproject and scene.json paths for this process.
+For each RELAY_SCENE_MODE sync then verify, run UnrealEditor-Cmd PROJECT -run=pythonscript -NullRHI -unattended -script=HELPER.
+Use forward slashes and quote each argument with spaces. Check ue-sync.json and ue-verify.json after the separate processes exit.
+For real game checks set RELAY_SCENE_MODE to play. Use UnrealEditor PROJECT -dx12 -RenderOffscreen -unattended -NoSound
+-NoLiveCoding -NoAutoSave -ExecutePythonScript=HELPER. Review ue-play.json and inspect the actual saved frames.
+For a separate production pass use the same GPU command with RELAY_SCENE_MODE=photo on a project with Lumen hardware RT and RT
+shadows. Run node CHECKER MANIFEST PROJECT --photo, inspect ue-photo.json and compare both captures. Settings cannot prove convergence.
+Run node CHECKER MANIFEST PROJECT for cross-checks, or append --static for a saved-map check without a gameplay claim.
+Keep the full verification receipts and disclose approximated materials. Never treat a completed import as proof of play.
+For live relay.unreal.preview use spawn:true with start:true on stopped PIE to capture a fresh, grounded player view before
+movement or aiming. Check each labeled frame separately. Use the same camera for Lit and PT, distinct from the spawn proof.
+
 ## Batch and inspect
 Use current schemas and search_symbols before guessing an API. Use one editor Python script per coherent edit with validation and a concise
 result. For bulk imports use UnrealEditor-Cmd with a separate authorized project copy or exclusive access, -run=pythonscript and

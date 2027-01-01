@@ -5,7 +5,7 @@
     "functionsOver100Lines": 58,
     "functionsOver200Lines": 18,
     "longestFunctionLines": 1500,
-    "linesOver160Chars": 3788,
+    "linesOver160Chars": 3787,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 85,
     "largestImportCycle": 161,
@@ -14,18 +14,18 @@
     "brokenDocLinks": 0
   },
   "details": {
-    "sourceFiles": 633,
+    "sourceFiles": 640,
     "libFolders": {
       "lib (root)": 1,
       "lib/agent": 35,
       "lib/client": 35,
       "lib/harness": 17,
-      "lib/integrations": 53,
+      "lib/integrations": 54,
       "lib/memory": 12,
       "lib/models": 56,
       "lib/platform": 13,
       "lib/prompt": 19,
-      "lib/review": 51,
+      "lib/review": 57,
       "lib/security": 10,
       "lib/storage": 20,
       "lib/team": 56,
@@ -36,7 +36,7 @@
       "806 lines  runChatWithAccounts  lib/agent/llm.ts:136",
       "686 lines  ScreenShare  app/ScreenShare.tsx:53",
       "526 lines  AgentSettings  app/AgentSettings.tsx:88",
-      "485 lines  performTool  lib/tools/tools.ts:834",
+      "515 lines  performTool  lib/tools/tools.ts:906",
       "413 lines  pageAgent  electron/browser-page.js:20",
       "390 lines  PortablePage  app/portable/page.tsx:102",
       "370 lines  createChromeTabBridge  electron/chrome-tab-bridge.js:70",
@@ -51,7 +51,7 @@
       "230 lines  PortableConnectionExport  app/PortableConnectionExport.tsx:12",
       "229 lines  reviewAnswer  lib/review/typesafe.ts:560",
       "199 lines  POST  app/api/chat/route.ts:55",
-      "194 lines  verifyTask  lib/review/verification.ts:126"
+      "194 lines  verifyTask  lib/review/verification.ts:128"
     ],
     "sqlModulesOutsideDataLayer": [
       "app/api/accounts/route.ts",
@@ -337,14 +337,14 @@
       "lib/team/codingOrchestration.ts:196 ../models/localModels",
       "lib/team/codingOrchestration.ts:236 ../agent/execution",
       "lib/team/scheduledTasks.ts:368 ../models/nativeRuntime",
-      "lib/tools/tools.ts:451 ../models/provider",
-      "lib/tools/tools.ts:453 ../models/modelContext",
-      "lib/tools/tools.ts:675 ../team/agentScheduling",
-      "lib/tools/tools.ts:679 ../team/delegation",
-      "lib/tools/tools.ts:695 ../team/codingOrchestration",
-      "lib/tools/tools.ts:775 ../team/codingOrchestration",
-      "lib/tools/tools.ts:959 ./searchRelevance",
-      "lib/tools/tools.ts:986 ../integrations/browserTool"
+      "lib/tools/tools.ts:1034 ./searchRelevance",
+      "lib/tools/tools.ts:1061 ../integrations/browserTool",
+      "lib/tools/tools.ts:459 ../models/provider",
+      "lib/tools/tools.ts:461 ../models/modelContext",
+      "lib/tools/tools.ts:747 ../team/agentScheduling",
+      "lib/tools/tools.ts:751 ../team/delegation",
+      "lib/tools/tools.ts:767 ../team/codingOrchestration",
+      "lib/tools/tools.ts:847 ../team/codingOrchestration"
     ],
     "toolNameLists": [
       "lib/agent/runContextEvents.ts:9 (3 tools)",

@@ -3,6 +3,7 @@ import { combinedSignal, wait } from "../platform/limits";
 import { operationEffects } from "../tools/operationEffects";
 
 import { dimensions, evaluateBounds, measureScript, routes, routeResults, routeScript } from "./sceneGeometry";
+import { evaluateReference, readReference, referenceId, referenceRequest, referenceScript, type ResolveFile } from "./sceneReference";
 import {
   dismissDrawer, inspectBlender, inspectEditor, inspectImport, selectCamera, lookAt, modeKey, startPie, switchView, walkForward, walkKey,
 } from "./sceneScripts";
@@ -15,6 +16,7 @@ const editorPython = "editor_toolset.toolsets.python_scripting.PythonScriptingTo
 const sceneCapture = "SceneCaptureToolset.SceneCaptureToolset";
 const options = z.strictObject({
   routes: routes.optional(),
+  spawn: z.boolean().optional().describe("With start:true and PIE stopped, capture the initial pawn view before any movement or aiming."),
   viaKeys: z.boolean().optional().describe("For RelayWalkCharacter only. Simulate W and P inside PIE for the selected walk or modes tests."),
   routesOnly: z.boolean().optional().describe("Fast route diagnostics only. No walk, mode changes, aiming or frame capture."),
   dismissContentDrawer: z.boolean().optional().describe("Ask RelayViewport to dismiss a temporary Content Browser drawer before capture."),
@@ -65,7 +67,8 @@ export function relayActions(tools: readonly { name: string; inputSchema?: Data 
     ] : [],
     ...has("execute_blender_code", ["code", "user_prompt"]) ? [
       action("relay.blender.inspect", "Active scene, units, cameras and lighting.", none),
-      action("relay.blender.measure", "Evaluate world mesh spans in the clean saved file.", dimensions),
+      action("relay.blender.measure", "Evaluate mesh spans or use reference:true for scene-reference.json. Add lock:true before building to pin it.",
+        z.union([dimensions, referenceRequest])),
     ] : [],
   ];
 }
@@ -163,13 +166,16 @@ async function movement(state: State, python: (script: string) => Promise<unknow
 
 async function preview(opt: z.infer<typeof options>, initial: State, signal: AbortSignal,
   python: (script: string) => Promise<unknown>, read: () => Promise<State>, capture: (s: State) => Promise<void>) {
+  if (opt.spawn && (initial.game || !opt.start || opt.routesOnly)) {
+    throw new Error("spawn needs start=true and PIE stopped. Use a fresh full preview.");
+  }
   if (opt.viaKeys && !opt.walk && !opt.modes) throw new Error("viaKeys needs walk or modes.");
   if (opt.routesOnly && (!opt.routes || opt.modes || opt.walk || opt.lookAtCm || opt.cameras?.length || opt.dismissContentDrawer)) {
     throw new Error("routesOnly needs routes without walk, modes, lookAtCm, cameras or dismissContentDrawer. Use a full preview for final verification.");
   }
   if (!initial.game && opt.start) await python(startPie);
   if (!initial.game && !opt.start) throw new Error("No running game. Set start=true only for an authorized Play In Editor preview.");
-  const state = await poll(read, s => Boolean(s.game && s.pawn && s.camera && (!opt.walk || s.walking || s.character === false)), signal);
+  const state = await poll(read, s => Boolean(s.game && s.pawn && s.camera && (!(opt.walk || opt.spawn) || s.walking || s.character === false)), signal);
   if (opt.viaKeys && !state.relayWalk) throw new Error("viaKeys requires RelayWalkCharacter. Inspect the active GameMode and restart PIE after changes.");
   if (opt.walk && state.character === false) {
     throw new Error("PIE uses " + state.pawn.split(".").at(-1) + ", not a Character. End PIE, set and compile the map GameMode's "
@@ -192,26 +198,34 @@ async function preview(opt: z.infer<typeof options>, initial: State, signal: Abo
       return { ...state, routeChecks, issues, frames: [], diagnosticOnly: true };
     }
   }
-  const movedCm = opt.walk ? await movement(state, python, read, signal, opt.viaKeys) : 0;
-  if (opt.walk && movedCm < 1) issues.push("No verified walking character displacement with ground contact and collision. "
-    + "Check floor support, blockers and background PIE throttling.");
-  const frames: { camera: string; view: string }[] = [];
-  async function frame(current: State) {
+  const frames: { camera: string; view: string; role: string; at: number[] }[] = [];
+  async function frame(current: State, role: string) {
     sameWorld(state, current);
     await capture(current);
     const after = await read();
     sameWorld(current, after);
     if (after.view !== current.view || after.camera !== current.camera) throw new Error("View changed during capture.");
-    frames.push({ camera: current.camera, view: current.view });
+    frames.push({ camera: current.camera, view: current.view, role, at: current.location });
   }
+  if (opt.dismissContentDrawer && await python(dismissDrawer) === "dismissed") await wait(400, signal);
+  if (opt.spawn) {
+    await wait(450, signal);
+    const spawn = await read();
+    if (spawn.camera !== state.pawn || !spawn.walking || spawn.location.length !== 3 || spawn.view !== "lit") {
+      throw new Error("Need a grounded pawn as the initial view target in Lit.");
+    }
+    await frame(spawn, "spawn");
+  }
+  const movedCm = opt.walk ? await movement(state, python, read, signal, opt.viaKeys) : 0;
+  if (opt.walk && movedCm < 1) issues.push("No verified walking character displacement with ground contact and collision. "
+    + "Check floor support, blockers and background PIE throttling.");
   if (opt.lookAtCm) {
     if (state.camera !== state.pawn) throw new Error("lookAtCm needs the player as view target.");
     await python(lookAt(opt.lookAtCm));
     await wait(360, signal);
   }
-  if (opt.dismissContentDrawer && await python(dismissDrawer) === "dismissed") await wait(400, signal);
   const current = await read();
-  await frame(current);
+  await frame(current, current.view === "lit" ? "lit" : "player");
   const modes = opt.modes && current.rt === 1 && current.pt === 1 && current.view === "lit";
   if (opt.modes && !modes) issues.push("Need hardware RT, PT and RelayViewport readback in Lit. No mode change attempted.");
   if (modes) {
@@ -222,7 +236,7 @@ async function preview(opt: z.infer<typeof options>, initial: State, signal: Abo
       if (active.rt !== 1 || active.pt !== 1) throw new Error("Renderer support changed during preview.");
       if (active.camera !== current.camera) throw new Error("Camera changed before PT capture.");
       await wait(800, signal);
-      await frame(active);
+      await frame(active, "pt");
     } finally {
       if (!signal.aborted) {
         sameWorld(state, await read());
@@ -238,7 +252,7 @@ async function preview(opt: z.infer<typeof options>, initial: State, signal: Abo
     try {
       for (const label of opt.cameras) {
         const name = await python(selectCamera(label));
-        await frame(await poll(read, s => s.camera === name, signal));
+        await frame(await poll(read, s => s.camera === name, signal), "camera");
       }
     } finally {
       if (!signal.aborted) {
@@ -252,7 +266,7 @@ async function preview(opt: z.infer<typeof options>, initial: State, signal: Abo
 }
 
 export async function sceneWorkflow(tool: string, raw: string, catalog: readonly { name: string; inputSchema?: Data }[],
-  invoke: Invoke, caller?: AbortSignal, progress?: (label: string) => void): Promise<Reply> {
+  invoke: Invoke, caller?: AbortSignal, progress?: (label: string) => void, local?: ResolveFile): Promise<Reply> {
   const signal = combinedSignal(caller, 90000);
   const pictures: McpPicture[] = [];
   const need = (name: string, fields: string[]) => {
@@ -281,8 +295,18 @@ export async function sceneWorkflow(tool: string, raw: string, catalog: readonly
   try {
     const args = JSON.parse(raw);
     if (tool === "relay.blender.measure") {
-      const plan = dimensions.parse(args);
       need("execute_blender_code", ["code", "user_prompt"]);
+      if (args?.reference === true) {
+        if (!local) throw new Error("Missing scene workspace.");
+        const request = referenceRequest.parse(args);
+        const plan = readReference(local);
+        const referenceLock = referenceId(plan);
+        if (request.lock) return { output: { referenceLock, chains: plan.chains.map(c => c.id) }, pictures: [] };
+        const code = referenceScript(plan);
+        const result = await invoke("execute_blender_code", { code, user_prompt: "Measure reference geometry" }, signal);
+        return { output: { referenceLock, geometry: evaluateReference(plan, result.output, local) }, pictures: [] };
+      }
+      const plan = dimensions.parse(args);
       const result = await invoke("execute_blender_code", { code: measureScript(plan), user_prompt: "Measure saved geometry" }, signal);
       return { output: { geometry: evaluateBounds(plan, result.output) }, pictures: [] };
     }

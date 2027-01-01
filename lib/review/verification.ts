@@ -27,6 +27,8 @@ import { sourceReadEvidence } from "./sourceReadEvidence";
 
 import { gamePresentation, missingViews, sceneFocus, unsafeSceneCheck, type SceneVerdict } from "./sceneCritique";
 import { dimensions, type evaluateBounds } from "../integrations/sceneGeometry";
+import { currentReference, referenceFile, type ReferenceResult } from "../integrations/sceneReference";
+import { currentSceneView } from "./sceneView";
 import type { TaskContract } from "../harness/contract";
 import { deferredUnreal, gameProbe, sceneRequest, sceneRequirements, sceneAdvice, type SceneCheck } from "../harness/sceneRequirements";
 import { readImageEvidence } from "../tools/imageEvidence";
@@ -381,7 +383,7 @@ const observed: Record<SceneCheck, string> = {
   "scene-fidelity": "A tool-free visual review found the requested paired views consistent. This is a model assessment.",
   "scene-game-detail": "The model reported a detailed player view free of editor UI.",
   "scene-framing": "The visual review found the subject visible in the player view.",
-  "scene-geometry": "Evaluated mesh spans match non-estimated measurements. Check the source interpretation separately.",
+  "scene-geometry": "Evaluated geometry matches the supplied dimensions. Check the source interpretation separately.",
   "scene-routes": "The specified capsule sweeps found support and clearance, and the control was blocked.",
   "scene-walk": "Observed a short grounded move. Full routes need separate collision tests.",
   "scene-modes": "Observed Lit to Path Tracing and back in PIE. This does not test custom key bindings.",
@@ -389,27 +391,88 @@ const observed: Record<SceneCheck, string> = {
 };
 
 type ComparedView = { reference: Photo; render: Photo; critique?: SceneVerdict };
+type SceneFrame = { view: string; camera: string; role?: string };
 
-async function reviewedViews(pairs: ComparedView[], target: ReturnType<typeof sceneFocus>, root: string, signal?: AbortSignal) {
-  const views = new Set<string>(), seen = new Set<string>();
-  const accepted: ComparedView[] = [];
-  let feedback = "";
-  for (const pair of pairs.slice(-24).reverse()) {
-    if (!pair.critique || seen.has(pair.render.sha256) || pair.reference.sha256 === pair.render.sha256) continue;
-    if (!await current(pair.render, root, signal) || !await current(pair.reference, root, signal)) continue;
-    seen.add(pair.render.sha256);
-    if (!pair.critique.passed) { feedback ||= pair.critique.fix; continue; }
-    views.add(pair.critique.view);
-    accepted.push(pair);
-    if (!missingViews(views, target).length) break;
-  }
-  const missing = missingViews(views, target);
-  return { passed: missing.length === 0, accepted, missing, feedback };
+/** Old receipts carry the mode pair at 0 and 1. A fresh spawn capture comes before the pair on newer previews. */
+async function modePair(frames: SceneFrame[], pictures: Photo[] | undefined, root: string, signal?: AbortSignal) {
+  const tagged = frames.some(f => f.role);
+  const lit = tagged ? frames.findIndex(f => f.role === "lit") : 0;
+  const pt = tagged ? frames.findIndex(f => f.role === "pt") : 1;
+  return lit >= 0 && pt === lit + 1 && frames[lit]?.view === "lit" && frames[pt]?.view === "pathtracing"
+    && Boolean(frames[lit].camera) && frames[lit].camera === frames[pt].camera
+    && await current(pictures?.[lit], root, signal) && await current(pictures?.[pt], root, signal);
 }
 
-function currentGeometry(root: string, geometry?: ReturnType<typeof evaluateBounds>) {
+/** Newer evidence supersedes earlier reviews of the same pixels, even if its scene is now stale. */
+async function currentComparison(pair: ComparedView, seen: Set<string>, root: string, signal?: AbortSignal) {
+  const hash = pair.render.sha256;
+  if (seen.has(hash) || pair.reference.sha256 === hash) return false;
+  seen.add(hash);
+  if (pair.critique?.sceneView &&
+    !await currentSceneView(root, pair.critique.sceneView, pair.reference.sha256, hash, signal, resolveInside)) return false;
+  return await current(pair.render, root, signal) && await current(pair.reference, root, signal);
+}
+
+async function reviewedViews(pairs: Map<string, ComparedView>, photos: Map<string, Photo>,
+  target: ReturnType<typeof sceneFocus>, root: string, signal?: AbortSignal) {
+  const views = new Set<string>(), seen = new Set<string>();
+  const accepted: ComparedView[] = [];
+  const revisions = new Map<string, string>();
+  const failures: { reference: Photo; reason: string }[] = [];
+  const required = new Set([...photos.keys(), ...pairs.keys()]);
+  for (const hash of required) {
+    signal?.throwIfAborted();
+    const pair = pairs.get(hash), photo = photos.get(hash);
+    if (!pair) {
+      failures.push({ reference: photos.get(hash)!, reason: "Compare this photo after its latest extraction." });
+      continue;
+    }
+    const { reference, render, critique } = pair;
+    const reject = (reason: string) => failures.push({ reference: photo ?? reference, reason });
+    if (photo && (photo.sha256 !== hash || photo.path !== reference.path)) {
+      reject("The source path or hash differs from the extraction. Review the original photo.");
+      continue;
+    }
+    if (seen.has(render.sha256) || required.has(render.sha256)) {
+      reject("Use a distinct render for each photo, separate from the source images.");
+      continue;
+    }
+    if (!await currentComparison(pair, seen, root, signal)) {
+      reject("The source, render or scene receipt changed. Restore the source and compare a current render.");
+      continue;
+    }
+    if (critique?.passed !== true) {
+      reject(critique?.fix || "The latest comparison needs a passing visual review.");
+      continue;
+    }
+    const preservation = critique.preservation;
+    if (photo && (preservation?.passed !== true || preservation.sourceSha256 !== hash ||
+        preservation.renderSha256 !== render.sha256)) {
+      reject("Check the extracted features against this exact photo and render, then compare again.");
+      continue;
+    }
+    const view = critique.sceneView;
+    if (view) {
+      const signature = [view.revision, view.blendSha256, view.manifestSha256].join("/");
+      if (revisions.has(view.sceneId) && revisions.get(view.sceneId) !== signature) {
+        reject("Render all views of " + view.sceneId + " from the same saved scene revision.");
+        continue;
+      }
+      revisions.set(view.sceneId, signature);
+    }
+    views.add(critique.view);
+    accepted.push(pair);
+  }
+  const missing = [...missingViews(views, target), ...failures.map(f => f.reference.path)];
+  return { passed: missing.length === 0, accepted, missing, failures, feedback: failures[0]?.reason ?? "" };
+}
+
+type Geometry = ReturnType<typeof evaluateBounds> | ReferenceResult;
+function currentGeometry(root: string, geometry?: Geometry, referenceLock?: string) {
   if (!geometry?.matched) return false;
   try {
+    if ("referenceId" in geometry) return Boolean(referenceLock && currentReference(file => resolveInside(file, root), referenceLock, geometry));
+    if (referenceLock || existsSync(resolveInside(referenceFile, root))) return false;
     // The root manifest is authoritative. Otherwise require a single adjacent manifest, never a recursive filename search.
     const folder = dirname(resolveInside(geometry.file, root));
     const locations = new Set([folder, dirname(folder)]);
@@ -426,14 +489,15 @@ function currentGeometry(root: string, geometry?: ReturnType<typeof evaluateBoun
 
 function sceneEvidence(relevant: MessageRow[]) {
   const calls = new Map<string, { tool: string; server: string }>();
-  const pairs: ComparedView[] = [];
-  let geometry: ReturnType<typeof evaluateBounds> | undefined;
+  const pairs = new Map<string, ComparedView>(), photos = new Map<string, Photo>();
+  const boundPhotos = new Set<string>();
+  let geometry: Geometry | undefined, referenceLock: string | undefined;
   let expiredPreview = false;
   let expiredGeometry = false;
   let preview: { framing?: SceneVerdict & { sha256: string };
     scene?: { project: string; map: string; game: string; pawn: string; camera: string; walking: boolean;
     routeChecks?: { pass: boolean; expectedBlocked: boolean }[];
-    movedCm: number; modeRoundTrip: boolean; rt: number; pt: number; frames: {view: string; camera: string}[] }; pictures?: Photo[] } | undefined;
+    movedCm: number; modeRoundTrip: boolean; rt: number; pt: number; frames: SceneFrame[] }; pictures?: Photo[] } | undefined;
   let source = "";
   for (const row of relevant) {
     if (row.role === "assistant") {
@@ -444,8 +508,21 @@ function sceneEvidence(relevant: MessageRow[]) {
     }
     if (row.role !== "tool") continue;
     if (row.name === "view_image" && row.state === "done") {
-      const pair = parse(splitHandle(row.content).content);
-      if (pair?.reference && pair.render) pairs.push(pair);
+      const receipt = parse(splitHandle(row.content).content);
+      // Re-inspection reopens this photo. A comparison must follow it,
+      // and the latest review wins even if it failed or the render changed.
+      if (receipt?.source && ["interior", "exterior", "photo"].includes(receipt.features?.type)) {
+        photos.set(receipt.features.sha256, receipt.source);
+        pairs.delete(receipt.features.sha256);
+      }
+      if (receipt?.reference && receipt.render) {
+        if (receipt.critique?.sceneView) boundPhotos.add(receipt.reference.sha256);
+        else if (boundPhotos.has(receipt.reference.sha256)) {
+          receipt.critique = { passed: false, fix: "Include the current camera receipt for this previously bound photograph." };
+        }
+        pairs.delete(receipt.reference.sha256);
+        pairs.set(receipt.reference.sha256, receipt);
+      }
     }
     if (row.name === "run_command" || row.name === "write_file" || row.name === "edit_file") {
       if (preview?.scene) expiredPreview = true;
@@ -465,14 +542,18 @@ function sceneEvidence(relevant: MessageRow[]) {
       geometry = undefined;
     }
     if (row.state === "done" && call?.tool === "relay.blender.measure") {
-      geometry = parse(splitHandle(row.content).content)?.geometry;
+      const receipt = parse(splitHandle(row.content).content);
+      // Only a host-produced lock in this run's message journal can pin a reference.
+      // Keep the first contract even after edits, re-measurements or later locks.
+      if (typeof receipt?.referenceLock === "string") referenceLock ??= receipt.referenceLock;
+      geometry = receipt?.geometry;
     }
     if (row.state === "done" && call?.tool === "relay.unreal.preview") {
       preview = parse(splitHandle(row.content).content);
       source = call.server;
     }
   }
-  return { pairs, geometry, preview, source, expiredPreview, expiredGeometry };
+  return { pairs, photos, geometry, preview, source, expiredPreview, expiredGeometry, referenceLock };
 }
 
 /** Only an actual host workflow invocation from this attempt may supply editor evidence.
@@ -482,7 +563,7 @@ export async function sceneChecks(rows: MessageRow[], task: TaskContract | null 
   const relevant = rows.filter(row => row.run_id === runId);
   const request = sceneRequest(rows, runId, contract.runId);
   const scope = [request, contract.objective, ...contract.requirements.map(r => r.text)].join("\n");
-  if (!/\b(?:unreal\w*|blender\w*|ue5|ue|PIE)\b/i.test(scope)) return [];
+  if (!/\b(?:unreal\w*|blender\w*|ue5|ue|PIE|relay[ -]?3d)\b/i.test(scope) && !sceneFocus(scope).paired) return [];
   const needed = new Set([request, contract.objective, ...contract.requirements.map(r => r.text)]
     .flatMap(text => sceneRequirements(text, scope)));
   const target = sceneFocus(request);
@@ -490,8 +571,14 @@ export async function sceneChecks(rows: MessageRow[], task: TaskContract | null 
   if (target.game) { needed.add("scene-framing"); needed.add("scene-game-detail"); }
   if (target.game && target.paired) needed.add("scene-routes");
   if (deferredUnreal(request)) for (const key of needed) if (gameProbe(key)) needed.delete(key);
+  const { pairs, photos, geometry, preview, source, expiredPreview, expiredGeometry, referenceLock } = sceneEvidence(relevant);
+  const reconstruct = /\b(?:reconstruct|recreat|rebuild|model|render|scen|vymodel|vytvor|z?rekonstru)\w*/i
+    .test(scope.normalize("NFD").replace(/\p{Diacritic}/gu, ""));
+  if ((photos.size || pairs.size) && (needed.has("scene-reference") || sceneFocus(scope).paired || reconstruct)) {
+    needed.add("scene-fidelity");
+  }
+  if (referenceLock) needed.add("scene-geometry");
   if (!needed.size) return [];
-  const { pairs, geometry, preview, source, expiredPreview, expiredGeometry } = sceneEvidence(relevant);
   const checks: CheckResult[] = [];
   const scene = preview?.scene;
   const live = Boolean(scene?.project && scene.map && scene.game && scene.pawn && source && scene.frames?.length);
@@ -500,23 +587,30 @@ export async function sceneChecks(rows: MessageRow[], task: TaskContract | null 
     let evidence: object = {};
     let advice: string = sceneAdvice[key];
     if (key === "scene-fidelity") {
-      const match = await reviewedViews(pairs, target, root, signal);
+      const match = await reviewedViews(pairs, photos, target, root, signal);
       passed = match.passed;
       evidence = match;
       if (!passed) advice += " Missing " + match.missing.join(", ") + ". " + match.feedback;
     } else if (key === "scene-framing" || key === "scene-game-detail") {
       const framing = preview?.framing, shot = preview?.pictures?.[0];
       passed = Boolean(live && framing?.passed && framing.sha256 === shot?.sha256 && await current(shot, root, signal));
+      if (target.game && scene?.frames?.[0]?.role && (scene.frames[0].role !== "spawn" || scene.frames[0].camera !== scene.pawn)) {
+        passed = false;
+        advice = "Capture the original player view with start:true, spawn:true in a fresh PIE session. " + advice;
+      }
       if (key === "scene-game-detail") passed &&= gamePresentation(framing);
       if (!passed && framing) advice += " " + framing.fix;
       evidence = { framing, shot };
     } else if (key === "scene-geometry") {
-      passed = currentGeometry(root, geometry);
-      evidence = { geometry };
+      passed = currentGeometry(root, geometry, referenceLock);
+      if (referenceLock || existsSync(join(root, referenceFile))) {
+        advice = "Restore the first validated scene-reference.json and its source. Use relay.blender.measure with reference:true on the saved scene.";
+      }
+      evidence = { geometry, referenceLock };
     } else if (key === "scene-reference") {
-      for (const pair of pairs.slice(-16).reverse()) {
-        if (pair.reference.sha256 === pair.render.sha256 || !await current(pair.render, root, signal)
-          || !await current(pair.reference, root, signal)) continue;
+      const seen = new Set<string>();
+      for (const pair of [...pairs.values()].reverse()) {
+        if (!await currentComparison(pair, seen, root, signal)) continue;
         passed = true;
         evidence = { source: pair.reference, output: pair.render };
         break;
@@ -527,8 +621,7 @@ export async function sceneChecks(rows: MessageRow[], task: TaskContract | null 
       passed = key === "scene-routes" ? routes.some(r => r.expectedBlocked) && routes.some(r => !r.expectedBlocked) && routes.every(r => r.pass)
         : key === "scene-walk" ? scene.walking && scene.movedCm >= 1 && routes.every(r => r.pass)
         : scene.rt === 1 && scene.pt === 1 && scene.modeRoundTrip === true
-          && scene.frames[0].view === "lit" && scene.frames[1]?.view === "pathtracing"
-          && scene.frames[0].camera === scene.frames[1].camera && await current(preview?.pictures?.[1], root, signal);
+          && await modePair(scene.frames, preview?.pictures, root, signal);
     }
     if (!passed && key === "scene-geometry" && !geometry && expiredGeometry) {
       advice = "Later commands, writes or MCP actions invalidated the measurement. " + advice;
