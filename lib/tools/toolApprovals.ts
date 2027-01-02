@@ -423,7 +423,8 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
 
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {
   const computerAccess = assertComputerToolAccess(tool, context);
-  const ask = tool === "control_shared_window" || Boolean(computerAccess) || harnessSettings().approvalMode === "ask";
+  const google = tool === "drive_write" ? "Google Drive" : tool === "gmail_write" ? "Gmail" : tool === "calendar_write" ? "Google Calendar" : "";
+  const ask = !!google || tool === "control_shared_window" || Boolean(computerAccess) || harnessSettings().approvalMode === "ask";
   const checks = tool === "verify_task" ? Array.isArray(args.checks) ? args.checks as { target: string; script?: string }[]
     : getAgentState(context.conversationId).contract?.checks.filter(check => check.state === "active" && check.kind === "command") ?? [] : [];
   // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
@@ -463,6 +464,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
     tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}),
     ...(taskAllow ? { taskAllow } : {}),
+    ...(google ? { requiredReason: "Every " + google + " change requires your approval, including in Auto mode." } : {}),
     ...(computerAccess ? { requiredReason: "This bot's computer access settings require approval for every repair command or installation, even in Auto mode." } : {}) };
   log("info", "approval.requested", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
