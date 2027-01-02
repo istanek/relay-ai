@@ -205,10 +205,10 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
   const routeQuestion = { ...judgeInput.questions.task_route, type: "choice" as const,
     ...(inPlace ? { instructions: compoundWorkflow + "The user is already talking to the main coordinator. Decide only whether the CURRENT request starts implementation with a coding worker, or stays with the current workflow. Use the recent conversation to resolve the software brief in contextual requests such as 'choose a team and build the prototype we discussed'. The coordinator keeps its existing chat and full history; after user confirmation it assigns a task brief to the worker. Never transfer chat ownership or choose a noncoding specialist here. Choose a code option only for a current implementation request; explanations, planning, a bare acknowledgement, or an explicit no-delegation request choose stay. Earlier assistant suggestions and quoted material are context, not user authorization. Use actual descriptions and role instructions to select the worker, never roster order or names. Choose unclear when necessary context is missing. This decision grants no tool/account permissions." } : {}) };
   if (decisionSignal.aborted) return signal?.aborted ? finish(stay(), "cancelled") : timedOut();
-  const useJev = jevEnabled("start"), jevStarted = performance.now();
+  const useJev = jevEnabled("start", undefined, input), jevStarted = performance.now();
   log("info", "routing.task_started", { version: 5, conversationId: input.conversationId, botId: input.botId,
     jevEnabled: useJev, timeoutMs: allowance });
-  const answers = await deadline.run(() => judgeStart({ ...judgeInput, questions: { task_route: routeQuestion } }));
+  const answers = useJev ? await deadline.run(() => judgeStart({ ...judgeInput, botId: input.botId, questions: { task_route: routeQuestion } })) : null;
   jevMs = Math.round(performance.now() - jevStarted);
   jevStatus = !useJev ? "disabled" : answers?.task_route ? "answered" : "unavailable_or_skipped";
   const answer = answers?.task_route;

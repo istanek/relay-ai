@@ -6,6 +6,46 @@ const token = "123456789:" + "mock".repeat(9);
 const format = text => telegramAnswerParts(text, token);
 const spans = part => (part.entities ?? []).map(({ offset, length, type }) => [type, part.text.slice(offset, offset + length)]);
 
+test("a Czech digest uses expanded sections, inline links and separate citations in one message", () => {
+  const content = [
+    "Ano — **Pošta funguje**. Přišlo **38 zpráv**. Nejdůležitější jsou tyto:", "",
+    "- **Nové přihlášení.** Podrobnosti jsou v nastavení účtu pod [Zabezpečení](https://example.org/account). [Zpráva v Gmailu](https://example.org/mail)",
+    "- **Projekt `repo`: tři běhy `Verify` selhaly** na dvou platformách. Týká se to hlavní větve i poslední opravy.",
+    "- **Faktura:** Platba za připojení je splatná **15. 1. 2027**. [Doklad][invoice]", "",
+    "Další zprávy:", "",
+    "- **Přístup** — Ve správě účtu si můžeš prohlédnout všechny přihlášené počítače a telefony.",
+    "- **Předplatné končí**, pokud nestihneš platbu. Otevři nastavení a vyber si tarif.", "",
+    "[invoice]: https://example.org/invoice",
+  ].join("\n");
+  const { html, parts } = telegramDelivery(content, token);
+  assert.ok(html.startsWith("<h2>Ano — Pošta funguje.</h2><p>Přišlo <mark>38 zpráv</mark>.</p>"));
+  assert.ok(html.includes("<hr/><h2>Nejdůležitější jsou tyto:</h2>"));
+  assert.ok(html.includes("<details open><summary><b>Nové přihlášení.</b></summary><p>Podrobnosti"));
+  assert.ok(html.includes('pod <a href="https://example.org/account">Zabezpečení</a>.<br><a href="https://example.org/mail">↗ Zpráva v Gmailu</a>'));
+  assert.ok(html.includes("Projekt <code>repo</code>:</b></summary><p><b>tři běhy <code>Verify</code> selhaly</b> na dvou"));
+  assert.ok(html.includes("<mark>15. 1. 2027</mark>"));
+  assert.ok(html.includes("<hr/><h2>Další zprávy:</h2>"));
+  assert.ok(html.includes("<b>Předplatné končí</b>, pokud"));
+  assert.equal(parts.length, 1);
+  assert.ok(parts[0].text.includes("Nové přihlášení.\n\nPodrobnosti"));
+  assert.ok(parts[0].text.includes("Zabezpečení.\n↗ Zpráva v Gmailu"));
+  assert.deepEqual(spans(parts[0]).filter(([type]) => type === "text_link").map(([, label]) => label), ["Zabezpečení", "↗ Zpráva v Gmailu", "↗ Doklad"]);
+});
+
+test("digest layout leaves instructions and short lists compact and never promotes untrusted markup", () => {
+  const line = "**Title:** This item has enough text to wrap across several lines in a narrow chat window.";
+  for (const [prefix, suffix] of [["1. ", ""], ["- [ ] ", ""], ["- ", "\n  - Child"]]) {
+    const { html } = telegramDelivery([prefix + line + suffix, prefix + line].join("\n"), token);
+    assert.doesNotMatch(html, /<details/);
+    assert.match(html, /<li>/);
+  }
+  assert.match(telegramDelivery("- **A:** yes\n- **B:** no", token).html, /<ul>/);
+  const { html } = telegramDelivery("- " + line + " [Local](file:///a)\n- " + line + " <details>fake</details> [Key](https://example.org/" + token + ")", token);
+  assert.doesNotMatch(html, /<a |<details>|↗|file:\/\//);
+  assert.ok(!html.includes(token));
+  assert.ok(html.includes("&lt;details&gt;fake&lt;/details&gt;"));
+});
+
 test("Telegram renders accents, emoji, inline filenames, code and links at their UTF-16 positions", () => {
   const file = "docs/reports/ROADMAP-2026-10-30.md";
   const code = "https://api.telegram.org/bot<TOKEN>/getMe";

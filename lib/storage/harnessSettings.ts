@@ -1,4 +1,7 @@
-import { clearTeamOutcomeArchive, getSetting, setSetting } from "./db";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { BotProfile } from "../team/botTypes";
+import { isPortableFixer } from "../integrations/portableFixer";
+import { clearTeamOutcomeArchive, getConversation, getSetting, setSetting } from "./db";
 import { hybridSettings } from "../team/hybridAgents";
 import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
@@ -57,14 +60,45 @@ export function harnessSettings(): HarnessSettings {
 
 export type JevPart = "start" | "assist" | "review";
 
+/** Separate contexts for parallel runs and nested workers. Only an approved handoff changes a run's speaker. */
+const host = globalThis as typeof globalThis & { relayJevAgent?: AsyncLocalStorage<{ id: string }> };
+const jevAgent = host.relayJevAgent ??= new AsyncLocalStorage<{ id: string }>();
+export function withJevAgent<T>(id: string, work: () => T) { return jevAgent.run({ id }, work); }
+export function setJevAgent(id: string) {
+  const active = jevAgent.getStore();
+  if (active) active.id = id;
+}
+type JevContext = { botId?: string; conversationId?: string };
+// Bundled and portable bots inherit the defaults. Read saved overrides without loading the
+// model provider (which itself reads harnessSettings) or running roster migrations.
+function savedChecks(): Pick<BotProfile, "id" | "jevChecks">[] | undefined {
+  const saved = !isPortableFixer() && getSetting("bot_profiles");
+  return saved ? JSON.parse(saved) : undefined;
+}
+export function agentChecks(context?: JevContext) {
+  const id = context?.botId ?? jevAgent.getStore()?.id ?? (context?.conversationId ? getConversation(context.conversationId)?.bot_id : undefined);
+  return id ? savedChecks()?.find(bot => bot.id === id)?.jevChecks : undefined;
+}
+export function jevAgentEnabled(settings: HarnessSettings, context?: JevContext) {
+  const row = agentChecks(context);
+  return settings.typeSafeEnabled && (!row || row.start || row.assist || row.review);
+}
+/** The shared local server may be needed by another agent even if the current one uses no checks. */
+export function anyJevChecks(settings: HarnessSettings) {
+  const defaults = settings.jevStartChecks || settings.jevAssistance || settings.jevAnswerReview;
+  return settings.typeSafeEnabled && (savedChecks()?.some(({ jevChecks: row }) => row ? row.start || row.assist || row.review : defaults) ?? defaults);
+}
+
 /**
  * Whether one of Jev's jobs runs. One switch labelled "Review completed answers" used to turn off routing,
  * clarification, skill suggestions, content checks and search re-ranking as well, so keeping the useful early checks
  * meant keeping the noisy final review (docs/reports/JEV-AUDIT-2026-10-11.md, audit 2026-10-21). typeSafeEnabled is Jev
  * itself, which needs its key; each part can be turned off under it.
  */
-export function jevEnabled(part: JevPart, settings: HarnessSettings = harnessSettings()): boolean {
+export function jevEnabled(part: JevPart, settings: HarnessSettings = harnessSettings(), context?: JevContext): boolean {
   if (!settings.typeSafeEnabled) return false;
+  const row = agentChecks(context);
+  if (row) return row[part];
   return part === "start" ? settings.jevStartChecks : part === "assist" ? settings.jevAssistance : settings.jevAnswerReview;
 }
 

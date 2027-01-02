@@ -1,10 +1,17 @@
 import { botHistory, bots, getBot, restoreBotVersion, saveBot } from "@/lib/team/bots";
 import { sameOriginJson } from "@/lib/security/http";
+import { harnessSettings } from "@/lib/storage/harnessSettings";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };
 /** The roster, or with ?history=<bot id> the kept versions of that bot's profile, the newest first. */
 export async function GET(request?: Request) {
+  if (request && new URL(request.url).searchParams.has("jev")) {
+    const settings = harnessSettings();
+    return Response.json({ enabled: settings.typeSafeEnabled, defaults: {
+      start: settings.jevStartChecks, assist: settings.jevAssistance, review: settings.jevAnswerReview,
+    } }, { headers });
+  }
   const history = request ? new URL(request.url).searchParams.get("history") : null;
   if (history === null) return Response.json({ bots: bots() }, { headers });
   try { return Response.json({ versions: botHistory(history) }, { headers }); }

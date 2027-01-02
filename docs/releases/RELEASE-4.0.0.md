@@ -1,5 +1,36 @@
 # Relay AI 4.0.0
 
+## Windows installer refresh · 2 January 2027
+
+Already installed 4.0.0 on 1 January? Close Relay, download the updated Windows installer
+and run it again. The version number stays **4.0.0**. Check **Settings → About** for this
+refresh heading and compare your download with the new **SHA256SUMS.txt**.
+
+### Choose a team from Telegram
+
+Ask Spark to build an app. If Relay suggests Mia, you can see who will write the code,
+who will review it and which models they will use. Choose the team, stay with Spark or
+cancel. The card follows their progress. An accepted coding team stays with the chat for edits.
+
+Your paired chat also receives questions, one-time approval requests and files such as pictures
+and HTML pages. Approvals for tasks created through that chat reach it on later scheduled runs.
+Use **/status** to bring back pending buttons. Telegram connections now retry alternate routes
+while keeping certificate verification on.
+
+### Manage tasks and connected services
+
+- Ask your agent to change a saved schedule in place. Removing a task keeps its run history
+  out of Recent chats.
+- Choose read, write and delete permissions separately for each Google Workspace service and
+  agent. New permissions can require Google consent. Confirm changes such as sending mail,
+  editing your own Drive files or cancelling calendar events. Only explicit cleanup rules
+  saved on a task can authorize matching deletions in advance.
+- Give one agent an X API app-only Bearer Token to read public posts. X may charge per request.
+- Set up Jev or a local decision model once. Choose routing, assistance and final answer
+  checks separately for each agent.
+
+## 3D scenes and service delivery
+
 You can now give Relay a floor plan or a set of photos and work with it on a 3D scene.
 Start with a rough layout, look at the result from different angles and ask for changes.
 You keep an editable scene so you can carry on in Blender.

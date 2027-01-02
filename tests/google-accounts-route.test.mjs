@@ -34,6 +34,26 @@ function fixture() {
   return account;
 }
 
+test("Workspace services require explicit account and bot grants, dependent reads and safe tests even with every permission", async () => {
+  setup();
+  const { id } = fixture();
+  const all = Object.keys(GOOGLE_SERVICE_SCOPES);
+  const save = (enabledServices, services) => post({ action: "update-access", id, enabledServices, grants: [{ botId: "spark", services }] });
+  assert.equal((await save(["gmailWrite"], [])).status, 400);
+  assert.equal((await save(all, ["calendarDelete"])).status, 400);
+  assert.equal((await save(all, ["drive", "driveEdit"])).status, 400);
+  assert.equal((await save(["gmail", "gmailWrite"], ["gmail", "gmailDelete"])).status, 400);
+  const saved = await save(all, all);
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).accounts[0].grants[0].services, all);
+  const calls = [];
+  globalThis.fetch = async (input, init) => { calls.push([init.method, init.body]); return Response.json({}); };
+  const checked = await post({ action: "test-connection", id });
+  assert.equal(checked.status, 200);
+  assert.deepEqual((await checked.json()).testResults.map(row => row.connected), [true, true, true]);
+  assert.deepEqual(calls, Array(3).fill(["GET", undefined]));
+});
+
 test("accounts route protects origin, bounds input and never echoes malformed secrets", async () => {
   setup();
   const foreign = await POST(new Request(request({ action: "save-client", clientId, clientSecret: secret }), { headers: { "content-type": "application/json", origin: "https://foreign.example" } }));

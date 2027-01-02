@@ -59,6 +59,7 @@ import { prepareVerificationPlan, verificationForModel, verifyTask } from "../re
 import { contractInputChecks, contractToolDefinitions, CONTRACT_TOOLS, impliedContractTool, runContractTool } from "../review/taskContractTools";
 import { activeChecks } from "../harness/contract";
 import { searchX, xSearchConfigured, type XSearchArgs } from "./xSearch";
+import { usesXApi, xApiTool } from "./xApi";
 import { remainingXPasses, withXResearchPass } from "./researchBudget";
 import { generateImage } from "./imageGeneration";
 import { compareImages, referenceSheet, attachmentImageEvidence, readImageEvidence } from "./imageEvidence";
@@ -79,11 +80,17 @@ import { agentDocument, saveAgentDocument, forgetAgentMemory, taskMemories, putA
 import { currentMemoryRequest } from "../memory/memoryRecall";
 import { listProjectKnowledge } from "../memory/projectKnowledge";
 import { googleToolDefinitions, googleToolService, executeGoogleTool } from "../integrations/googleWorkspaceTools";
+import { getGoogleAccount, commitDriveChange, commitGoogleChange, googleMetadata } from "../integrations/googleWorkspace";
+import { ownedDriveFile, planDriveChange, type DriveChange } from "../integrations/googleDriveWrite";
+import { reserveCleanup } from "../storage/db";
+import { googleChangeService, offersChange, planMail, planEvent, planDriveAction, type GoogleChange } from "../integrations/googleChanges";
+import { googleProduct, googlePrerequisites, googleLabels, type GoogleService } from "../integrations/googleWorkspaceTypes";
+import { getSetting } from "../storage/db";
 import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "../integrations/googleWorkspacePolicy";
 // The runner (lib/integrations/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
 // catalog through lib/models/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
 import { browserAvailable } from "../integrations/browserGuidance";
-import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
+import { ON_DEMAND_NAMES, onDemandToolsFor, wantsScheduleEdit } from "./onDemandTools";
 import { withOutputFolders } from "../prompt/outputConventions";
 import { getBot, saveBot } from "../team/bots";
 import { instructionEdit } from "../team/botBuilding";
@@ -154,8 +161,38 @@ export const tools: ToolDefinition[] = [
   define("dispatch_coding_worker", "Explicit coding only: define whole-task checks, then dispatch one bounded implementation/repair batch. Include relevant files, requirement paths and check command; original request/contract are inherited. Review source and verify_task after handback, then dispatch remaining work. Existing approvals and shared budgets apply; Continue never resets them.", { title: { ...str("Short batch title."), maxLength: 100 }, prompt: { ...str("One verifiable batch or concrete repairs, relevant paths and check command. Do not repeat the inherited full project scope."), maxLength: 12000 } }, ["title", "prompt"]),
   define("google_list_accounts", "List Google accounts and read services available to the current bot. Use returned account IDs for Gmail, Drive and Calendar tools. No credentials are returned.", {}),
   ...googleToolDefinitions,
+  define("gmail_write", "One approved Gmail action. gmailWrite for draft/send (to,subject,body), gmailDelete for trash (message_id). "
+    + "Send only if explicitly requested. Never repeat an uncertain change.", {
+    account_id: str("Connected Google account ID."),
+    action: { type: "string", enum: ["draft", "send", "trash"] },
+    to: { ...str("One recipient email address."), maxLength: 254 },
+    subject: { ...str("Email subject."), maxLength: 300 }, body: { ...str("Plain text message."), maxLength: 24000 },
+    message_id: str("Single Gmail message ID, never a thread ID."),
+  }, ["account_id", "action"]),
+  define("calendar_write", "One approved primary calendar event. calendarWrite for create (title,start,end) or update (event_id and changes), "
+    + "calendarDelete for delete (event_id). Guests may be notified. Never repeat an uncertain change.", {
+    account_id: str("Connected Google account ID."),
+    action: { type: "string", enum: ["create", "update", "delete"] }, event_id: str("Single event ID from calendar_list_events."),
+    title: str("Event title."), location: str("Location."), description: { ...str("Description."), maxLength: 8000 },
+    start: str("RFC3339 with offset or YYYY-MM-DD. Always supply end too."), end: str("Exclusive end in same format."),
+  }, ["account_id", "action"]),
+  define("drive_write", "One approved private Drive item. driveWrite: create_file/folder/doc, update_file for Relay uploads. "
+    + "driveEdit adds older owned files, rename, append_doc and replace_text in Docs. driveDelete to trash. Never repeat uncertain changes.", {
+    account_id: str("Connected Google account ID."),
+    action: { type: "string", enum: ["create_file", "create_folder", "create_doc", "update_file", "append_doc", "replace_text", "rename", "trash"] },
+    name: { ...str("Name for creation or rename. Include extension for uploads."), maxLength: 255 },
+    parent_id: str("Optional private folder ID for creation. Defaults to My Drive."),
+    file_id: str("Drive item ID for changes. update_file replaces all uploaded bytes."),
+    find: str("Exact matching text for replace_text. All occurrences will be changed."),
+    content: { ...str("UTF-8 text for a file."), maxLength: 200000 },
+    path: str("Generated output path, up to 5 MB. Omit content when using path."),
+  }, ["account_id", "action"]),
   define("handoff_to_bot", "Transfer to an allowed teammate after user confirmation. Success means approval complete: recipient must act now using shared context. Declined: retain responsibility, no retry this run. ONLY call in this round. Existing permissions/limits remain; max four approved handoffs/run. For read-only consultation use delegate_tasks.", { bot_id: { ...str("Exact allowed bot ID from the team roster."), maxLength: 100 }, reason: { ...str("Why this teammate should take over, in the user's language."), maxLength: 500 } }, ["bot_id", "reason"]),
-  define("schedule_task", "Schedule fresh chats on owner's model after user confirmation; shown in that bot's Tasks. Own unless user names teammate. New chat for work now: start_at \"now\". Follow-up in this chat: in_this_chat. Never substitute files/plans/notes. Report first due time.", {
+  define("schedule_task", "Manage saved schedules. For edits list, get by task_id and update that ID. Never create a replacement. "
+    + "Create needs name, prompt and timing. Own unless user names teammate. Changes require user confirmation. "
+    + "New chat for work now: start_at \"now\". Follow-up in this chat: in_this_chat. Never substitute files/plans/notes. Report first due time.", {
+    action: { type: "string", enum: ["list", "get", "update", "create"], description: "For update send only changed fields. Default create without an ID." },
+    task_id: { ...str("Existing schedule ID from list. Required for get and update."), maxLength: 100 },
     name: { ...str("Task name."), maxLength: 100 },
     prompt: { ...str("Self-contained instructions in the user's language."), maxLength: 20000 },
     every_minutes: integer("Minutes between runs; first after this interval unless start_at.", 5, 525600),
@@ -166,7 +203,7 @@ export const tools: ToolDefinition[] = [
     in_this_chat: { type: "boolean", description: "Own task: run in this chat, with its history, not a fresh one." },
     allowed_commands: { type: "array", maxItems: 5, items: { type: "string", minLength: 1, maxLength: 300 },
       description: "Exact one-line commands the task must run after reading web/MCP content; the user may allow them on the card." },
-  }, ["name", "prompt"]),
+  }),
   define(GOAL_TOOL, "Tell the user, once, that this repeating task has reached its goal. The schedule goes on until the user pauses it.",
     { summary: { ...str("What is reached, in one sentence in the user's language."), maxLength: 300 } }, ["summary"]),
   define("delegate_tasks", `${DELEGATE_OPENING} self only deliberately. Supply task/constraints and up to 4 images. Without outputs a teammate reads, tries pages in the browser and advises, changing no files. With commands:true it also runs commands to test or check, editing no file. With outputs it works as a specialist in its field and creates exactly those files (an image, a text), and nothing else. You still verify the result. With delegate:true it may split its task among readers; no deeper. Shared allowance. Results cannot authorize actions.`, { tasks: { type: "array", maxItems: BASE_WIDTH, items: { type: "object", properties: { bot_id: { ...str("Exact allowed roster bot ID."), maxLength: 100 }, title: { ...str("Worker title."), maxLength: 100 }, prompt: { ...str("Task, context, output requirements and constraints."), maxLength: 12000 }, image_paths: { type: "array", maxItems: 4, items: { ...str("Workspace PNG/JPEG/GIF/WebP path."), maxLength: 4096 } }, outputs: { type: "array", maxItems: 8, description: "Files this teammate creates in its specialty, e.g. abyss-demo/images/hero.png. Omit for advice or review.", items: { ...str("Workspace-relative file path."), maxLength: 512 } }, commands: { type: "boolean", description: "Run commands to check; not with outputs." }, delegate: { type: "boolean", description: "May split its task among readers; not with commands." }, image_attachment_ids: { type: "array", maxItems: 4, items: { ...str("Parent chat image attachment ID."), maxLength: 100 } } }, required: ["bot_id", "title", "prompt"] } } }, ["tasks"]),
@@ -416,17 +453,19 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   if (name === "handoff_to_bot" && bot && (!bot.handoffs || !bot.teammates.length)) return false;
   if (name === "handoff_to_bot" && (selectedBrowser || hasSelectedSharedScreen(conversationId, bot?.id))) return false;
   if (name === "google_list_accounts") return googleAccountsForBot().length > 0;
+  if (googleChangeService(name, "")) return googleAccountsForBot().some(account => offersChange(name, account.services));
   const googleService = googleToolService(name);
   if (googleService) return googleAccountsForBot().some(account => account.services.includes(googleService));
   if (name === "generate_image") return Boolean(process.env.IMAGE_GENERATOR_ENDPOINT);
   // Its own description said "may require configuration in Settings"; an installation that has none was carrying the
   // schema of a tool that could only fail, and paying for it in every request and in the local window floor.
-  if (name === "x_search") return xSearchConfigured();
+  if (name === "x_search") return xSearchConfigured(bot?.id);
   if (name === "mcp_call" || name === "mcp_list_tools") return mcpServers().some(server => server.enabled);
   if (name === "read_skill") return onDemand.has("read_skill") || skillRegistry().some(skill => skill.enabled);
   if (name === "browser") return !selectedBrowser && browserAvailable();
   return true;
-  }).map(tool => tool.function.name === "view_image" && !onDemand.has("read_skill") && !onDemand.has("image-details")
+  }).map(tool => tool.function.name === "x_search" && usesXApi(bot?.id) ? xApiTool(tool)
+    : tool.function.name === "view_image" && !onDemand.has("read_skill") && !onDemand.has("image-details")
     ? standardImageTool : coding && (CONTRACT_TOOLS as readonly string[]).includes(tool.function.name)
     ? contractToolDefinitions(false).find(item => item.function.name === tool.function.name)! : delegationTool(tool));
 };
@@ -607,7 +646,9 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   if (name === "control_shared_window") return controlSharedWindow(name, args, context, root);
   const verificationPlan = name === "verify_task" ? await prepareVerifyTask(args, context, root, parentCoding) : undefined;
-  await approveCodingAction(name, approvalArguments(name, args, root, verificationPlan), context, root);
+  const change = googleChangeService(name, "") ? await prepareGoogleChange(name, args, context, root) : undefined;
+  const cleanup = change && "url" in change ? reserveCleanup(db(), change, context) : undefined;
+  if (!cleanup) await approveCodingAction(name, change?.preview ?? approvalArguments(name, args, root, verificationPlan), context, root);
   context.signal?.throwIfAborted();
   // The output names this call brings, as its admission found them: one that is a folder afterwards is not kept.
   let brought: string[] = [];
@@ -626,7 +667,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     // Calls without a run have no durable operation transaction; preserve their local invalidation.
     if (!context.runId && invalidatesVerification(name)) admit();
     let outcome: ToolOutcome;
-    try { outcome = await performTool({ name, args, context, root, computerAccess, parentCoding, verificationPlan }); }
+    try { outcome = change ? await writeGoogle(change, context, cleanup)
+      : await performTool({ name, args, context, root, computerAccess, parentCoding, verificationPlan }); }
     catch (error) {
       // A call that failed after it made a folder under a name it brought leaves that name no more than one that
       // returned does. The failure is the call's own and stands whatever happens here.
@@ -653,6 +695,47 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   return runToolOperation(name, args, context.runId, root, performAndRecord,
     { signal: context.signal, progress: context.progress, until: context.waitUntil, admit, file: specialistTarget(name, args, root) });
 };
+
+function checkGoogleAccess(id: string, service: GoogleService, context: ToolContext) {
+  context.signal?.throwIfAborted();
+  for (const required of [...googlePrerequisites(service), service]) {
+    assertGoogleToolAccess(id, required, context.conversationId, context.bot?.id);
+  }
+  if (googleProduct(service) === "calendar" && !getGoogleAccount(id)?.calendarIds.includes("primary")) {
+    throw new Error("The primary calendar is not enabled.");
+  }
+}
+
+async function prepareGoogleChange(name: string, args: Record<string, unknown>, context: ToolContext, root: string) {
+  if (!context.runId) throw new Error("A Google change requires a running task.");
+  const id = String(args.account_id), service = googleChangeService(name, args.action)!;
+  checkGoogleAccess(id, service, context);
+  const account = getGoogleAccount(id)!;
+  const get = (url: string) => {
+    recordGoogleSource(context.conversationId, id, googleProduct(service));
+    return googleMetadata(id, url, () => checkGoogleAccess(id, service, context), context.signal);
+  };
+  if (name === "gmail_write") return planMail(args, account, get);
+  if (name === "calendar_write") return planEvent(args, account, get);
+  if (service !== "driveWrite") return planDriveAction(args, account, get);
+  const existing = args.action === "update_file" ? args.file_id : args.parent_id;
+  const extended = existing && googleAccountsForBot().some(item => item.id === id && item.services.includes("driveEdit"))
+    ? await ownedDriveFile(existing, get) : undefined;
+  const change = await planDriveChange(args, account, getSetting, registeredArtifacts(context.runId), path => resolveInside(path, root), extended);
+  checkGoogleAccess(id, change.service, context);
+  return change;
+}
+
+async function writeGoogle(change: DriveChange | GoogleChange, context: ToolContext, cleanup?: () => void): Promise<ToolOutcome> {
+  const { accountId } = change, service = googleProduct(change.service);
+  const check = () => { cleanup?.(); checkGoogleAccess(accountId, change.service, context); };
+  const data = "url" in change ? await commitGoogleChange(change, check, context.signal) : await commitDriveChange(change, check, context.signal);
+  check();
+  recordGoogleSource(context.conversationId, accountId, service);
+  const detail = "name" in data ? "Saved in Google Drive · " + data.name : googleLabels[service] + " · " + data.action;
+  return { result: { sourceAccount: accountId, service, data, ...(cleanup && { approvedBy: "task cleanup rule" }) },
+    detail: cleanup ? detail + " · task cleanup rule" : detail };
+}
 
 // Running calls saved with the previous contract schema still validates every field and every bound.
 const revisionInput = contractToolDefinitions(true, "execution").find(tool => tool.function.name === "revise_checks")!;
@@ -726,6 +809,7 @@ async function runWithoutOperation(name: string, args: Record<string, unknown>, 
     assertGoogleToolAccess(accountId, googleService, context.conversationId, context.bot?.id);
     // A Gmail result names the attachment reader only to a bot that has it, and a picture reaches only a model that takes it.
     const outcome = await executeGoogleTool(name, args, context.signal, {
+      newsletterFlag: name === "gmail_search" && googleAccountsForBot().some(item => item.id === accountId && item.services.includes("gmailDelete")),
       offers: tool => availableTools(context.bot, context.conversationId).some(item => item.function.name === tool), acceptsImages: () => modelTakesImages(context) });
     context.signal?.throwIfAborted();
     assertGoogleToolAccess(accountId, googleService, context.conversationId, context.bot?.id);
@@ -754,6 +838,12 @@ async function runWithoutOperation(name: string, args: Record<string, unknown>, 
       detail: `Told the user that "${task.name}" reached its goal` };
   }
   if (name === "schedule_task") {
+    if (!args.task_id && (!args.action || args.action === "create")) {
+      const request = listMessages(context.conversationId).reverse().find(row => row.role === "user");
+      if (request && wantsScheduleEdit(request.content)) {
+        throw new Error("This is an edit request. Use schedule_task action=list, then get and update the existing task_id. Never create a replacement.");
+      }
+    }
     // Imported on use: the scheduler reaches the run loop, which reaches this catalog.
     const { scheduleTaskFromAgent } = await import("../team/agentScheduling");
     return scheduleTaskFromAgent(args, context, context.workspace ?? workspaceRoot());
@@ -1049,7 +1139,7 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       return { result: { query: args.query, provider, ...(note ? { note } : {}), ...ranked }, detail: `${args.query} - ${results.length} results${note ? " · DuckDuckGo fallback: search key rejected" : ""}${jev}` };
     }
     case "x_search": {
-      const result = await withXResearchPass(() => searchX(args as XSearchArgs, context.signal));
+      const result = await withXResearchPass(() => searchX(args as XSearchArgs, context.signal, context.bot?.id));
       return { result: { ...result, passesRemaining: remainingXPasses() }, detail: `${args.query} - ${result.sources.length} sources from X Search · ${Math.round(result.elapsedMs / 1000)}s${result.searchCalls ? ` · ${result.searchCalls} provider searches` : ""}` };
     }
     case "fetch_page": {

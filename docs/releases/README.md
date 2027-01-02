@@ -1,7 +1,8 @@
 # Releases
 
-Release notes and per-version tester guides, newest first. A note describes one release as it was published and is
-not edited afterwards, except to add a fact that was recorded elsewhere at the time. The 3.4.0 note was rewritten in
+Release notes and per-version tester guides, newest first. The 4.0.0 note includes the Windows installer
+refresh of 2 January 2027. The original source is preserved at `efb38f68203173bc5e73fe249bed6c8226d0095e`.
+The 3.4.0 note was rewritten in
 plain words after its release, on the owner's word; its detailed first version is in the tag `v3.4.0`. For how the
 application works now, read the living documents listed in [the documentation map](../README.md).
 
@@ -19,7 +20,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
-| 4.0.0 | 2027-01-01 | Build editable scenes from plans or photos, check a Blender to Unreal transfer and catch repeated service messages. | [notes](RELEASE-4.0.0.md), [tester guide](TESTING-4.0.0.md) |
+| 4.0.0 | 2027-01-02 | Updated Windows installers with Telegram team selection, task edits, Workspace permissions, X API and per-agent Jev checks. Includes 3D scenes and service delivery checks. | [notes](RELEASE-4.0.0.md), [tester guide](TESTING-4.0.0.md) |
 | 3.9.0 | 2026-12-29 | Pick an agent in Telegram, return to each conversation and answer questions on your phone or computer. | [notes](RELEASE-3.9.0.md), [tester guide](TESTING-3.9.0.md) |
 | 3.8.0 | 2026-12-29 | Talk to Spark from Telegram, let a local agent consult a second model and review how it checked your files. Teammate instructions can be translated from the chat. | [notes](RELEASE-3.8.0.md), [tester guide](TESTING-3.8.0.md) |
 | 3.7.0 | 2026-12-26 | A new model picker and agent cards, clearer chat selection, project memory and checks on delivered files. | [notes](RELEASE-3.7.0.md), [tester guide](TESTING-3.7.0.md) |

@@ -13,14 +13,26 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 import { POST } from "../app/api/integrations/route.ts";
 import { privateMessage } from "../lib/integrations/telegramChat.ts";
-import { sendRichTelegram, telegramParts } from "../lib/integrations/telegramApi.ts";
-import { closeDb, getConversation, listMessages } from "../lib/storage/db.ts";
+import { sendRichTelegram, sendTelegramFile, telegramParts } from "../lib/integrations/telegramApi.ts";
+import { recordRunArtifacts } from "../lib/review/artifactRegistry.ts";
+import { getUserCommand } from "../lib/agent/userCommands.ts";
+import { inlineTelegramFile } from "../lib/integrations/telegramFiles.ts";
+import { closeDb, getConversation, listMessages, setSetting } from "../lib/storage/db.ts";
+import { writeGoogleCredential } from "../lib/integrations/googleCredentialStore.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 import { uiPreferences } from "../lib/storage/uiPreferences.ts";
 import { readTelegramLink } from "../lib/storage/telegramLink.ts";
 import { modelHome } from "../lib/models/modelLibrary.ts";
 import { ggufModel } from "./ggufFixture.mjs";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { bots, saveBot, writeBotProfiles } from "../lib/team/bots.ts";
+import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
+import { changeTask, scheduledTasks, settleTasks, stopScheduler, tickTasks } from "../lib/team/scheduledTasks.ts";
+import { approvalCard } from "../lib/integrations/telegramApprovals.ts";
+import { commandId } from "../lib/agent/userCommands.ts";
+import { codingRoute } from "../lib/team/codingRouteContext.ts";
+import { codingTask } from "../lib/team/codingOrchestrationState.ts";
+import { listConversations, listRuns } from "../lib/storage/db.ts";
 
 const token = "123456789:" + "mock".repeat(9);
 const secondToken = "987654321:" + "fake".repeat(9);
@@ -56,13 +68,26 @@ function telegram(t) {
   primary.other = channel("other_test_bot");
   t.mock.method(https, "request", (options, callback) => {
     assert.equal(options.hostname, "api.telegram.org");
+    assert.equal(options.servername, "api.telegram.org");
+    assert.equal(options.agent.options.rejectUnauthorized, true);
     const api = options.path.startsWith("/bot" + secondToken + "/") ? primary.other : primary;
     assert.ok(options.path.startsWith("/bot" + (api === primary ? token : secondToken) + "/"));
     const { queued, sent, requests } = api;
     const request = new EventEmitter();
     request.end = async body => {
-      const method = options.path.split("/").pop(), input = JSON.parse(body);
-      requests.push({ method, input });
+      const method = options.path.split("/").pop();
+      const form = Buffer.isBuffer(body) && await new Response(body, { headers: options.headers }).formData();
+      const input = form ? Object.fromEntries(form) : JSON.parse(body);
+      requests.push({ method, input, agent: options.agent });
+      const socket = new EventEmitter();
+      request.emit("socket", socket);
+      if (api.connectFailures?.length) {
+        request.emit("error", api.connectFailures.shift());
+        request.emit("close");
+        return;
+      }
+      socket.emit("secureConnect");
+      if (api.transportError) return request.emit("error", api.transportError);
       let result;
       let failure = api.failure;
       if (method === "getMe") result = { username: api.username, is_bot: true };
@@ -80,6 +105,10 @@ function telegram(t) {
           result = { message_id: sent.length + 1 };
           sent.push({ ...input, ...result });
         }
+      } else if (form) {
+        failure = api.uploadFailures?.shift() || failure;
+        result = { message_id: sent.length + 1 };
+        if (!failure) sent.push({ ...input, ...result });
       } else if (method === "sendMessage") {
         result = { message_id: sent.length + 1 };
         if (api.rejectEntities && input.entities) failure = 400;
@@ -87,7 +116,14 @@ function telegram(t) {
       } else if (method === "editMessageText") {
         result = sent.find(message => message.message_id === input.message_id);
         assert.equal(result.chat_id, input.chat_id);
-        assert.equal(result.disable_notification, true);
+        // A confirmed team reuses the original choice card. Independent progress messages are silent.
+        if (result.reply_markup?.inline_keyboard[2]?.[0].text === "❌ Zrušit") {
+          assert.equal(result.disable_notification, undefined);
+          assert.equal(input.reply_markup, undefined);
+        } else if (result.reply_markup) {
+          assert.equal(result.disable_notification, undefined);
+          assert.match(input.text, /^(?:Approved|Declined|Replaced by a newer request|Request closed)/);
+        } else assert.equal(result.disable_notification, true);
         result.text = input.text;
       } else if (method === "sendChatAction") {
         if (api.rejectTyping) failure = 429;
@@ -157,6 +193,32 @@ test("the gateway starts disabled, rejects unsafe settings, and never replaces a
   assert.deepEqual(api.requests.map(r => r.method), ["getMe", "getWebhookInfo", "getMe"]);
 });
 
+test("pairing identifies a rejected certificate without exposing the request or saving the bot", async t => {
+  const api = telegram(t);
+  const file = profile(t, "http://127.0.0.1:1", true);
+  api.connectFailures = Array(3).fill(Object.assign(new Error("/bot" + token + "/getMe"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" }));
+  assert.match((await operation("pair", token)).error, /certificate.*api\.telegram\.org.*VPN/);
+  assert.equal(new Set(api.requests.map(row => row.agent)).size, 3);
+  assert.equal((await operation("status")).state, "disconnected");
+  assert.equal(existsSync(file), false);
+  assert.equal((await operation("pair", token)).state, "pairing");
+});
+
+test("Telegram remembers a working route, and a lost response after TLS never replays an upload", async t => {
+  const api = telegram(t);
+  const signal = new AbortController().signal;
+  const file = { mime: "text/html", name: "page.html", bytes: Buffer.from("<html></html>") };
+  api.connectFailures = [Object.assign(new Error("offline"), { code: "ETIMEDOUT" })];
+  await sendTelegramFile(token, 12345678, file, signal);
+  assert.equal(api.sent.length, 1);
+  assert.equal(api.requests.length, 2);
+  assert.notEqual(api.requests[0].agent, api.requests[1].agent);
+  api.transportError = Object.assign(new Error("lost acknowledgement"), { code: "ECONNRESET" });
+  await assert.rejects(sendTelegramFile(token, 12345678, file, signal));
+  assert.equal(api.requests.length, 3);
+  assert.equal(api.requests[2].agent, api.requests[1].agent);
+});
+
 test("a one-time code binds one account, a duplicate update starts one task, and only its answer is delivered", async t => {
   const provider = await fakeProvider((_body, response) => reply(response, { content: "The result is 42." }));
   t.after(() => provider.close());
@@ -177,23 +239,22 @@ test("a one-time code binds one account, a duplicate update starts one task, and
   assert.deepEqual(listMessages(link.conversationId).filter(m => m.role === "user").map(m => m.content), ["What is 6 times 7?"]);
   assert.ok(provider.requests.length);
   assert.ok(!JSON.stringify(provider.requests).includes(token));
-  // Each admitted prompt now has one silent team message in addition to the answer.
-  assert.match(api.sent[1].text, /^Lead · Spark/);
-  assert.equal(api.sent[1].disable_notification, true);
-  assert.equal(api.sent.length, 3);
+  // The owner requested no recurring lead announcement for ordinary prompts.
+  assert.equal(api.sent[1].text, "The result is 42.");
+  assert.equal(api.sent.length, 2);
   assert.ok(api.sent.every(row => row.chat_id === 12345678 && row.link_preview_options.is_disabled));
   sessionFor().controller.abort();
   delete globalThis.__relayTelegram;
   assert.equal((await operation("status")).state, "connected");
   api.queued.push(message(6, "old"), message(7, "/new"));
-  await waitFor(() => api.sent.length === 4);
+  await waitFor(() => api.sent.length === 3);
   assert.equal(readTelegramLink().conversationId, undefined);
   assert.ok(api.requests.some(r => r.method === "getUpdates" && r.input.offset === 7));
   assert.equal((await operation("disconnect")).state, "disconnected");
   assert.equal(existsSync(file), false);
   api.queued.push(message(8, "ignored"));
   await sleep(80);
-  assert.equal(api.sent.length, 4);
+  assert.equal(api.sent.length, 3);
 });
 
 test("typing renews until the final answer and a pending poll cannot hold up delivery or lose the next message", async t => {
@@ -223,7 +284,7 @@ test("typing renews until the final answer and a pending poll cannot hold up del
     poll.resolve();
   }
   await waitFor(() => api.sent.at(-1)?.text.startsWith("Current agent:"));
-  assert.equal(api.sent.length, 4);
+  assert.equal(api.sent.length, 3);
 });
 
 test("rejected typing and formatting still deliver the readable answer once", async t => {
@@ -237,7 +298,7 @@ test("rejected typing and formatting still deliver the readable answer once", as
   assert.equal(api.requests.filter(row => row.method === "sendChatAction").length, 1);
   const attempts = api.requests.filter(row => row.method === "sendMessage" && row.input.text === "Ready");
   assert.deepEqual(attempts.map(row => Boolean(row.input.entities)), [true, false]);
-  assert.equal(api.sent.length, 3);
+  assert.equal(api.sent.length, 2);
 });
 
 function tap(id, sent, row, account = 12345678, key = sent.reply_markup.inline_keyboard[row][0].callback_data) {
@@ -246,6 +307,73 @@ function tap(id, sent, row, account = 12345678, key = sent.reply_markup.inline_k
     message: { message_id: sent.message_id, date: now(), chat: { id: account, type: "private" } },
   } };
 }
+
+test("a rich Telegram task delivers only its own unchanged output files and resumes after a rate limit", async t => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const html = "<!doctype html><h1>Příloha</h1>";
+  let recorded = false;
+  const provider = await fakeProvider((_body, response) => {
+    if (!recorded) {
+      const { run_id } = getUserCommand(sessionFor().link.commandId);
+      const root = process.env.AGENT_WORKSPACE;
+      const add = (path, data, producer, temporary) => {
+        writeFileSync(join(root, path), data);
+        recordRunArtifacts(run_id, root, [path], producer, temporary);
+      };
+      add("poster.png", png, "generate_image");
+      add("index.html", html, "specialist");
+      add("notes.html", html, "write_file", true);
+      add("preview.png", png, "browser");
+      add("private.html", token, "write_file");
+      add("unrelated.html", html, "declared_output");
+      add("changed.svg", "<svg/>", "write_file");
+      writeFileSync(join(root, "changed.svg"), "<svg />");
+      recorded = true;
+    }
+    reply(response, { content: "## Ready\n\n[Other](unrelated.html)" });
+  });
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const api = telegram(t), pairing = await operation("pair", token);
+  api.richStatus = 200;
+  api.uploadFailures = [0, 429];
+  api.queued.push(message(1, pairing.command), message(2, "Make a poster and a page."));
+  await waitFor(() => api.requests.some(r => r.method === "sendDocument"));
+  sessionFor().controller.abort();
+  delete globalThis.__relayTelegram;
+  assert.equal((await operation("status")).state, "connected");
+  await waitFor(() => api.sent.length >= 4 && !readTelegramLink()?.commandId);
+  assert.equal(api.sent.length, 5);
+  assert.match(api.sent[1].rich_message.html, /Ready/);
+  assert.equal(api.sent[2].photo.name, "poster.png");
+  assert.equal(api.sent[2].chat_id, "12345678");
+  assert.deepEqual(Buffer.from(await api.sent[2].photo.arrayBuffer()), png);
+  assert.equal(api.sent[3].document.name, "index.html");
+  assert.equal(await api.sent[3].document.text(), html);
+  assert.match(api.sent[4].text, /attachments/);
+  assert.deepEqual(api.requests.filter(r => r.input.document).map(r => r.input.document.name), ["index.html", "index.html"]);
+});
+
+test("standalone pages and SVG drawings can be downloaded but examples and local links stay text", async () => {
+  const html = "<!doctype html>\n<html><body>Žluťoučký</body></html>";
+  const page = inlineTelegramFile("```html\n" + html + "\n```");
+  assert.equal(page.name, "page.html");
+  assert.equal((await page.load()).toString(), html);
+  assert.equal(inlineTelegramFile("<svg><circle/></svg>").mime, "image/svg+xml");
+  assert.equal(inlineTelegramFile("Example:\n\n" + html), undefined);
+  assert.equal(inlineTelegramFile("[Report](file:///report.html)"), undefined);
+});
+
+test("Telegram falls back to a document only for a rejected photo and preserves animated GIFs", async t => {
+  const api = telegram(t), signal = new AbortController().signal;
+  const file = { mime: "image/png", name: "test.png", bytes: Buffer.from([0, 255, 13, 10]) };
+  api.uploadFailures = [400, 0, 500];
+  await sendTelegramFile(token, 12345678, file, signal);
+  await assert.rejects(sendTelegramFile(token, 12345678, file, signal));
+  await sendTelegramFile(token, 12345678, { ...file, mime: "image/gif", name: "clip.gif" }, signal);
+  assert.deepEqual(api.requests.map(row => row.method), ["sendPhoto", "sendDocument", "sendPhoto", "sendAnimation"]);
+  assert.deepEqual(Buffer.from(await api.sent[0].document.arrayBuffer()), file.bytes);
+});
 
 test("a rich reply is one native Telegram message with headings, a table and code", async t => {
   const content = "## Café 🙂\n\n- One\n- Two\n\n|Name|Value|\n|---|---|\n|A|2|\n\n`report.md`";
@@ -256,7 +384,7 @@ test("a rich reply is one native Telegram message with headings, a table and cod
   api.richStatus = 200;
   api.queued.push(message(1, pairing.command), message(2, "Write a short report."));
   await waitFor(() => api.sent.length >= 2 && !readTelegramLink()?.commandId);
-  assert.equal(api.sent.length, 3);
+  assert.equal(api.sent.length, 2);
   const rich = api.sent.at(-1).rich_message;
   assert.ok(rich.skip_entity_detection);
   for (const tag of ["<h2>Café 🙂</h2>", "<ul>", "<table", "<th>Name</th>", "<td>2</td>", "<code>report.md</code>"]) {
@@ -416,8 +544,10 @@ test("separate bots can serve the same account, restart and start fresh independ
   assert.equal(getConversation(second).bot_id, "researcher");
   assert.notEqual(second, first);
   assert.deepEqual(listMessages(second).filter(row => row.role === "user").map(row => row.content), ["What is the next step?"]);
-  assert.match(api.sent[1].text, /Lead · Spark/);
-  assert.match(api.other.sent[1].text, /Lead · Scout/);
+  assert.equal(api.sent[1].text, "Received.");
+  assert.equal(api.other.sent[1].text, "Received.");
+  assert.equal(api.sent.length, 2);
+  assert.equal(api.other.sent.length, 2);
   assert.ok(!readFileSync(file, "utf8").includes(secondToken));
   for (const id of ["spark", "researcher"]) sessionFor(id).controller.abort();
   delete globalThis.__relayTelegram;
@@ -538,6 +668,138 @@ for (const mode of ["button", "text", "stop"]) test("an agent question over Tele
   }
 });
 
+for (const mode of ["create", "decline", "desktop"]) test("Telegram recurring task consent and its later requests: " + mode, async t => {
+  const plan = { name: "Hourly report", prompt: "Save the news to report.txt.", every_minutes: 60, allowed_commands: ["node --version"] };
+  let asked = false, writing = false, scheduled = false;
+  const provider = await fakeProvider((body, res) => {
+    if (!body.stream) return res.end(JSON.stringify({ choices: [{ message: { content: "Message" } }] }));
+    if (!asked) {
+      asked = true;
+      return reply(res, { calls: [{ name: "schedule_task", args: plan }] });
+    }
+    if (scheduled && !writing) {
+      writing = true;
+      return reply(res, { calls: [{ name: "write_file", args: { path: "report.txt", content: "News" } }] });
+    }
+    reply(res, { content: "Finished the request." });
+  });
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
+  const api = telegram(t), pair = await operation("pair", token);
+  api.queued.push(message(1, pair.command), message(2, "Schedule an hourly report."));
+  await waitFor(() => api.sent.at(-1)?.reply_markup);
+  const card = api.sent.at(-1);
+  assert.match(card.text, /Schedule this recurring task/);
+  assert.match(card.text, /Every hour/);
+  assert.ok(card.text.includes(plan.prompt));
+  assert.equal(sessionFor().typing, undefined);
+  const wrong = tap(5, card, 1);
+  wrong.callback_query.message.message_id++;
+  api.queued.push(tap(3, card, 1, 42), message(4, "yes"), wrong, tap(6, card, 1, undefined, "made-up"), message(7, "/status"));
+  await waitFor(() => api.sent.at(-1)?.reply_markup && api.sent.at(-1) !== card);
+  const again = api.sent.at(-1);
+  assert.equal(scheduledTasks().length, 0);
+  const [request] = pendingApprovals(readTelegramLink().conversationId);
+  assert.equal(request.tool, "schedule_task");
+  if (mode === "desktop") decideApproval(request.id, request.runId, false);
+  api.queued.push(tap(8, card, 1), tap(9, again, mode === "decline" ? 0 : 1), tap(10, again, 1));
+  await waitFor(() => !readTelegramLink()?.commandId);
+  assert.equal(harnessSettings().approvalMode, "ask");
+  assert.equal(scheduledTasks().length, mode === "create" ? 1 : 0);
+  if (mode !== "create") return;
+  const [task] = scheduledTasks();
+  assert.equal(task.interval_minutes, 60);
+  assert.deepEqual(readTelegramLink().schedules, [{ id: task.id, owner: task.bot_id }]);
+  // Simulate upgrading a link saved before schedule tracking was available.
+  delete sessionFor().link.schedules;
+  api.queued.push(message(11, "/new"));
+  await waitFor(() => !readTelegramLink().conversationId);
+  sessionFor().controller.abort();
+  delete globalThis.__relayTelegram;
+  await operation("status");
+  assert.deepEqual(readTelegramLink().schedules, [{ id: task.id, owner: task.bot_id }]);
+  scheduled = true;
+  changeTask(task.id, "run");
+  tickTasks();
+  await waitFor(() => api.sent.some(row => row.text?.includes("Scheduled run")));
+  const later = api.sent.at(-1);
+  assert.match(later.text, /Hourly report/);
+  assert.match(later.text, /report.txt/);
+  assert.equal(readTelegramLink().commandId, undefined);
+  api.queued.push(tap(12, later, 0));
+  await waitFor(() => api.requests.some(row => row.input.callback_query_id === "click_12" && row.input.text === "Declined."));
+  stopScheduler();
+  await settleTasks();
+  delete globalThis.relayQueueStopped;
+  delete globalThis.sparkTaskStopped;
+  assert.equal(existsSync(join(task.workspace, "report.txt")), false);
+});
+
+test("Telegram approval details include risk, browser batches, and never allow a hidden action", () => {
+  assert.throws(() => commandId("telegram_123456789_3"), /Reserved/);
+  const request = { tool: "run_command", workspace: "work", args: { command: "node --version" }, risk: { reason: "Risk", match: "node" } };
+  const card = value => approvalCard({ request: value, delegated: true }, token);
+  assert.match(card(request).parts[0], /Risk.*node/);
+  const secret = card({ ...request, args: { command: token } });
+  assert.equal(secret.labels.length, 1);
+  assert.ok(!JSON.stringify(secret).includes(token));
+  assert.equal(card({ ...request, args: { password: "example" } }).labels.length, 1);
+  assert.ok(card({ ...request, args: { content: "x".repeat(9000) } }).parts.length > 1);
+  const browser = { bot: { name: "Test" }, action: "click", site: "https://example.test", request: { count: 3, differ: true, method: "POST" } };
+  assert.match(card({ ...request, browser }).parts[0], /3 requests with different contents/);
+});
+
+test("a Telegram Drive write in Auto waits for its own paired button, then uploads once", async t => {
+  const args = { action: "create_file", account_id: "google_test", name: "Notes.txt", content: "Approved notes" };
+  let asked = false;
+  const provider = await fakeProvider((body, res) => {
+    if (!body.stream) return res.end(JSON.stringify({ choices: [{ message: { content: "Message" } }] }));
+    if (!asked) {
+      asked = true;
+      assert.ok(body.tools.some(tool => tool.function.name === "drive_write"));
+      return reply(res, { calls: [{ name: "drive_write", args }] });
+    }
+    return reply(res, { content: "Saved." });
+  });
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const services = ["drive", "driveWrite"];
+  setSetting("google_workspace.v1", JSON.stringify({ clientId: "test.apps.googleusercontent.com", accounts: [{
+    id: args.account_id, email: "test@example.test", subject: "test", status: "connected", enabledServices: services,
+    grants: [{ botId: "spark", services }], grantedScopes: GOOGLE_SERVICE_SCOPES.driveWrite, calendarIds: ["primary"],
+  }] }));
+  globalThis.__sparkChatGoogleSecureStorage = globalThis.__sparkChatSecureStorage;
+  t.after(() => { delete globalThis.__sparkChatGoogleSecureStorage; delete globalThis.__sparkChatGoogleRuntimes; });
+  writeGoogleCredential(args.account_id, { accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresAt: Date.now() + 3600000 });
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  const local = globalThis.fetch, uploads = [];
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === "127.0.0.1") return local(input, init);
+    assert.equal(url.origin + url.pathname, "https://www.googleapis.com/upload/drive/v3/files");
+    uploads.push(Buffer.from(init.body).toString());
+    return Response.json({ id: "created-id", name: args.name, mimeType: "text/plain", ownedByMe: true, shared: false, trashed: false, version: "1" });
+  });
+  const api = telegram(t), pair = await operation("pair", token);
+  api.queued.push(message(1, pair.command), message(2, "Create a file on Google Drive with my notes."));
+  await waitFor(() => api.sent.at(-1)?.reply_markup);
+  const card = api.sent.at(-1);
+  assert.match(card.text, /drive_write/);
+  assert.match(card.text, /Google Drive/);
+  assert.match(card.text, /Approved notes/);
+  assert.equal(uploads.length, 0);
+  api.queued.push(tap(3, card, 1, 7654321), message(4, "ano"));
+  await waitFor(() => api.sent.at(-1)?.text?.includes("Text cannot grant"));
+  assert.equal(uploads.length, 0);
+  api.queued.push(tap(5, card, 1), tap(6, card, 1));
+  await waitFor(() => !readTelegramLink()?.commandId);
+  assert.equal(uploads.length, 1);
+  assert.match(uploads[0], /Approved notes/);
+  assert.match(card.text, /^Approved\./);
+  assert.ok(!JSON.stringify(api.sent).includes("fixture-access"));
+});
+
 test("session-only pairing expires and a late command cannot connect", async t => {
   const file = profile(t, "http://127.0.0.1:1");
   const api = telegram(t);
@@ -553,17 +815,20 @@ test("session-only pairing expires and a late command cannot connect", async t =
 });
 
 test("only the paired chat can check and stop its active run, and busy messages never become future tasks", async t => {
-  const provider = await fakeProvider(() => { /* Keep the agent waiting for a model until /stop. */ });
+  // Telegram now routes before admission. Only the active run should stall in this test.
+  const provider = await fakeProvider((body, response) => {
+    if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: '{"choice":"stay","clear":true}' } }] }));
+  });
   t.after(() => provider.close());
   const file = profile(t, provider.url);
   const api = telegram(t);
   const pairing = await operation("pair", token);
   api.queued.push(message(1, pairing.command), message(2, "Tell me a story."));
-  await waitFor(() => provider.requests.length > 0);
+  await waitFor(() => provider.requests.some(body => body.stream));
   api.queued.push(message(3, "/stop", 456), message(4, "/status"), message(5, "Second task."));
-  await waitFor(() => api.sent.length >= 4);
-  assert.match(api.sent[2].text, /Working/);
-  assert.match(api.sent[3].text, /not queued/);
+  await waitFor(() => api.sent.length >= 3);
+  assert.match(api.sent[1].text, /Working/);
+  assert.match(api.sent[2].text, /not queued/);
   assert.equal((await operation("status")).working, true);
   api.queued.push(message(6, "/stop"));
   await waitFor(() => api.sent.some(row => row.text === "Task stopped."));
@@ -593,6 +858,192 @@ test("an installed local model is selected without loading and cannot fall back 
   assert.equal(readTelegramLink().preferences[0].local, undefined);
 });
 
+// Real route selection, normal chat admission and the coding workflow. Only the provider and Telegram are local stand-ins.
+async function teamFixture(t, option = "code_option", execute = (_body, response) => reply(response, { content: "Finished." }), sender = "spark") {
+  const routes = [], runs = [];
+  const provider = await fakeProvider((body, response) => {
+    if (body.stream) {
+      runs.push(body);
+      return execute(body, response);
+    }
+    const input = JSON.parse(body.messages.at(-1).content);
+    routes.push(input);
+    const choice = input.bots.find(item => item.name === "Mia")[option];
+    response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ choice, clear: true }) } }] }));
+  });
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const template = bots()[0];
+  const profiles = [{ id: "spark", name: "Spark", teammates: ["mia"] }, { id: "mia", name: "Mia", teammates: ["spark"] }]
+    .map(bot => ({ ...template, ...bot, endpoint: "test", model: bot.id + "-model" }));
+  setSetting("bot_profiles", JSON.stringify(profiles));
+  const api = telegram(t), pair = await operation("pair", token, undefined, sender);
+  api.queued.push(message(1, pair.command), message(2, "Build my private example app."));
+  await waitFor(() => api.sent[1]?.reply_markup);
+  const card = api.sent[1], link = readTelegramLink(sender);
+  assert.equal(link.commandId, undefined);
+  assert.equal(link.conversationId, undefined);
+  assert.equal(runs.length, 0);
+  assert.doesNotMatch(JSON.stringify(card), /private example|mockmock/);
+  assert.match(card.text, /mia-model/);
+  assert.match(card.text, /spark-model/);
+  assert.ok(card.reply_markup.inline_keyboard.every(([button]) => /^[a-f0-9]{32}$/.test(button.callback_data)));
+  return { api, card, routes, runs, profiles, link };
+}
+
+test("Telegram asks the paired account before adding its coding team and shows real worker participation", async t => {
+  let main = 0;
+  const workerStarted = Promise.withResolvers(), release = Promise.withResolvers();
+  const { api, card, runs, link, routes } = await teamFixture(t, "code_option", async (body, response) => {
+    if (body.model === "mia-model") {
+      workerStarted.resolve();
+      await release.promise;
+      return reply(response, { content: "I could not finish this fixture." });
+    }
+    if (++main === 1) return reply(response, { calls: [{ name: "set_task_contract", args: {
+      objective: "Create an app", requirements: [{ requirement: "Provide app.js", kind: "artifact",
+        checks: [{ kind: "file_exists", target: "app.js", description: "Application module" }] }],
+    } }] });
+    if (main === 2) return reply(response, { calls: [{ name: "dispatch_coding_worker", args: {
+      title: "Hidden title", prompt: "Secret brief for the worker. Implement app.js." } }] });
+    reply(response, { content: "This fixture is incomplete." });
+  });
+  assert.match(card.text, /Koordinace a kontrola · Spark[\s\S]+Programování · Mia/);
+  assert.deepEqual(card.reply_markup.inline_keyboard.map(([b]) => b.text), ["✅ Použít tým", "✦ Pouze Spark", "❌ Zrušit"]);
+  const wrongMessage = tap(4, card, 0);
+  wrongMessage.callback_query.message.message_id++;
+  api.queued.push(tap(3, card, 0, 55), wrongMessage, tap(5, card, 0, 12345678, "unknown"), message(6, "ano"), message(7, "/status"));
+  await waitFor(() => api.sent.at(-1)?.reply_markup && api.sent.at(-1) !== card);
+  const current = api.sent.at(-1);
+  api.queued.push(tap(8, card, 0));
+  await waitFor(() => readTelegramLink().offset === 9);
+  assert.equal(runs.length, 0);
+  assert.equal(listConversations().length, 0);
+  api.queued.push(tap(9, current, 0), tap(10, current, 0));
+  try {
+    await waitFor(() => runs.some(row => row.model === "mia-model") || main > 2);
+    assert.ok(runs.some(row => row.model === "mia-model"), JSON.stringify(runs.at(-1)?.messages.filter(row => row.role === "tool")));
+    await workerStarted.promise;
+    await waitFor(() => current.text.includes("mia-model") && current.text.includes("Programuje"));
+    assert.match(current.text, /Spark[\s\S]+spark-model/);
+    assert.doesNotMatch(current.text, /Hidden|Secret|Lead ·|private example/);
+    const active = readTelegramLink();
+    assert.equal(active.commandId, "telegram_" + link.id + "_2");
+    assert.equal(getConversation(active.conversationId).bot_id, "spark");
+    assert.equal(codingRoute(active.conversationId).worker_bot_id, "mia");
+    assert.equal(codingTask(getUserCommand(active.commandId).run_id).workerBotId, "mia");
+    api.queued.push(message(11, "/status"));
+    await waitFor(() => api.sent.at(-1) !== current && api.sent.at(-1)?.text.includes("mia-model"));
+  } finally { release.resolve(); }
+  await waitFor(() => !readTelegramLink().commandId);
+  const id = readTelegramLink().conversationId;
+  assert.equal(listRuns(id).length, 1);
+  assert.deepEqual(listMessages(id).filter(row => row.role === "user").map(row => row.content), ["Build my private example app."]);
+  api.queued.push(message(12, "Explain what happened."));
+  await waitFor(() => listRuns(id).length === 2 && !readTelegramLink().commandId);
+  assert.equal(codingTask(listRuns(id).at(-1).id), null);
+  api.queued.push(message(13, "Fix the app."));
+  await waitFor(() => listRuns(id).length === 3 && !readTelegramLink().commandId);
+  assert.equal(codingTask(listRuns(id).at(-1).id).workerBotId, "mia");
+  assert.equal(routes.length, 1);
+});
+
+for (const mode of ["cancel", "stay", "revoke", "model change", "expire", "stop", "new", "restart"]) test("Telegram routing choice: " + mode, async t => {
+  const { api, card, profiles, runs, link } = await teamFixture(t);
+  if (mode === "revoke") setSetting("bot_profiles", JSON.stringify([{ ...profiles[0], teammates: [] }, profiles[1]]));
+  if (mode === "model change") setSetting("bot_profiles", JSON.stringify([profiles[0], { ...profiles[1], model: "different" }]));
+  if (mode === "expire") sessionFor().menu.expires = Date.now() - 1;
+  if (mode === "restart") {
+    sessionFor().controller.abort();
+    delete globalThis.__relayTelegram;
+    assert.equal((await operation("status")).state, "connected");
+  }
+  const action = mode === "new" || mode === "stop" ? message(3, "/" + mode) : tap(3, card, mode === "cancel" ? 2 : mode === "stay" ? 1 : 0);
+  api.queued.push(action, tap(4, card, 0));
+  await waitFor(() => readTelegramLink().offset === 5 && !readTelegramLink().commandId);
+  assert.equal(sessionFor().menu, undefined);
+  if (mode === "stay") {
+    const id = readTelegramLink().conversationId;
+    assert.equal(codingRoute(id), undefined);
+    assert.equal(JSON.parse(listRuns(id)[0].bot_snapshot).handoffs, false);
+    assert.deepEqual(runs.map(row => row.model), ["spark-model"]);
+    assert.equal(card.text, "Pouze Spark");
+  } else {
+    assert.equal(runs.length, 0);
+    assert.equal(listConversations().length, 0);
+    assert.equal(readTelegramLink().id, link.id);
+  }
+});
+
+test("a specialist gets this request in isolation and the next Telegram message stays with the paired bot", async t => {
+  const { api, card, runs } = await teamFixture(t, "job_option");
+  assert.match(card.text, /specialista · Mia/);
+  api.queued.push(tap(3, card, 0));
+  await waitFor(() => api.sent.at(-1)?.text === "Finished." && !readTelegramLink().commandId);
+  assert.deepEqual(runs.map(row => row.model), ["mia-model"]);
+  assert.equal(listConversations()[0].bot_id, "mia");
+  assert.equal(readTelegramLink().conversationId, undefined);
+  assert.equal(readTelegramLink().routed, undefined);
+  api.queued.push(message(4, "Send another message."));
+  await waitFor(() => api.sent.at(-1)?.reply_markup);
+  api.queued.push(tap(5, api.sent.at(-1), 1));
+  await waitFor(() => runs.length === 2 && !readTelegramLink().commandId);
+  assert.equal(runs.at(-1).model, "spark-model");
+  assert.equal(getConversation(readTelegramLink().conversationId).bot_id, "spark");
+  assert.doesNotMatch(JSON.stringify(runs.at(-1)), /private example/);
+});
+
+test("a Telegram request addressed to the coding worker also asks before adding a different coordinator", async t => {
+  const { api, card, runs } = await teamFixture(t, "code_option", undefined, "mia");
+  assert.match(card.text, /Koordinace a kontrola · Spark/);
+  assert.match(card.reply_markup.inline_keyboard[1][0].text, /Pouze Mia/);
+  api.queued.push(tap(3, card, 0));
+  await waitFor(() => runs.length && !readTelegramLink("mia").commandId);
+  assert.equal(runs[0].model, "spark-model");
+  assert.equal(getConversation(readTelegramLink("mia").conversationId).bot_id, "mia");
+  assert.equal(readTelegramLink(), undefined);
+});
+
+test("the Telegram coordinator can add a worker to the same conversation after a solo discussion", async t => {
+  const { api, card, routes } = await teamFixture(t);
+  api.queued.push(tap(3, card, 1));
+  await waitFor(() => api.sent.at(-1)?.text === "Finished." && !readTelegramLink().commandId);
+  const first = readTelegramLink().conversationId;
+  api.queued.push(message(4, "Implement the app we discussed."));
+  await waitFor(() => api.sent.at(-1)?.reply_markup);
+  const next = api.sent.at(-1);
+  assert.match(next.text, /kontext tohoto chatu/);
+  assert.equal(routes.length, 2);
+  assert.equal(listRuns(first).length, 1);
+  api.queued.push(tap(5, next, 0));
+  await waitFor(() => listRuns(first).length === 2 && !readTelegramLink().commandId);
+  assert.equal(readTelegramLink().conversationId, first);
+  assert.equal(codingRoute(first).worker_bot_id, "mia");
+  await waitFor(() => next.text.includes("Nespuštěno"));
+  assert.doesNotMatch(next.text, /mia-model/);
+});
+
+test("stop during slow Telegram team selection withdraws the prompt before admission", async t => {
+  const release = Promise.withResolvers();
+  const provider = await fakeProvider(async (_body, response) => {
+    await release.promise;
+    response.end(JSON.stringify({ choices: [{ message: { content: '{"choice":"stay","clear":true}' } }] }));
+  });
+  t.after(() => provider.close());
+  profile(t, provider.url, true);
+  const api = telegram(t), pair = await operation("pair", token);
+  api.queued.push(message(1, pair.command), message(2, "Make an app."));
+  try {
+    await waitFor(() => provider.requests.length > 0);
+    api.queued.push(message(3, "/stop"));
+    await waitFor(() => api.sent.at(-1)?.text.includes("No work was started"));
+  } finally { release.resolve(); }
+  await waitFor(() => !sessionFor().loading);
+  assert.equal(listConversations().length, 0);
+  assert.ok(provider.requests.every(row => !row.stream));
+  assert.equal(sessionFor().menu, undefined);
+});
+
 test("one team message follows the actual hybrid advisor and teammate without revealing the task", async t => {
   let index = 0;
   const provider = await fakeProvider((body, response) => {
@@ -615,7 +1066,8 @@ test("one team message follows the actual hybrid advisor and teammate without re
   await waitFor(() => api.sent.some(row => row.text === "Ready."));
   await waitFor(() => api.sent[1].text.includes("Scout"));
   assert.equal(api.sent.length, 3);
-  assert.match(api.sent[1].text, /Lead · Spark/);
+  assert.doesNotMatch(api.sent[1].text, /Lead ·/);
+  assert.equal(api.sent[1].disable_notification, true);
   assert.match(api.sent[1].text, /Hybrid advisor\nreviewer · Consultant/);
   assert.match(api.sent[1].text, /Teammate · Scout/);
   assert.doesNotMatch(api.sent[1].text, /Hidden|Private notes|second opinion|https?:/);

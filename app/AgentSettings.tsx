@@ -74,12 +74,14 @@ function ConnectionAdvancedOptions({ connection, onChange, onUrlChanged }: Advan
   </details>;
 }
 
-function KeyField({ label, configured, value = "", removed = false, required = false, onChange }: {
+function KeyField({ label, configured, value = "", removed = false, required = false, placeholder, onChange }: {
+  placeholder?: string;
   label: string; configured: boolean; value?: string; removed?: boolean; required?: boolean; onChange: (value: string, removed: boolean) => void;
 }) {
   return <div className="sp-key-field">
     <label className="sp-agent-field"><span>{label}</span><input type="password" autoComplete="new-password" spellCheck={false} value={value}
-      placeholder={removed ? "Will be removed on save" : configured ? "Saved · enter to replace" : required ? "Enter API key" : "Enter API key (optional locally)"}
+      placeholder={removed ? "Will be removed on save" : configured ? "Saved · enter to replace"
+        : placeholder ?? (required ? "Enter API key" : "Enter API key (optional locally)")}
       onChange={event => onChange(event.target.value, false)} /></label>
     {configured && <button type="button" className="sp-settings-link" onClick={() => onChange("", !removed)}>{removed ? "Keep saved key" : "Remove saved key"}</button>}
   </div>;
@@ -92,6 +94,7 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
   leaveAsked?: number; onDirtyChange?: (dirty: boolean) => void }) {
   const [settings, setSettings] = useState<HarnessSettings | null>(null);
   const [connections, setConnections] = useState<ConnectionSettings | null>(null);
+  const [xApiAgents, setXApiAgents] = useState<{ id: string; name: string }[]>([]);
   const [remoteForm, setRemoteForm] = useState(emptyRemoteConnectionForm);
   const [remoteFormOpen, setRemoteFormOpen] = useState(false);
   const sectionName = (id: string) => id === "project" ? "identity" : id;
@@ -138,6 +141,7 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
     card.current?.focus();
     fetch("/api/agent-settings", { signal: controller.signal }).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
+      setXApiAgents(data.xApiAgents ?? []);
       setRevision(data.revision); setCredentialRevision(data.credentialRevision); setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(typeof data.keyNotice === "string" ? data.keyNotice : "");
       setSavedDraft({ settings: data.settings, connections: data.connections }); revisionDraft.current = { settings: data.settings, connections: data.connections };
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
@@ -476,6 +480,10 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
                   <label className="sp-agent-field"><span>Server type</span><select aria-label="Server type" value={endpoint.type} onChange={event => updateConnection(endpoint.id, { type: event.target.value as Connection["type"] })}><option value="ollama">Ollama</option><option value="openai">OpenAI-compatible</option><option value="anthropic">Anthropic Messages API</option></select></label>
                 </div>
                 <KeyField label="API key" configured={endpoint.keyConfigured} value={endpoint.apiKey} removed={endpoint.removeKey} onChange={(apiKey, removeKey) => updateConnection(endpoint.id, { apiKey, removeKey })} />
+                {/^https:\/\/api\.x\.ai(?:\/|$)/i.test(endpoint.baseUrl) && <p className="sp-modal-note">
+                  Grok uses an xAI API key. For an X.com Bearer Token,{" "}
+                  <button type="button" className="sp-settings-link" onClick={() => setTab("search")}>open Search → X API</button>.
+                </p>}
                 {/* The local connection's field decides the window llama-server starts with and saves at once, as on Local models; elsewhere it only lowers the Agent setting. */}
                 {endpoint.localServer ? <>
                   <ServerContextWindow value={endpoint.contextTokens} agent={settings.contextTokens} onSaved={windowSaved} />
@@ -497,20 +505,34 @@ export default function AgentSettings({ selectedModel, selectedConnectionId, end
         </div></SettingsPane>
         <SettingsPane active={tab === "services"}><div className="sp-agent-fields">
           <p className="sp-modal-note">Jev can help route work, suggest tools and review the final answer against evidence.</p>
-          {/* One switch here, labelled "Review completed answers", used to turn off all of Jev, routing and suggestions
-              included (audit 2026-10-21). Jev itself, then its three jobs, each on its own. */}
           <label className="sp-agent-field"><span>Use Jev</span><input type="checkbox" checked={settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, typeSafeEnabled: event.target.checked })} /></label>
-          {([["jevStartChecks", "Routing and request checks", "Before the work starts: which bot handles a task, whether a request needs a question first, whether its result can be checked, and the plan's criteria."],
-            ["jevAssistance", "Suggestions and content checks", "During the work: an enabled skill or tool group to use, suspicious instructions in pages and documents, and the order of search results."],
-            ["jevAnswerReview", "Final answer review", "After the work: the answer is judged against its evidence, and a concern marks the task for your review."]] as const).map(([key, label, note]) =>
-            <label className="sp-check-field" key={key}><input type="checkbox" checked={settings[key]} disabled={!settings.typeSafeEnabled} onChange={event => setSettings({ ...settings, [key]: event.target.checked })} /><span>{label}<small>{note}</small></span></label>)}
+          <p className="sp-modal-note">Choose routing, suggestions and final review separately in each agent’s settings under Answer checks.</p>
           <JevServiceFields settings={settings} onChange={setSettings} typeSafe={<><KeyField label="TypeSafe API key" configured={keyConfigured} value={typeSafeKey} removed={removeTypeSafeKey} onChange={(key, removed) => { setTypeSafeKey(key); setRemoveTypeSafeKey(removed); if (removed) setSettings({ ...settings, typeSafeEnabled: false }); }} />
             <label className="sp-agent-field"><span>Jev model version</span><input value={settings.typeSafeModel} onChange={event => setSettings({ ...settings, typeSafeModel: event.target.value })} /></label></>} />
           <p className="sp-modal-note">Jev checks answers against recorded results and task criteria. A specific finding can prompt the agent to check a source or correct its answer; the original answer stays in history. Uncertainty alone does not start a correction. Unresolved concerns are marked for your review. The default jev-1.13.0 is the version these checks were written for; jev-latest follows new releases, whose judgments can shift.</p>
           <details className="sp-help-details"><summary>What Jev reviews</summary><p>Jev receives the request, recent conversation context, draft answer and bounded tool evidence. Known application secrets are redacted. It does not search the web itself or independently confirm that a news report is true. It cannot inspect images, so an answer that rests on the shared screen or a Chrome tab alone is not sent to it and is marked "Jev: Not checked". Builds and file checks are verified by the tools that run them.</p><p>A supported judgment applies only to the supplied criteria and evidence. An inconclusive judgment is neither a pass nor a confirmed error. The current probability thresholds are conservative defaults, not a measured accuracy guarantee.</p></details>
         </div></SettingsPane>
         <SettingsPane active={tab === "search"}><div className="sp-agent-fields">
-          <h3>X.com research</h3>
+          <h3>X API · public posts</h3>
+          <p className="sp-modal-note">One agent can read public posts by link or search the last 7 days.
+            X charges for usage. Each search requests up to 10 posts. Saving makes no requests to X.</p>
+          <label className="sp-agent-field"><span>X API agent</span>
+            <select aria-label="X API agent" value={connections.removeXApiToken ? "" : connections.xApiBotId || ""}
+              disabled={connections.removeXApiToken} onChange={event => setConnections({ ...connections, xApiBotId: event.target.value })}>
+              <option value="">Disabled</option>
+              {connections.xApiBotId && !xApiAgents.some(bot => bot.id === connections.xApiBotId)
+                && <option value={connections.xApiBotId} disabled>Agent unavailable</option>}
+              {xApiAgents.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+            </select>
+          </label>
+          <KeyField label="X API Bearer Token" placeholder="Paste the app-only Bearer Token" configured={!!connections.xApiTokenConfigured}
+            value={connections.xApiBearerToken} removed={connections.removeXApiToken}
+            onChange={(xApiBearerToken, removeXApiToken) => setConnections({ ...connections, xApiBearerToken, removeXApiToken })} />
+          <p className="sp-modal-note">X Developer Console → Apps → your app → Keys &amp; Tokens → App-only authentication → Bearer Token → Generate.
+            The Consumer Key is for a different flow.</p>
+          {keyProtection !== "os" && <p className="sp-modal-note">OS encryption is unavailable. Saved keys are stored in plain text on this device.</p>}
+          <h3>X.com research via Grok</h3>
+          <p className="sp-modal-note">Optional. Uses the model provider’s own API key. The X API agent above always uses direct access instead.</p>
           <div className="sp-profile-actions"><button type="button" onClick={() => addConnection("nvidia", true)}>Use NVIDIA Inference</button><button type="button" onClick={() => addConnection("xai", true)}>Use direct xAI</button></div>
           <label className="sp-agent-field"><span>X Search connection</span><select aria-label="X Search connection" value={connections.xSearchEndpoint} onChange={event => {
             const endpoint = connections.endpoints.find(item => item.id === event.target.value);

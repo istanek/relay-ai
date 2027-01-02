@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormHTMLAttributes, type ReactNode } from "react";
-import { DEFAULT_BOT, type BotProfile } from "@/lib/team/botTypes";
+import { DEFAULT_BOT, type BotJevChecks, type BotProfile } from "@/lib/team/botTypes";
 import { TOOL_GROUPS } from "@/lib/tools/toolMetadata";
 import { computerToolAllowed } from "@/lib/security/computerAccessPolicy";
 import type { EndpointModels } from "@/lib/types";
@@ -25,7 +25,8 @@ function useBotForm({ bot, memory, onClose, onSaved }: BotSettingsProps) {
   const dirty = changed || drafts.length > 0;
   const tabs = [
     ["profile", "Profile"], ["instructions", "Instructions"], ...(memory ? [["memory", "Memory"]] : []),
-    ["collaboration", "Collaboration"], ["model", "Model"], ["access", "Tools & access"], ...(bot ? [["telegram", "Telegram"], ["history", "Versions"]] : [])
+    ["collaboration", "Collaboration"], ["model", "Model"], ["checks", "Answer checks"], ["access", "Tools & access"],
+    ...(bot ? [["telegram", "Telegram"], ["history", "Versions"]] : [])
   ];
   const close = (go: () => void = onClose) => {
     if (!dirty) { go(); return; }
@@ -100,6 +101,35 @@ function useBotForm({ bot, memory, onClose, onSaved }: BotSettingsProps) {
   };
 }
 
+function BotAnswerChecks({ checks, onChange }: { checks?: BotJevChecks; onChange: (value: BotJevChecks) => void }) {
+  const [config, setConfig] = useState<{ enabled: boolean; defaults: BotJevChecks } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/bots?jev", { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      setConfig(await response.json());
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, []);
+  const value = checks ?? config?.defaults;
+  if (!value) return <p role="status">{failed ? "Could not load Jev preferences. Reopen bot settings to try again." : "Loading answer checks…"}</p>;
+  return <fieldset className="sp-bot-jev"><legend>Answer checks</legend>
+    <p className="sp-modal-note">{config?.enabled === false
+      ? "Jev is off in Settings → Answer checks. Save your choices here and turn on Use Jev there to apply them."
+      : "Choose when this agent uses Jev. Leave all three unchecked to skip Jev for this agent."}</p>
+    {([
+      ["start", "Routing and request checks", "Check which agent should handle the request, whether it needs clarification and how to verify the plan."],
+      ["assist", "Suggestions and content checks", "Suggest skills and tools, check outside content and help rank search results."],
+      ["review", "Final answer review", "Compare the answer with the recorded evidence and flag unresolved concerns."],
+    ] as const).map(([key, label, note]) =>
+      <label className="sp-bot-check" key={key}>
+        <input type="checkbox" aria-label={label} checked={value[key]} onChange={event => onChange({ ...value, [key]: event.target.checked })} />
+        <span>{label}<small>{note}</small></span>
+      </label>)}
+  </fieldset>;
+}
+
 export default function BotSettings(props: BotSettingsProps) {
   const { bot, bots, onClose, onSaved, endpoints, memory } = props;
   const {
@@ -148,6 +178,9 @@ export default function BotSettings(props: BotSettingsProps) {
           {endpoints.find(item => item.id === draft.endpoint)?.models.map(model => <option key={model} value={model}>{model}</option>)}
         </select></label>
       </div>
+      </section>
+      <section role="tabpanel" id="bot-panel-checks" aria-labelledby="bot-tab-checks" data-bot-tab="checks" hidden={tab !== "checks"}>
+        {tab === "checks" && <BotAnswerChecks checks={draft.jevChecks} onChange={value => set("jevChecks", value)} />}
       </section>
       <section role="tabpanel" id="bot-panel-collaboration" aria-labelledby="bot-tab-collaboration" data-bot-tab="collaboration" hidden={tab !== "collaboration"}>
       <fieldset><legend>Collaboration</legend>{draft.computerAccess ? <p className="sp-modal-note">Troubleshooting runs stay with this bot. Switch bots explicitly for other work.</p> : <><label className="sp-bot-check"><input type="checkbox" checked={draft.handoffs} onChange={event => set("handoffs", event.target.checked)} />Allow this bot to hand the conversation to a teammate</label>

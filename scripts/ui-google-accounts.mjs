@@ -20,6 +20,13 @@ const provider = await fakeProvider((_body, response, _count, request) => {
   response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
 }, { metadata: true });
 
+scopes.driveWrite = [...scopes.drive, "https://www.googleapis.com/auth/drive.file"];
+scopes.driveEdit = [...scopes.driveWrite, "https://www.googleapis.com/auth/drive"];
+scopes.driveDelete = [...scopes.drive, "https://www.googleapis.com/auth/drive"];
+scopes.gmailWrite = [...scopes.gmail, "https://www.googleapis.com/auth/gmail.compose"];
+scopes.gmailDelete = [...scopes.gmail, "https://www.googleapis.com/auth/gmail.modify"];
+scopes.calendarWrite = scopes.calendarDelete = [...scopes.calendar, "https://www.googleapis.com/auth/calendar.events.owned"];
+
 function completeAuthorization() {
   const action = actions.findLast(item => item.action === "connect"); assert.ok(action);
   data.accounts = [{ id: "fixture-account", subject: "fixture-subject", email: "workspace@example.com", enabledServices: action.services,
@@ -130,8 +137,13 @@ try {
   await noSecureStorage().waitFor();
   await settings().getByRole("button", { name: "Done", exact: true }).click(); data.configuration.secureStorageAvailable = true; await openSettings();
   const newServices = () => accounts().locator(".sp-account-connect").getByRole("group", { name: "Google services", exact: true });
-  await newServices().getByRole("checkbox", { name: /^Drive & Docs/ }).uncheck(); await newServices().getByRole("checkbox", { name: /^Calendar/ }).uncheck();
+  const serviceTab = name => accounts().getByRole("button", { name, exact: true }).click();
+  await serviceTab("Calendar");
+  await newServices().getByRole("checkbox", { name: "Calendar", exact: true }).uncheck();
+  await serviceTab("Drive & Docs");
+  await newServices().getByRole("checkbox", { name: "Drive & Docs", exact: true }).uncheck();
   assert.equal(await accounts().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).isDisabled(), true);
+  await serviceTab("Gmail");
   await accounts().getByRole("checkbox", { name: "Spark: Gmail", exact: true }).check();
   await accounts().getByRole("button", { name: "Connect Google Workspace", exact: true }).click();
   await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor();
@@ -146,18 +158,37 @@ try {
   await accountCard().waitFor(); assert.equal(await accounts().getByRole("button", { name: "Connect another Google account", exact: true }).count(), 0);
   await page.waitForTimeout(250); const settledGets = accountGets; await page.waitForTimeout(1600); assert.equal(accountGets, settledGets, "Polling stops after sign-in completes.");
   const savedServices = () => accountCard().getByRole("group", { name: "Google services", exact: true });
-  await savedServices().getByRole("checkbox", { name: /^Drive & Docs/ }).check();
+  await serviceTab("Drive & Docs");
+  const writes = () => savedServices().getByRole("checkbox", { name: /^Drive write/ });
+  const sparkWrites = () => accountCard().getByRole("checkbox", { name: "Spark: Drive write", exact: true });
+  assert.equal(await writes().isDisabled(), true);
+  assert.equal(await writes().isChecked(), false);
+  await savedServices().getByRole("checkbox", { name: "Drive & Docs", exact: true }).check();
+  await writes().check();
+  assert.equal(await sparkWrites().isDisabled(), true);
   await accountCard().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).check();
+  assert.equal(await sparkWrites().isChecked(), false);
+  await sparkWrites().check();
   await accountCard().getByText("Reconnect to allow the additional services selected above.", { exact: true }).waitFor();
   assert.equal(await accountCard().getByRole("button", { name: "Save access", exact: true }).isDisabled(), true);
   await accountCard().getByRole("button", { name: "Reconnect", exact: true }).click();
   await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor();
-  assert.equal(actions.at(-1).accountId, "fixture-account"); completeAuthorization();
+  assert.equal(actions.at(-1).accountId, "fixture-account");
+  assert.deepEqual(actions.at(-1).grants, [{ botId: "spark", services: ["gmail", "drive", "driveWrite"] }]);
+  completeAuthorization();
   await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor({ state: "hidden" });
-  await savedServices().getByRole("checkbox", { name: /^Gmail/ }).uncheck(); rejectNextSave = true;
+  assert.equal(await sparkWrites().isChecked(), true);
+  await accountCard().evaluate(node => node.scrollIntoView({ block: "start" }));
+  await capture("drive-write-enabled.png");
+  await writes().uncheck();
+  assert.equal(await sparkWrites().isChecked(), false);
+  assert.equal(await sparkWrites().isDisabled(), true);
+  await serviceTab("Gmail");
+  await savedServices().getByRole("checkbox", { name: "Gmail", exact: true }).uncheck(); rejectNextSave = true;
   await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
   await accounts().getByRole("alert").filter({ hasText: "Finish or stop active agents" }).waitFor();
-  assert.equal(await savedServices().getByRole("checkbox", { name: /^Gmail/ }).isChecked(), false, "Failed save preserves the draft.");
+  assert.equal(await savedServices().getByRole("checkbox", { name: "Gmail", exact: true }).isChecked(), false, "Failed save preserves the draft.");
+  await serviceTab("Drive & Docs");
   await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
   await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
   assert.deepEqual(data.accounts[0].enabledServices, ["drive"]); assert.deepEqual(data.accounts[0].grants, [{ botId: "spark", services: ["drive"] }]);
@@ -209,14 +240,46 @@ try {
   assert.equal(await accountCard().getByRole("button", { name: "Save access", exact: true }).isDisabled(), true);
   await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("connected-no-bot-access.png");
   await accountCard().getByRole("checkbox", { name: "Spark: Drive & Docs", exact: true }).check();
-  await accountCard().getByText("Unsaved access changes. Click Save access to apply them.", { exact: true }).waitFor();
+  await accountCard().getByText("Unsaved changes across services. Save access to apply them.", { exact: true }).waitFor();
   await accountCard().getByRole("button", { name: "Save access", exact: true }).click();
   await accounts().getByRole("status").filter({ hasText: "Account access saved." }).waitFor();
   assert.equal(await accountCard().getByText("No bot can use this account yet.", { exact: true }).count(), 0);
+  const field = name => savedServices().getByRole("checkbox", { name, exact: true });
+  for (const product of ["Gmail", "Calendar", "Drive & Docs"]) {
+    await serviceTab(product);
+    await field(product).check();
+    const write = product === "Drive & Docs" ? "Drive write" : product + " write";
+    await field(write).check();
+    await field(product + " delete").check();
+    await field("Spark: " + product).check();
+    assert.equal(await field("Spark: " + product + " delete").isChecked(), false);
+    await field("Spark: " + product + " delete").check();
+    assert.equal(await field("Spark: " + write).isChecked(), false);
+    await field("Spark: " + write).check();
+    if (product === "Drive & Docs") {
+      await field("Drive & Docs edit older").check();
+      await field("Spark: Drive & Docs edit older").check();
+    }
+    assert.equal(await field("Forge: " + product).isChecked(), false);
+  }
+  await accountCard().getByRole("button", { name: "Reconnect", exact: true }).click();
+  await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor();
+  assert.equal(actions.at(-1).grants.length, 1);
+  assert.equal(actions.at(-1).grants[0].services.length, 10);
+  completeAuthorization();
+  await accounts().getByText("Complete sign-in in your browser", { exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await field("Spark: Drive & Docs edit older").isChecked(), true);
+  assert.equal(await accountCard().getByRole("button", { name: "Save access", exact: true }).isDisabled(), true);
   await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("connected-light.png");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("connected-dark.png");
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(760, 920); });
   await accountCard().evaluate(node => node.scrollIntoView({ block: "start" })); await capture("connected-narrow.png");
+  assert.ok(await accountCard().locator(".gw-scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await field("Drive & Docs").uncheck();
+  assert.equal(await field("Spark: Drive & Docs delete").isChecked(), false);
+  assert.equal(await field("Spark: Drive & Docs edit older").isChecked(), false);
+  await serviceTab("Calendar");
+  assert.equal(await field("Spark: Calendar delete").isChecked(), true);
   await accountCard().getByRole("button", { name: "Disconnect", exact: true }).click();
   await accountCard().getByRole("button", { name: "Keep connected", exact: true }).click(); assert.equal(data.accounts.length, 1);
   await accountCard().getByRole("button", { name: "Disconnect", exact: true }).click();

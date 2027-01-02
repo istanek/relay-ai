@@ -144,6 +144,27 @@ test("OAuth uses PKCE, validates state, stores actual partial scopes and verifie
   assert.ok(!getSetting("google_workspace.v1.credential." + account.id).includes("fresh-private"));
 });
 
+test("Drive writes request only drive.file in addition to Drive read, and partial consent never grants writing", async () => {
+  setup();
+  await startGoogleAuthorization({ services: ["drive"], grants: [] });
+  const oldScopes = opened.searchParams.get("scope").split(" ");
+  assert.ok(!oldScopes.includes("https://www.googleapis.com/auth/drive.file"));
+  await cancelGoogleAuthorization();
+  await assert.rejects(startGoogleAuthorization({ services: ["driveWrite"], grants: [] }), /requires Drive/);
+  const services = ["drive", "driveWrite"];
+  mockGoogle(async url => url.pathname === "/token"
+    ? json({ access_token: "mock-access", refresh_token: "mock-refresh", token_type: "Bearer", expires_in: 3600, scope: oldScopes.join(" ") })
+    : json({ sub: "subject-1", email: "person@example.test", email_verified: true }));
+  await startGoogleAuthorization({ services, grants: [{ botId: "spark", services }] });
+  assert.deepEqual(opened.searchParams.get("scope").split(" "), [...oldScopes, "https://www.googleapis.com/auth/drive.file"]);
+  await callback();
+  await waitForStatus("connected");
+  const [account] = getGoogleWorkspaceSummary().accounts;
+  assert.deepEqual(account.enabledServices, ["drive"]);
+  assert.deepEqual(account.grants[0].services, ["drive"]);
+  assert.throws(() => updateGoogleAccountAccess(account.id, { enabledServices: services, grants: [] }), /Reconnect/);
+});
+
 test("OAuth cancellation invalidates a pending token exchange and cannot create credentials", async () => {
   setup();
   let resolveToken;

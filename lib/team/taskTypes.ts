@@ -1,3 +1,4 @@
+import type { GoogleCleanupRules } from "../integrations/googleWorkspaceTypes";
 export type ScheduledTask = {
   cron: string; timezone: string; bot_id: string;
   id: string; name: string; prompt: string; workspace: string; endpoint: string; model: string;
@@ -38,6 +39,7 @@ export type ScheduledRunInfo = { name: string; recurring: boolean; intervalMinut
   standing?: true;
   /** The commands the user allowed the task that run now without waiting after outside content (commandsToTell in
    * lib/team/scheduledTasks.ts); absent when there is none to tell. */
+  cleanup?: GoogleCleanupRules;
   allowedCommands?: string[] };
 /** The tool with which the bot of a repeating task that keeps to one chat tells the user that the task's goal is reached. */
 export const GOAL_TOOL = "report_goal_reached";

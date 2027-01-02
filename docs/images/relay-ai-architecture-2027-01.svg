@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1802" width="1600" height="1802" font-family="'Noto Sans', 'Liberation Sans', Arial, Helvetica, sans-serif" role="img" aria-labelledby="diagram-title">
-  <title id="diagram-title">Relay AI agent system architecture, release 4.0.0, 1 January 2027</title>
+  <title id="diagram-title">Relay AI agent system architecture, release 4.0.0, 2 January 2027</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c77dff"/></marker>
     <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22d3ee"/></marker>
@@ -30,7 +30,7 @@
   <text x="36" y="78" class="h1">RELAY <tspan fill="#a855f7">AI</tspan></text>
   <text x="38" y="119" fill="#e9e4f5" font-size="22">Agent system architecture</text>
   <rect x="1150" y="26" width="420" height="70" rx="12" fill="none" stroke="#9ca3af" stroke-width="1.5"/>
-  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 4.0.0 • 1 JAN 2027</text>
+  <text x="1170" y="55" fill="#fff" font-size="17" font-weight="800">RELEASE 4.0.0 • 2 JAN 2027</text>
   <text x="1170" y="80" class="s">3D scene workflows • service delivery checks</text>
   <rect x="1150" y="106" width="420" height="34" rx="8" class="new"/>
   <text x="1166" y="128" class="tag">NEW</text><text x="1206" y="128" class="s g">= added since release 3.7.0 (26 Dec 2026)</text>
@@ -44,7 +44,7 @@
   <rect x="410" y="185" width="730" height="104" rx="12" class="box"/>
   <text x="430" y="216" class="h2">DESKTOP</text>
   <rect x="592" y="196" width="236" height="26" rx="6" class="new"/>
-  <text x="710" y="214" text-anchor="middle" class="s g">Telegram per agent • team • models</text>
+  <text x="710" y="214" text-anchor="middle" class="s g">Telegram • teams • approvals • files</text>
   <text x="430" y="241" class="t">Chat • Session • Team map • Browser • Files</text>
   <text x="430" y="259" class="t">Tasks • Agents • Settings • Experience</text>
   <text x="430" y="280" class="sub">Electron + React • Next.js on 127.0.0.1</text>
@@ -70,9 +70,9 @@
   <text x="553" y="474" text-anchor="middle" class="s">chat before scheduled work</text>
 
   <rect x="700" y="372" width="210" height="80" rx="10" class="new"/>
-  <text x="805" y="395" text-anchor="middle" class="h3 g">Selected agent</text>
-  <text x="805" y="416" text-anchor="middle" class="s g">Pause for a choice</text>
-  <text x="805" y="436" text-anchor="middle" class="s g">Desktop or Telegram reply</text>
+  <text x="805" y="395" text-anchor="middle" class="h3 g">Team selection</text>
+  <text x="805" y="416" text-anchor="middle" class="s g">Team • solo • cancel</text>
+  <text x="805" y="436" text-anchor="middle" class="s g">Desktop or paired Telegram</text>
 
   <rect x="928" y="372" width="196" height="120" rx="10" class="inner"/>
   <text x="940" y="398" class="h3">RUN CONTEXT</text>
@@ -183,10 +183,10 @@
   <text x="440" y="1219" class="s">no waiting on MCP calls, or on commands by the</text>
   <text x="440" y="1234" class="s">task's switch • a run can be told the last report</text>
   <rect x="436" y="1241" width="324" height="68" rx="6" class="chip"/>
-  <text x="444" y="1257" class="s">each run in a chat of its own, or all in one chat •</text>
-  <text x="444" y="1272" class="s">a bot opens a chat or returns to its own •</text>
-  <text x="444" y="1287" class="s">only when new mail arrived • single commands</text>
-  <text x="444" y="1302" class="s">allowed for one task</text>
+  <text x="444" y="1257" class="s">Create or edit a schedule • same or fresh chat</text>
+  <text x="444" y="1272" class="s">Mail triggers • per-task command approvals</text>
+  <text x="444" y="1287" class="s">Telegram tasks keep their approval channel</text>
+  <text x="444" y="1302" class="s">Optional cleanup rules per service and task</text>
   <rect x="784" y="1148" width="340" height="208" rx="10" class="inner"/>
   <text x="796" y="1172" class="h3">REASONING CONTROL</text>
   <text x="796" y="1191" class="s">Low / Medium bound thinking on servers</text>
@@ -209,9 +209,11 @@
 
   <rect x="410" y="1420" width="356" height="270" rx="14" class="box"/>
   <text x="430" y="1454" class="h2">TOOLS &amp; ACTIONS</text>
-  <rect x="428" y="1468" width="320" height="32" rx="7" class="chip"/><text x="588" y="1489" text-anchor="middle" class="t">Files • commands • browser • search</text>
+  <rect x="428" y="1468" width="320" height="32" rx="7" class="chip"/><text x="588" y="1489" text-anchor="middle" class="s">Files • commands • browser • search • X API</text>
   <rect x="428" y="1506" width="320" height="32" rx="7" class="chip"/><text x="588" y="1527" text-anchor="middle" class="t">MCP • skills • agent profiles • Obsidian</text>
-  <rect x="428" y="1544" width="320" height="32" rx="7" class="chip"/><text x="588" y="1565" text-anchor="middle" class="t">Gmail • Drive • Calendar (granted)</text>
+  <rect x="428" y="1544" width="320" height="32" rx="7" class="new"/>
+  <text x="588" y="1557" text-anchor="middle" class="s g">Gmail • Drive • Calendar</text>
+  <text x="588" y="1571" text-anchor="middle" class="s g">Read • write • delete per agent</text>
   <rect x="428" y="1582" width="320" height="32" rx="7" class="chip"/><text x="588" y="1603" text-anchor="middle" class="t">Image generation • dictation • speech</text>
   <rect x="428" y="1620" width="320" height="38" rx="7" class="new"/>
   <text x="588" y="1636" text-anchor="middle" class="s g">3D scene workflows • editable layouts</text>
@@ -318,9 +320,9 @@
   <rect x="1200" y="322" width="370" height="492" rx="14" fill="#1c1a0b" stroke="#facc15" stroke-width="2"/>
   <text x="1222" y="362" fill="#facc15" font-size="30" font-weight="800">JEV</text>
   <text x="1300" y="360" fill="#fde68a" font-size="16">Optional quality checks</text>
-  <text x="1222" y="396" class="t">Routing • progress • answer review</text>
-  <text x="1222" y="420" class="t">Advisor, not task owner;</text>
-  <text x="1222" y="440" class="t">findings are evidence, not authorization</text>
+  <text x="1222" y="396" class="t">Routing • assistance • answer review</text>
+  <text x="1222" y="420" class="t">Each agent has its own three switches.</text>
+  <text x="1222" y="440" class="t">Findings never authorize actions.</text>
   <text x="1222" y="470" class="s">Outcome evaluation: a run's receipt counts</text>
   <text x="1222" y="487" class="s">as verified by its contract digest</text>
   <text x="1222" y="504" class="s">The model reads reviews and learning as</text>

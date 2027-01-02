@@ -7,12 +7,14 @@ import type { AutonomyState } from "@/lib/team/autonomy";
 import { runReviewSummary } from "@/lib/review/reviewPresentation";
 import AutonomyBar from "./AutonomyBar";
 import TaskEditor from "./TaskEditor";
+import type { GoogleCleanup } from "@/lib/integrations/googleWorkspaceTypes";
 import TaskAllowedCommands, { type AllowedCommand } from "./TaskAllowedCommands";
 /** trigger_folder, trigger_page, trigger_mail: the folder, the web page or the Gmail search the task watches ('' for
  * none). trigger_checked: when it was last looked at. trigger_error: why the last look at a page, or the last question
  * to Gmail, failed (the tasks route). */
 export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean; trigger_folder?: string; trigger_page?: string; trigger_checked?: number;
   trigger_error?: string; trigger_mail?: string;
+  google_cleanup?: GoogleCleanup;
   /** The commands the user allowed the task to run without waiting after outside content, and why they are on hold. */
   allowed_commands?: AllowedCommand[]; commands_hold?: { path: string; at: number } | null };
 export function taskStatus(task: Task) {
@@ -159,11 +161,13 @@ function TaskRow({ task, owner, busy, action, onOpen, onEdit }: RowProps) {
         {!task.active_run && <button disabled={busy} className="sp-task-danger" type="button" onClick={() => setDeleting(true)}>Delete task</button>}
       </div>
       {deleting && !task.active_run && <div className="sp-task-actions" role="group" aria-label="Delete schedule">
-        Delete this schedule? Saved chats remain.
+        Delete this schedule? Its run chats leave Recent chats and stay available in Search.
         <button disabled={busy} type="button" className="sp-task-danger" onClick={() => send("delete")}>Confirm delete</button>
         <button type="button" onClick={() => setDeleting(false)}>Cancel</button>
       </div>}
       <TaskDetails task={task} />
+      {task.google_cleanup && <p className="sp-modal-note">Automatic cleanup · {Object.keys(task.google_cleanup.rules).join(", ")}.
+        {" "}Review limits in Edit task.</p>}
       <TaskAllowedCommands commands={task.allowed_commands ?? []} hold={task.commands_hold ?? null} busy={busy}
         onForget={command => void action({ action: "command_forget", id: task.id, command_id: command })}
         onRelease={() => send("commands_release")} />

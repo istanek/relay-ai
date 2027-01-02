@@ -138,7 +138,12 @@ export function screenReviewApplicability(runId?: string): RunReceipt["jevReview
 export function scheduledTaskApplicability(runId?: string): RunReceipt["jevReview"] {
   const run = runId ? getRun(runId) : null;
   if (!run) return undefined;
-  const created = (content: string) => { try { return (JSON.parse(content) as { status?: unknown }).status === "created"; } catch { return false; } };
+  const saved = (content: string) => {
+    try {
+      const { status, approved } = JSON.parse(content);
+      return status === "created" || (status === "updated" && approved === true);
+    } catch { return false; }
+  };
   const rows = listMessages(run.conversation_id).filter(row => row.run_id === runId && row.role === "tool");
   // A call the run makes for itself is known by its id (recordRunCall, lib/agent/runLoopDispatch.ts): the app's frame, and
   // the verification the harness runs by itself. A model's call of the same tool carries the provider's id.
@@ -147,6 +152,6 @@ export function scheduledTaskApplicability(runId?: string): RunReceipt["jevRevie
   const appFrame = (row: Row) => SCREEN_TOOLS.includes(row.name) && own(row, ["screen_context"]);
   const noWork = (row: Row) => NO_EVIDENCE_TOOLS.has(row.name) || appFrame(row) || harnessVerification(row);
   if (rows.some(row => row.name !== "schedule_task" && (row.state === "error" || !noWork(row)))) return undefined;
-  const scheduled = rows.some(row => row.name === "schedule_task" && row.state === "done" && created(row.content));
+  const scheduled = rows.some(row => row.name === "schedule_task" && row.state === "done" && saved(row.content));
   return scheduled ? { applicability: "not_applicable", reason: "scheduled_task" } : undefined;
 }

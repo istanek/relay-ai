@@ -5,7 +5,7 @@ import { learnFromSnapshot, type LearningOutcome, type LearningSnapshot, type Le
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { describeError, log } from "../platform/log";
 import { runFamilyIds } from "../agent/runFamily";
-import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
+import { anyJevChecks, harnessSettings } from "../storage/harnessSettings";
 import { loopbackName } from "../models/serverRole";
 
 type Job = { conversationId: string; controller: AbortController; done: Promise<void> };
@@ -52,7 +52,7 @@ const jobs = () => shared.sparkRunLearning ??= new Map<string, Job>();
  */
 function besideJev(plans: LearningSnapshot[]): boolean {
   const settings = harnessSettings();
-  if (settings.jevService !== "local" || !(["start", "assist", "review"] as const).some(part => jevEnabled(part, settings))) return false;
+  if (settings.jevService !== "local" || !anyJevChecks(settings)) return false;
   return plans.some(plan => { try { return loopbackName(new URL(plan.endpoint.baseUrl).hostname); } catch { return false; } });
 }
 /** Whether a run of the task that `runId` belongs to is at work: the run that delegated it, a teammate, a reader of its own. */

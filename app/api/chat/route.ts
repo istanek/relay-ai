@@ -89,7 +89,7 @@ export async function POST(request: Request) {
   }
   let intentId: string, intentHash: string, queuedIds: string[];
   try {
-    intentId = commandId(body.commandId); queuedIds = queuedCommandIds(body.queuedMessageIds);
+    intentId = commandId(body.commandId, request instanceof InternalChatRequest); queuedIds = queuedCommandIds(body.queuedMessageIds);
     intentHash = commandDigest({ conversationId, content, attachments, queuedIds, ...(queueSourceRunId ? { queueSourceRunId } : {}), resume,
       ...(selectedWorker ? { codingWorkerBotId: selectedWorker } : {}),
       ...(selection && { selection }),

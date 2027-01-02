@@ -16,6 +16,7 @@ import { updatePendingTaskRequestLimits } from "@/lib/team/taskCoordinator";
 import { sameOriginJson } from "@/lib/security/http";
 import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/security/secretStore";
 import { jevServiceSettings } from "@/lib/review/jevService";
+import { bots } from "@/lib/team/bots";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 /**
@@ -44,7 +45,15 @@ function unattendedSwitches(body: Record<string, unknown>) {
   }
   return values;
 }
-export async function GET() { return Response.json({ revision: agentSettingsRevision(), credentialRevision: agentCredentialRevision(), filesHeld: settingsFilesHeld(), settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }
+function xApiAgents(roster = bots()) {
+  return roster.filter(bot => !bot.tools || bot.tools.includes("x_search")).map(({ id, name }) => ({ id, name }));
+}
+export async function GET() {
+  return Response.json({ revision: agentSettingsRevision(), credentialRevision: agentCredentialRevision(), filesHeld: settingsFilesHeld(),
+    settings: harnessSettings(), connections: connectionSettings(), xApiAgents: xApiAgents(),
+    typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() },
+  { headers: { "cache-control": "no-store" } });
+}
 export async function POST(request: Request) {
   try {
     if (!sameOriginJson(request)) return Response.json({ error: "Settings require a same-origin JSON request." }, { status: 403 });
@@ -68,6 +77,10 @@ export async function POST(request: Request) {
     // The keys the user removed: only their blanks remove a saved key this start could not open (lib/security/secretStore.ts).
     const cleared = new Set<string>();
     const values = body.connections === undefined ? {} : connectionConfigValues(body.connections, cleared);
+    if (values.X_SEARCH_BOT_ID && (values.X_SEARCH_BOT_ID !== process.env.X_SEARCH_BOT_ID || body.connections.xApiBearerToken)
+      && !xApiAgents().some(agent => agent.id === values.X_SEARCH_BOT_ID)) {
+      throw new Error("Choose an existing agent with the X search tool enabled.");
+    }
     // The local server window only needs the tools and a short reply: the response limit shrinks with the window.
     const toolMinimum = minimumLocalWindow(), local = body.connections ? localServerConnection(body.connections.endpoints as Endpoint[]) : undefined;
     const small = body.connections?.endpoints.find((endpoint: { id: string; contextTokens?: number }) => endpoint.contextTokens && endpoint.contextTokens < (endpoint.id === local?.id ? toolMinimum : minimumContext));

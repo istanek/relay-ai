@@ -330,6 +330,32 @@ const postSettings = async body => {
   return { status: response.status, body: await response.json() };
 };
 
+test("direct X API credentials use the desktop store, stay out of responses and commands, and survive only until removed", async () => {
+  const profile = desktop(), name = "X_SEARCH_BEARER_TOKEN", token = profile.key("x%2B%3D");
+  start();
+  const current = await (await settingsGet()).json();
+  assert.ok(current.xApiAgents.some(agent => agent.id === "researcher"));
+  const save = edits => postSettings({ connections: { ...connectionSettings(), ...edits } });
+  assert.equal((await save({ xApiBearerToken: token, xApiBotId: "unknown" })).status, 400);
+  const saved = await save({ xApiBearerToken: "Bearer " + token, xApiBotId: "researcher" });
+  assert.equal(saved.status, 200, saved.body.error);
+  assert.equal(saved.body.connections.xApiTokenConfigured, true);
+  assert.equal(JSON.stringify(saved).includes(token), false);
+  assert.equal(confValue(profile, name), mark(name));
+  assert.equal(storeValues(profile)[name], token);
+  restart(profile);
+  assert.equal(process.env[name], token);
+  assert.equal(commandEnvironment()[name], undefined);
+  assert.equal((await (await settingsGet()).text()).includes(token), false);
+  assert.equal((await save({ xApiBotId: "" })).status, 200);
+  assert.equal(storeValues(profile)[name], token);
+  assert.equal((await save({ removeXApiToken: true })).status, 200);
+  restart(profile);
+  assert.equal(connectionSettings().xApiTokenConfigured, false);
+  assert.equal(connectionSettings().xApiBotId, "");
+  assert.equal(logText(profile).includes(token), false);
+});
+
 test("encryption that fails at a start changes nothing on disk; a save then keeps the stored keys' markers and the next good start moves the rest", async () => {
   const profile = desktop(), { key } = profile;
   writeFileSync(profile.config, [...TWO_CONNECTIONS, `LLM_A_KEY=${key("a")}`, `SEARCH_BRAVE_KEY=${key("brave")}`, ""].join("\n"));

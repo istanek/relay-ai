@@ -89,7 +89,7 @@ export type BotChangeBy = { author: "user" | "agent" | "import"; runId?: string;
 function versionState(bot: BotProfile) {
   const profile = { id: bot.id, name: bot.name, avatar: bot.avatar, color: bot.color, description: bot.description, instructions: bot.instructions,
     handoffs: bot.handoffs, endpoint: bot.endpoint, model: bot.model, teammates: bot.teammates, ...(bot.tools ? { tools: bot.tools } : {}),
-    ...(bot.computerAccess ? { computerAccess: bot.computerAccess } : {}) };
+    ...(bot.jevChecks ? { jevChecks: bot.jevChecks } : {}), ...(bot.computerAccess ? { computerAccess: bot.computerAccess } : {}) };
   const picture = bot.avatarImage ? { hash: createHash("sha256").update(bot.avatarImage).digest("hex"), image: bot.avatarImage } : undefined;
   return { profile: JSON.stringify(profile), picture };
 }
@@ -136,6 +136,14 @@ export function saveBot(input: Record<string, unknown>, by: BotChangeBy = { auth
   // Older clients and model-only updates may omit this field. Omission must never remove a protected boundary.
   if (input.computerAccess !== undefined) bot.computerAccess = validateComputerAccess(input.computerAccess);
   else if (prior?.computerAccess) bot.computerAccess = structuredClone(prior.computerAccess);
+  // Only an explicit user edit changes a bot's review preferences. Model-only saves and agent edits preserve them.
+  if (input.jevChecks !== undefined && by.author === "user") {
+    const checks = input.jevChecks as Partial<BotProfile["jevChecks"]>;
+    if (!checks || typeof checks.start !== "boolean" || typeof checks.assist !== "boolean" || typeof checks.review !== "boolean") {
+      throw new Error("Choose all three Jev checks for this bot.");
+    }
+    bot.jevChecks = { start: checks.start, assist: checks.assist, review: checks.review };
+  } else if (prior?.jevChecks) bot.jevChecks = { ...prior.jevChecks };
   if (!/^#[0-9a-f]{6}$/i.test(bot.color)) throw new Error("Choose an avatar color.");
   if (/[<>\r\n]/.test(bot.avatar)) throw new Error("Use an emoji or short initials for the avatar.");
   if (input.avatarImage !== undefined && input.avatarImage !== "" && !validBotImage(input.avatarImage)) throw new Error("Use a generated 96 × 96 PNG bot icon (maximum 64 KiB).");
@@ -154,6 +162,9 @@ const SHOWN: [string, (bot: BotProfile, roster: BotProfile[]) => string][] = [
   ["Instructions", bot => bot.instructions.length > 240 ? `${bot.instructions.slice(0, 240)}…` : bot.instructions],
   ["Model", shownModel],
   ["Handoffs", bot => bot.handoffs ? "allowed" : "off"],
+  ["Answer checks", bot => bot.jevChecks
+    ? [bot.jevChecks.start && "routing", bot.jevChecks.assist && "suggestions", bot.jevChecks.review && "final review"].filter(Boolean).join(", ") || "off"
+    : "inherited"],
   ["Teammates", (bot, roster) => bot.teammates.map(id => roster.find(item => item.id === id)?.name ?? id).join(", ") || "none"],
   ["Tools", bot => bot.tools ? `${bot.tools.length} selected: ${bot.tools.join(", ")}` : "every tool"],
   ["Computer access", bot => bot.computerAccess

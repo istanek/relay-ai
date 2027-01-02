@@ -190,8 +190,9 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
   jevService: "typesafe" | "local"; jevLocalUrl: string };
 /** Why Auto mode paused for a command anyway; see lib/security/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command" | "host-persistence" | "untrusted-content"; match: string; reason: string };
-/** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
+/** The owner, timing and complete proposed prompt for creation or an in-place edit. */
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string;
+  edit?: { id: string; name: string; timing: string; nextRun: number; paused: boolean; changes: string[]; unattended: boolean };
   /** The task runs in the chat it is scheduled from, with that chat's history, and not in a chat of its own. */
   sameChat?: true;
   /**
@@ -258,6 +259,10 @@ export type ConnectionSettings = {
   removeBraveKey?: boolean;
   xSearchEndpoint: string;
   xSearchModel: string;
+  xApiBotId?: string;
+  xApiTokenConfigured?: boolean;
+  xApiBearerToken?: string;
+  removeXApiToken?: boolean;
   imageEndpoint?: string;
   imageModel?: string;
   imagePath?: string;

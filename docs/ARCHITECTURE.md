@@ -52,8 +52,14 @@ bridge seals the private links and update cursors together in the desktop profil
 Each checkpoint replaces only that agent's entry in the encrypted collection. Without secure storage
 a new link lives in memory. A shared v1 link restores Spark's own conversation and preferences. Pending work
 for any other agent stays on the desktop.
+Before admission, `telegramRouting` uses the desktop's `automaticTaskRoute` and routing usage batch with
+the paired model selection. The original prompt and proposed identities wait in memory for up to ten
+minutes. The choice cannot authorize a tool. After confirmation Relay rechecks the source and grants,
+binds a fresh coding chat or adds the worker to an existing coordinator chat. A one-request specialist
+transfer gets an isolated conversation. The sealed link records a different execution owner and
+conversation only for that command, preserving the pairing and its history.
 An incoming private text goes through `sendToChat` with its own conversation and a command ID derived from
-the link and update. The normal chat route owns admission and approvals. `telegramMenus` keeps single-use
+the link and original update. The normal chat route owns admission and approvals. `telegramMenus` keeps single-use
 button keys in memory and checks the bot session, paired account and message ID before accepting a choice. A removed agent cannot redirect a message to another agent.
 `telegramModels` lists configured providers through `listModels` and uses the desktop's `reasoningMenu`.
 `telegramLocalModels` includes the managed chat inventory, checks the selected file again on the next prompt
@@ -65,15 +71,33 @@ model availability and gives `executeRun` a reasoning snapshot. Ordinary HTTP re
 this override. Bot profiles and desktop preferences stay unchanged.
 The internal caller can observe typed participant and loading events after detaching from the text stream.
 Delegation marks the actual hybrid route, coding workers report their pinned model and the source checker
-reports the selected reviewer. `telegramTeam` edits one silent message per run using only names, roles,
-models and connection labels. The agent loop never waits for a progress message.
-Only the matching command's run can be stopped or answered. `telegramActivity` renews the typing indicator
+reports the selected reviewer. `telegramTeam` updates the choice card or one silent message per run.
+It combines participant events with the same `codingActivities` phases as the desktop, including waiting
+and never-started workers. Ordinary single-agent requests suppress the owner announcement.
+The agent loop never waits for a progress message.
+Only the matching interactive command can be stopped or answer a question through the chat.
+`telegramApprovals` routes pending cards for this command, its live delegated runs and active runs
+of schedules created by this pairing. The sealed link remembers a schedule ID and owner only from
+a successful scheduling tool receipt on a command from this agent and pairing with consumed consent.
+HTTP clients cannot choose the reserved Telegram command prefix. A new pairing starts without these links.
+Each card has separate random buttons. Callbacks recheck the account, message, live run and request before
+calling the desktop's `decideApproval` without any standing grants. Typed text cannot reach that path.
+`telegramActivity` renews the typing indicator
 while Relay works. When the run closes, the gateway reads the committed answer with `runAnswer` and sends it
 without waiting for the open poll. The same poll still supplies the next batch of incoming updates.
+`telegramDigest` lays out long labelled lists as sections, with initially open details for titled
+items and detached source links on their own lines. Both delivery formats share the resulting tree.
 `telegramFormat` renders a masked Markdown tree as safe Telegram rich HTML and as text with formatting
 ranges local to each part. Only generated tags and HTTP(S) links can become markup. If Telegram rejects
 a rich message, the gateway sends the formatted parts. A rejected formatting range can fall back to plain
 text. The desktop conversation keeps its original Markdown.
+`telegramFiles` selects visual outputs from the linked run's artifact registry, including files
+handed back by specialists. It checks workspace containment, byte count, hash and known secrets before
+uploading each file. A standalone HTML or SVG answer can supply its own bytes. Answer links never
+select local files. The encrypted link records progress through the text and files independently.
+`telegramApi` keeps separate HTTPS pools for two Bot API IPv4 addresses and system DNS.
+The hostname, SNI and certificate checks always use `api.telegram.org`. The most recent responding
+route goes first. A connection failure can switch routes only before the TLS handshake completes.
 
 `ResizableReviewLayout` shows either the conversation or the active panel when a split would leave too little
 room. A pending `ToolApproval` takes precedence in this layout. Screen sharing controls live above both panes.
@@ -256,6 +280,16 @@ The answer returns in the tool result and the agent continues in the same run.
 
 ## 4. Tools
 
+**Google Workspace changes.** The owner-only Gmail, Drive and Calendar change tools capture a single action
+for approval, even in Auto. A desktop task cleanup rule can preapprove a matching deletion only.
+The account and bot must each grant the relevant action as well as read access.
+Google OAuth scopes can cover multiple actions, so each action has its own check. The original Drive write
+grant remains restricted to private Relay uploads. Editing older private files requires an additional grant.
+The read helper stays GET-only. `googleChanges` and `googleDriveWrite` construct fixed payloads. `googleWorkspace`
+rechecks the selected item or passes the event version, validates access again and never retries a write.
+`googleCleanup` validates metadata against the saved rule. `reserveCleanup` in `db.ts` ties a slot to the live run,
+account, owner, service and item before dispatch. See [Google Workspace](GOOGLE-WORKSPACE.md).
+
 - **Catalog.** `tools[]` in `lib/tools/tools.ts` holds the definitions (`define(name, description, parameters)`), plus
   `lib/integrations/googleWorkspaceTools.ts`, `lib/integrations/browserSchema.ts` and the contract tools in `lib/review/taskContractTools.ts`.
   `availableTools(bot)` filters them for the bot, the role and what is configured (an absent integration offers no
@@ -345,7 +379,16 @@ Known debt: some evidence rules still name the tools whose results they read (se
   | Completion | `lib/agent/runLoopCompletion.ts` and `lib/harness/completion.ts`; a worker hands back, only the coordinator completes |
   | Shared request budget | `lib/team/taskCoordinator.ts` |
 
+- **Per-agent Jev settings** (`lib/storage/harnessSettings.ts`) use each bot profile's three switches, falling
+  back to the saved defaults for older profiles. Only users can change these switches in the bot editor.
+  Routing uses the source agent before a chat exists. Each run has its own asynchronous agent context, updated on
+  approved handoff. Nested workers use their own settings. The global Jev switch still takes precedence.
 - **Scheduled tasks** (`lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`) start runs through the same `executeRun`.
+  `schedule_task` lists and reads schedules of the selected owner in the current workspace. Updates use the existing
+  consent flow and compare the approved snapshot inside a transaction. Only the name, instructions and timing can
+  change. Deletion records chats opened by the scheduler in `archived_task_chats` before removing the run links.
+  Earlier deletions can be recovered from matching first-run scheduler log records. These chats stay searchable.
+  The sidebar always includes chats with running work.
 - **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
   `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
   Recall combines the original task with recent user changes. Within one workspace, `lib/memory/projectRecall.ts`
@@ -508,8 +551,12 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   is applied where a run starts (`lib/agent/llm.ts`), at a handoff, in `completeText` and in `modelContext`, so the
   window, the template and the quirks are those of the server that answers. A model no address lists is refused as
   above, unless an address could not be read. The connection's key goes to every address, so a further address on
-  another server needs the key entered again, as a changed Base URL does (`lib/models/connections.ts`). X Search,
+  another server needs the key entered again, as a changed Base URL does (`lib/models/connections.ts`). Grok X Search,
   image generation and the local-server checks use the Base URL alone.
+- **Direct X API** (`lib/tools/xApi.ts`). The selected agent must have `x_search` in its toolset. Catalog and execution
+  use the agent ID from the run. Its app-only Bearer Token uses the search secret store and goes only to HTTPS GET
+  requests on `api.x.com` for recent search or a single post. Each pass makes one request with redirects disabled.
+  Other agents keep the optional Grok connection. Both paths share the research budget and untrusted-content rules.
 - **Inference admission** (`lib/models/inferenceAdmission.ts`). A loopback model server answers one request at a time:
   every model request to it waits for a slot (`acquireInference`, called by `taskModelFetch`) and holds it until its
   response has been read to the end or cancelled. A free slot goes to a waiting request of a chat a person started

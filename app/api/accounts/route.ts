@@ -5,6 +5,7 @@ import { bots } from "@/lib/team/bots";
 import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 import { googleResponseError } from "@/lib/integrations/googleWorkspaceErrors";
+import { GOOGLE_SERVICES, googleProduct, GOOGLE_SERVICE_SCOPES } from "@/lib/integrations/googleWorkspaceTypes";
 import {
   cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, googleAccessRevision, getGoogleWorkspaceSummary, googleApiRequest,
   saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess,
@@ -13,8 +14,8 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };
-const service = z.enum(["gmail", "drive", "calendar"]);
-const services = z.array(service).max(3).refine(value => new Set(value).size === value.length);
+const service = z.enum(GOOGLE_SERVICES);
+const services = z.array(service).max(GOOGLE_SERVICES.length).refine(value => new Set(value).size === value.length);
 const identifier = z.string().trim().min(1).max(160).regex(/^[a-zA-Z0-9_-]+$/);
 const grants = z.array(z.object({ botId: identifier, services }).strict()).max(20)
   .refine(value => new Set(value.map(grant => grant.botId)).size === value.length);
@@ -28,7 +29,9 @@ const actionSchema = z.discriminatedUnion("action", [
 ]);
 
 function summary() {
-  return { ...getGoogleWorkspaceSummary(), bots: bots().map(({ id, name, avatar, color }) => ({ id, name, avatar, color })) };
+  return { ...getGoogleWorkspaceSummary(), bots: bots().map(({ id, name, avatar, color, tools }) => ({
+    id, name, avatar, color, ...(tools && { googleTools: tools.filter(tool => /^(gmail|calendar|drive)_/.test(tool)) }),
+  })) };
 }
 
 /** Bound the actual stream, including requests without Content-Length. */
@@ -88,11 +91,17 @@ export async function POST(request: Request) {
         drive: "https://www.googleapis.com/drive/v3/files?pageSize=1&fields=kind",
         calendar: "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1&fields=kind",
       };
-      const testResults = await Promise.all(account.enabledServices.map(async service => {
+      const products = [...new Set(account.enabledServices.map(googleProduct))];
+      const testResults = await Promise.all(products.map(async service => {
         try {
           const response = await googleApiRequest(account.id, checks[service], { signal: request.signal });
           if (!response.ok) return { service, connected: false, error: await googleResponseError(service, response) };
           await response.body?.cancel();
+          const current = getGoogleAccount(account.id);
+          if (account.enabledServices.some(item => googleProduct(item) === service && (!current?.enabledServices.includes(item)
+            || GOOGLE_SERVICE_SCOPES[item].some(scope => !current.grantedScopes.includes(scope))))) {
+            return { service, connected: false, error: "Reconnect to grant the selected permissions." };
+          }
           return { service, connected: true };
         } catch { return { service, connected: false, error: "Check failed. Check your connection and reconnect if needed." }; }
       }));

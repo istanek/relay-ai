@@ -25,6 +25,13 @@ const provider = await fakeProvider((body, response, _count, request) => {
   requests.push(body);
   const tools = body.messages.filter(message => message.role === "tool").map(message => message.content).join("\n");
   const said = body.messages.filter(message => message.role === "user").map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content));
+  if (said.at(-1)?.includes("Uprav task")) {
+    assert.ok(body.tools.some(tool => tool.function?.name === "schedule_task"));
+    if (/"status":"updated"/.test(tools)) return reply(response, { content: "Updated the same schedule." });
+    const id = tools.match(/"status":"listed","tasks":\[\{"id":"([^"]+)"/)?.[1];
+    return reply(response, { calls: [{ name: "schedule_task", args: id
+      ? { action: "update", task_id: id, name: "Daily X check", every_minutes: 1440 } : { action: "list" } }] });
+  }
   // The follow-up's own run: the task's instructions are the chat's latest message.
   if (said.at(-1)?.includes(followUp.args.prompt)) return reply(response, { content: "The vendor has not replied yet." });
   if (said.some(text => text.includes("vendor"))) {
@@ -79,8 +86,20 @@ try {
   const { tasks } = await get("/api/tasks");
   assert.equal(tasks.length, 1); assert.equal(tasks[0].bot_id, "spark"); assert.equal(tasks[0].name, "Hourly X check"); assert.equal(tasks[0].interval_minutes, 60); assert.equal(tasks[0].model, "fixture-model");
   assert.ok(tasks[0].next_run > Date.now() + 55 * 60000, "The first run is one interval from now");
+  // The owner wants edits in place. Rename this schedule before the next request uses the old name.
+  await send("Uprav task Hourly X check na denní a přejmenuj ho na Daily X check.");
+  const update = card.getByRole("button", { name: "Update task", exact: true });
+  await update.waitFor();
+  assert.match(await card.innerText(), /Current task · Hourly X check/);
+  assert.match(await card.innerText(), /Daily X check/);
+  assert.equal((await get("/api/tasks")).tasks[0].interval_minutes, 60);
+  await capture("edit-schedule.png");
+  await update.click();
+  await page.getByText("Updated the same schedule.", { exact: true }).waitFor();
+  const changed = (await get("/api/tasks")).tasks;
+  assert.deepEqual(changed.map(task => [task.id, task.interval_minutes, task.prompt]), [[tasks[0].id, 1440, tasks[0].prompt]]);
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
-  await page.getByRole("heading", { name: "Hourly X check", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Daily X check", exact: true }).waitFor();
   await capture("tasks-panel.png");
 
   // Declining is an answer for the model, not the end of the run.
@@ -93,7 +112,7 @@ try {
   assert.equal((await get("/api/tasks")).tasks.length, 1, "A decline creates nothing");
   const conversations = (await get("/api/conversations")).conversations;
   assert.equal(conversations.length, 2); assert.ok(conversations.every(chat => chat.lastRunStatus === "completed"), JSON.stringify(conversations.map(chat => chat.lastRunStatus)));
-  assert.equal(requests.length, 4); assert.deepEqual(errors, []);
+  assert.equal(requests.length, 7); assert.deepEqual(errors, []);
 
   // A follow-up in the bot's own chat: the card says where it runs, and the run starts in this chat by itself.
   await page.getByRole("button", { name: "New chat", exact: true }).click();
@@ -118,7 +137,7 @@ try {
   assert.equal(chats.length, 3, "The follow-up opened no chat of its own");
   assert.deepEqual([reminder.same_chat, reminder.chat_id, reminder.history.length, reminder.history[0].status, reminder.history[0].conversation_id, reminder.enabled],
     [1, mine.id, 1, "completed", mine.id, 0]);
-  assert.equal(requests.length, 7); assert.deepEqual(errors, []);
+  assert.equal(requests.length, 10); assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ confirmationCard: true, taskCreatedForOwner: true, declineContinuesRun: true, followUpInSameChat: true,
     requests: requests.length, errors }, null, 2));
   console.log("Schedule UI passed: confirmation card, task in the owner's Tasks, decline continues the run, a follow-up runs in its own chat.");

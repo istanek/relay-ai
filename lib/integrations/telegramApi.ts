@@ -1,4 +1,6 @@
 import https from "node:https";
+import { randomBytes } from "node:crypto";
+import { typeSafeTransportFailure } from "../review/typeSafeTransport";
 import { maskKnownSecrets } from "../security/secretValues";
 
 export type TelegramUpdate = {
@@ -23,14 +25,53 @@ export function validToken(token: unknown): token is string {
 
 type Method = "getMe" | "getWebhookInfo" | "getUpdates" | "sendMessage" | "editMessageText" | "sendRichMessage" | "sendChatAction" | "answerCallbackQuery";
 
+export type TelegramFile = { name: string; mime: string; bytes: Buffer };
+type Upload = "sendPhoto" | "sendDocument" | "sendAnimation";
+
+// Keep a separate socket pool for each Bot API route. Only address selection changes.
+// The HTTP Host, TLS server name and certificate identity are always api.telegram.org.
+const apiHost = "api.telegram.org";
+function telegramAgent(address?: string) {
+  const options: https.AgentOptions = { keepAlive: true, timeout: 5000, rejectUnauthorized: true };
+  if (address) {
+    options.family = 4;
+    options.lookup = (_host, opts, done) => opts.all ? done(null, [{ address, family: 4 }]) : done(null, address, 4);
+  }
+  return new https.Agent(options);
+}
+const routes = [telegramAgent("149.154.166.110"), telegramAgent("149.154.167.220"), telegramAgent()];
+let preferred = routes[0];
+
 // A bot token is part of the path. Keep it out of Next's fetch traces and never follow a redirect.
-function post(token: string, method: Method, data: object, signal: AbortSignal) {
+async function post(token: string, method: Method | Upload, data: object, signal: AbortSignal, boundary?: string) {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(boundary ? 90000 : method === "getUpdates" ? 35000 : 12000)]);
+  const payload = Buffer.isBuffer(data) ? data : JSON.stringify(data);
+  const order = [preferred, ...routes.filter(route => route !== preferred)];
+  for (const agent of order) {
+    deadline.throwIfAborted();
+    try {
+      return await postOnce(agent, token, method, payload, deadline, boundary);
+    } catch (error) {
+      // Once TLS is up even a missing response can mean a successful send. Never replay it here.
+      if (!(error instanceof ConnectFailure)) throw error;
+      if (deadline.aborted || agent === order.at(-1)) throw error.cause;
+    }
+  }
+  throw new TelegramError("No Telegram route available.");
+}
+
+class ConnectFailure extends Error {}
+
+function postOnce(route: https.Agent, token: string, method: Method | Upload, payload: Buffer | string, deadline: AbortSignal, boundary?: string) {
   return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    let connecting = false;
     const request = https.request({
-      hostname: "api.telegram.org", path: "/bot" + token + "/" + method, method: "POST",
-      headers: { "content-type": "application/json" },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(method === "getUpdates" ? 35000 : 12000)]),
+      agent: route, hostname: apiHost, servername: apiHost, path: "/bot" + token + "/" + method, method: "POST",
+      headers: { "content-type": boundary ? "multipart/form-data; boundary=" + boundary : "application/json" },
+      signal: deadline,
     }, response => {
+      connecting = false;
+      preferred = route;
       let body = "";
       response.setEncoding("utf8");
       response.on("error", reject);
@@ -40,17 +81,27 @@ function post(token: string, method: Method, data: object, signal: AbortSignal) 
       });
       response.on("end", () => resolve({ status: response.statusCode || 0, body }));
     });
-    request.on("error", reject);
-    request.end(JSON.stringify(data));
+    request.once("socket", socket => {
+      if (request.reusedSocket) return;
+      connecting = true;
+      const timer = setTimeout(() => request.destroy(new Error("Telegram connect timeout.")), 3200);
+      timer.unref();
+      socket.once("secureConnect", () => { connecting = false; clearTimeout(timer); });
+      request.once("close", () => clearTimeout(timer));
+    });
+    request.on("error", error => reject(connecting ? new ConnectFailure("Telegram connection failed.", { cause: error }) : error));
+    request.end(payload);
   });
 }
 
 class RichMessageRejected extends TelegramError {}
+export class TelegramThrottled extends TelegramError {}
+class MediaRejected extends TelegramError {}
 
-async function call<T>(token: string, method: Method, data: object, signal: AbortSignal): Promise<T> {
+async function call<T>(token: string, method: Method | Upload, data: object, signal: AbortSignal, boundary?: string): Promise<T> {
   if (!validToken(token)) throw new TelegramError("Enter the bot token from @BotFather.");
   try {
-    const response = await post(token, method, data, signal);
+    const response = await post(token, method, data, signal, boundary);
     if (method === "sendRichMessage" && (response.status === 400 || response.status === 404) && JSON.parse(response.body)?.ok === false) {
       throw new RichMessageRejected("Telegram rejected the rich message.");
     }
@@ -59,8 +110,9 @@ async function call<T>(token: string, method: Method, data: object, signal: Abor
     const result = JSON.parse(response.body);
     if (response.status === 429) {
       const after = Number(result?.parameters?.retry_after);
-      throw new TelegramError("Telegram is rate limiting this bot.", Number.isFinite(after) ? Math.max(1, after) : 30);
+      throw new TelegramThrottled("Telegram is rate limiting this bot.", Number.isFinite(after) ? Math.max(1, after) : 30);
     }
+    if (boundary && response.status === 400 && result?.ok === false) throw new MediaRejected("Telegram rejected the attachment.");
     if (response.status === 400 && method === "sendMessage" && result?.ok === false && "entities" in data) {
       // Only a definitive rejection can be retried without risking a duplicate message.
       const plain = { ...data };
@@ -70,8 +122,32 @@ async function call<T>(token: string, method: Method, data: object, signal: Abor
     if (response.status === 200 && result?.ok === true) return result.result;
   } catch (error) {
     if (error instanceof TelegramError) throw error;
+    if (typeSafeTransportFailure(error).certificate) {
+      throw new TelegramError("Relay could not verify the certificate for api.telegram.org. Check your network or VPN with your administrator.", 60);
+    }
   }
   throw new TelegramError("Could not reach the Telegram bot. Check the connection and bot settings.");
+}
+
+export async function sendTelegramFile(token: string, chatId: number, file: TelegramFile, signal: AbortSignal) {
+  const upload = (method: Upload) => {
+    const field = method.slice(4).toLowerCase();
+    const boundary = "relay-" + randomBytes(24).toString("hex");
+    const name = file.name.replace(/["\\/\x00-\x1f\x7f]/g, "_");
+    const header = [
+      "--" + boundary, 'Content-Disposition: form-data; name="chat_id"', "", String(chatId),
+      "--" + boundary, 'Content-Disposition: form-data; name="' + field + '"; filename="' + name + '"',
+      "Content-Type: " + file.mime, "", "",
+    ].join("\r\n");
+    const body = Buffer.concat([Buffer.from(header), file.bytes, Buffer.from("\r\n--" + boundary + "--\r\n")]);
+    return call(token, method, body, signal, boundary);
+  };
+  const photo = ["image/jpeg", "image/png", "image/webp"].includes(file.mime) && file.bytes.length <= 10_000_000;
+  if (photo || file.mime === "image/gif") {
+    try { await upload(photo ? "sendPhoto" : "sendAnimation"); return; }
+    catch (error) { if (!(error instanceof MediaRejected)) throw error; }
+  }
+  await upload("sendDocument");
 }
 
 export async function inspectBot(token: string, signal: AbortSignal) {

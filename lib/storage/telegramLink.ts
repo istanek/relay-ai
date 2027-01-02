@@ -9,8 +9,11 @@ import type { ModelReasoning, ModelReference } from "./uiPreferenceTypes";
 export type TelegramLink = {
   token: string; username: string; id: string; chatId: number; offset: number; since: number;
   readonly agentId: string; conversationId?: string;
+  // Only for the active, explicitly routed command. The private pairing and its history stay with agentId.
+  routed?: { conversationId: string; agentId: string };
+  schedules?: { id: string; owner: string }[];
   preferences?: { agentId: string; choice?: ModelReference; local?: { file: string; name: string }; thinking?: ModelReasoning[] }[];
-  commandId?: string; delivered?: number;
+  commandId?: string; delivered?: number; filesDelivered?: number; fileProblem?: boolean;
 };
 
 const host = globalThis as typeof globalThis & { __sparkChatSecureStorage?: SecureStorage; __sparkChatProfileConfigFile?: string };
@@ -28,7 +31,10 @@ function fromShared(link: TelegramLink & { format: string; otherChats?: { agentI
   if (link.agentId && link.agentId !== "spark") {
     saved.conversationId = otherChats?.find(chat => chat.agentId === "spark")?.conversationId;
     delete saved.commandId;
+    delete saved.routed;
     delete saved.delivered;
+    delete saved.filesDelivered;
+    delete saved.fileProblem;
     saved.since = Math.floor(Date.now() / 1000);
   }
   return { ...saved, agentId: "spark", preferences: saved.preferences?.filter(item => item.agentId === "spark") };

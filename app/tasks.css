@@ -125,6 +125,12 @@
 .sp-task-editor .sp-task-dates { background: var(--sp-inset); padding: 10px 14px; border-radius: 6px; font-size: 13px; }
 .sp-task-editor .sp-task-dates ul { padding-left: 18px; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .sp-task-unattended { display: grid; gap: 8px; }
+.task-cleanup summary { cursor: pointer; font-size: 15px; font-weight: 600; }
+.task-cleanup summary span { color: var(--sp-muted); margin-left: 8px; font-weight: 400; font-size: 13px; }
+.task-cleanup p { margin: 10px 0; }
+.task-cleanup-rule { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--sp-line); }
+.task-cleanup-rule small { color: var(--sp-muted); line-height: 1.5; }
+.task-cleanup-rule:has(input:checked) { padding: 14px; border-radius: 10px; background: var(--sp-inset); }
 .sp-task-editor .sp-bot-check { align-items: flex-start; }
 .sp-task-editor .sp-bot-check input { flex-shrink: 0; margin-top: 2px; }
 .sp-task-editor > footer {

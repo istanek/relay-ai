@@ -55,6 +55,15 @@ const FROM_NOW = [
   `\\b(?:pozitri|pozdeji|pristi\\s+(?:tyden|mesic|${DAY_CS})|v\\s+(?:${DAY_CS}))\\b`,
   /\bv\s+\d{1,2}[:.]\d\d\b|\bv\s+\d{1,2}\s*hod/.source,
 ].join("|");
+/** Keep an edit request separate from creating a schedule whose job is to update something else. */
+const SCHEDULE_NOUN = /\b(?:tasks?|task[uyem]|taskum|ukol\w*|rozvrh\w*|harmonogram\w*|schedul\w*|reminder\w*|pripomink\w*|cron)\b/;
+const EDIT = /\b(?:uprav|menit|zmen|prepis|prejmen|presun|posun|preplanuj|aktualiz|edit|updat|chang|reschedul|renam|modif)\w*\b/;
+const NEW_SCHEDULE = /\b(?:vytvor\w*|zaloz\w*|naplanuj\w*|nov[yae]|new|create|add|schedule a|set up)\b/;
+export function wantsScheduleEdit(text: string) {
+  const message = plain(text);
+  const edit = message.search(EDIT), create = message.search(NEW_SCHEDULE);
+  return edit >= 0 && (create < 0 || edit < create) && (SCHEDULE_NOUN.test(message) || /\b(?:reschedule|preplanuj\w*)\b/.test(message));
+}
 /** Something that happens later or again, in English and Czech. */
 const LATER = new RegExp([
   /\b(?:schedul\w*|remind\w*|recurring|cron|daily|weekly|hourly|monthly|tomorrow|tonight)\b/.source,
@@ -77,8 +86,9 @@ export const ON_DEMAND_TOOLS: readonly OnDemandTool[] = [
   { names: ["create_bot", "update_bot"], asked: wantsBotBuilding, why: "a conversation has asked for or about a bot" },
   { names: ["install_mcp_server", "mcp_list_servers"], asked: text => INSTALLING.test(plain(text)), why: "a conversation has asked to connect or install something" },
   { names: ["install_skill"], asked: text => SKILLS.test(plain(text)) || INSTALLING.test(plain(text)), why: "a conversation has asked about skills or installing" },
-  { names: ["schedule_task"], asked: text => LATER.test(plain(text)) || NEW_CHAT.test(plain(text)),
-    why: "a conversation has asked for later or recurring work, or for a new chat" },
+  { names: ["schedule_task"], asked: text => LATER.test(plain(text)) || NEW_CHAT.test(plain(text)) || wantsScheduleEdit(text)
+      || /\b(?:tasky|tasku|taskum|moje ukoly|seznam ukolu|my tasks|list tasks|pravideln\w* (?:task|ukol)|(?:vytvor|zaloz)\w* .{0,30}task)\b/.test(plain(text)),
+    why: "a conversation has asked about scheduled work, a schedule change, or a new chat" },
 ];
 
 /** Every name that is held back until asked for, which is also what the window floor must not count. */

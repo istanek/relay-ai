@@ -1,8 +1,7 @@
 # Google Workspace accounts
 
-Relay AI can connect one Google account and let chosen bots read its Gmail, Drive and Calendar. Access is read-only:
-no tool sends mail, creates a draft or changes a file or an event. This document covers setup, the tools, the access
-rules and where the code is.
+Relay AI can connect one Google account and let chosen bots read its Gmail, Drive and Calendar.
+Write and Delete are independent opt-ins for each service. Changes require individual approval unless the user preapproved a matching deletion in the task editor.
 
 The broader design this implements a first part of is in
 [GOOGLE-WORKSPACE-PROPOSAL-2026-09-21.md](reports/GOOGLE-WORKSPACE-PROPOSAL-2026-09-21.md); the validation of the
@@ -16,7 +15,7 @@ nothing about this built-in Google connection.
 
 You supply your own Google Cloud OAuth client:
 
-1. In your Google Cloud project, enable the Gmail API, the Google Drive API and the Google Calendar API for the
+1. In your Google Cloud project, enable the Gmail API, the Google Drive API, the Google Docs API and the Google Calendar API for the
    services you intend to use.
 2. Configure the OAuth consent screen and audience. Add your account as a test user if the OAuth app is in testing.
 3. Create an OAuth client with application type **Desktop app**. In the section, open **Set up your Google
@@ -28,11 +27,10 @@ You supply your own Google Cloud OAuth client:
 5. Review the connected address and the service permissions. **Test connection** makes one minimal request per
    enabled service and reads no message or document body.
 
-**Connected** confirms the account sign-in, not access for every bot. If **Bot access** shows **No bots selected**,
-tick the service in the row of the bot that should have it (for example **Gmail** in the row of the bot Spark),
-then choose **Save access**. The service checkboxes at the top alone do not grant a bot access. A disabled Save
-button means that nothing was changed, that additional Google consent is needed, or that another account action is
-in progress.
+Choose **Gmail**, **Drive & Docs** or **Calendar**. Set **Read** in the Account row and in each intended bot’s row.
+The number on each tab counts bots with access. Disabling Read clears dependent permissions. Turning off an account
+permission also removes it from all bots. Select **Save access** for changes across tabs. If a bot has a restricted
+tool list, enable **Google accounts** in the bot’s **Tools & access** first.
 
 The sign-in is Google's desktop OAuth flow with PKCE: the app listens on a loopback port for one callback, checks its
 state value and closes the listener before it exchanges the code. Passwords stay on Google's sign-in page. Tokens
@@ -45,6 +43,48 @@ One Google account is supported. Use **Reconnect** when access expires or to add
 the same Google user. **Disconnect** removes the local credentials at once and then asks Google to revoke the token;
 if Google cannot be reached, the result says that revocation was not confirmed. Chat history is kept.
 
+## Allow changes
+
+Select **Write** or **Delete** separately for the account and for each intended bot. On Drive, **Edit older**
+requires Write. Existing Drive write grants keep their original limits. **Reconnect** requests any additional
+OAuth permissions and applies the selected grants on sign-in. Use **Save access** when consent is already present.
+**Test connection** makes one read-only probe per service. It never writes test data.
+
+- Gmail **Write** creates a draft or sends plain text to one address. **Delete** moves one message to Trash.
+  These choices request `gmail.compose` and `gmail.modify` respectively.
+- Drive **Write** uses `drive.file` to create a folder, text file or Google Doc, upload a generated file from
+  this run (up to 5 MB), or replace an uploaded file created by Relay. Relay checks its local creation record.
+  **Edit older** adds privately owned existing files and folders, renaming, appending to Docs and replacing
+  exact text in Docs. Editing native Docs requires the Google Docs API. **Delete** moves one private file or
+  folder with its contents to Trash. These two broader options request `drive`. Sharing and permanent removal
+  are unavailable. Relay rechecks private ownership, name, type and version before dispatch.
+- Calendar **Write** creates or updates an event on the primary calendar. **Delete** cancels an event.
+  Both request `calendar.events.owned`. Updates and cancellations require a single event you organize, use its
+  current version and may notify guests. Relay declines changes to an entire recurring series.
+
+Google can bundle multiple operations into one OAuth scope. Relay still checks each requested action against
+the account, bot, parent bots and scheduled task. Approve on the desktop or, for a Telegram task, in its paired chat.
+Auto follows the same approval rules. Check the recipient, target and content before approval. An uncertain change is never
+retried automatically.
+
+## Preapprove cleanup for one task
+
+Open **Tasks > Edit task > Google cleanup**. Grant the bot Read and Delete for that service first.
+Select a rule, enter the required values, set a limit of 1–100 items per run and save the task.
+These rules allow particular deletions a task requests. They never start a cleanup on their own.
+
+- Gmail accepts messages from the last 1–31 days with a List-Unsubscribe header or in the Promotions
+  category, depending on the selected filter. It excludes starred, important, draft, sent, spam and trashed messages.
+- Drive accepts unstarred private files directly inside the selected folder after a minimum age in days since
+  modification. It excludes shortcuts and folders.
+- Calendar accepts single events on the primary calendar that ended at least the selected number of days
+  ago and whose titles start with the given prefix. They must have no guests or recurrence.
+
+The exception belongs to the account, owner bot and task. The active scheduled run must match and Google metadata
+must confirm the target. An uncertain attempt counts against the limit. Other actions require approval.
+A task created in conversation or imported starts with no exceptions. Changing the bot in the editor clears them.
+Agent edits to timing or instructions clear them too. A user can remove an exception by clearing its checkbox and saving.
+
 ## What agents can do
 
 | Service | Agent tools | Limits |
@@ -53,8 +93,11 @@ if Google cannot be reached, the result says that revocation was not confirmed. 
 | Gmail | `gmail_search`, `gmail_read_messages`, `gmail_read_thread`, `gmail_read_attachment` | Search returns metadata and snippets, at most 20 per page. Up to 10 selected messages or one thread are read as bounded text. Attachments are listed with a `partId` and read one at a time (PDF, DOCX, text, images). Nothing is marked read. |
 | Drive | `drive_search`, `drive_read_document` | Searches file names and text for a literal phrase. Reads native Google Docs, Slides (their text) and Sheets (the first sheet, as CSV), and uploaded PDF, DOCX and plain text files. |
 | Calendar | `calendar_list_calendars`, `calendar_list_events` | Lists calendars and reads the events of calendars enabled for the account, the primary calendar by default. An account is connected with its primary calendar and Settings offers no choice of calendars; a request for another one is refused, and the refusal says which calendars are read. |
+| Gmail changes | `gmail_write` | Draft, send or move one message to Trash. |
+| Drive changes | `drive_write` | Create, update, rename, edit a Doc or move one item to Trash. |
+| Calendar changes | `calendar_write` | Create, update or cancel one primary calendar event. |
 
-That is nine tools. A tool is offered to a bot only while an account grants that bot the tool's service, so a bot
+A tool is offered to a bot only while an account grants that bot the tool's service, so a bot
 without access does not see the tools at all.
 
 Results carry source links, page tokens and explicit truncation flags:
@@ -82,7 +125,7 @@ Example requests:
 - "Find the project document mentioned in this thread and draft a reply here."
 - "Prepare me for tomorrow's meetings using my calendar and relevant email."
 
-Replies are prepared as text in the chat. The connection requests the `gmail.readonly` and `drive.readonly` scopes
+By default replies are prepared in chat. Read access requests the `gmail.readonly` and `drive.readonly` scopes
 and the Calendar list and event read scopes, for the selected services only, plus `openid` and `email` to identify
 the account. These are account-level Google permissions; bot grants narrow their use inside Relay AI. See the
 official [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes),
@@ -136,11 +179,11 @@ What follows from these rules:
   start a new chat and save the schedules again. Old work is never redirected to a replacement account silently.
 
 A second, independent boundary is in `googleApiRequest` (`lib/integrations/googleWorkspace.ts`), through which every
-tool request goes: only `GET` without a body; only the Gmail message, thread and attachment paths, the Drive file,
+read tool request goes. It allows only `GET` without a body on the Gmail message, thread and attachment paths, the Drive file,
 export and download paths, and the Calendar list and event paths on Google's API hosts; no path that ends in a
 modifying verb such as `send`, `modify` or `trash`; no token or method override in the query; and, for events, only
 a calendar enabled for the account. It rechecks the account's status, service and scopes before and after each
-network step.
+network step. The separate change path uses fixed API destinations, a captured approval preview, a fresh grant check and no redirects.
 
 ## Retained data
 

@@ -89,7 +89,32 @@ test("the chat list has one entry for a task, the chat of its last run; the earl
   deleteConversation(last);
   assert.deepEqual(await listed(), [own.id], "deleting the task's entry does not bring an older one back");
   changeTask(scheduled.id, "delete");
-  assert.deepEqual(await listed(), [own.id, first, second].sort(), "a deleted task's chats are ordinary chats again");
+  // Owner request: deleting a schedule must no longer flood Recent chats with its past occurrences.
+  assert.deepEqual(await listed(), [own.id], "a deleted task's generated chats stay out of Recent chats");
+  assert.ok(getConversation(first) && getConversation(second), "deleting the schedule preserves chat history");
+});
+
+test("deleted schedule chats stay searchable and earlier deletions are recovered only with matching scheduler records", async () => {
+  const { temp } = await setup();
+  process.env.SPARK_CHAT_DB = join(temp.path, "old-schedules.db");
+  process.env.SPARK_LOG_DIR = join(temp.path, "logs");
+  const own = createConversation("Task: Fixture"), scheduled = task();
+  tickTasks(Date.now() + 100);
+  await settleTasks();
+  const [run] = taskHistory(scheduled.id);
+  const listed = async () => (await (await chatList()).json()).conversations.map(chat => chat.id);
+  changeTask(scheduled.id, "delete");
+  assert.deepEqual(await listed(), [own.id]);
+  assert.ok(getConversation(run.conversation_id));
+  // Simulate the old database, where the cascade already removed every link.
+  db().exec("DROP TABLE archived_task_chats");
+  closeDb();
+  assert.deepEqual(await listed(), [own.id]);
+  assert.ok(listMessages(run.conversation_id).some(row => row.content === "Finished fixture work."));
+  closeDb();
+  assert.deepEqual(await listed(), [own.id]);
+  deleteConversation(run.conversation_id);
+  assert.equal(db().prepare("SELECT count(*) AS n FROM archived_task_chats").get().n, 0);
 });
 
 test("queued manual runs persist across reopening, preserve timing and can be cancelled", async () => {

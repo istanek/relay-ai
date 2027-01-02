@@ -397,13 +397,19 @@ Open **Agents**, choose **Settings** on a saved agent and open **Telegram**. Cre
 in @BotFather for each agent, paste its token here, choose **Start pairing** and send the one-time
 command in a private chat with that bot. Keep Relay running and the computer online. Existing shared
 pairings belong to Spark. Each agent has its own private conversation. Only the paired account can send
-requests. A quiet message shows who joins a task, including hybrid advisors and their models.
+requests. When Relay suggests a team, choose the team, keep the current agent or cancel before
+work begins. The choice expires in ten minutes. A coding team stays with the chat for edits.
+A specialist transfer applies to one request. The card shows the coordinator, the worker’s progress
+and who else joins, including hybrid advisors and their models.
 Use /new for a fresh chat. Use /status to check a task or repeat a question, and /stop to cancel.
 Send /model to pick a model or /model qwen to filter by name. An installed model can load when you
 send the next request. To change the thinking level, choose it in /model or send /thinking.
 These choices apply to that agent in Telegram. Your desktop preferences stay the same. The selected
 connection receives the conversation context when you send your next message. Telegram can show headings,
-lists, tables and code in replies. Approvals and files stay on the desktop. Keep the token
+lists, tables and code in replies. Relay sends pictures, HTML pages and PDF files created for your
+Telegram request to the same chat. The paired account can approve or decline individual actions
+for Telegram requests and their future scheduled runs. Use /status to show open cards again.
+Text replies never approve actions. Standing permissions stay on the desktop. Keep the token
 and pairing code private. Choose **Disconnect** to stop receiving requests.
 
 ### Answering agent questions
@@ -501,7 +507,11 @@ resulting files and run fresh checks itself before completion, even when the wor
   until the key is replaced or the settings are saved again. DuckDuckGo needs no key, but it
   often refuses searches made by a program. The bot is then told that the search was refused,
   not that nothing was found; another provider can be chosen in Settings → Search.
-- **X.com search**, with a per-run cap on passes.
+- **X.com search** has a shared per-run cap on passes. In **Settings → Search → X API · public posts**,
+  select an agent such as Elon and paste the app-only **Bearer Token** from **X Developer Console → Apps →
+  your app → Keys & Tokens**. Save settings. That agent can read public posts by link or search the past seven
+  days, up to 10 posts per request. X charges for API usage. Saving does not contact X. Disable direct access
+  or remove the saved token here. **X.com research via Grok** uses a separate model provider key.
 - **Fetch a page** as text. Public web addresses only: a page on this computer or your local
   network is read only when your own message names its address, and every redirect is checked
   the same way. At most 5 MB of a page is read.
@@ -511,12 +521,22 @@ resulting files and run fresh checks itself before completion, even when the wor
 
 ### Google Workspace
 
-Gmail, Drive and Docs, Calendar — **read and search only**. Nothing sends mail, edits a document
-or creates an event. It reads Google Docs, Slides and Sheets (the first sheet), PDF and Word files
+In **Settings > Google Workspace**, choose Gmail, Drive & Docs or Calendar. Set **Read**, **Write** and **Delete**
+for the account and for individual bots. Choose **Reconnect** when Google needs additional consent. Otherwise
+choose **Save access**. The default is approval for every change, including in Auto. Gmail can draft and send a message,
+Drive can create files and folders, and Calendar can create and edit events. **Edit older** adds existing private
+Drive files and native Docs editing. Delete moves a message or Drive item to Trash or cancels one event.
+A bot with Read can search your account. It reads Google Docs, Slides and Sheets (the first sheet), PDF and Word files
 in Drive, and the PDF, Word, text and picture attachments of an email, up to 10 MB each. Pictures (an image
 attachment, the pages of a scanned PDF) need a model that takes images; another model says it cannot read them,
 and the chat goes on working. Access is per-account and per-bot, and a bot may not forward one account's
 contents to another bot unless the task needs it.
+
+In **Tasks > Edit task > Google cleanup**, preapprove matching deletions for that task only. Gmail can trash
+newsletters with an unsubscribe header or Promotions messages received in the last 1–31 days. Drive can trash
+old private files in one folder. Calendar can cancel ended events with a title prefix and no guests. Each rule
+has a per-run limit. Changes outside the rule still need approval. Changing instructions or timing through
+an agent clears the exceptions. No agent can turn them on.
 
 ### Images
 
@@ -925,6 +945,12 @@ says how many more there are while it is off. A new task belongs to the bot chos
 field of its editor: the selected bot unless you pick another, which also brings that bot's own
 connection and model. Editing a task can move it to another bot.
 
+**Ask Spark to edit a saved task.** Name the task and what to change. The agent can find an existing
+schedule in the current workspace and propose a new name, instructions or timing. Review the proposed
+instructions, timing and changed fields, then choose **Update task** or **Keep unchanged**. This works
+on the desktop and for requests from a paired Telegram chat. The task keeps its history, paused state,
+permissions, conditions and account bindings. Use the Tasks panel to change these settings.
+
 **A bot can open a new chat.** Ask a bot for a new chat with something to do in it, for example
 "open a new chat and write the release checklist there". The bot creates a task that runs once,
 now: you confirm it on a card that shows the bot, the model and the full instructions, and within
@@ -1036,8 +1062,8 @@ Unless a task continues in one chat, every run opens a chat of its own, and the 
 of them for a task: the chat of its last run. The chats of earlier runs open from **Recent runs**
 under **More** on the task's card, and **Search
 chats** finds any of them. An earlier run's chat is in the list again while something is running in
-it, and all of a task's chats are when you delete the task. A chat you started yourself is always
-in the list, also when a task has run in it.
+it. Deleting a schedule removes all of its generated chats from **Recent chats**, including the last run.
+They remain in **Search**. Chats you started yourself stay listed even when a task has run in them.
 
 ---
 
@@ -1050,11 +1076,14 @@ in history. Repeating the same finding without new evidence stops that recovery.
 actions or switch models. Uncertainty alone does not start a correction; deterministic
 file and command checks can still trigger repairs.
 
-**Settings → Answer checks** has **Use Jev** (which needs its API key) and, under it, one switch for
-each of its three jobs: **Routing and request checks** before the work starts, **Suggestions and
-content checks** during it (including the order of search results), and **Final answer review**
-after it. Turning off the final review keeps the other two. Settings saved before the split keep
-all three on or off, as the single switch had them.
+**Settings → Answer checks** has the **Use Jev** master switch and the decision model connection.
+Turning Jev off preserves every agent's choices.
+
+In **Agents → Settings → Answer checks**, choose any combination of **Routing and request checks**
+before the work starts, **Suggestions and content checks** during it (including search result order)
+and **Final answer review** afterwards. Use **Save bot** to keep the choices. Untouched profiles
+inherit the previous application settings. A handoff applies the receiving agent's preferences.
+Each delegated or scheduled run uses its own agent. Routing can still use the chat model when Jev is off.
 
 **Decision model** chooses who answers Jev's questions: **TypeSafe** (the default, with its API key and
 model version) or **This computer**, a decision model on this computer, for example NVIDIA
@@ -1342,7 +1371,7 @@ gives `(2)`; nothing is overwritten.
   integrity and executes nothing — that is what `arm64NativeExecution: false` in its proof means, and
   it says the same on x64. The app itself is developed and used on Windows ARM64 daily; what has no
   check is the installed build starting from its own installer rather than from a development one.
-- **Google is read-only** and will stay that way until it is asked for.
+- **Google Workspace changes** require Write or Delete. Only specific task cleanup rules can preapprove deletions.
 - **macOS builds** must be produced on a Mac; they are not made by the Windows pipeline.
 - **The agents' browser is the agent's**, not yours — it has no bookmarks, no profile, no sign-ins
   carried over from Chrome. **Pair Chrome browser** explicitly connects one of your

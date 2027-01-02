@@ -51,6 +51,25 @@ function docx(value) {
 }
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
+test("Gmail discovery can flag a newsletter without exposing the unsubscribe URL", async () => {
+  const { calls, run } = setup((_url, n) => n === 1 ? { messages: [{ id: "m" }] }
+    : { id: "m", labelIds: ["INBOX"], payload: { headers: [{ name: "List-Unsubscribe", value: "<mailto:private@example.test>" }] } });
+  const { result } = await run("gmail_search", { query: "newer_than:7d" }, undefined, { newsletterFlag: true });
+  assert.equal(result.messages[0].newsletter, true);
+  assert.ok(calls[1].url.searchParams.getAll("metadataHeaders").includes("List-Unsubscribe"));
+  assert.ok(!JSON.stringify(result).includes("private@example.test"));
+});
+
+test("Drive folder listings use an exact parent filter with validated IDs", async () => {
+  const { calls, run } = setup(() => ({ files: [{ id: "abc", name: "item", starred: true }] }));
+  await assert.rejects(run("drive_search", { folder_id: "bad' or shared=true" }), /valid Google/);
+  await assert.rejects(run("drive_search", {}), /query/);
+  const { result } = await run("drive_search", { folder_id: "folder_123" });
+  assert.equal(result.files[0].starred, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.searchParams.get("q"), "trashed = false and 'folder_123' in parents");
+});
+
 test("Google tool catalog is read-only and rejects unknown tools and arguments before transport", async () => {
   assert.deepEqual(googleToolDefinitions.map(tool => tool.function.name), ["gmail_search", "gmail_read_messages", "gmail_read_thread", "gmail_read_attachment", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
   assert.equal(googleToolService("gmail_read_attachment"), "gmail");

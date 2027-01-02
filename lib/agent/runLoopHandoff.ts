@@ -2,6 +2,7 @@ import { bots, getBot } from "../team/bots";
 import { approveBotHandoff } from "../tools/toolApprovals";
 import { nobodyAnswers } from "../tools/toolApprovalPolicy";
 import { assertGoogleConversationAccess, setGoogleActiveBot } from "../integrations/googleWorkspacePolicy";
+import { setJevAgent } from "../storage/harnessSettings";
 import { localModelChanging } from "../models/localModels";
 import { assertImageInputSupported, hasImageInput } from "../models/imageInput";
 import { modelContext } from "../models/modelContext";
@@ -86,6 +87,7 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     requireNoSharedScreen();
     recordTaskHandoff(ctx.runId, { fromBotId: speaker.bot.id, toBotId: target.id, endpoint: nextEndpoint.id, model: nextModel });
     setGoogleActiveBot(target.id);
+    setJevAgent(target.id);
     speaker.bot = target; speaker.handoffs++; speaker.endpoint = nextEndpoint; speaker.model = nextModel; ledger.servedModel = nextModel;
     // The recipient's model uses its own Reasoning choice as it stood when the run started, else its connection's.
     adoptHandoffCapacity(cfg, budget, ctx.settings.maxTokens, { endpoint: speaker.endpoint, model: speaker.model, capacity: nextCapacity,

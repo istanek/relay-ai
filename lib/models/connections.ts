@@ -30,6 +30,7 @@ export function connectionSettings(): ConnectionSettings {
     serperKeyConfigured: hasKey(process.env.SEARCH_SERPER_KEY),
     searxngUrl: process.env.SEARCH_SEARXNG_URL || "", braveKeyConfigured: hasKey(process.env.SEARCH_BRAVE_KEY),
     xSearchEndpoint: process.env.X_SEARCH_ENDPOINT || "", xSearchModel: process.env.X_SEARCH_MODEL || "xai/xai/grok-4.6",
+    xApiBotId: process.env.X_SEARCH_BOT_ID || "", xApiTokenConfigured: hasKey(process.env.X_SEARCH_BEARER_TOKEN?.trim()),
     imageEndpoint: process.env.IMAGE_GENERATOR_ENDPOINT || "", imageModel: process.env.IMAGE_GENERATOR_MODEL || "openai/openai/gpt-image-2",
     imagePath: process.env.IMAGE_GENERATOR_PATH || "/images/generations", imageSize: process.env.IMAGE_GENERATOR_SIZE || "1024x1024",
     imageAlwaysUse: process.env.IMAGE_GENERATOR_ALWAYS_USE === "true",
@@ -103,6 +104,22 @@ export function resolveOllamaSearchKey(draft: Pick<ConnectionSettings, "ollamaSe
   return draft.removeOllamaSearchKey === true ? "" : key || process.env.SEARCH_OLLAMA_KEY?.trim() || "";
 }
 
+// X issues app-only tokens that can contain percent escapes. Keep them exactly as issued.
+function xApiToken(draft: ConnectionSettings): string {
+  const value = draft.xApiBearerToken ?? "";
+  if (typeof value !== "string") throw new Error("Enter the X API Bearer Token as text.");
+  const token = value.trim().replace(/^Bearer\s+/i, "");
+  if (draft.removeXApiToken === true) {
+    if (token) throw new Error("Choose either replacing or removing the X API token.");
+    return "";
+  }
+  if (!token) return process.env.X_SEARCH_BEARER_TOKEN || "";
+  if (token.length > 4096 || !/^(?:[A-Za-z0-9._~+\/=-]|%[0-9a-f]{2})+$/i.test(token) || /^xai-|^not-needed$|^bearer$/i.test(token)) {
+    throw new Error("Use the app-only Bearer Token from X Developer Console → Keys & Tokens.");
+  }
+  return token;
+}
+
 /**
  * Validate the complete draft before touching either the file or running config. `cleared` collects the keys the user
  * removed (Remove saved key, a removed connection), so saveConfigValues blanks those and only those when a saved key
@@ -126,6 +143,7 @@ export function connectionConfigValues(value: unknown, cleared?: Set<string>): R
   if (draft.removeBraveKey) removed.add("SEARCH_BRAVE_KEY");
   if (draft.removeSerperKey) removed.add("SEARCH_SERPER_KEY");
   if (draft.removeGoogleKey) removed.add("SEARCH_GOOGLE_KEY");
+  if (draft.removeXApiToken === true) removed.add("X_SEARCH_BEARER_TOKEN");
   // Entered now, or saved in the encrypted store that this start could not open and not removed: a save keeps it.
   const keySet = (name: string) => hasKey(values[name]) || (!values[name] && !removed.has(name) && savedKeyUnopened(name));
   for (const endpoint of endpoints) {
@@ -164,6 +182,13 @@ export function connectionConfigValues(value: unknown, cleared?: Set<string>): R
   if (draft.searchProvider === "searxng" && !values.SEARCH_SEARXNG_URL) throw new Error("Enter the SearXNG server URL.");
   values.X_SEARCH_ENDPOINT = configText(draft.xSearchEndpoint ?? "", "X Search connection", 64);
   values.X_SEARCH_MODEL = configText(draft.xSearchModel || "xai/xai/grok-4.6", "X Search model");
+  values.X_SEARCH_BEARER_TOKEN = xApiToken(draft);
+  values.X_SEARCH_BOT_ID = draft.removeXApiToken === true ? "" : configText(draft.xApiBotId ?? process.env.X_SEARCH_BOT_ID ?? "", "X API agent", 128);
+  if (values.X_SEARCH_BOT_ID && !keySet("X_SEARCH_BEARER_TOKEN")) throw new Error("Enter the X API Bearer Token or disable direct X access.");
+  if (draft.xApiBearerToken && !values.X_SEARCH_BOT_ID) throw new Error("Choose an agent for direct X API access.");
+  if (values.X_SEARCH_BEARER_TOKEN && endpoints.some(endpoint => endpoint.apiKey === values.X_SEARCH_BEARER_TOKEN)) {
+    throw new Error("Remove the X Bearer Token from model connections. Only the X API field should hold it.");
+  }
   if (values.X_SEARCH_ENDPOINT && !endpoints.some(endpoint => endpoint.id === values.X_SEARCH_ENDPOINT)) throw new Error("Select an existing connection for X Search, or disable it.");
   if (endpoints.find(endpoint => endpoint.id === values.X_SEARCH_ENDPOINT)?.type === "anthropic") throw new Error("X Search requires an xAI-compatible connection, not the Anthropic Messages API.");
   values.IMAGE_GENERATOR_ENDPOINT = configText(draft.imageEndpoint ?? process.env.IMAGE_GENERATOR_ENDPOINT ?? "", "Image generator connection", 64);

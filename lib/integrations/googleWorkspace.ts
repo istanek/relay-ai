@@ -1,5 +1,9 @@
 import { settingsDigest, requireSettingsRevision } from "../storage/settingsConcurrency";
 import { taskTransaction } from "../storage/taskSchema";
+import { googleLabels, googlePrerequisites, googleProduct } from "./googleWorkspaceTypes";
+import { driveMetadataUrl, driveReceipt, driveRecordKey, driveUpload, type DriveChange } from "./googleDriveWrite";
+import { assertOperationMayCommit, settledOperationFailure } from "../tools/operationEffects";
+import { googleReceipt, recheckTarget, type GoogleChange } from "./googleChanges";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { db, dbPath, getSetting, setSetting } from "../storage/db";
@@ -12,7 +16,7 @@ const REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
 const USERINFO_ENDPOINT = "https://openidconnect.googleapis.com/v1/userinfo";
 const AUTH_TIMEOUT_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 20_000;
-const SERVICES: GoogleService[] = ["gmail", "drive", "calendar"];
+const SERVICES = Object.keys(GOOGLE_SERVICE_SCOPES);
 
 type Settings = { clientId: string; accounts: GoogleAccount[] };
 type Credentials = { accessToken: string; refreshToken: string; expiresAt: number };
@@ -75,6 +79,12 @@ function saveSettings(value: Settings): void { setSetting(SETTINGS_KEY, JSON.str
 
 function services(value: unknown): GoogleService[] {
   if (!Array.isArray(value) || value.some(item => !SERVICES.includes(item))) throw new Error("Choose valid Google Workspace services.");
+  if (value.includes("driveWrite") && !value.includes("drive")) throw new Error("Drive write access requires Drive & Docs access.");
+  for (const service of value) {
+    if (googlePrerequisites(service).some(item => !value.includes(item))) {
+      throw new Error("Enable the required " + googleLabels[googleProduct(service)] + " access first.");
+    }
+  }
   return [...new Set(value)] as GoogleService[];
 }
 
@@ -393,6 +403,10 @@ export async function googleApiRequest(accountId: string, input: string, init: R
   try { url = new URL(input); } catch { throw new Error("Google API URL is not allowed."); }
   const service = apiService(url);
   if ((init.method ?? "GET").toUpperCase() !== "GET" || init.body != null) throw new Error("Google Workspace currently supports read-only requests.");
+  return authorizedRequest(accountId, service, url, init);
+}
+
+async function authorizedRequest(accountId: string, service: GoogleService, url: URL, init: RequestInit, validate?: () => void) {
   const state = runtime(), expected = generation(state, accountId), controller = new AbortController();
   const controllers = state.requests.get(accountId) ?? new Set<AbortController>();
   state.requests.set(accountId, controllers);
@@ -407,9 +421,10 @@ export async function googleApiRequest(accountId: string, input: string, init: R
   signal.addEventListener("abort", cleanup, { once: true });
   const check = () => {
     signal.throwIfAborted();
+    validate?.();
     const account = ensureCurrent(state, accountId, expected);
     if (account.status !== "connected" || !account.enabledServices.includes(service) || !scopeGranted(account, service)) throw new Error("Google service is unavailable. Check the account permissions or reconnect.");
-    if (service === "calendar" && url.pathname.includes("/calendars/")) {
+    if (googleProduct(service) === "calendar" && url.pathname.includes("/calendars/")) {
       let selected: string;
       try { selected = decodeURIComponent(url.pathname.split("/calendars/")[1].split("/")[0]); } catch { throw new Error("Calendar is not allowed."); }
       if (!account.calendarIds.includes(selected)) throw new Error("This calendar is not enabled for the Google account.");
@@ -419,10 +434,17 @@ export async function googleApiRequest(accountId: string, input: string, init: R
     check();
     let credentials = await accessCredentials(accountId);
     check();
-    const send = () => fetch(url, { method: "GET", headers: { authorization: `Bearer ${credentials.accessToken}`, accept: new Headers(init.headers).get("accept") ?? "application/json" }, redirect: "error", signal });
+    const change = service !== googleProduct(service);
+    if (change && !validate) throw new Error("Google changes require a validated operation.");
+    const headers = new Headers(init.headers);
+    const send = () => fetch(url, { method: change ? init.method : "GET",
+      ...(change && { body: init.body }), redirect: "error", signal,
+      headers: { authorization: `Bearer ${credentials.accessToken}`, accept: headers.get("accept") ?? "application/json",
+        ...(change && headers.has("content-type") && { "content-type": headers.get("content-type")! }),
+        ...(change && headers.has("if-match") && { "if-match": headers.get("if-match")! }) } });
     let response = await send();
     check();
-    if (response.status === 401) {
+    if (response.status === 401 && !change) {
       await response.body?.cancel();
       credentials = await accessCredentials(accountId, true, credentials.accessToken);
       check();
@@ -457,6 +479,125 @@ export async function googleApiRequest(accountId: string, input: string, init: R
     throw new Error(signal.aborted ? "Google request was cancelled or timed out." : "Google request failed. Check your connection and try again.");
   } finally {
     if (!bodyOwnsCleanup) cleanup();
+  }
+}
+
+async function driveResponse(response: Response) {
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("Drive did not confirm the request. Check the file and permissions.");
+  }
+  try { return await jsonResponse(response); }
+  catch { throw new Error("Drive returned invalid file metadata."); }
+}
+
+/** A write never follows redirects or retries, even after an uncertain connection failure. */
+export async function commitDriveChange(change: DriveChange, validate: () => void, signal?: AbortSignal) {
+  const { accountId, subject, target, parent } = change;
+  const verify = () => {
+    assertOperationMayCommit(signal);
+    validate();
+    if (getGoogleAccount(accountId)?.subject !== subject) throw new Error("Google account changed.");
+    for (const item of [target, parent]) {
+      if (item && item !== change.extended && getSetting(driveRecordKey(subject, item.id)) !== JSON.stringify(item)) {
+        throw new Error("Drive item changed.");
+      }
+    }
+  };
+  let dispatch = false;
+  try {
+    verify();
+    const previous = target ?? parent;
+    if (previous) {
+      const metadata = await googleApiRequest(accountId, driveMetadataUrl(previous.id), { signal });
+      driveReceipt(await driveResponse(metadata), change, previous);
+      verify();
+    }
+    const { url, method, mime, body } = driveUpload(change);
+    dispatch = true;
+    const response = await authorizedRequest(accountId, change.service, new URL(url), { method, headers: { "content-type": mime }, body, signal }, verify);
+    if (response.status === 401) requireReconnect(accountId);
+    const file = driveReceipt(await driveResponse(response), change);
+    verify();
+    if (change.target !== change.extended || !change.target) setSetting(driveRecordKey(subject, file.id), JSON.stringify(file));
+    return { ...file, link: "https://drive.google.com/open?id=" + file.id };
+  } catch (error) {
+    if (!dispatch) throw settledOperationFailure(error, "not_dispatched", false);
+    const unknown = new Error("Google Drive write was not confirmed. Check Drive and your connection. Do not retry automatically.");
+    throw settledOperationFailure(unknown, "dispatched_unknown", false);
+  }
+}
+
+export async function googleMetadata(accountId: string, url: string, validate: () => void, signal?: AbortSignal) {
+  validate();
+  const parsed = new URL(url);
+  const event = /^https:\/\/www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events\/[\w-]+\?fields=[\w,()]+$/.test(url);
+  const response = await authorizedRequest(accountId, event ? "calendar" : apiService(parsed), parsed, { signal }, validate);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("Cannot verify this Google item. Check the ID and permissions.");
+  }
+  const data = await jsonResponse(response);
+  validate();
+  return data;
+}
+
+function changeDestination(change: GoogleChange) {
+  const { url, service, method } = change;
+  const mail = "https://gmail.googleapis.com/gmail/v1/users/me/";
+  if (service === "gmailWrite" && method === "POST" && (url === mail + "drafts" || url === mail + "messages/send")) return new URL(url);
+  if (service === "gmailDelete" && method === "POST" && /^https:\/\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/[\w-]+\/trash$/.test(url)) {
+    return new URL(url);
+  }
+  if ((service === "driveDelete" || service === "driveEdit") && method === "PATCH" && /^[\w-]+$/.test(change.expectedId ?? "")
+    && url === driveMetadataUrl(change.expectedId!)) return new URL(url);
+  if (service === "driveEdit" && method === "POST" && /^https:\/\/docs\.googleapis\.com\/v1\/documents\/[\w-]+:batchUpdate$/.test(url)) {
+    return new URL(url);
+  }
+  const events = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+  if (service === "calendarWrite" && method === "POST" && url === events + "?sendUpdates=all") return new URL(url);
+  if (((service === "calendarDelete" && method === "DELETE") || (service === "calendarWrite" && method === "PATCH"))
+    && change.etag && /^[\w-]+$/.test(change.expectedId ?? "") && url === events + "/" + change.expectedId + "?sendUpdates=all") return new URL(url);
+  throw new Error("Google change destination is not allowed.");
+}
+
+export async function commitGoogleChange(change: GoogleChange, validate: () => void, signal?: AbortSignal) {
+  const { accountId, subject, service, method, body, etag } = change;
+  const verify = () => {
+    assertOperationMayCommit(signal);
+    validate();
+    if (getGoogleAccount(accountId)?.subject !== subject) throw new Error("Google account changed.");
+  };
+  let dispatch = false;
+  try {
+    verify();
+    const destination = changeDestination(change);
+    await recheckTarget(change, url => googleMetadata(accountId, url, verify, signal));
+    verify();
+    const headers = { ...(body && { "content-type": "application/json" }), ...(etag && { "if-match": etag }) };
+    dispatch = true;
+    const response = await authorizedRequest(accountId, service, destination, { method, body, headers, signal }, verify);
+    if (response.status === 401) requireReconnect(accountId);
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 412) {
+        dispatch = false;
+        throw new Error("The event changed before approval. Review the current event first.");
+      }
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+        dispatch = false;
+        throw new Error("Google declined the change. Check the selected item, API and permissions. Do not retry automatically.");
+      }
+      throw new Error();
+    }
+    if (method === "DELETE") await response.body?.cancel();
+    const data = method === "DELETE" ? {} : await jsonResponse(response);
+    verify();
+    return googleReceipt(change, data);
+  } catch (error) {
+    if (!dispatch) throw settledOperationFailure(error, "not_dispatched", false);
+    const unknown = new Error("Google did not confirm the change. Check the account. Do not retry automatically.");
+    throw settledOperationFailure(unknown, "dispatched_unknown", false);
   }
 }
 

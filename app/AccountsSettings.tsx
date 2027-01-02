@@ -4,53 +4,112 @@ import { useReadWhenShown } from "./useReadWhenShown";
 import { followRead } from "@/lib/client/settingsDraft";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
+import { googlePrerequisites, googleProduct, type GoogleProduct } from "@/lib/integrations/googleWorkspaceTypes";
 import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleGrant, type GoogleService,
   type GoogleWorkspaceSummary } from "@/lib/integrations/googleWorkspaceTypes";
 import "./accounts.css";
 
-type AccountsData = GoogleWorkspaceSummary & { bots: BotIdentity[] };
+type AccountsData = GoogleWorkspaceSummary & { bots: AccountBot[] };
 type ActionResult = AccountsData & { authorizationUrl?: string; warning?: string; testResults?: { service: GoogleService; connected: boolean; error?: string }[] };
 type AccessDraft = { enabledServices: GoogleService[]; grants: GoogleGrant[] };
-const serviceChoices: { id: GoogleService; label: string; description: string }[] = [
-  { id: "gmail", label: "Gmail", description: "Find mail and read conversations" },
-  { id: "drive", label: "Drive & Docs", description: "Find files and read documents" },
-  { id: "calendar", label: "Calendar", description: "Read events in your primary calendar" },
-];
 const initialAccess = (): AccessDraft => ({ enabledServices: ["gmail", "drive", "calendar"], grants: [] });
 const pending = (status?: string) => ["pending", "exchanging"].includes(status || "");
-const accountAccess = (account: GoogleAccount, bots: BotIdentity[]): AccessDraft => ({ enabledServices: account.enabledServices, grants: account.grants.filter(grant => grant.services.length && bots.some(bot => bot.id === grant.botId)) });
+const accountAccess = (account: GoogleAccount, bots: AccountBot[]): AccessDraft => ({
+  enabledServices: account.enabledServices,
+  grants: account.grants.filter(grant => grant.services.length && bots.some(bot => bot.id === grant.botId)) });
 type AccessSaved = (previousRevision: string, result: AccountsData) => void;
 type Action = (body: Record<string, unknown>, notice?: string) => Promise<ActionResult | null>;
 
-function AccessFields({ value, onChange, bots, id }: { value: AccessDraft; onChange: (value: AccessDraft) => void; bots: BotIdentity[]; id: string }) {
-  function toggleService(service: GoogleService, enabled: boolean) {
-    onChange({ enabledServices: enabled ? [...value.enabledServices, service] : value.enabledServices.filter(item => item !== service),
-      grants: value.grants.map(grant => ({ ...grant, services: grant.services.filter(item => enabled || item !== service) })).filter(grant => grant.services.length) });
-  }
-  function toggleGrant(botId: string, service: GoogleService, enabled: boolean) {
+type AccountBot = BotIdentity & { googleTools?: string[] };
+const products = [
+  { id: "gmail", label: "Gmail", path: "M3 5h18v14H3z M3 6l9 7 9-7",
+    note: "Write creates drafts and sends email. Delete moves a single message to Trash." },
+  { id: "drive", label: "Drive & Docs", path: "M8 3h8l6 11-4 7H6l-4-7z M8 3l6 11h8 M6 21L16 3 M10 14h4",
+    note: "Write creates files and updates Relay uploads. Edit older adds your private files and Docs. Delete moves items to Trash." },
+  { id: "calendar", label: "Calendar", path: "M3 5h18v16H3z M3 10h18 M7 3v4 M17 3v4 M7 14h3 M14 14h3 M7 17h3",
+    note: "Write creates and edits events. Delete cancels one event you organize. Google may notify guests." },
+] as const;
+const permissions: Record<GoogleProduct, [GoogleService, string][]> = {
+  gmail: [["gmail", "Read"], ["gmailWrite", "Write"], ["gmailDelete", "Delete"]],
+  drive: [["drive", "Read"], ["driveWrite", "Write"], ["driveEdit", "Edit older"], ["driveDelete", "Delete"]],
+  calendar: [["calendar", "Read"], ["calendarWrite", "Write"], ["calendarDelete", "Delete"]],
+};
+function allowedByToolset(bot: AccountBot, service: GoogleService) {
+  const product = googleProduct(service);
+  if (!bot.googleTools) return true;
+  return product === service ? bot.googleTools.some(tool => tool.startsWith(product + "_") && !tool.endsWith("_write"))
+    : bot.googleTools.includes(product + "_write");
+}
+function AccessFields({ value, onChange, bots, id }: { value: AccessDraft; onChange: (value: AccessDraft) => void; bots: AccountBot[]; id: string }) {
+  const [selected, select] = useState<GoogleProduct>(() => products.find(item => value.enabledServices.includes(item.id))?.id ?? "gmail");
+  const product = products.find(item => item.id === selected)!;
+  const columns = permissions[selected];
+  function toggle(service: GoogleService, enabled: boolean, botId?: string) {
+    const remove = (list: GoogleService[]) => list.filter(item => item !== service && !googlePrerequisites(item).includes(service));
+    const updated = (list: GoogleService[]) => enabled ? [...list, service] : remove(list);
+    if (!botId) {
+      const grants = enabled ? value.grants : value.grants.map(grant => ({ ...grant, services: remove(grant.services) }));
+      onChange({ enabledServices: updated(value.enabledServices), grants: grants.filter(grant => grant.services.length) });
+      return;
+    }
     const previous = value.grants.find(grant => grant.botId === botId)?.services || [];
-    const services = enabled ? [...previous, service] : previous.filter(item => item !== service);
+    const services = updated(previous);
     onChange({ ...value, grants: [...value.grants.filter(grant => grant.botId !== botId), ...(services.length ? [{ botId, services }] : [])] });
   }
-  return <>
-    <div><strong className="sp-account-field-title">Account services</strong><p className="sp-modal-note">Enable services for this account, then choose which bots may use them below.</p></div>
-    <div className="sp-account-services" role="group" aria-label="Google services">{serviceChoices.map(service => <label key={service.id}>
-      <input type="checkbox" checked={value.enabledServices.includes(service.id)} onChange={event => toggleService(service.id, event.target.checked)} />
-      <span><strong>{service.label}</strong><small>{service.description}</small></span>
-    </label>)}</div>
-    <details className="sp-account-bots" open>
-      <summary>Bot access <span>{value.grants.length ? `${value.grants.length} selected` : "No bots selected"}</span></summary>
-      <p className="sp-modal-note">Choose services for each bot. Account services alone do not give bots access.</p>
-      <div className="sp-account-grants"><table><caption className="sp-account-sr-only">Google service access for each bot</caption><thead><tr><th scope="col">Bot</th>{serviceChoices.map(service => <th scope="col" key={service.id}>{service.label}</th>)}</tr></thead>
-        <tbody>{bots.map(bot => <tr key={bot.id}><th scope="row"><span aria-hidden="true">{bot.avatar} </span>{bot.name}</th>{serviceChoices.map(service => <td key={service.id}><input id={`${id}-${bot.id}-${service.id}`} type="checkbox" aria-label={`${bot.name}: ${service.label}`} disabled={!value.enabledServices.includes(service.id)} checked={value.grants.some(grant => grant.botId === bot.id && grant.services.includes(service.id))} onChange={event => toggleGrant(bot.id, service.id, event.target.checked)} /></td>)}</tr>)}</tbody>
-      </table></div>
-    </details>
-  </>;
+  function cells(bot?: AccountBot) {
+    const services = bot ? value.grants.find(grant => grant.botId === bot.id)?.services ?? [] : value.enabledServices;
+    return columns.map(([service, label]) => {
+      const missing = googlePrerequisites(service).find(required => !services.includes(required));
+      const checked = services.includes(service);
+      const reason = bot && !value.enabledServices.includes(service) ? "Enable this permission for the account first"
+        : missing ? "Enable " + columns.find(([key]) => key === missing)?.[1] + " first"
+        : bot && !allowedByToolset(bot, service) ? "Enable Google accounts in the bot’s Tools & access first" : "";
+      const name = product.id === "drive" && service === "driveWrite" ? "Drive write"
+        : service === selected ? product.label : product.label + " " + label.toLowerCase();
+      return <td key={service}><label className="gw-switch" data-danger={label === "Delete"}>
+        <input type="checkbox" id={id + "-" + (bot?.id ?? "account") + "-" + service} aria-label={bot ? bot.name + ": " + name : name}
+          aria-description={reason || undefined} checked={checked} disabled={!!reason && !checked}
+          onChange={event => toggle(service, event.target.checked, bot?.id)} />
+        <span aria-hidden="true" />
+      </label></td>;
+    });
+  }
+  return <details className="gw-access" open>
+    <summary>Bot access <span>{value.grants.length} selected</span></summary>
+    <div className="gw-tabs" role="group" aria-label="Workspace services">{products.map(item => {
+      const count = value.grants.filter(grant => grant.services.includes(item.id)).length;
+      return <button type="button" key={item.id} aria-pressed={selected === item.id} aria-label={item.label}
+        aria-description={count + " bots with access"} onClick={() => select(item.id)}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round">
+          <path d={item.path} /></svg>
+        {item.label}<span>{count}</span>
+      </button>;
+    })}</div>
+    <div className="gw-info">{product.note}</div>
+    <div className="gw-scroll" role="group" aria-label="Google services">
+      <table className="gw-grid">
+        <caption className="sp-account-sr-only">{product.label} permissions</caption>
+        <thead><tr><th scope="col">Access</th>{columns.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead>
+        <tbody>
+          <tr className="gw-account"><th scope="row">Account</th>{cells()}</tr>
+          {bots.map(bot => {
+            const limited = columns.some(([key]) => value.enabledServices.includes(key) && !allowedByToolset(bot, key));
+            return <tr key={bot.id}>
+              <th scope="row"><span aria-hidden="true">{bot.avatar}</span>{bot.name}
+                {limited && <small>Enable Google accounts in Tools &amp; access</small>}
+              </th>{cells(bot)}
+            </tr>;
+          })}
+        </tbody>
+      </table>
+    </div>
+    <div className="gw-info gw-caption">Enable the account first, then each bot. Changes require approval unless covered by a task cleanup rule.</div>
+  </details>;
 }
 
 function AccountCard({ account, bots, busy, signingIn, canConnect, action, connect, revision, accessSaved }: {
   accessSaved: Set<AccessSaved>;
-  revision: string; account: GoogleAccount; bots: BotIdentity[]; busy: boolean; signingIn: boolean; canConnect: boolean; action: Action;
+  revision: string; account: GoogleAccount; bots: AccountBot[]; busy: boolean; signingIn: boolean; canConnect: boolean; action: Action;
   connect: (access: AccessDraft, accountId?: string, revision?: string) => Promise<void>;
 }) {
   const savedAccess = accountAccess(account, bots), savedKey = JSON.stringify(savedAccess);
@@ -61,7 +120,10 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
     previousSaved.current = savedKey;
     // Token/status refreshes must not discard the user's unsaved selections.
     // A pristine form still follows refreshed persisted account settings.
-    setAccess(current => { if (JSON.stringify(current) !== previous) return current; draftRevision.current = revision; return JSON.parse(savedKey) as AccessDraft; });
+    setAccess(current => { if (JSON.stringify(current) !== previous) return current;
+      draftRevision.current = revision;
+      return JSON.parse(savedKey) as AccessDraft;
+    });
   }, [savedKey, revision]);
   // A single revision covers all accounts. Notify other drafts synchronously between sequential saves,
   // even when React has not rendered the first response yet. External changes still require a reload.
@@ -77,6 +139,8 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const needsConsent = access.enabledServices.some(service => GOOGLE_SERVICE_SCOPES[service].some(scope => !account.grantedScopes.includes(scope)));
   const changed = JSON.stringify(access) !== savedKey;
+  // Reconnect can make the draft match the saved grants. Subsequent edits start at that new revision.
+  useLayoutEffect(() => { if (!changed) draftRevision.current = revision; }, [changed, revision]);
   const saveAccess = async () => {
     if (signingIn || needsConsent) return false;
     const result = await action({
@@ -88,17 +152,22 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
   };
   useSectionDraft("google", "Access for " + account.email, changed, saveAccess);
   return <article className="sp-integration-card sp-account-card" aria-label={`Google account ${account.email}`}>
-    <header><div><strong>{account.email}</strong><small>Google Workspace</small></div><span className={`sp-account-status${account.status === "needs_reauth" ? " needs-attention" : ""}`}>{account.status === "connected" ? "Connected" : "Reconnect needed"}</span></header>
-    {!savedAccess.grants.length && <p className="sp-account-access-notice" role="status"><strong>No bot can use this account yet.</strong> Select services for at least one bot under Bot access, then click Save access.</p>}
+    <header><div><strong>{account.email}</strong><small>{access.grants.length} of {bots.length} bots with access</small></div>
+      <span className={`sp-account-status${account.status === "needs_reauth" ? " needs-attention" : ""}`}>
+        {account.status === "connected" ? "Connected" : "Reconnect needed"}</span></header>
+    {!savedAccess.grants.length && <p className="sp-account-access-notice" role="status"><strong>No bot can use this account yet.</strong>
+      Choose a service and enable Read for a bot, then save access.</p>}
     <fieldset className="sp-account-editor" disabled={busy || signingIn}>
       <AccessFields value={access} onChange={setAccess} bots={bots} id={account.id} />
-      {changed && <p className="sp-modal-note" role="status">Unsaved access changes. {needsConsent ? "Reconnect to approve the additional services." : "Click Save access to apply them."}</p>}
+      {changed && !needsConsent && <p className="gw-info" role="status">Unsaved changes across services. Save access to apply them.</p>}
       {draftRevision.current !== revision && changed && <p className="sp-modal-warn" role="status">Saved access changed. Your selections are preserved. <button type="button" onClick={() => { draftRevision.current = revision; setAccess(savedAccess); }}>Reload saved access (discard these edits)</button></p>}
-      {needsConsent && <p className="sp-modal-note">Reconnect to allow the additional services selected above.</p>}
+      {needsConsent && <p className="gw-consent" role="status">Reconnect to allow the additional services selected above.</p>}
       {account.status === "needs_reauth" && <p className="sp-modal-warn">Google access has expired or was revoked. Reconnect this account to continue.</p>}
       <div className="sp-integration-actions">
-        <button type="button" disabled={!changed || needsConsent} onClick={() => void saveAccess()}>Save access</button>
-        <button type="button" disabled={!canConnect || !access.enabledServices.length} onClick={() => void connect(access, account.id, draftRevision.current)}>Reconnect</button>
+        <button type="button" className={changed && !needsConsent ? "gw-primary" : ""} disabled={!changed || needsConsent}
+          onClick={() => void saveAccess()}>Save access</button>
+        <button type="button" className={needsConsent ? "gw-primary" : ""} disabled={!canConnect || !access.enabledServices.length}
+          onClick={() => void connect(access, account.id, draftRevision.current)}>Reconnect</button>
         <button type="button" disabled={!canConnect || !account.enabledServices.length || account.status !== "connected"} onClick={() => void action({ action: "test-connection", id: account.id })}>Test connection</button>
       </div>
     </fieldset>
@@ -183,7 +252,12 @@ function useAccountConnection(active: boolean) {
       // A client ID saved here is what its field was filled from: left on the one saved before, the field counted as
       // changed, and a client ID saved elsewhere later was an unsaved change of this section on return.
       if (body.action === "save-client") setClient({ text: result.configuration.clientId, saved: result.configuration.clientId });
-      setData(result); setNotice(result.warning || (result.testResults ? result.testResults.map((item: NonNullable<ActionResult["testResults"]>[number]) => `${serviceChoices.find(service => service.id === item.service)?.label}: ${item.connected ? "Connected" : item.error || "Check failed"}`).join(" · ") : successNotice || ""));
+      setData(result);
+      const checks = (result as ActionResult).testResults?.map(item => {
+        const label = products.find(service => service.id === googleProduct(item.service))?.label;
+        return label + ": " + (item.connected ? "Connected" : item.error || "Check failed");
+      });
+      setNotice(result.warning || checks?.join(" · ") || successNotice || "");
       return result;
     } catch (error) { if (mounted.current && !controller.signal.aborted) setError((error as Error).message); return null; }
     finally {
@@ -224,8 +298,6 @@ export default function AccountsSettings({ active = true }: { active?: boolean }
   }
   useSectionDraft("google", "Google connection", changedClient, saveClient);
   return <section className="sp-integration-settings sp-account-settings" aria-label="Google Workspace accounts">
-    <p className="sp-modal-note">Read mail, documents and events. Choose which services each bot can use.
-      Disconnect here to remove access.</p>
     {error && <p className="sp-modal-warn" role="alert">{error}</p>}
     {notice && <p className="sp-modal-note" role="status">{notice}</p>}
     {!data ? <p className="sp-modal-note">{error ? "Reopen this section to try loading your accounts again." : "Loading Google accounts…"}</p> : <>
@@ -233,7 +305,8 @@ export default function AccountsSettings({ active = true }: { active?: boolean }
       <details className="sp-help-details sp-account-setup">
         <summary>{configured ? "Google connection setup" : "Set up your Google connection"}</summary>
         <p>Use an OAuth client from your Google Cloud project. Your Google password stays with Google.</p>
-        <ol><li>Enable Gmail API, Google Drive API and Google Calendar API in the <a href="https://console.cloud.google.com/apis/library" target="_blank" rel="noreferrer">API library</a> for the services you need.</li>
+        <ol><li>Enable the Gmail, Google Drive, Google Docs and Google Calendar APIs in the
+          {" "}<a href="https://console.cloud.google.com/apis/library" target="_blank" rel="noreferrer">API library</a> for the services you need.</li>
           <li>Configure your <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noreferrer">consent screen</a>. If the app is in testing, add your Google account as a test user under Audience.</li>
           <li>Create a <strong>Desktop app</strong> client in <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Google Auth Platform → Clients</a>, then copy its client ID here.</li></ol>
         <p><a href="https://developers.google.com/identity/protocols/oauth2/native-app" target="_blank" rel="noreferrer">Google desktop sign-in guide</a> · <a href="https://developers.google.com/workspace/guides/configure-oauth-consent" target="_blank" rel="noreferrer">Consent setup guide</a></p>
@@ -245,8 +318,11 @@ export default function AccountsSettings({ active = true }: { active?: boolean }
         </fieldset>
         {Boolean(data.accounts.length) && <p>Disconnect your Google accounts before changing the OAuth client.</p>}
       </details>
-      <p className="sp-modal-note">Access is read-only. Retrieved messages, files and events are included in the conversation and sent to the selected bot’s model service. Credentials are encrypted on this device; disconnecting keeps existing chat history.</p>
-      <details className="sp-help-details"><summary>Google data in agent tasks</summary><p>Google conversations skip automatic memory and journal copies, extra review models and history-summary models. Save existing scheduled tasks again after granting Google access so they use this account.</p></details>
+      <details className="sp-help-details"><summary>Google data in agent tasks</summary>
+        <p>Retrieved content goes to the bot’s model service. Credentials are encrypted on this device. Disconnecting keeps chat history.
+          Google conversations skip automatic memory, journal copies and extra review and history-summary models.</p>
+        <p>Save existing scheduled tasks again after granting access. For bots with limited tools, enable Google accounts in Tools &amp; access.</p>
+      </details>
       {signingIn && <div className="sp-account-authorization" role="status"><strong>{data.authorization?.status === "exchanging" ? "Finishing Google sign-in…" : "Complete sign-in in your browser"}</strong><p className="sp-modal-note">Keep Relay open while you choose your account and approve the selected services.</p><div className="sp-integration-actions">{authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">Open Google sign-in</a>}<button type="button" disabled={busy} onClick={() => void action({ action: "cancel-authorization" }, "Google sign-in cancelled.")}>Cancel sign-in</button></div></div>}
       {data.authorization?.status === "error" && <p role="alert" className="sp-modal-warn">{data.authorization.error || "Google sign-in failed. Please try again."}</p>}
       {data.authorization?.status === "expired" && <p className="sp-modal-warn">Google sign-in expired. Start again to connect your account.</p>}

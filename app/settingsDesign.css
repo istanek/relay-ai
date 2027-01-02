@@ -332,3 +332,6 @@
   .relay-settings .sp-connection-heading { align-items: center; }
   .sp-model-control .sp-model-menu { top: 80px; max-height: calc(100dvh - 100px); }
 }
+.sp-bot-settings .sp-bot-jev .sp-bot-check { align-items: flex-start; padding: 12px 0; }
+.sp-bot-settings .sp-bot-jev input { margin-top: 4px; }
+.sp-bot-settings .sp-bot-jev small { display: block; margin-top: 4px; color: var(--sp-muted); line-height: 1.5; }

@@ -1,6 +1,6 @@
 import { getRun } from "../storage/db";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
-import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
+import { harnessSettings, jevAgentEnabled, jevEnabled } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "./reviewApplicability";
 import { jevService } from "./jevService";
 import { managedJevAvailable } from "./jevManaged";
@@ -8,19 +8,20 @@ import { managedJevAvailable } from "./jevManaged";
 /** Facts known before the acting model answers; configuration is not a review result. */
 export function jevRunState(runId: string) {
   const settings = harnessSettings(), run = getRun(runId);
+  const agent = { conversationId: run?.conversation_id }, enabled = jevAgentEnabled(settings, agent);
   // TypeSafe needs its key for every endpoint, including localhost; a local service needs its address (lib/review/jevService.ts).
   const missing = jevService(settings, managedJevAvailable()).missing, configured = !missing;
   const finalAnswerReview = codingReviewApplicability(runId)
     ? { status: "not_applicable", reason: "coding_orchestration" }
     : run && hasGoogleSources(run.conversation_id)
       ? { status: "not_applicable", reason: "connected_account_content" }
-      : !jevEnabled("review", settings)
-        ? { status: "disabled", reason: settings.typeSafeEnabled ? "final_review_switch_off" : "jev_switch_off" }
+      : !jevEnabled("review", settings, agent)
+        ? { status: "disabled", reason: !settings.typeSafeEnabled ? "jev_switch_off" : enabled ? "final_review_switch_off" : "agent_switch_off" }
         : missing
           ? { status: "unavailable", reason: missing }
           : { status: "not_yet_reviewed", reason: "answer_not_submitted" };
-  return { configured, enabled: settings.typeSafeEnabled,
-    routingEnabled: jevEnabled("start", settings), assistanceEnabled: jevEnabled("assist", settings), finalAnswerReview };
+  return { configured, enabled,
+    routingEnabled: jevEnabled("start", settings, agent), assistanceEnabled: jevEnabled("assist", settings, agent), finalAnswerReview };
 }
 
 /** Kept in the current run block, so an earlier run's review cannot describe this answer. */

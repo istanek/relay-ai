@@ -7,7 +7,7 @@ import { mcpServers } from "../integrations/mcpServers";
 import { knownSecretValues } from "../security/secretValues";
 import { isSecretMarker } from "../security/secretStore";
 import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "../storage/db";
-import { harnessSettings, jevEnabled, type JevPart } from "../storage/harnessSettings";
+import { agentChecks, harnessSettings, jevEnabled, type JevPart } from "../storage/harnessSettings";
 import { combinedSignal, excerpt, wait, boundedNumber } from "../platform/limits";
 import { EVIDENCE_BUDGET, reviewEvidence, researchEvidence, RESEARCH_TOOLS } from "./reviewEvidence";
 import { prepareResearchChecks } from "./researchChecks";
@@ -337,6 +337,7 @@ const START_TIMEOUT_MS = 2500, START_STATE_CEILING = 8000;
 const jevPart = (purpose: string): JevPart => purpose.startsWith("start_") || purpose === "plan_review" ? "start" : "assist";
 
 export async function judgeStart(input: {
+  botId?: string;
   purpose: string;
   request: string;
   conversationId?: string;
@@ -355,7 +356,7 @@ export async function judgeStart(input: {
   metered?: boolean;
 }): Promise<Record<string, StartAnswer> | null> {
   const settings = harnessSettings();
-  if (!jevEnabled(jevPart(input.purpose), settings) || !Object.keys(input.questions).length) return null;
+  if (!jevEnabled(jevPart(input.purpose), settings, input) || !Object.keys(input.questions).length) return null;
   // The same rule the end-of-run review follows: a conversation carrying connected-account content is never shown to
   // the optional reviewer. The front call reads the user's own words, which is exactly where that content arrives.
   if (input.conversationId && hasGoogleSources(input.conversationId)) return null;
@@ -534,6 +535,7 @@ export async function judgeSpecialist(input: {
   });
   const answers = await judgeStart({
     purpose: "start_specialist", request: input.request, context: input.context, conversationId: input.conversationId, signal: input.signal,
+    botId: input.current.id,
     state: {
       current_member: { name: input.current.name, description: input.current.description },
       team_members: roster.map((bot, index) => ({ option: `bot_${index + 1}`, name: bot.name, description: bot.description })),
@@ -561,7 +563,11 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   until?: number): Promise<SemanticReview> {
   signal?.throwIfAborted();
   const started = Date.now();
-  const service = jevService(harnessSettings(), managedJevAvailable());
+  const settings = harnessSettings(), service = jevService(settings, managedJevAvailable());
+  if (agentChecks({ conversationId })?.review === false) {
+    return { status: "unavailable", model: service.label, probabilities: {}, coverage: "excerpted",
+      detail: "Jev final review is disabled for this agent.", inputHash: "", ms: 0, usage: null };
+  }
   if (hasGoogleSources(conversationId)) {
     log("info", "review.finished", { runId, status: "unavailable", skipped: "connected_account", ms: 0 });
     return { status: "unavailable", model: service.label, probabilities: {}, coverage: "excerpted",

@@ -81,7 +81,13 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
   const chosen = offered.map(item => item.command).filter(command => !skipped.includes(command));
   const tick = (command: string, on: boolean) => setUnticked({ id: request.id,
     commands: on ? skipped.filter(item => item !== command) : [...skipped, command] });
-  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk || request.requiredReason ? "Approval required even in Auto mode" : "Approval required";
+  const edit = schedule?.edit;
+  const action = busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : edit ? "Update task"
+    : schedule ? "Create task" : browser ? "Allow once" : "";
+  const approve = () => void decide(true);
+  const title = handoff ? "Transfer this task?" : edit ? "Update this task?"
+    : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?")
+    : browser ? "Allow this browser request?" : request.risk || request.requiredReason ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   const actor = browser?.bot.name || schedule?.requestedBy.name || handoff?.from.name ||
     (request.parentRunId ? request.teammate ? "Teammate" : "Coding worker" : botName);
@@ -94,9 +100,16 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
     <div className="rs-decision" tabIndex={0} role="region" aria-label="Review this action">
     {request.parentRunId && <p className="sp-modal-note">{request.teammate ? "A teammate working on this task" : "The coding worker"} is requesting this action. Your decision applies to its exact command and files.</p>}
     {handoff ? <><div className="sp-routing-bot"><BotAvatar bot={handoff.to} /><div><strong>{handoff.to.name}</strong><p>{handoff.reason}</p></div></div><p>Confirm to open this task with {handoff.to.name}, including its original request and history. Keeping {handoff.from.name} lets the current agent continue.</p></>
-    : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong><p>{schedule.timing} · first run {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}{schedule.sameChat && " · in this chat"}</p></div></div>
-      <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. {schedule.sameChat ? "It runs in this chat, with what was said here before it"
-        : `Each run opens a fresh chat with ${schedule.bot.name}`}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>
+    : schedule ? <><div className="sp-routing-bot"><BotAvatar bot={schedule.bot} /><div><strong>{schedule.name}</strong>
+      <p>{schedule.timing} · {edit ? "next run" : "first run"} {new Date(schedule.firstRun).toLocaleString()} · {schedule.model}
+        {schedule.sameChat && (edit ? " · keeps its existing chat" : " · in this chat")}</p></div></div>
+      {edit ? <>
+        <p>Current task · {edit.name} · {edit.timing} · {new Date(edit.nextRun).toLocaleString()}</p>
+        <p>Changes · {edit.changes.join(", ")}. History and command permissions stay with this task. {edit.paused && "This task stays paused."}</p>
+        {edit.changes.some(change => change !== "name") && <p>Changing instructions or timing resets any Google cleanup exceptions.</p>}
+        {edit.unattended && <p>This task can run commands unattended under its existing settings.</p>}
+      </> : <p>Confirm to add this task to {schedule.bot.name}&apos;s Tasks. {schedule.sameChat ? "It runs in this chat, with what was said here before it"
+        : `Each run opens a fresh chat with ${schedule.bot.name}`}; pause, edit or delete it there. Declining lets the agent continue without a schedule.</p>}
       <details open key={request.id}><summary>Task instructions</summary><div className="sp-approval-arguments"><pre>{schedule.prompt}</pre></div></details>
       {offered.length > 0 && <fieldset className="sp-approval-commands">
         <legend>Commands {schedule.requestedBy.name} asks to run without waiting</legend>
@@ -133,8 +146,9 @@ export default function ToolApproval({ conversationId, runId, botName, onStop, s
     </div>}
     {error && <p role="alert">{error}</p>}
     <footer><button type="button" disabled={busy || stopping} onClick={onStop}>{stopping ? "Stopping…" : "Stop task"}</button>
-      <button type="button" disabled={busy || stopping} onClick={() => void decide(false)}>{handoff ? `Keep ${handoff.from.name}` : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
-      <button type="button" className="sp-approve-once" disabled={busy || stopping} onClick={() => void decide(true)}>{busy ? "Saving…" : handoff ? `Transfer to ${handoff.to.name}` : schedule ? "Create task" : browser ? "Allow once" : "Approve once"}</button></footer>
+      <button type="button" disabled={busy || stopping} onClick={() => void decide(false)}>
+        {handoff ? `Keep ${handoff.from.name}` : edit ? "Keep unchanged" : schedule ? "Don't schedule" : browser ? "Don't allow" : "Reject and stop"}</button>
+      <button type="button" className="sp-approve-once" disabled={busy || stopping} onClick={approve}>{action ? action : "Approve once"}</button></footer>
   </section>;
 }
 

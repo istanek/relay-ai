@@ -20,6 +20,7 @@ const options: CodingIntent[] = ["implement", "stay", "unclear"];
 
 /** One semantic choice, irrespective of language or message length. Never grants access or executes work. */
 export async function judgeCodingIntent(input: {
+  botId?: string;
   request: string;
   context?: { role: string; text: string }[];
   conversationId?: string;
@@ -29,7 +30,7 @@ export async function judgeCodingIntent(input: {
   // to start a coding team, so oversized requests stay with the current bot instead of classifying an excerpt.
   if (!input.request.trim() || input.request.length > 3000 || input.signal?.aborted) return null;
   const answers = await judgeStart({
-    purpose: "start_coding_intent", request: input.request, context: input.context,
+    purpose: "start_coding_intent", request: input.request, context: input.context, botId: input.botId,
     conversationId: input.conversationId, signal: input.signal,
     questions: {
       coding_intent: {
@@ -63,7 +64,7 @@ export async function automaticCodingRoute(input: BotRoutingRequest, signal?: Ab
   const context = input.conversationId ? listMessages(input.conversationId)
     .filter(row => row.role === "user" || row.role === "assistant").slice(-4)
     .map(row => ({ role: row.role, text: row.content.length > 1000 ? `[Earlier text omitted]\n${row.content.slice(-1000)}` : row.content })) : [];
-  const decision = await judgeCodingIntent({ request: input.message, context, conversationId: input.conversationId, signal });
+  const decision = await judgeCodingIntent({ request: input.message, context, conversationId: input.conversationId, botId: input.botId, signal });
   const after = eligibleCodingRoute(input);
   if (signal?.aborted || !after || before.orchestratorBotId !== after.orchestratorBotId
     || before.workerBotId !== after.workerBotId || before.maxRepairs !== after.maxRepairs

@@ -10,6 +10,23 @@ test account or a simulator. Keep your normal approval rules and avoid real reci
 3. Check that you can reopen a chat, start a new one and change the selected model.
 4. If you have an agent paired with Telegram, check that its private chat still reaches that agent.
 
+## Verify the 2 January installer refresh
+
+1. Compare the installer SHA-256 with the current checksum file. Install over the original
+   4.0.0 in a test profile. Check that About shows the refresh date and existing chats reopen.
+2. Ask the coordinator in a paired chat to build a small app. Try cancel, working alone and
+   accepting the team in separate chats. Check that a second tap cannot start another run.
+   Compare the worker’s actual start and review status with the desktop.
+3. Use a disposable task to test a question and a one-time approval. Confirm that a request
+   from another chat cannot be answered here. Check rich replies and image and HTML attachments.
+4. Create a test schedule in Telegram, change its time and check the task ID stays the same.
+   Check its next approval in the same private chat. Remove the task and inspect Recent chats.
+5. In a simulated Workspace account, enable write and delete permissions separately. Decline
+   a change in Auto mode and check that nothing changed. Check a scoped cleanup rule against
+   matching and excluded items, including an item above the count limit.
+6. With a mock X API connection, check that only the chosen agent can search. Give two agents
+   different Jev settings and check that each runs only its enabled checks.
+
 ## Build and inspect a scene
 
 Follow the [scene workflow](../SCENE-WORKFLOW.md) to set up your editor and connection.

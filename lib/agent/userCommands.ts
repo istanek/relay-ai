@@ -29,9 +29,11 @@ export class CommandConflict extends Error {
   readonly code: string;
   constructor(message = "This request ID was already used for another message. Refresh the chat before sending again.", code = "command_conflict") { super(message); this.name = "CommandConflict"; this.code = code; }
 }
-export function commandId(value: unknown): string {
+export function commandId(value: unknown, internal = false): string {
   if (value === undefined) return randomUUID(); // Older clients still work; new clients retain their own ID across reconnect.
   if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{16,128}$/.test(value)) throw new Error("A valid commandId is required.");
+  // Only the in-process gateway can establish the origin of a Telegram schedule.
+  if (!internal && value.startsWith("telegram_")) throw new Error("Reserved command ID.");
   return value;
 }
 export const commandDigest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");

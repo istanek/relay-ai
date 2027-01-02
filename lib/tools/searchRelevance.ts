@@ -22,7 +22,9 @@ export async function prioritizeSearchResults(query: string, results: SearchResu
   context.signal?.throwIfAborted();
   const keep = (status: Relevance["status"], reason: string, extra: Partial<Relevance> = {}) => ({ results,
     relevance: { status, reason, note: NOTE, ...extra } });
-  if (!jevEnabled("assist")) return keep("skipped", harnessSettings().typeSafeEnabled ? "Jev suggestions and content checks are off." : "Jev is disabled.");
+  if (!jevEnabled("assist", undefined, context)) {
+    return keep("skipped", harnessSettings().typeSafeEnabled ? "Jev suggestions and content checks are off." : "Jev is disabled.");
+  }
   if (results.length < 2) return keep("skipped", "Fewer than two search results.");
   if (hasGoogleSources(context.conversationId)) return keep("skipped", "Connected-account content is excluded from Jev.");
   if (codingReviewApplicability(context.runId)) return keep("skipped", "Coding tasks retain provider search order.");

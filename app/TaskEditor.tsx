@@ -8,6 +8,8 @@ import TaskPromptReview from "./TaskPromptReview";
 import TaskCondition, { type ConditionKind } from "./TaskCondition";
 import TaskLastReport from "./TaskLastReport";
 import TaskSameChat from "./TaskSameChat";
+import TaskCleanup from "./TaskCleanup";
+import type { GoogleCleanup } from "@/lib/integrations/googleWorkspaceTypes";
 const localDate = (time = Date.now() + 10 * 60000) => {
   const date = new Date(time);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -15,7 +17,7 @@ const localDate = (time = Date.now() + 10 * 60000) => {
 
 type Timing = TaskReviewDraft["schedule"];
 type EditorProps = {
-  task?: ScheduledTask & { trigger_folder?: string; trigger_page?: string; trigger_mail?: string };
+  task?: ScheduledTask & { trigger_folder?: string; trigger_page?: string; trigger_mail?: string; google_cleanup?: GoogleCleanup };
   live?: ScheduledTask; error?: string;
   bot: BotProfile; bots: BotProfile[]; endpoints: EndpointModels[];
   choice: { endpoint: string; model: string } | null; workspace?: string;
@@ -174,6 +176,7 @@ export default function TaskEditor({ task, live, error, bot, bots, endpoints, ch
   const [permissions, setPermissions] = useState<Record<string, boolean>>(() => task ? { [task.bot_id]: !!task.unattended_commands } : {});
   const unattended = permissions[owner.id] === true, reassigned = !!task && owner.id !== task.bot_id;
   const [sameChat, setSameChat] = useState(Boolean(task?.same_chat));
+  const [cleanup, setCleanup] = useState(task?.google_cleanup);
   const [condition, setCondition] = useState<ConditionKind>(task?.trigger_mail ? "mail" : task?.trigger_page ? "page" : task?.trigger_folder ? "folder" : "");
   const [watched, setWatched] = useState(task?.trigger_mail || task?.trigger_page || task?.trigger_folder || "");
   const { kind, interval, cron, timezone } = schedule, preview = useCronPreview(schedule);
@@ -194,7 +197,7 @@ export default function TaskEditor({ task, live, error, bot, bots, endpoints, ch
     const next = bots.find(item => item.id === id);
     if (!next) return;
     const connection = next.endpoint || choice?.endpoint || endpoints[0]?.id || "";
-    setBotId(next.id); setEndpoint(connection);
+    setBotId(next.id); setEndpoint(connection); setCleanup(undefined);
     setModel(next.model || (choice?.endpoint === connection ? choice.model : endpoints.find(item => item.id === connection)?.models[0]) || "");
   };
   async function interrupt() {
@@ -208,7 +211,7 @@ export default function TaskEditor({ task, live, error, bot, bots, endpoints, ch
     if (busy || blocked || modal.discard || (kind === "cron" && !preview?.dates?.length)) return;
     setBusy(true);
     try { await onAction({ action: task ? "update" : "create", id: task?.id, bot_id: owner.id, name, prompt, model, endpoint,
-      next_run: next, interval_minutes: kind === "interval" ? interval : 0,
+      next_run: next, interval_minutes: kind === "interval" ? interval : 0, google_cleanup: cleanup ?? null,
       cron: kind === "cron" ? cron : "", timezone, unattended_commands: unattended, trigger_folder: watches("folder"), trigger_page: watches("page"),
       trigger_mail: watches("mail"), last_report: kind !== "once" && lastReport, same_chat: kind !== "once" && sameChat }); }
     finally { setBusy(false); }
@@ -245,6 +248,7 @@ export default function TaskEditor({ task, live, error, bot, bots, endpoints, ch
           <CommandPermission unattended={unattended} reassigned={reassigned}
             setUnattended={on => setPermissions(current => ({ ...current, [owner.id]: on }))} />
         </section>
+        <TaskCleanup botId={owner.id} tools={owner.tools} value={cleanup} update={setCleanup} />
       </fieldset>
       <TaskFooter {...{ task, live, error, busy, onCancel, modal, model, folder, unattended, owner, interrupt }}
         disabled={!model || !endpoint || (kind === "cron" && !preview?.dates?.length) || !!blocked} />

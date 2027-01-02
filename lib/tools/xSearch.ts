@@ -1,9 +1,10 @@
 import { resolveEndpoint } from "../models/provider";
 import { combinedSignal, excerpt, wait } from "../platform/limits";
 import { taskModelFetch, reportTaskResponseUsage } from "../team/taskUsageContext";
+import { readXPosts, usesXApi, xApiReady, type XSearchArgs } from "./xApi";
 
-export type XSearchArgs = { query: string; from_date?: string; to_date?: string; allowed_x_handles?: string[]; excluded_x_handles?: string[] };
-export const xSearchConfigured = () => Boolean(process.env.X_SEARCH_ENDPOINT?.trim());
+export type { XSearchArgs } from "./xApi";
+export const xSearchConfigured = (botId?: string) => usesXApi(botId) ? xApiReady() : Boolean(process.env.X_SEARCH_ENDPOINT?.trim());
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 const requestTimeoutMs = 90000;
 const maxResearchTurns = 2;
@@ -14,8 +15,8 @@ function validateDate(value: string | undefined) {
 }
 
 /** A bounded read-only research request. No account actions or publishing tools. */
-export async function searchX(args: XSearchArgs, signal?: AbortSignal) {
-  if (!xSearchConfigured()) throw new Error("X Search is not configured. Select a connection in Settings → Search.");
+export async function searchX(args: XSearchArgs, signal?: AbortSignal, botId?: string) {
+  if (!xSearchConfigured(botId)) throw new Error("X Search is not configured. Select a connection in Settings → Search.");
   validateDate(args.from_date); validateDate(args.to_date);
   if (args.from_date && args.to_date && args.from_date > args.to_date) throw new Error("X Search start date must precede its end date.");
   if (args.allowed_x_handles?.length && args.excluded_x_handles?.length) throw new Error("Use either allowed or excluded X handles, not both.");
@@ -25,6 +26,7 @@ export async function searchX(args: XSearchArgs, signal?: AbortSignal) {
     return value;
   });
   const allowed = handles(args.allowed_x_handles), excluded = handles(args.excluded_x_handles);
+  if (usesXApi(botId)) return readXPosts({ ...args, allowed_x_handles: allowed, excluded_x_handles: excluded }, botId, signal);
   const endpoint = resolveEndpoint(process.env.X_SEARCH_ENDPOINT);
   if (endpoint.type === "anthropic") throw new Error("X Search requires an xAI-compatible connection. Choose one in Settings.");
   const model = process.env.X_SEARCH_MODEL || endpoint.model || "xai/xai/grok-4.6";

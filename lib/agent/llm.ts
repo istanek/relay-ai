@@ -27,7 +27,7 @@ import { evidenceGuidance, LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextB
 import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
 import { hybridTarget } from "../team/hybridAgents";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
-import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
+import { harnessSettings, jevEnabled, withJevAgent } from "../storage/harnessSettings";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { workspaceRoot } from "../tools/workspace";
 import type { Emit, RunStats, RunStatus } from "../types";
@@ -119,7 +119,9 @@ function finishPrepared(prepared: Awaited<ReturnType<typeof prepareMessages>>, l
 type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo;
   modelReasoning?: readonly ModelReasoning[] };
 export async function runChat(conversationId: string, emit: Emit, options: ChatOptions = {}): Promise<RunOutcome> {
-  const work = () => withResearchBudget(() => withGoogleRun(conversationId, options.bot?.id ?? getBot().id, () => runChatWithAccounts(conversationId, emit, options)));
+  const botId = options.bot?.id ?? getBot().id;
+  const work = () => withJevAgent(botId, () => withResearchBudget(() =>
+    withGoogleRun(conversationId, botId, () => runChatWithAccounts(conversationId, emit, options))));
   return options.runId ? withTaskUsageContext(options.runId, work, true) : work();
 }
 

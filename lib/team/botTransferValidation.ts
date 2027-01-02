@@ -23,8 +23,11 @@ export function parseBotBundle(input: unknown): BotBundle {
     });
     if (tools) unique(tools);
     const computerAccess = bot.computerAccess === undefined ? undefined : parseComputerAccess(bot.computerAccess);
+    const checks = bot.jevChecks === undefined ? undefined : obj(bot.jevChecks);
     return { id: id(bot.id), name: str(bot.name, 40), avatar, color, ...(bot.avatarImage ? { avatarImage: bot.avatarImage as string } : {}), description: str(bot.description, 240), instructions: str(bot.instructions, 4000),
-      handoffs: bool(bot.handoffs), endpoint, model, teammates: arr(bot.teammates, 19).map(id), ...(tools ? { tools } : {}), ...(computerAccess ? { computerAccess } : {}) };
+      handoffs: bool(bot.handoffs), endpoint, model, teammates: arr(bot.teammates, 19).map(id), ...(tools ? { tools } : {}),
+      ...(checks ? { jevChecks: { start: bool(checks.start), assist: bool(checks.assist), review: bool(checks.review) } } : {}),
+      ...(computerAccess ? { computerAccess } : {}) };
   });
   if (!bots.length) fail(); unique(bots.map(bot => bot.id));
   for (const bot of bots) { unique(bot.teammates); if (bot.teammates.some(peer => peer === bot.id || !bots.some(candidate => candidate.id === peer))) fail(); }

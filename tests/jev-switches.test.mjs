@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { tempWorkspace, useProvider, jevAnswers } from "./helpers.mjs";
 import * as db from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { harnessSettings, jevEnabled, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { judgeCheckableOutcomeProbability } from "../lib/review/typesafe.ts";
+import { harnessSettings, jevEnabled, saveHarnessSettings, setJevAgent, withJevAgent } from "../lib/storage/harnessSettings.ts";
+import { judgeCheckableOutcomeProbability, judgeStart, reviewAnswer } from "../lib/review/typesafe.ts";
+import { jevRunState } from "../lib/review/jevRunContext.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
+import { POST as saveProfile } from "../app/api/bots/route.ts";
 import { inspectExternalContent } from "../lib/review/jevAssistance.ts";
 import { prioritizeSearchResults } from "../lib/tools/searchRelevance.ts";
 import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
@@ -34,6 +37,67 @@ function setup() {
 }
 const checkable = ctx => judgeCheckableOutcomeProbability({ request: "Create report.md with the results.", ...ctx });
 const content = (ctx, text) => inspectExternalContent("fetch_page", {}, { text }, {}, ctx);
+
+test("an unchecked agent bypasses Jev before routing, during work and at final review while other agents keep the global switches", async () => {
+  const { ctx, purposes } = setup();
+  saveBot({ ...getBot("spark"), jevChecks: { start: false, assist: false, review: false } });
+  assert.equal(await judgeStart({ botId: "spark", purpose: "start_task_route", request: "hello", questions: { task_route: {} } }), null);
+  assert.equal(await checkable(ctx), null);
+  assert.equal(await content(ctx, "Fixture content."), null);
+  assert.equal((await reviewAnswer(ctx.conversationId, ctx.runId, "No review here.")).status, "unavailable");
+  assert.equal(jevRunState(ctx.runId).enabled, false);
+  assert.equal(jevRunState(ctx.runId).finalAnswerReview.reason, "agent_switch_off");
+  assert.deepEqual(purposes, []);
+  await Promise.all([
+    withJevAgent("spark", async () => {
+      assert.equal(jevEnabled("review"), false);
+      await withJevAgent("researcher", async () => {
+        assert.equal(jevEnabled("assist"), true);
+        assert.notEqual(await checkable(ctx), null);
+      });
+      assert.equal(jevEnabled("review"), false, "the owner is separate from the child");
+      setJevAgent("researcher");
+      assert.equal(jevEnabled("review"), true, "an approved handoff changes which switches apply");
+    }),
+    withJevAgent("researcher", async () => {
+      await Promise.resolve();
+      assert.equal(jevEnabled("review"), true);
+      setJevAgent("spark");
+      assert.deepEqual(["start", "assist", "review"].map(part => jevEnabled(part)), [false, false, false]);
+    }),
+  ]);
+  assert.equal(purposes.length, 1);
+  assert.equal(jevEnabled("review"), true, "agent exclusions leave the global switch alone");
+});
+
+test("the owner selects each Jev part on the bot. Global off overrides all three without erasing any of them", async () => {
+  const { ctx, purposes } = setup();
+  const checks = { start: true, assist: false, review: false };
+  const save = jevChecks => saveProfile(new Request("http://localhost/api/bots", { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ ...getBot("spark"), jevChecks }) }));
+  assert.equal((await save(checks)).status, 200);
+  assert.deepEqual(getBot("spark").jevChecks, checks);
+  assert.equal(getBot("researcher").jevChecks, undefined);
+  assert.notEqual(await checkable(ctx), null);
+  assert.equal(await content(ctx, "Fixture content."), null);
+  assert.equal(jevRunState(ctx.runId).finalAnswerReview.reason, "final_review_switch_off");
+  assert.equal(purposes.length, 1);
+  saveHarnessSettings({ ...harnessSettings(), typeSafeEnabled: false });
+  assert.equal(await checkable(ctx), null);
+  assert.equal(purposes.length, 1);
+  saveHarnessSettings({ ...harnessSettings(), typeSafeEnabled: true, jevStartChecks: false });
+  assert.equal(jevEnabled("start", undefined, { botId: "spark" }), true);
+  assert.equal(jevEnabled("start", undefined, { botId: "researcher" }), false);
+  assert.equal((await save(undefined)).status, 200);
+  assert.deepEqual(getBot("spark").jevChecks, checks);
+  for (const invalid of ["spark", null, { start: false }, { ...checks, review: "no" }]) assert.equal((await save(invalid)).status, 400);
+  saveBot({ ...getBot("spark"), jevChecks: { ...checks, review: true } }, { author: "agent" });
+  assert.deepEqual(getBot("spark").jevChecks, checks);
+  assert.equal((await save({ start: false, assist: true, review: true })).status, 200);
+  assert.equal(await checkable(ctx), null);
+  assert.notEqual(await content(ctx, "Another page."), null);
+  assert.equal(jevEnabled("review", undefined, { botId: "spark" }), true);
+});
 
 test("settings saved with the one old switch keep meaning what they meant", () => {
   setup();
@@ -85,5 +149,11 @@ test("Settings saves the three switches, keeps them when a client does not send 
   assert.equal((await save({ ...base, jevAnswerReview: "no" })).status, 400);
   const editor = readFileSync(new URL("../app/AgentSettings.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(editor, /<span>Review completed answers<\/span>/, "the label that described only one of Jev's jobs is gone");
-  for (const label of ["Use Jev", "Routing and request checks", "Suggestions and content checks", "Final answer review"]) assert.ok(editor.includes(label), label);
+  // The owner moved the three switches to each agent. Older global values still initialize untouched profiles.
+  const botEditor = readFileSync(new URL("../app/BotSettings.tsx", import.meta.url), "utf8");
+  assert.ok(editor.includes("Use Jev"));
+  for (const label of ["Routing and request checks", "Suggestions and content checks", "Final answer review"]) {
+    assert.ok(botEditor.includes(label), label);
+    assert.ok(!editor.includes(label), label);
+  }
 });

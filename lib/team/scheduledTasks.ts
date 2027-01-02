@@ -23,7 +23,10 @@ import { classifyFailure } from "../tools/failures";
 import type { ScheduledRunInfo, ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
-import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../integrations/googleWorkspacePolicy";
+import { pinGoogleTaskAccounts, bindGoogleTaskConversation, googleAccountsForBot } from "../integrations/googleWorkspacePolicy";
+import { cleanupInput } from "../integrations/googleCleanup";
+import { saveCleanup, taskCleanup } from "../storage/db";
+import { taskTransaction } from "../storage/taskSchema";
 import { describeError, log } from "../platform/log";
 import { needsAttention } from "../platform/attention";
 import { autonomyState } from "./autonomy";
@@ -46,7 +49,8 @@ export function taskCommands(taskId: string) {
   const commands = allowedTaskCommands(taskId).map(row => ({ id: row.id, command: row.command, created: row.created,
     files: storedFiles(row.files).filter(file => file.sha256 !== null).map(file => file.path) }));
   const hold = commands.length ? taskCommandHold(taskId) : undefined;
-  return { allowed_commands: commands, commands_hold: hold ? { path: hold.path, at: hold.at } : null };
+  return { allowed_commands: commands, commands_hold: hold ? { path: hold.path, at: hold.at } : null,
+    google_cleanup: taskCleanup(db(), taskId) };
 }
 /**
  * The user's hand on that list, in Tasks: one command removed, or the hold lifted. Neither waits for a running task
@@ -96,7 +100,7 @@ export function taskHistory(id: string) {
  *
  * Only the list changes. An earlier run's chat is stored and opens like any chat: from the task's Recent runs
  * (taskHistory, the last twenty), from chat search (any of them), and it is listed again while a run is working in it,
- * so that nothing runs out of sight. A deleted task has no rows here, so its chats are ordinary chats again.
+ * so that nothing runs out of sight. Deleting a task archives its generated chats, including the last one.
  *
  * Only a chat that a task opened is left out: one whose first run was a task's. A task can also run in a chat the
  * user started (a bot's follow-up in its own chat, taskChat below), and that chat stays in the list whatever the
@@ -108,7 +112,9 @@ export function unlistedTaskChats(): Set<string> {
     WHERE (last.conversation_id IS NULL OR r.conversation_id<>last.conversation_id)
       AND EXISTS (SELECT 1 FROM scheduled_task_runs opened
         WHERE opened.run_id=(SELECT first.id FROM runs first WHERE first.conversation_id=r.conversation_id ORDER BY first.rowid LIMIT 1))
-      AND NOT EXISTS (SELECT 1 FROM runs working WHERE working.conversation_id=r.conversation_id AND working.status='running')`).all();
+      AND NOT EXISTS (SELECT 1 FROM runs working WHERE working.conversation_id=r.conversation_id AND working.status='running')
+    UNION SELECT a.conversation_id FROM archived_task_chats a
+    WHERE NOT EXISTS (SELECT 1 FROM runs working WHERE working.conversation_id=a.conversation_id AND working.status='running')`).all();
   return new Set((rows as { conversation_id: string }[]).map(row => row.conversation_id));
 }
 function taskInput(input: Record<string, unknown>, workspace: string) {
@@ -136,7 +142,8 @@ function taskInput(input: Record<string, unknown>, workspace: string) {
   // The editor's switch as well, for a repeating task: one that runs once has a chat only when a bot scheduled it from
   // one (createTask's second argument), which no field of this input can say.
   const sameChat = input.same_chat === true && Boolean(cron || interval) ? 1 : 0;
-  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger, report, sameChat };
+  const cleanup = input.google_cleanup == null ? undefined : cleanupInput(input.google_cleanup, googleAccountsForBot(botId));
+  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended, trigger, report, sameChat, cleanup };
 }
 /**
  * The chat the next occurrence of a task that keeps to one chat works in, or null when it opens one (N6 and N9 of the
@@ -172,6 +179,9 @@ function baseline(workspace: string, trigger: { kind: string; config: string }):
 }
 /** `chat`: the chat a bot scheduled the task from, to run in (lib/team/agentScheduling.ts). The Tasks panel passes none. */
 export function createTask(input: Record<string, unknown>, chat?: string) {
+  return taskTransaction(db(), () => insertSchedule(input, chat));
+}
+function insertSchedule(input: Record<string, unknown>, chat?: string) {
   if (scheduledTasks().length >= 100) throw new Error("The task library is full. Remove a task first.");
   // Capture the selected workspace now; later settings changes must not redirect a task.
   const workspace = ensureWorkspace(workspaceRoot());
@@ -182,6 +192,7 @@ export function createTask(input: Record<string, unknown>, chat?: string) {
     .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId, value.unattended,
       value.trigger.kind, value.trigger.config, baseline(workspace, value.trigger), value.report, chat ? 1 : value.sameChat, chat ?? "");
   pinGoogleTaskAccounts(id, value.botId);
+  if (value.cleanup) saveCleanup(db(), id, value.botId, value.cleanup);
   return scheduledTasks().find(task => task.id === id)!;
 }
 export function updateTask(id: string, input: Record<string, unknown>) {
@@ -207,9 +218,29 @@ export function updateTask(id: string, input: Record<string, unknown>) {
     // New instructions are a new goal: what the bot reported of the old one no longer stands on the task's card.
     if (value.prompt !== task.prompt) db().prepare("UPDATE scheduled_tasks SET goal_reached=0 WHERE id=?").run(id);
     pinGoogleTaskAccounts(id, value.botId);
+    saveCleanup(db(), id, value.botId, value.cleanup);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }
 }
+/** Commit exactly the approved edit. Keep the existing owner, chat, permissions, triggers, pinned accounts and history.
+ * A concurrent editor or scheduler claim invalidates the preview, even if the task is idle again by approval time. */
+export function applyScheduleEdit(before: ScheduledTask, next: ScheduledTask) {
+  db().exec("BEGIN IMMEDIATE");
+  try {
+    const current = scheduledTasks().find(task => task.id === before.id);
+    if (!current || current.active_run || current.run_requested || JSON.stringify(current) !== JSON.stringify(before)) {
+      throw new Error("The task changed or is no longer available. Review it again before updating. Do not create a replacement.");
+    }
+    db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,next_run=?,interval_minutes=?,cron=?,timezone=?,
+      goal_reached=CASE WHEN prompt<>? THEN 0 ELSE goal_reached END WHERE id=?`)
+      .run(next.name, next.prompt, next.next_run, next.interval_minutes, next.cron, next.timezone, next.prompt, before.id);
+    // A bot cannot carry a deletion exception over to a different prompt or schedule.
+    if (before.prompt !== next.prompt || before.next_run !== next.next_run || before.cron !== next.cron
+      || before.interval_minutes !== next.interval_minutes || before.timezone !== next.timezone) saveCleanup(db(), before.id, before.bot_id);
+    db().exec("COMMIT");
+  } catch (error) { db().exec("ROLLBACK"); throw error; }
+}
+
 export function changeTask(id: string, action: "pause" | "resume" | "run" | "stop" | "delete") {
   db().exec("BEGIN IMMEDIATE");
   try {
@@ -222,6 +253,10 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
       db().prepare("UPDATE scheduled_tasks SET enabled=0,run_requested=0 WHERE id=?").run(id);
     } else if (action === "delete") {
       if (task.active_run && getRun(task.active_run)?.status === "running") throw new Error("Stop this task before deleting it.");
+      // Remember the generated chats before the schedule's foreign-key cascade drops the run links.
+      db().prepare("INSERT OR IGNORE INTO archived_task_chats (conversation_id) "
+        + "SELECT r.conversation_id FROM scheduled_task_runs s JOIN runs r ON r.id=s.run_id WHERE s.task_id=? "
+        + "AND r.rowid=(SELECT first.rowid FROM runs first WHERE first.conversation_id=r.conversation_id ORDER BY first.rowid LIMIT 1)").run(id);
       db().prepare("DELETE FROM scheduled_tasks WHERE id=?").run(id);
     } else if (action === "pause") db().prepare("UPDATE scheduled_tasks SET enabled=0,run_requested=0 WHERE id=?").run(id);
     else if (action === "resume" || action === "run") {
@@ -277,8 +312,10 @@ function claimTask(id: string, now: number, trigger?: TriggerCheck | null) {
         task.same_chat ? conversation.id : "", task.id);
     db().exec("COMMIT");
     log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
+    const cleanup = taskCleanup(db(), task.id);
     const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started,
       previousRunAt: previous?.started ?? null,
+      ...(cleanup && { cleanup: cleanup.rules }),
       ...(trigger ? { trigger: trigger.change ?? trigger.unchanged } : {}),
       ...(report ? { previousReport: { at: report.at, text: report.text, total: report.total } } : {}),
       ...(allowed.length ? { allowedCommands: allowed } : {}),

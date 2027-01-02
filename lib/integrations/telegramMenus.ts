@@ -1,14 +1,18 @@
 import { randomBytes } from "node:crypto";
 import type { TelegramLink } from "../storage/telegramLink";
-import { acknowledgeButton, safeTelegramText, sendTelegram, type TelegramUpdate } from "./telegramApi";
+import { acknowledgeButton, safeTelegramText, sendTeamUpdate, sendTelegram, type TelegramUpdate } from "./telegramApi";
 import { replyToQuestion, type telegramQuestion } from "./telegramChat";
+import { answerApproval, approvalCard, telegramApprovals } from "./telegramApprovals";
 import { applyModelPick, modelMenu, thinkingMenu, type ModelMenu } from "./telegramModels";
+import { proposalCard, type TelegramDraft } from "./telegramRouting";
 
 type Menu = { messageId: number; keys: string[] } & (
   | { kind: "models"; agentId: string; rows: ModelMenu["rows"]; expires: number }
   | { kind: "question"; id: string }
+  | { kind: "route"; draft: TelegramDraft; expires: number }
 );
-export type MenuSession = { link: TelegramLink; controller: AbortController; menu?: Menu };
+type ApprovalMenu = { messageId: number; keys: string[]; runId: string; text: string };
+export type MenuSession = { link: TelegramLink; controller: AbortController; menu?: Menu; approvals?: Map<string, ApprovalMenu> };
 
 // Telegram can return arbitrary callback data. Only keys issued for this private message have a meaning.
 async function keyboard(session: MenuSession, text: string, labels: string[]) {
@@ -20,6 +24,70 @@ async function keyboard(session: MenuSession, text: string, labels: string[]) {
 }
 
 const catalogError = "Could not read the model settings. Check Connections in Relay.";
+
+function closeChoice(session: MenuSession, menu: Menu, notice: string) {
+  const { link, controller } = session;
+  delete session.menu;
+  void sendTeamUpdate(link.token, link.chatId, notice, controller.signal, menu.messageId).catch(() => {});
+}
+
+export async function showRoute(session: MenuSession, draft: TelegramDraft, expires = Date.now() + 600000) {
+  const card = proposalCard(draft);
+  const sent = await keyboard(session, card.text, card.labels);
+  if (session.menu?.kind === "route") closeChoice(session, session.menu, "Nová nabídka je níže.");
+  session.menu = { ...sent, kind: "route", draft, expires };
+}
+
+export function expireRoute(session: MenuSession) {
+  const { menu } = session;
+  if (menu?.kind === "route" && Date.now() >= menu.expires) {
+    closeChoice(session, menu, "Nabídka vypršela. Úkol se nespustil. Pošli zadání znovu.");
+  }
+}
+
+export function cancelRoute(session: MenuSession) {
+  if (session.menu?.kind === "route") closeChoice(session, session.menu, "Zrušeno. Úkol se nespustil.");
+}
+
+// Remove spent buttons on a best-effort basis. Access always depends on the live server request.
+function closeCard(session: MenuSession, id: string, notice: string) {
+  const card = session.approvals?.get(id);
+  if (!card) return;
+  session.approvals!.delete(id);
+  const { link, controller } = session;
+  void sendTeamUpdate(link.token, link.chatId, notice + "\n\n" + card.text, controller.signal, card.messageId).catch(() => {});
+}
+
+// A scheduled task or several teammates can ask while the chat has a question or a model menu open.
+export async function showApprovals(session: MenuSession, repeat = false) {
+  const { link, controller } = session;
+  const cards = session.approvals ??= new Map<string, ApprovalMenu>();
+  const live = telegramApprovals(link);
+  for (const id of cards.keys()) if (!live.some(item => item.request.id === id)) closeCard(session, id, "Request closed.");
+  for (const item of live) {
+    const { id, runId } = item.request;
+    if (!repeat && cards.has(id)) continue;
+    const { parts, labels } = approvalCard(item, link.token);
+    for (const part of parts.slice(0, -1)) await sendTelegram(link.token, link.chatId, part, controller.signal);
+    const text = parts.at(-1)!;
+    const sent = await keyboard(session, text, labels);
+    closeCard(session, id, "Replaced by a newer request.");
+    cards.set(id, { ...sent, runId, text });
+  }
+  return { any: live.length > 0, direct: live.some(item => item.schedule === undefined) };
+}
+
+function decideFromButton(session: MenuSession, messageId: number, key?: string) {
+  for (const [id, card] of session.approvals ?? []) {
+    if (card.messageId !== messageId || !key) continue;
+    const index = card.keys.indexOf(key);
+    if (index < 0) return;
+    const accepted = answerApproval(session.link, id, card.runId, index === 1);
+    const notice = accepted ? (index === 1 ? "Approved." : "Declined.") : "Request closed or changed.";
+    closeCard(session, id, notice);
+    return notice;
+  }
+}
 
 async function showModelRows(session: MenuSession, menu: ModelMenu) {
   const { link, controller } = session;
@@ -60,7 +128,20 @@ export async function pressButton(session: MenuSession, query: NonNullable<Teleg
   if (!query.id || query.from?.is_bot !== false || query.from.id !== link.chatId ||
     message?.chat?.type !== "private" || message.chat.id !== link.chatId || !Number.isSafeInteger(message.message_id)) return;
   const index = menu && message.message_id === menu.messageId ? menu.keys.indexOf(query.data ?? "") : -1;
-  let notice = "That choice has expired. Open the menu again or use /status.";
+  if (menu?.kind === "route" && index >= 0 && Date.now() < menu.expires && !link.commandId) {
+    const accept = index === 0;
+    const label = proposalCard(menu.draft).labels[index];
+    delete session.menu;
+    save();
+    void acknowledgeButton(link.token, query.id, safeTelegramText(label, link.token), controller.signal).catch(() => {});
+    if (index === 2) {
+      closeChoice(session, menu, "Zrušeno. Úkol se nespustil.");
+      return;
+    }
+    return { draft: menu.draft, accept, messageId: menu.messageId };
+  }
+  expireRoute(session);
+  let notice = decideFromButton(session, message.message_id, query.data) ?? "That choice has expired. Open the menu again or use /status.";
   let next: ModelMenu | undefined;
   let confirm = false;
   if (menu && index >= 0) {

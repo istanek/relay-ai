@@ -6,7 +6,7 @@ import { ensureLlamaRuntime, installedRuntime, llamaExecutable } from "../models
 import { endProcess, isAlive } from "../models/serverProcess";
 import { gpuMemoryNow } from "../models/modelHardware";
 import { runtimeOverhead } from "../models/modelFit";
-import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
+import { anyJevChecks, harnessSettings } from "../storage/harnessSettings";
 import { log } from "../platform/log";
 import { registerManagedJev } from "./jevManaged";
 import { LOCAL_WHOLE_CONTEXT } from "./jevLocalLimit";
@@ -605,7 +605,7 @@ async function addressFor(waitMs: number, signal?: AbortSignal): Promise<string>
 /** Whether the settings ask for the app's own decision model: Jev on, its service this computer, no address given. */
 function wanted(): boolean {
   const settings = harnessSettings();
-  return settings.jevService === "local" && !settings.jevLocalUrl.trim() && (["start", "assist", "review"] as const).some(part => jevEnabled(part, settings));
+  return settings.jevService === "local" && !settings.jevLocalUrl.trim() && anyJevChecks(settings);
 }
 
 /**

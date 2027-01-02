@@ -22,7 +22,7 @@ function clip(text: string, bytes: number) {
 }
 function skipReason(ctx: AssistanceContext, reserve = 3) {
   if (ctx.signal?.aborted) return "cancelled";
-  if (!jevEnabled("assist")) return "disabled";
+  if (!jevEnabled("assist", undefined, ctx)) return "disabled";
   if (hasGoogleSources(ctx.conversationId)) return "connected_account_content";
   if (!ctx.runId || getRun(ctx.runId)?.status !== "running") return "no_active_task";
   const allowance = taskRequestAllowance(ctx.runId);

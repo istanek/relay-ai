@@ -1,10 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
+import type { GoogleChange } from "../integrations/googleChanges";
+import type { GoogleCleanup } from "../integrations/googleWorkspaceTypes";
+import { matchingLimit, readCleanup } from "../integrations/googleCleanup";
 import { readContract } from "../harness/contract";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "../types";
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
-import { log, type LogLevel } from "../platform/log";
+import { log, logDirectory, type LogLevel } from "../platform/log";
 import { currentProcessOwner, runOwnerAlive } from "../platform/processOwner";
 import { finalRunOutcome } from "../agent/runLifecycle";
 import { deletionJournals, enqueueDeletionProjection, migrateDeletionOutbox } from "./deletionOutboxSchema";
@@ -266,6 +269,15 @@ export function db(): DatabaseSync {
       run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
       PRIMARY KEY (task_id, run_id)
     );
+    CREATE TABLE IF NOT EXISTS google_cleanup_rules (
+      task_id TEXT PRIMARY KEY REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+      account TEXT NOT NULL, owner TEXT NOT NULL, rules TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS google_cleanup_uses (
+      run_id TEXT NOT NULL REFERENCES scheduled_task_runs(run_id) ON DELETE CASCADE,
+      service TEXT NOT NULL, item TEXT NOT NULL,
+      PRIMARY KEY(run_id,service,item)
+    );
     CREATE TABLE IF NOT EXISTS carried_reports (
       run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, from_run TEXT NOT NULL, outside INTEGER NOT NULL
     );
@@ -460,6 +472,7 @@ export function db(): DatabaseSync {
   addColumn(handle, "runs", "owner_instance", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "runs", "owner_started", "TEXT NOT NULL DEFAULT ''");
   migrateTaskSchema(handle);
+  migrateArchivedTaskChats(handle);
   migrateDeletionOutbox(handle);
   recoverInterruptedRuns(handle);
   handle.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs(conversation_id) WHERE status = 'running'");
@@ -700,6 +713,40 @@ export function conversationRowDeletes(handle: DatabaseSync, family: readonly st
 
 const hasTable = (handle: DatabaseSync, name: string) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
 const hasToolOperations = (handle: DatabaseSync) => hasTable(handle, "tool_operations");
+
+/** Before this table, deleting a schedule erased the run links. Recover only exact scheduler records for the
+ * first run of a still-generated chat. A title alone would hide ordinary conversations. Missing logs are fine. */
+function migrateArchivedTaskChats(handle: DatabaseSync) {
+  if (hasTable(handle, "archived_task_chats")) return;
+  const directory = logDirectory();
+  const candidates = handle.prepare("SELECT 1 FROM conversations WHERE title LIKE 'Task: %' LIMIT 1").get();
+  const claims = new Map<string, string>();
+  if (directory && candidates) for (const suffix of ["", ".1", ".2", ".3"]) {
+    const path = join(directory, "spark-chat.log" + suffix);
+    try {
+      if (statSync(path).size > 32 * 1024 * 1024) continue;
+      for (const line of readFileSync(path, "utf8").split("\n")) {
+        if (!line.includes("task.claimed")) continue;
+        try {
+          const entry = JSON.parse(line);
+          if (entry?.event === "task.claimed" && typeof entry.runId === "string" && typeof entry.conversationId === "string") {
+            claims.set(entry.runId, entry.conversationId);
+          }
+        } catch { /* A partial log line proves nothing. */ }
+      }
+    } catch { /* This log may have rotated away. */ }
+  }
+  handle.exec("BEGIN IMMEDIATE");
+  try {
+    handle.exec("CREATE TABLE IF NOT EXISTS archived_task_chats (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE)");
+    const archive = handle.prepare("INSERT OR IGNORE INTO archived_task_chats (conversation_id) "
+      + "SELECT c.id FROM conversations c JOIN runs r ON r.conversation_id=c.id WHERE r.id=? AND c.id=? AND c.title LIKE 'Task: %' "
+      + "AND r.rowid=(SELECT first.rowid FROM runs first WHERE first.conversation_id=c.id ORDER BY first.rowid LIMIT 1) "
+      + "AND NOT EXISTS (SELECT 1 FROM scheduled_task_runs s WHERE s.run_id=r.id)");
+    for (const [run, chat] of claims) archive.run(run, chat);
+    handle.exec("COMMIT");
+  } catch (error) { handle.exec("ROLLBACK"); throw error; }
+}
 
 /**
  * The chats a note was merged from (agent_memory_sources). The note that the memory upkeep's model step makes of two
@@ -1393,6 +1440,80 @@ export const ALLOWED_TASK_COMMANDS = 40;
  * started this very run. Undefined for a run a person started and for a task that is gone.
  */
 export type TaskOfRun = { id: string; name: string; bot_id: string; workspace: string; own: boolean };
+export function scheduleOwners() {
+  const rows = db().prepare("SELECT id, bot_id FROM scheduled_tasks").all() as { id: string; bot_id: string }[];
+  return new Map(rows.map(row => [row.id, row.bot_id]));
+}
+
+export function scheduleReceipts(agentId: string, prefix: string, commandId?: string) {
+  return db().prepare(`SELECT m.content FROM user_commands u JOIN messages m
+      ON m.run_id=u.run_id AND m.conversation_id=u.conversation_id
+    JOIN runs r ON r.id=u.run_id
+    WHERE u.kind='chat' AND json_valid(r.bot_snapshot) AND json_extract(r.bot_snapshot,'$.id')=?
+      AND ${commandId ? "u.id=?" : "substr(u.id,1,?)=?"}
+      AND m.role='tool' AND m.name='schedule_task' AND m.state='done'
+      AND EXISTS (SELECT 1 FROM task_approvals a WHERE a.run_id=u.run_id AND a.state='consumed'
+        AND a.consumed IS NOT NULL AND json_valid(a.request) AND json_extract(a.request,'$.tool')='schedule_task')`)
+    .iterate(agentId, ...(commandId ? [commandId] : [prefix.length, prefix]));
+}
+
+export function saveCleanup(handle: DatabaseSync, id: string, owner: string, value?: GoogleCleanup) {
+  handle.prepare("DELETE FROM google_cleanup_rules WHERE task_id=?").run(id);
+  if (value) handle.prepare("INSERT INTO google_cleanup_rules(task_id,account,owner,rules) VALUES(?,?,?,?)")
+    .run(id, value.accountId, owner, JSON.stringify(value.rules));
+}
+
+export function taskCleanup(handle: DatabaseSync, id: string): GoogleCleanup | undefined {
+  const row = handle.prepare("SELECT account, rules FROM google_cleanup_rules WHERE task_id=?").get(id);
+  if (!row) return;
+  return readCleanup(String(row.account), String(row.rules));
+}
+
+type CleanupContext = { runId?: string; conversationId: string; bot?: { id: string } };
+/** A slot is claimed once, including on an uncertain dispatch. Only this schedule's live owner run may claim it. */
+export function reserveCleanup(handle: DatabaseSync, change: GoogleChange, context: CleanupContext): (() => void) | undefined {
+  const { evidence, service, expectedId, accountId } = change;
+  const run = context.runId, bot = context.bot?.id;
+  if (!evidence || !expectedId || evidence.id !== expectedId || !run || !bot || !service.endsWith("Delete")) return;
+  const current = () => handle.prepare(
+    "SELECT c.task_id, c.rules, r.started FROM google_cleanup_rules c JOIN scheduled_tasks t ON t.id=c.task_id AND t.bot_id=c.owner " +
+    "JOIN scheduled_task_runs s ON s.task_id=t.id AND s.run_id=t.active_run JOIN runs r ON r.id=s.run_id " +
+    "WHERE c.account=? AND c.owner=? AND r.id=? AND r.conversation_id=? AND r.status='running' AND r.cancel_requested IS NULL"
+  ).get(accountId, bot, run, context.conversationId);
+  const original = current();
+  if (!original) return;
+  const config = taskCleanup(handle, String(original.task_id));
+  const limit = config && matchingLimit(config, service, evidence, Number(original.started));
+  if (!limit) return;
+  const taken = handle.prepare("INSERT OR IGNORE INTO google_cleanup_uses(run_id,service,item) SELECT ?,?,? WHERE " +
+    "(SELECT count(*) FROM google_cleanup_uses WHERE run_id=? AND service=?) < ?").run(run, service, expectedId, run, service, limit);
+  if (!taken.changes) return;
+  return () => {
+    const row = current();
+    if (row?.task_id !== original.task_id || row?.rules !== original.rules || context.bot?.id !== bot) {
+      throw new Error("The cleanup permission changed. Nothing further was authorized.");
+    }
+  };
+}
+
+export function telegramScheduledRuns(link: { schedules?: { id: string; owner: string }[] }) {
+  if (!link.schedules?.length) return [];
+  const rows = db().prepare(`SELECT t.id AS task, t.bot_id, t.name, r.id, r.conversation_id FROM scheduled_tasks t
+    JOIN scheduled_task_runs s ON s.task_id=t.id AND s.run_id=t.active_run
+    JOIN runs r ON r.id=s.run_id WHERE r.status='running' AND r.cancel_requested IS NULL`).all() as
+    { task: string; bot_id: string; name: string; id: string; conversation_id: string }[];
+  return rows.filter(row => link.schedules!.some(task => task.id === row.task && task.owner === row.bot_id));
+}
+
+/** Follow only live server-recorded delegations, including a coding worker under a teammate. */
+export function telegramDelegates(runId: string) {
+  return db().prepare(`WITH RECURSIVE children(id) AS (
+    SELECT ? UNION SELECT d.run_id FROM delegated_runs d JOIN children c ON c.id=d.parent_run_id
+    JOIN runs r ON r.id=d.run_id WHERE r.status='running' AND r.cancel_requested IS NULL)
+    SELECT r.id,r.conversation_id FROM runs r JOIN children c ON c.id=r.id WHERE r.id<>?`).all(runId, runId) as
+    { id: string; conversation_id: string }[];
+}
+
 export function scheduledTaskOf(runId: string): TaskOfRun | undefined {
   const row = db().prepare(`WITH RECURSIVE up(id, depth) AS (SELECT ?, 0
       UNION SELECT d.parent_run_id, up.depth + 1 FROM delegated_runs d JOIN up ON d.run_id=up.id WHERE up.depth < 8)

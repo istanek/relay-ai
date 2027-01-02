@@ -82,7 +82,7 @@ export default function TelegramSettings({ active, agentId, name }: { active: bo
         : "Pairing is in progress. If you lost the code, cancel and start again."}</p>
         {command && <code className="sp-integration-path">{command}</code>}</>}
       {connected && <p className="sp-modal-note">Use /new for a fresh chat or /model to change the model and thinking level.
-        Relay shows who joins each task. Tap a choice or type your answer when asked.</p>}
+        Relay sends images and HTML files created for your requests here. Tap a choice or type your answer when asked.</p>}
       {status && !canPair && <div className="sp-integration-actions">
         {command && <button type="button" onClick={() => void navigator.clipboard.writeText(command)
           .then(() => setCopied(true), () => setError("Select the command and copy it manually."))}>{copied ? "Copied" : "Copy command"}</button>}
@@ -91,7 +91,9 @@ export default function TelegramSettings({ active, agentId, name }: { active: bo
       {(error || readError || status?.error) && <p role="alert" className="sp-modal-warn">{error || readError || status?.error}</p>}
     </section>
     <p className="sp-modal-note">Keep Relay running to receive messages. The paired account can use {name}’s tools and workspace.
-      Your approval rules still apply. Approve requests on the desktop.</p>
+      You can choose a suggested team in Telegram and follow each agent’s progress.
+      Your approval rules still apply. Questions and approval requests for Telegram tasks and their scheduled runs
+      also go to this private chat. Each approval applies once.</p>
     {connected && <p className="sp-modal-note">Disconnect removes the saved link and stops replies. Running tasks continue on the desktop.</p>}
   </fieldset>;
 }

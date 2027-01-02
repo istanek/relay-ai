@@ -1,10 +1,18 @@
 # Relay AI architecture diagram
 
-This diagram shows **4.0.0** on 1 January 2027.
+This diagram shows the **4.0.0** Windows refresh of 2 January 2027.
 
 ![Relay AI agent system architecture](relay-ai-architecture-2027-01.svg)
 
 ## What changed in 4.0.0
+
+- The desktop and Telegram share team selection and progress reporting. Paired chats can
+  receive questions, approval requests, rich replies and generated files.
+- Agents can edit existing schedules. A task created through Telegram keeps its approval
+  channel on later runs. [Workspace permissions](../GOOGLE-WORKSPACE.md) separate reading,
+  writing and deletion. Only saved, bounded cleanup rules allow unattended deletions.
+- An agent can read public posts through the X API. Each agent has independent switches for
+  routing, assistance and final answer checks under the shared Jev configuration.
 
 - [3D scenes](../SCENE-WORKFLOW.md) connect references, editor actions and measured previews.
   The bundled helpers support Blender, Unreal Engine and optional RealityScan workflows.
@@ -21,8 +29,9 @@ This diagram shows **4.0.0** on 1 January 2027.
   additions, not a complete list of changes.
 - **[Telegram](../TELEGRAM.md).** Each saved agent can pair a private bot in its editor. Relay keeps each
   account, cursor, conversation and model choice separate. A local model can start on the next prompt.
-  The normal chat route admits the request. Team updates identify the lead, workers and hybrid advisors.
-  Telegram receives formatted answers. Permission requests stay on the desktop.
+  The normal chat route admits a confirmed choice. A team card tracks the coordinator,
+  worker and other participants. Only the paired account can answer a one-time approval
+  for its own request or an associated scheduled run. Standing permissions stay on the desktop.
 - **Questions.** An interactive agent can pause and offer choices. The desktop and paired Telegram chat
   share a single pending question for that task. The first answer resumes the task and its clock.
 - **Hybrid agents.** A local owner can request read-only advice from a second model on another connection.

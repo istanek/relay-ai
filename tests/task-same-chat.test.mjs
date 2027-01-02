@@ -140,6 +140,9 @@ test("a chat the user started stays in the chat list when a task has run in it; 
   const hidden = unlistedTaskChats();
   assert.deepEqual([hidden.has(mine.id), hidden.has(second.conversation_id), hidden.has(third.conversation_id)], [false, true, false],
     "the user's chat is listed, the task's earlier chat is not, its last one is");
+  changeTask(task.id, "delete");
+  const archived = unlistedTaskChats();
+  assert.deepEqual([archived.has(mine.id), archived.has(second.conversation_id), archived.has(third.conversation_id)], [false, true, true]);
 });
 
 /** A chat with a run a person started, in Auto mode, and what a tool call of that run is given. */

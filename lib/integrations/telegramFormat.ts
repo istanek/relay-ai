@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { safeTelegramText, telegramParts, type TelegramEntity, type TelegramText } from "./telegramApi";
+import { layoutTelegramDigest } from "./telegramDigest";
 
 // Use the same Markdown dialect as chat. Telegram takes UTF-16 offsets, which are JS string indices.
 // Explicit entities keep literal code, filenames and punctuation out of Telegram's markup parser.
@@ -21,7 +22,7 @@ function webLink(url: string | undefined, token: string): Style | undefined {
 // Never submit model-supplied HTML or media to Telegram. Only the tags below can reach the rich API.
 const escapeHtml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
-function richHtml(root: Root, token: string, references: Map<string, string>) {
+function richHtml({ root, details }: ReturnType<typeof layoutTelegramDigest>, token: string, references: Map<string, string>) {
   function html(node: Nodes): string {
     const children = () => "children" in node ? node.children.map(html).join("") : "";
     switch (node.type) {
@@ -30,7 +31,13 @@ function richHtml(root: Root, token: string, references: Map<string, string>) {
       case "thematicBreak": return "<hr/>";
       case "paragraph": return "<p>" + children() + "</p>";
       case "heading": return "<h" + node.depth + ">" + children() + "</h" + node.depth + ">";
-      case "strong": return "<b>" + children() + "</b>";
+      case "strong": {
+        const [part] = node.children;
+        if (details.size && node.children.length === 1 && part.type === "text" && /^\d[^\n]{0,23}$/u.test(part.value)) {
+          return "<mark>" + children() + "</mark>";
+        }
+        return "<b>" + children() + "</b>";
+      }
       case "emphasis": return "<i>" + children() + "</i>";
       case "delete": return "<s>" + children() + "</s>";
       case "inlineCode": return "<code>" + escapeHtml(node.value) + "</code>";
@@ -61,7 +68,15 @@ function richHtml(root: Root, token: string, references: Map<string, string>) {
       default: return children();
     }
   }
-  return html(root);
+  let result = "";
+  for (let i = 0; i < root.children.length; i++) {
+    const node = root.children[i], body = root.children[i + 1];
+    if (node.type === "heading" && details.has(node) && body?.type === "paragraph") {
+      result += "<details open><summary><b>" + node.children.map(html).join("") + "</b></summary>" + html(body) + "</details>";
+      i++;
+    } else result += html(node);
+  }
+  return result;
 }
 
 function render(root: Root, token: string, references: Map<string, string>) {
@@ -133,8 +148,13 @@ export function telegramDelivery(answer: string, token: string): { parts: Telegr
   const safe = safeTelegramText(answer, token);
   const plain = () => ({ parts: telegramParts(safe, token).map(text => ({ text })) });
   try {
-    const root = markdown.parse(safe), references = new Map<string, string>();
-    for (const node of root.children) if (node.type === "definition") references.set(node.identifier, node.url);
+    const parsed = markdown.parse(safe), references = new Map<string, string>();
+    for (const node of parsed.children) if (node.type === "definition") references.set(node.identifier, node.url);
+    const layout = layoutTelegramDigest(parsed, node => {
+      const url = node.type === "link" ? node.url : node.type === "linkReference" ? references.get(node.identifier) : undefined;
+      return Boolean(webLink(url, token));
+    });
+    const { root } = layout;
     const { text, entities } = render(root, token, references);
     if (!text.trim()) return plain();
     // A character reference or split Markdown span could have reconstructed a masked value.
@@ -157,7 +177,7 @@ export function telegramDelivery(answer: string, token: string): { parts: Telegr
     // A single short paragraph needs no block formatting. Rich replies retain the ordinary parts for older servers.
     const simple = root.children.length === 1 && root.children[0].type === "paragraph" && root.children[0].children.every(n => n.type === "text");
     if (simple || clean !== text) return { parts };
-    const html = richHtml(root, token, references);
+    const html = richHtml(layout, token, references);
     return html && safeTelegramText(html, token) === html ? { parts, html } : { parts };
   } catch { return plain(); }
 }

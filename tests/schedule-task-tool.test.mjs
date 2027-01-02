@@ -9,7 +9,8 @@ import { getBot, saveBot } from "../lib/team/bots.ts";
 import { executeTool, availableTools } from "../lib/tools/tools.ts";
 import { STAGE_LABELS } from "../lib/tools/toolMetadata.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
-import { scheduledTasks, stopScheduler, settleTasks } from "../lib/team/scheduledTasks.ts";
+import { changeTask, createTask, scheduledTasks, stopScheduler, settleTasks, updateTask } from "../lib/team/scheduledTasks.ts";
+import { approvalCard } from "../lib/integrations/telegramApprovals.ts";
 import { nextCron } from "../lib/team/cronSchedule.ts";
 import { asWorker } from "../lib/team/workerPolicy.ts";
 import { describeTiming } from "../lib/team/agentScheduling.ts";
@@ -33,6 +34,80 @@ function setup(botId = "spark") {
 }
 async function pending(id) { for (let i = 0; i < 400; i++) { const result = pendingApprovals(id)[0]; if (result) return result; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error("No approval requested"); }
 const hourly = { name: "Hourly X check", prompt: "Check X.com for NVIDIA news from the last hour and summarize it in Czech with sources.", every_minutes: 60 };
+
+function existing(overrides = {}) {
+  return createTask({ name: hourly.name, prompt: hourly.prompt, model: "fixture", endpoint: "test", next_run: Date.now() + 3_600_000,
+    interval_minutes: 60, ...overrides });
+}
+
+test("Spark finds the saved task and updates it with one desktop or Telegram approval, preserving its identity and settings", async () => {
+  const { entry, conv, context } = setup();
+  const original = existing({ trigger_folder: ".", same_chat: true, last_report: true });
+  changeTask(original.id, "pause");
+  addMessage(conv.id, "user", "Uprav mi ten task a posuň ho na devátou.", { runId: entry.run.id });
+  const schema = availableTools(context.bot, conv.id).find(tool => tool.function.name === "schedule_task");
+  assert.ok(schema.function.parameters.properties.action.enum.includes("update"));
+  const call = args => executeTool("schedule_task", args, context);
+  const { result: list } = await call({ action: "list" });
+  assert.deepEqual(list.tasks.map(task => task.id), [original.id]);
+  assert.equal(list.tasks[0].prompt, undefined);
+  const { result: got } = await call({ action: "get", task_id: original.id });
+  assert.equal(got.task.prompt, original.prompt);
+  await assert.rejects(call({ ...hourly, name: "Another name" }), /edit request/);
+  const updating = call({ action: "update", task_id: original.id, cron: "0 9 * * *", timezone: "Europe/Prague", prompt: "Report on chips." });
+  const request = await pending(conv.id);
+  assert.deepEqual(request.schedule.edit.changes, ["instructions", "schedule"]);
+  assert.equal(request.schedule.edit.paused, true);
+  assert.equal(request.schedule.edit.id, original.id);
+  assert.equal(scheduledTasks()[0].prompt, original.prompt);
+  const card = approvalCard({ request, delegated: false }, "test-token");
+  assert.deepEqual(card.labels, ["Keep unchanged", "Update task"]);
+  assert.match(card.parts.join(" "), /Every hour/);
+  assert.match(card.parts.join(" "), /Report on chips/);
+  decideApproval(request.id, entry.run.id, true);
+  const { result } = await updating;
+  assert.equal(result.status, "updated");
+  assert.equal(scheduledTasks().length, 1);
+  const [next] = scheduledTasks();
+  for (const field of ["id", "created", "name", "workspace", "model", "bot_id", "trigger_kind", "trigger_config", "trigger_state", "same_chat", "last_report"]) {
+    assert.equal(next[field], original[field], field);
+  }
+  assert.equal(next.enabled, 0);
+  assert.equal(next.prompt, "Report on chips.");
+  assert.equal(next.cron, "0 9 * * *");
+  assert.equal(next.interval_minutes, 0);
+  assert.equal(next.next_run, request.schedule.firstRun);
+});
+
+test("decline, concurrent edits, missing IDs and duplicate creates never create replacement schedules", async () => {
+  const { entry, conv, context } = setup(), original = existing();
+  const call = args => executeTool("schedule_task", args, context);
+  const edit = { action: "update", task_id: original.id, name: "Modified" };
+  await assert.rejects(call(hourly), /already exists/);
+  await assert.rejects(call({ action: "update", prompt: "new" }), /existing task_id/);
+  await assert.rejects(call({ ...edit, allowed_commands: ["dir"] }), /permissions/);
+  await assert.rejects(call({ ...edit, in_this_chat: true }), /permissions/);
+  await assert.rejects(call({ ...edit, action: "create" }), /requires update/);
+  await assert.rejects(call({ ...edit, bot_id: "reviewer" }), /existing task_id/, "a teammate's collection never lists Spark's task");
+  context.bot = { ...context.bot, teammates: ["coder"] };
+  await assert.rejects(call({ ...edit, bot_id: "reviewer" }), /allowed teammate/);
+  const decline = call(edit);
+  decideApproval((await pending(conv.id)).id, entry.run.id, false);
+  await assert.rejects(decline, /not approved/);
+  assert.equal(scheduledTasks()[0].name, hourly.name);
+  const conflict = call(edit);
+  const card = await pending(conv.id);
+  updateTask(original.id, { ...original, name: "Edited by user" });
+  decideApproval(card.id, entry.run.id, true);
+  await assert.rejects(conflict, /task changed/);
+  assert.equal(scheduledTasks()[0].name, "Edited by user");
+  const stale = call(edit);
+  const last = await pending(conv.id);
+  changeTask(original.id, "delete");
+  decideApproval(last.id, entry.run.id, true);
+  await assert.rejects(stale, /task changed/);
+  assert.equal(scheduledTasks().length, 0);
+});
 
 test("schedule_task asks the user even in Auto mode; a decline answers the model and the run goes on", async () => {
   const { entry, conv, context } = setup();

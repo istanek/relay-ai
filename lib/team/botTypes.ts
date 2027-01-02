@@ -2,7 +2,9 @@ export type BotIdentity = { id: string; name: string; avatar: string; color: str
 /** `tools` is an allow-list of catalog tool names; absent means every tool the app offers (TOOL_GROUPS in toolMetadata edits it by group). */
 /** Protected computer assistance. Additional folders are read-only; commands always need approval. */
 export type ComputerAccess = { commands: "disabled" | "ask"; readFolders: string[] };
-export type BotProfile = BotIdentity & { description: string; instructions: string; handoffs: boolean; endpoint: string; model: string; teammates: string[]; tools?: string[]; computerAccess?: ComputerAccess };
+export type BotJevChecks = { start: boolean; assist: boolean; review: boolean };
+export type BotProfile = BotIdentity & { description: string; instructions: string; handoffs: boolean; endpoint: string; model: string;
+  teammates: string[]; tools?: string[]; computerAccess?: ComputerAccess; jevChecks?: BotJevChecks };
 export type BotHandoff = { from: BotIdentity; to: BotIdentity; reason: string };
 /**
  * One kept version of a bot's profile as its history shows it (botHistory in lib/team/bots.ts). author: who saved it:

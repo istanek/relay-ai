@@ -1,10 +1,11 @@
+import { googleLabels, googleProduct } from "./googleWorkspaceTypes";
 import type { GoogleService } from "./googleWorkspaceTypes";
 
-const labels: Record<GoogleService, string> = { gmail: "Gmail", drive: "Google Drive", calendar: "Google Calendar" };
+
 
 /** Recognize fixed Google error codes without forwarding private response text. */
 export async function googleResponseError(service: GoogleService, response: Response): Promise<string> {
-  const label = labels[service];
+  const label = googleLabels[googleProduct(service)];
   let disabled = false;
   if (response.status === 403 && response.body) {
     const reader = response.body.getReader(), chunks: Uint8Array[] = [];

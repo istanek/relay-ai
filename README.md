@@ -27,7 +27,12 @@ release.
 Packages, checksums and package manifests are published on the project's GitLab releases and on the
 [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v4.0.0) of tag `v4.0.0`.
 
-[Telegram](docs/TELEGRAM.md) gives each agent a private chat. Pair a bot in **Agents → Settings → Telegram**. In **Settings → Agent**,
+The Windows installers were refreshed on 2 January 2027. If you installed the original 4.0.0,
+download and run the new installer. Check the refresh date in **Settings → About**.
+
+[Telegram](docs/TELEGRAM.md) gives each agent a private chat. Pair a bot in **Agents → Settings → Telegram**.
+Choose a suggested team, follow its progress, answer questions, approve individual actions and receive files.
+In **Settings → Agent**,
 **Hybrid agents** lets a local agent consult another model. Both features are optional and off by default.
 
 ## Install and first start
@@ -73,8 +78,10 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 - **Your Chrome tab and screen.** Through the Relay Tab extension the agent reads a tab of your own Chrome and, when
   you allow it, controls it. A window or a display can be shared as images. See
   [Chrome tab control](docs/CHROME-TAB-CONTROL.md).
-- **Google Workspace.** Gmail, Drive and Docs, and Calendar, for reading and searching only, granted per account and
-  per bot. See [Google Workspace](docs/GOOGLE-WORKSPACE.md).
+- **Google Workspace.** Grant read, write and delete access per account, service and agent. Changes need approval
+  unless covered by a saved task cleanup rule. See [Google Workspace](docs/GOOGLE-WORKSPACE.md).
+- **X API.** Select an agent in **Settings → Search** and enter an app-only Bearer Token to read public posts.
+  Requests can incur usage charges.
 - **Models.** Local models managed by the app (llama.cpp with GGUF files, set up automatically on Windows; a vLLM
   server on Linux), Ollama, any OpenAI-compatible endpoint and Anthropic; remote servers can be reached over
   Tailscale. Before a download the app checks a model against RAM, GPU memory and disk space. See
@@ -85,9 +92,9 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
   profile, and recall of history that no longer fits the context window. See [memory](docs/FEATURES.md#memory) and
   [shared project knowledge](docs/SHARED-PROJECT-KNOWLEDGE.md).
 - **Scheduled tasks.** A bot runs a prompt once, at an interval or on a cron schedule with a time zone, while the
-  app is open. See [scheduled tasks](docs/FEATURES.md#scheduled-tasks).
-- **Review and diagnostics.** Jev, an optional external reviewer, checks an answer against the recorded evidence;
-  its findings are evidence, never authorization. Run details shows the changes, checks and usage of each run, and
+  app is open. Ask it to edit a saved schedule in place. See [scheduled tasks](docs/FEATURES.md#scheduled-tasks).
+- **Review and diagnostics.** Select Jev or a local decision model and enable routing, assistance and final
+  answer review independently for each agent. Run details shows the changes, checks and usage of each run, and
   Spectre flags stalls and never restarts or replays work. See [the Jev workflow](docs/JEV-EVIDENCE-WORKFLOW.md),
   [Spectre](docs/RUN-HEALTH.md) and [the team panel](docs/TEAM-ACTIVITY-PANEL.md).
 - **Extensions.** Skills and MCP servers, image generation, dictation and reading aloud, export to Obsidian, and on
@@ -98,7 +105,7 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 
 ![Relay AI components: the desktop app with its harness (inference admission, the run context, delegation on two levels with the team board, the coding loop, what the contract and a finished result say about themselves, the limits on work without the user, the chats that go on after the app was closed, the review of commands in Auto mode and the refusal where nobody answers, scheduled tasks and reasoning control), tools, persisted state and the experience the app counts and acts on, beside the model layer, the reviewer Jev, the separate Spectre observer process and the measurement scripts](docs/images/relay-ai-architecture-2027-01.svg)
 
-*Component overview of version 4.0.0, 1 January 2027
+*Component overview of version 4.0.0, 2 January 2027
 ([notes](docs/images/relay-ai-architecture-2027-01.md)). Green boxes mark additions since release 3.7.0.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on

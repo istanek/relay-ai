@@ -3,6 +3,7 @@ import { listObservations } from "@/lib/storage/db";
 import { canRenderPages, searchKeyRejection, searchProvider, searchReady } from "@/lib/tools/search";
 import { listWorkspace, workspaceRoot } from "@/lib/tools/workspace";
 import { xSearchConfigured } from "@/lib/tools/xSearch";
+import { xApiReady } from "@/lib/tools/xApi";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,8 @@ export async function GET(request: Request) {
   return Response.json({
     capabilities: [
       { id: "search", icon: "search", label: "Web search", note: searchNote(), ready: searchReady() && !searchKeyRejection() },
-      { id: "x-search", icon: "search", label: "X.com", note: xSearchConfigured() ? "configured · read-only" : "set up in Settings", ready: xSearchConfigured() },
+      { id: "x-search", icon: "search", label: "X.com", ready: xSearchConfigured() || xApiReady(),
+        note: xApiReady() ? "X API · selected agent" : xSearchConfigured() ? "configured · read-only" : "set up in Settings" },
       {
         id: "pages",
         icon: "docs",
